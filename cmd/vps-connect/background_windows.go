@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -49,6 +50,28 @@ func start(program, key, logFile string) error {
 	cmd.Dir = filepath.Dir(program) // nobody can delete the folder that a program runs in
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 	return cmd.Start()
+}
+
+// startNext starts the new version. It has the installed name by now, so the command for the sign-in stays right.
+func startNext(program, key, logFile string) error { return start(program, key, logFile) }
+
+// runWithUs runs a program that also ends when this one is ended. Windows ends the programs of a job when nobody has the
+// job open any more. Without a job, the try still ends by itself, only later.
+func runWithUs(cmd *exec.Cmd) error {
+	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{
+		BasicLimitInformation: windows.JOBOBJECT_BASIC_LIMIT_INFORMATION{LimitFlags: windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE}}
+	job, err := windows.CreateJobObject(nil, nil)
+	if err == nil {
+		defer windows.CloseHandle(job)
+		_, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)))
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	if err == nil {
+		_ = cmd.Process.WithHandle(func(process uintptr) { _ = windows.AssignProcessToJobObject(job, windows.Handle(process)) })
+	}
+	return cmd.Wait()
 }
 
 // startCommand is what Windows runs at sign-in. There, a console program gets a window. PowerShell's hidden start avoids
@@ -94,7 +117,8 @@ func stopBackground() error {
 	if err := windows.QueryFullProcessImageName(process, 0, &name[0], &size); err != nil {
 		return err
 	}
-	if !strings.EqualFold(windows.UTF16ToString(name[:size]), programIn(dir)) {
+	// Only the folder: while a new version has its try, the program that runs has another name.
+	if !strings.EqualFold(filepath.Dir(windows.UTF16ToString(name[:size])), dir) {
 		return nil // the number now belongs to another program
 	}
 	if err := windows.TerminateProcess(process, 0); err != nil {

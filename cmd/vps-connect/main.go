@@ -28,7 +28,8 @@ import (
 const usage = `This is how to use it:
   vps-connect connect KEY_FILE.conf            run in the background, always
   vps-connect connect KEY_FILE.conf --window   run until this window is closed
-  vps-connect connect                          update the installed copy with this program
+  vps-connect connect                          put this program in the place of the installed copy
+  vps-connect update                           get the newest version now. The installed copy also does this by itself
   vps-connect disconnect                       remove it from this computer
   vps-connect version                          show the version`
 
@@ -49,6 +50,13 @@ func main() {
 	defer cancel()
 	if len(args) == 2 && args[0] == "background" { // what connect sets up. It has a log and no window
 		if err := background(ctx, args[1]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(args) == 2 && args[0] == "try" { // the version before this one asks whether this one works here
+		log.SetFlags(0)
+		if err := reachVPS(ctx, args[1]); err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -77,7 +85,7 @@ func main() {
 
 // isCommand is false after a double click on the program, and after a key file was dropped on it.
 func isCommand(args []string) bool {
-	return len(args) > 0 && slices.Contains([]string{"connect", "disconnect", "install", "uninstall"}, args[0])
+	return len(args) > 0 && slices.Contains([]string{"connect", "disconnect", "install", "uninstall", "update", "try"}, args[0])
 }
 
 func run(ctx context.Context, screen *terminal.Screen, args []string) (code int, err error) {
@@ -91,18 +99,20 @@ func run(ctx context.Context, screen *terminal.Screen, args []string) (code int,
 		args = slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg == "--window" })
 	}
 	isRemoval := word == "disconnect" || word == "uninstall"
-	if len(args) > 1 || len(args) == 1 && (isRemoval || strings.HasPrefix(args[0], "-")) || word == "" && len(args) == 0 && runtime.GOOS != "windows" {
+	if word == "try" || len(args) > 1 || len(args) == 1 && (isRemoval || word == "update" || strings.HasPrefix(args[0], "-")) || word == "" && len(args) == 0 && runtime.GOOS != "windows" {
 		return exitWrongUse, errors.New(usage)
 	}
 	switch {
 	case isRemoval:
 		err = uninstall(screen)
+	case word == "update":
+		err = update(ctx, screen)
 	case inWindow:
 		err = connectInWindow(ctx, screen, args)
 	case word == "" && len(args) == 0:
 		err = doubleClick(ctx, screen)
 	case len(args) == 0:
-		err = update(ctx, screen)
+		err = reinstall(ctx, screen)
 	default:
 		err = installAndOpen(ctx, screen, args[0], filepath.Base(args[0]))
 	}
@@ -125,7 +135,7 @@ func doubleClick(ctx context.Context, screen *terminal.Screen) error {
 	}
 	key := filepath.Join(filepath.Dir(self), "windows.conf")
 	if _, err := os.Stat(key); errors.Is(err, os.ErrNotExist) {
-		return update(ctx, screen)
+		return reinstall(ctx, screen)
 	}
 	return installAndOpen(ctx, screen, key, firstKey)
 }
@@ -151,8 +161,10 @@ func connectInWindow(ctx context.Context, screen *terminal.Screen, args []string
 var system = struct {
 	check, stop, forget func() error
 	start               func(program, key, logFile string) error
-	open                func() // a convenience: when it fails, the address is on the screen
-}{checkBackground, stopBackground, forgetBackground, startBackground, openBrowser}
+	// next is for the copy in the background, which ends so that a new version can run.
+	next func(program, key, logFile string) error
+	open func() // a convenience: when it fails, the address is on the screen
+}{checkBackground, stopBackground, forgetBackground, startBackground, startNext, openBrowser}
 
 // programFiles is where install puts the program, the key and the log, private to this user.
 func programFiles() (string, error) {
@@ -183,8 +195,8 @@ func installedKey() (string, error) {
 	return path, nil
 }
 
-// update installs this program over the one that is there, and keeps the key.
-func update(ctx context.Context, screen *terminal.Screen) error {
+// reinstall puts this program in the place of the installed one, and keeps the key.
+func reinstall(ctx context.Context, screen *terminal.Screen) error {
 	key, err := installedKey()
 	if err != nil {
 		return err
@@ -206,12 +218,7 @@ func installAndOpen(ctx context.Context, screen *terminal.Screen, keyFile, name 
 	if err != nil {
 		return err
 	}
-	err = steps.Run(connecting, func(*terminal.Step) error {
-		if !answers(ctx, 40*time.Second) {
-			return fmt.Errorf("It is installed, but the VPS does not answer yet. It keeps trying. Once there is a connection, open %s", dashboard)
-		}
-		return nil
-	})
+	err = steps.Run(connecting, func(*terminal.Step) error { return waitForDashboard(ctx) })
 	steps.End()
 	if err != nil {
 		return err
@@ -226,6 +233,17 @@ func installAndOpen(ctx context.Context, screen *terminal.Screen, keyFile, name 
 	}
 	system.open()
 	return nil
+}
+
+func waitForDashboard(ctx context.Context) error {
+	if !answers(ctx, 40*time.Second) {
+		return fmt.Errorf("It is installed, but the VPS does not answer yet. It keeps trying. Once there is a connection, open %s", dashboard)
+	}
+	return nil
+}
+
+func errTaken() error {
+	return fmt.Errorf("Another program uses %s. Close the window in which vps-connect runs, then try again", localHost)
 }
 
 // install puts this program and the key in place, and starts it in the background. It returns where the key is now.
@@ -247,8 +265,11 @@ func install(keyFile, name string) (installed string, err error) {
 	if err := system.stop(); err != nil {
 		return "", err
 	}
+	if _, err := putBack(programIn(dir)); err != nil { // or the next start would take it for the end of a try
+		return "", err
+	}
 	if isTaken() {
-		return "", fmt.Errorf("Another program uses %s. Close the window in which vps-connect runs, then try again", localHost)
+		return "", errTaken()
 	}
 	self, err := os.Executable()
 	if err != nil {

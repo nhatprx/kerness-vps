@@ -53,6 +53,12 @@ func startBackground(program, key, logFile string) error {
 	return nil
 }
 
+// startNext has nothing to do: launchd starts the program again when it ends, and that is the new one by now.
+func startNext(_, _, _ string) error { return nil }
+
+// runWithUs needs nothing special: launchd ends all programs of a service together.
+func runWithUs(cmd *exec.Cmd) error { return cmd.Run() }
+
 func escape(s string) string {
 	var b strings.Builder
 	_ = xml.EscapeText(&b, []byte(s)) // a strings.Builder never fails

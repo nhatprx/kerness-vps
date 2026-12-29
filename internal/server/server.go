@@ -42,7 +42,10 @@ type Network interface {
 // DynDNS keeps a domain name pointed at the VPS.
 type DynDNS interface {
 	State() dyndns.State
-	Configure(ctx context.Context, name, token string) error
+	Configure(ctx context.Context, name string, takeOver bool) error
+	Accepts(ctx context.Context, client cloudflare.Client, zones []cloudflare.Zone) error
+	Refresh()
+	Disconnect(ctx context.Context, remove bool) (left string, err error)
 }
 
 type Machine interface {
@@ -64,6 +67,7 @@ type Parts struct {
 	Machine     Machine
 	Projects    Projects
 	Windows     Windows
+	Cloudflare  Cloudflare
 	DynDNS      DynDNS
 	Pool        Pool
 	PoolSetup   PoolSetup
@@ -105,6 +109,7 @@ func (s *server) sites() Sites {
 	public := http.NewServeMux()
 	public.Handle("GET /api/login", api(s.loginForm))
 	public.Handle("POST /api/login", api(s.login))
+	public.HandleFunc("GET "+cloudflare.ReturnPath, cloudflareReturn)
 	public.Handle("/api/", private.mux)
 	public.Handle("/ws/", private.mux)
 	public.Handle("/", http.FileServerFS(s.UI))
@@ -150,7 +155,13 @@ func (s *server) routes() *router {
 	private.handle("GET /api/domains", anyMember, api(s.domains))
 	private.handle("PUT /api/projects/{project}/domains/{domain}", ownerOnly, api(s.setDomain)) // a name of the owner's in wrong hands could host a fake page
 	private.handle("DELETE /api/projects/{project}/domains/{domain}", ownerOnly, api(s.removeDomain))
-	private.handle("DELETE /api/domains", ownerOnly, api(s.disconnectDomains))
+	private.handle("GET /api/cloudflare", ownerOnly, api(s.cloudflareState))
+	private.handle("POST /api/cloudflare/sign-in", ownerOnly, api(s.signInToCloudflare))
+	private.handle("POST /api/cloudflare/finish", ownerOnly, api(s.finishCloudflare))
+	private.handle("POST /api/cloudflare/token", ownerOnly, api(s.setCloudflareToken))
+	private.handle("PUT /api/cloudflare/client", ownerOnly, api(s.setCloudflareClient))
+	private.handle("POST /api/cloudflare/repair", ownerOnly, api(s.repairCloudflare))
+	private.handle("POST /api/cloudflare/disconnect", ownerOnly, api(s.disconnectCloudflare))
 	private.handle("GET /api/backups", ownerOnly, api(s.backups))
 	private.handle("PUT /api/backups", ownerOnly, api(s.saveBackupSettings))
 	private.handle("POST /api/backups/run", ownerOnly, api(s.runBackups))
@@ -282,7 +293,12 @@ func fail(w http.ResponseWriter, err error) {
 	var f failure
 	var input project.InputError
 	var refused pool.RefusedError
+	var cloud cloudflare.InputError
+	var other cloudflare.OtherVPSError
 	switch {
+	case errors.As(err, &other):
+		status = http.StatusConflict
+		body["otherVPS"] = true
 	case errors.Is(err, host.ErrNeedsRestart):
 		status = http.StatusConflict
 		body["needsRestart"] = true
@@ -290,12 +306,11 @@ func fail(w http.ResponseWriter, err error) {
 		status = http.StatusConflict
 	case errors.As(err, &f):
 		status = f.status
-	case errors.As(err, &input), errors.As(err, &refused), errors.Is(err, pool.ErrBadAddress), errors.Is(err, pool.ErrNoSignIn), errors.Is(err, pool.ErrOldAddress),
+	case errors.As(err, &input), errors.As(err, &cloud), errors.As(err, &refused), errors.Is(err, pool.ErrBadAddress), errors.Is(err, pool.ErrNoSignIn), errors.Is(err, pool.ErrOldAddress),
 		errors.Is(err, system.ErrBadName), errors.Is(err, store.ErrBadRange),
 		errors.Is(err, tunnel.ErrBadName), errors.Is(err, tunnel.ErrNameTaken), errors.Is(err, tunnel.ErrNoDevice), errors.Is(err, tunnel.ErrBadEndpoint),
 		errors.Is(err, accounts.ErrNoPerson), errors.Is(err, accounts.ErrNameTaken), errors.Is(err, accounts.ErrBadName), errors.Is(err, accounts.ErrBadRight),
 		errors.Is(err, accounts.ErrBadPassword), errors.Is(err, accounts.ErrSamePassword), errors.Is(err, accounts.ErrTooMany),
-		errors.Is(err, cloudflare.ErrBadName), errors.Is(err, cloudflare.ErrBadToken),
 		errors.Is(err, update.ErrRunning), errors.Is(err, update.ErrNoOffer), errors.Is(err, update.ErrHasKey),
 		errors.Is(err, deploykey.ErrBadRepository), errors.Is(err, deploykey.ErrDenied), errors.Is(err, deploykey.ErrNotPublic), errors.Is(err, deploykey.ErrTooLarge):
 		status = http.StatusBadRequest

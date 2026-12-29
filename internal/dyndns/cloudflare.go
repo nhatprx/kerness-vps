@@ -2,8 +2,9 @@ package dyndns
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/netip"
@@ -12,12 +13,13 @@ import (
 	"vps-control/internal/cloudflare"
 )
 
-type endpoints struct{ api, trace string }
+// whoAmI tells everybody which address they have on the internet.
+const whoAmI = "https://1.1.1.1/cdn-cgi/trace"
 
 // publicIP asks Cloudflare which address the VPS has on the internet.
-func (c endpoints) publicIP(ctx context.Context) (netip.Addr, error) {
+func publicIP(ctx context.Context, trace string) (netip.Addr, error) {
 	failed := errors.New("Could not get the current IP from Cloudflare")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.trace, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, trace, nil)
 	if err != nil {
 		return netip.Addr{}, failed
 	}
@@ -40,28 +42,39 @@ func (c endpoints) publicIP(ctx context.Context) (netip.Addr, error) {
 	return netip.Addr{}, failed
 }
 
-// point makes name lead to ip. It refuses a name that is in use for something else.
-func (c endpoints) point(ctx context.Context, token, name string, ip netip.Addr) error {
-	client := cloudflare.Client{API: c.api, Token: token}
-	zone, err := client.Zone(ctx, name)
+// newMark tells the records of this VPS from those of another one, such as one that the owner only tries out.
+func newMark() string {
+	number := make([]byte, 4)
+	rand.Read(number)
+	return cloudflare.Mark + " " + hex.EncodeToString(number)
+}
+
+// point makes the name lead to ip. It refuses a name that is in use for something else. takeOver is the owner's word that a
+// name of another VPS shall lead here from now on.
+func point(ctx context.Context, client cloudflare.Client, s settings, ip netip.Addr, takeOver bool) error {
+	zone, err := client.Zone(ctx, s.Name)
 	if err != nil {
-		return err
+		return cloudflare.Lacks(cloudflare.ZoneRight, err)
 	}
-	found, err := client.Records(ctx, zone.ID, name)
+	found, err := client.Records(ctx, zone.ID, s.Name)
 	if err != nil {
-		return err
+		return cloudflare.Lacks(cloudflare.DNSRight, err)
 	}
 	// Not proxied, because Cloudflare's proxy does not carry WireGuard.
-	want := cloudflare.Record{Type: "A", Name: name, Content: ip.String(), TTL: 60, Comment: cloudflare.Mark}
-	switch {
-	case len(found) == 0:
-		return client.Put(ctx, zone.ID, "", want)
-	case len(found) > 1 || found[0].Type != "A" || found[0].Comment != cloudflare.Mark:
-		return fmt.Errorf("The name %s is already used for something else. Choose a name that does not exist yet", name)
+	want := cloudflare.Record{Type: "A", Name: s.Name, Content: ip.String(), TTL: 60, Comment: s.Mark}
+	if len(found) == 0 {
+		return cloudflare.Lacks(cloudflare.DNSRight, client.Put(ctx, zone.ID, "", want))
 	}
-	id := found[0].ID
-	if found[0].ID = ""; found[0] == want {
+	now := found[0]
+	switch isMarked := now.Comment == cloudflare.Mark || strings.HasPrefix(now.Comment, cloudflare.Mark+" "); {
+	case len(found) > 1 || now.Type != "A" || !isMarked:
+		return cloudflare.InputError("The name " + s.Name + " is already used for something else. Choose a name that does not exist yet")
+	case !s.isOurs(now.Comment) && !takeOver:
+		return cloudflare.OtherVPSError(s.Name)
+	}
+	id := now.ID
+	if now.ID = ""; now == want {
 		return nil
 	}
-	return client.Put(ctx, zone.ID, id, want)
+	return cloudflare.Lacks(cloudflare.DNSRight, client.Put(ctx, zone.ID, id, want))
 }

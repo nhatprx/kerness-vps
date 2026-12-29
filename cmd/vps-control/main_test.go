@@ -13,7 +13,10 @@ import (
 	"time"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/cloudflare"
 	"vps-control/internal/config"
+	"vps-control/internal/domains"
+	"vps-control/internal/dyndns"
 	"vps-control/internal/store"
 	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
@@ -227,5 +230,23 @@ func TestMissingDevices(t *testing.T) {
 	told = nil
 	if err := missingDevices(t.TempDir(), tun, people, notice); err != nil || told != nil {
 		t.Errorf("a backup without devices: %q, %v", told, err)
+	}
+}
+
+func TestMissingCloudflare(t *testing.T) {
+	address, webs := dyndns.State{Name: "vps.example.com"}, domains.State{Domains: []domains.Domain{{Name: "shop.example.com"}}}
+	for _, tc := range []struct {
+		cloud   cloudflare.State
+		address dyndns.State
+		webs    domains.State
+		want    int
+	}{
+		{webs: webs, want: 1}, {address: address, want: 1}, {address: address, webs: webs, want: 1}, {want: 0},
+		{cloud: cloudflare.State{Kind: "token"}, address: address, webs: webs, want: 0},
+	} {
+		told := 0
+		if missingCloudflare(tc.cloud, tc.address, tc.webs, func(string, bool) { told++ }); told != tc.want {
+			t.Errorf("%+v: told %d times, want %d", tc, told, tc.want)
+		}
 	}
 }

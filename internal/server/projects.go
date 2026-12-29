@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/domains"
 	"vps-control/internal/project"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
@@ -100,7 +101,7 @@ func (s *server) deleteProject(_ http.ResponseWriter, r *http.Request) (any, err
 	}
 	s.requests.checkAgain()
 	// The project is gone either way, so this is reported on its own.
-	if err := s.Domains.RemoveProject(context.WithoutCancel(r.Context()), name); err != nil {
+	if err := s.Domains.RemoveAll(context.WithoutCancel(r.Context()), domains.Domain{Project: name}); err != nil {
 		s.event(r, store.Alert, "Domains of "+name+": "+err.Error(), false)
 	}
 	return nil, nil

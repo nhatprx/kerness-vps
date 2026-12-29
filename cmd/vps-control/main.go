@@ -21,6 +21,7 @@ import (
 
 	"vps-control/internal/accounts"
 	"vps-control/internal/backups"
+	"vps-control/internal/cloudflare"
 	"vps-control/internal/config"
 	"vps-control/internal/domains"
 	"vps-control/internal/dyndns"
@@ -212,17 +213,20 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	names, err := dyndns.New(st, tun, notice)
+	var updates *update.Updater
+	cloud := cloudflare.Open(dir, cloudflare.Real, func() bool { return updates.IsRunning() }, notice)
+	defer cloud.Close()
+	names, err := dyndns.New(st, cloud, tun, notice)
 	if err != nil {
 		return err
 	}
 	machine := system.New(windows.MemoryCeiling)
 	projects := project.New(project.Socket, machine.MemoryTotal)
-	webs, err := domains.New(st, projects, domains.Cloudflared{Path: filepath.Join(dir, domains.TokenFile), Program: domains.Program, Act: machine.ServiceAction}, notice)
+	webs, err := domains.New(st, cloud, projects, domains.Cloudflared{Path: filepath.Join(dir, domains.TokenFile), Program: domains.Program, Act: machine.ServiceAction}, notice)
 	if err != nil {
 		return err
 	}
-	updates, err := update.New(dir, st, machine.Begin, notice)
+	updates, err = update.New(dir, st, machine.Begin, notice)
 	if err != nil {
 		return err
 	}
@@ -260,9 +264,11 @@ func serve(ctx context.Context, dir string) error {
 				return err
 			}
 			defer old.Close()
-			if err := errors.Join(st.Import(filepath.Join(saved, "dashboard.db")), people.Restore(old), static.Restore(old, filepath.Join(saved, "sites")), names.Reload(), webs.Reload()); err != nil {
+			// The names of now are only in memory after the import, so they are saved before all that takes longer.
+			if err := errors.Join(st.Import(filepath.Join(saved, "dashboard.db")), names.Reload(), webs.Reload(), people.Restore(old), static.Restore(old, filepath.Join(saved, "sites"))); err != nil {
 				return err
 			}
+			missingCloudflare(cloud.State(), names.State(), webs.State(), notice)
 			return missingDevices(saved, tun, people, notice)
 		},
 	})
@@ -270,7 +276,7 @@ func serve(ctx context.Context, dir string) error {
 		return err
 	}
 	handlers := server.New(ctx, server.Parts{
-		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs, StaticSites: static, Storage: files, Backups: saver, Updates: updates,
+		Network: tun, Machine: machine, Projects: projects, Windows: windows, Cloudflare: cloud, DynDNS: names, Domains: webs, StaticSites: static, Storage: files, Backups: saver, Updates: updates,
 		Pool: agentPool, PoolSetup: poolSetup, Store: st, Monitor: mon, Accounts: people, UI: ui,
 	})
 	monitoring := make(chan struct{})
@@ -285,6 +291,7 @@ func serve(ctx context.Context, dir string) error {
 	go func() {
 		// What these change is outside of the data, so it would not go back if this version has to.
 		updates.WaitForEnd(ctx)
+		go cloud.Run(ctx)
 		go names.Run(ctx)
 		go webs.Run(ctx)
 		go poolSetup.Run(ctx)
@@ -339,6 +346,14 @@ func missingDevices(saved string, tun *tunnel.Server, people *accounts.Manager, 
 		notice("These devices from the backup need a new key file. Add each on the Devices page, for the same person: "+strings.Join(list, ", "), true)
 	}
 	return nil
+}
+
+// missingCloudflare tells the owner that the domains of a backup wait. The connection to Cloudflare is not in there, because
+// a copy of it would end the connection of the VPS that it is from.
+func missingCloudflare(cloud cloudflare.State, address dyndns.State, webs domains.State, notice func(string, bool)) {
+	if cloud.Kind == "" && (address.Name != "" || len(webs.Domains) > 0) {
+		notice("Connect Cloudflare on the page Cloudflare. The domains of the backup then come back by themselves", true)
+	}
 }
 
 // serveHTTP answers until ctx ends. What is being answered then gets a moment to finish.

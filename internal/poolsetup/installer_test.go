@@ -335,3 +335,30 @@ func TestNodeThatIsTooOld(t *testing.T) {
 	}
 	v.expect("")
 }
+
+// systemd ends the installer with a signal when it takes too long, which cancels ctx.
+func TestStoppedWhileTrying(t *testing.T) {
+	v := newVPS(t)
+	if err := v.ask(doInstall, releaseOf("1.0.0")); err != nil {
+		t.Fatal(err)
+	}
+	note := v.run
+	v.run = func(ctx context.Context, name string, args ...string) error {
+		if ctx.Err() != nil { // like exec.CommandContext
+			return ctx.Err()
+		}
+		return note(ctx, name, args...)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	v.answers = func(context.Context) bool { cancel(); return false }
+	v.put(codeFile, pack(t, releaseOf("1.1.0")))
+	v.put(requestFile, []byte(doInstall))
+	if v.Run(ctx) == nil {
+		t.Error("no error")
+	}
+	v.Recover(t.Context()) // ExecStopPost of the unit
+	v.expect("1.0.0")
+	if !slices.Contains(v.calls, "systemctl --no-block restart agent-pool.service") {
+		t.Errorf("the version that failed still runs: %q", v.calls)
+	}
+}

@@ -8,6 +8,7 @@
 # The versions trust a key that is made for them, and get their updates from this computer. The real key and the real
 # releases have no part in it.
 set -euo pipefail
+export LC_ALL=C
 command=${1:-} work=${2:-}
 [ $# = 2 ] && [[ $command =~ ^(make|try)$ ]] || { echo "Usage: deploy/test-vps.sh make|try FOLDER" >&2; exit 2; }
 port=8099
@@ -110,22 +111,24 @@ say "Install again"
 sudo sh "$work/first/install.sh" "$user"
 sleep 5
 runs 0.0.1
-for unit in $(cd "$work/first" && ls vps-control*.service); do
+for unit in $(cd "$work/first" && find . -name 'vps-control*.service' ! -name '*@*' -printf '%f\n'); do
   ! systemctl is-failed --quiet "$unit" || fail "$unit has failed"
 done
 
 say "Every file that install.sh makes can be put back"
-# What an update can put back is in systemFiles in internal/update/apply.go. The packages of Ubuntu have their own files,
-# and the last line has what they, useradd and visudo write besides them.
-known='^(/etc/systemd/system/vps-control[^/]*|/usr/local/bin/vps-control|/usr/local/lib/vps-control/[^/]+)$
-^/etc/(sudoers\.d|modprobe\.d/|ssh/sshd_config\.d/)/?vps-control(\.conf)?$'
-sudo find /etc /opt /root /usr -xdev -type f -newer "$work/before" 2>/dev/null | grep -vE "$known" | sort >"$work/changed" || true
+# These are systemFiles in internal/update/apply.go.
+back='^(/etc/systemd/system/vps-control[^/]*|/usr/local/bin/vps-control|/usr/local/lib/vps-control/[^/]+|/etc/sudoers\.d/vps-control|/etc/modprobe\.d/vps-control\.conf|/etc/ssh/sshd_config\.d/vps-control\.conf)$'
+# These come from the packages of Ubuntu while they are installed, from useradd, and from the first use of incus.
+ubuntu='^(/etc/(passwd|shadow|group|gshadow|subuid|subgid)-?|/etc/(hostid|ld\.so\.cache|zfs/zpool\.cache)|/etc/apparmor\.d/local/.*|/root/\.config/incus/.*|/usr/(lib|src)/.*(\.cache|\.pyc|/modules/.*|/zfs-.*)|/usr/share/.*(\.cache|\.compiled|\.pyc))$'
+sudo find /etc /opt /root /usr -xdev -type f -newer "$work/before" | sort >"$work/changed"
 sudo cat /var/lib/dpkg/info/*.list | sort >"$work/packages"
-comm -23 "$work/changed" "$work/packages" >"$work/others"
-cat "$work/others"
+grep -q '^/etc/systemd/system/vps-control.service$' "$work/changed" # or this looks at the wrong files
+if comm -23 "$work/changed" "$work/packages" | grep -vE "$back" | grep -vE "$ubuntu"; then
+  fail "An update could not put these files back. See systemFiles in internal/update/apply.go"
+fi
 
 if [ -e "$work/first/agent-pool.tar" ]; then
-  page() { sudo curl -sf -m 5 -o /dev/null --unix-socket /run/vps-control-pool/page.sock http://localhost/; }
+  page() { sudo curl -s -m 5 -o /dev/null --unix-socket /run/vps-control-pool/page.sock http://localhost/; }
   say "Agent Pool runs when it is on, and only then"
   sudo systemctl start vps-control-pool
   ! systemctl is-active --quiet vps-control-pool || fail "Agent Pool runs although it is off"

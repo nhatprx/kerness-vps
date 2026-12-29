@@ -1,0 +1,133 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import { expect, test } from 'vitest'
+import { HostPage } from '../src/pages/HostPage.tsx'
+import type { Host } from '../src/types.ts'
+import { alerted, button, click, dialog, downloads, held, noDialog, open, type } from './owner.tsx'
+import { answers } from './samples.ts'
+import { refuse, type Answers } from './server.ts'
+
+const sample = answers['GET /host'] as Host
+
+async function host(more: Answers = {}, shown = 'Resources for the VPS') {
+  const sent = open(<HostPage machine={null} />, more)
+  await screen.findByText(shown)
+  return sent
+}
+const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label)
+
+test('new resources are sent as numbers, once, and only when something changed', async () => {
+  const save = held()
+  const sent = await host({ 'PUT /host': save.answer })
+  expect(button('Save').disabled).toBe(true)
+  type('vCPU', '6')
+  type('Minimum RAM', '3')
+  type('Maximum RAM', '12')
+  click('Save')
+  expect(button('Saving…').disabled).toBe(true)
+  expect(button('Undo').disabled).toBe(true)
+  click('Saving…')
+  save.resolve({ ok: true })
+  await waitFor(() => expect(button('Save')).toBeTruthy())
+  expect(sent()).toEqual([{ method: 'PUT', path: '/host', body: { cpu: 6, minGB: 3, maxGB: 12, restart: false } }])
+  expect(noDialog()).toBeNull()
+})
+
+test('Undo brings back what the VPS has', async () => {
+  const sent = await host()
+  type('vCPU', '6')
+  click('Undo')
+  expect(field('vCPU').value).toBe('4')
+  expect(button('Save').disabled).toBe(true)
+  expect(sent()).toEqual([])
+})
+
+test('resources that the VPS cannot have do not leave the browser', async () => {
+  const sent = await host()
+  // At most 12 CPU and 24 GB, whole numbers, and not more at least than at most.
+  for (const [label, wrong] of [['vCPU', '13'], ['vCPU', '0'], ['vCPU', '1.5'], ['Maximum RAM', '25'], ['Minimum RAM', '9'], ['Minimum RAM', '']] as const) {
+    type(label, wrong)
+    click('Save')
+    expect(sent(), `${label} ${wrong}`).toEqual([])
+    click('Undo')
+  }
+})
+
+test('a refused change says why and keeps what was typed', async () => {
+  await host({ 'PUT /host': refuse(500, 'Hyper-V said no') })
+  type('vCPU', '6')
+  click('Save')
+  expect(await alerted()).toBe('Hyper-V said no')
+  expect(field('vCPU').value).toBe('6')
+  expect(noDialog()).toBeNull()
+})
+
+test('the VPS is shut down only after that is confirmed', async () => {
+  const restart = held()
+  // As the server does: it refuses as long as it is not told to restart.
+  const sent = await host({ 'PUT /host': ({ body }) => ((body as { restart: boolean }).restart ? restart.answer() : refuse(409, 'The VPS has to be off for this')()) })
+  const bodies = () => sent().map(({ body }) => body)
+  const config = { cpu: 6, minGB: 2, maxGB: 8 }
+  type('vCPU', '6')
+  click('Save')
+  const ask = await dialog('Shut down the VPS and start it again?')
+  within(ask).getByText(/^The VPS has to be off for this\. All apps/)
+  click('Cancel', ask)
+  await waitFor(() => expect(noDialog()).toBeNull())
+  expect(bodies()).toEqual([{ ...config, restart: false }])
+  click('Save')
+  const again = await dialog('Shut down the VPS and start it again?')
+  click('Shut down and start', again)
+  expect(button('Shut down and start', again).disabled).toBe(true)
+  restart.resolve({ ok: true })
+  await waitFor(() => expect(noDialog()).toBeNull())
+  expect(bodies().slice(1)).toEqual([{ ...config, restart: false }, { ...config, restart: true }])
+})
+
+test('with fixed memory, saving as it is gives memory back', async () => {
+  const sent = await host({ 'GET /host': { ...sample, status: { ...sample.status!, dynamicMemory: false, minGB: 8 } }, 'PUT /host': { ok: true } })
+  expect(field('Minimum RAM').value).toBe('2')
+  click('Save')
+  await waitFor(() => expect(sent().map(({ body }) => body)).toEqual([{ cpu: 4, minGB: 2, maxGB: 8, restart: false }]))
+})
+
+test('without the agent nothing can be changed', async () => {
+  const sent = await host({ 'GET /host': { ...sample, connected: false } })
+  for (const label of ['vCPU', 'Minimum RAM', 'Maximum RAM']) expect(field(label).disabled, label).toBe(true)
+  expect(button('Save').disabled).toBe(true)
+  expect(sent()).toEqual([])
+})
+
+test('a working key of the agent is replaced only after that is confirmed, and the new one is shown once', async () => {
+  const offered = downloads()
+  const create = held()
+  const sent = await host({ 'POST /host/agent': create.answer })
+  click('Create new key file')
+  click('Cancel', await dialog('Create a new key file?'))
+  await waitFor(() => expect(noDialog()).toBeNull())
+  expect(sent()).toEqual([])
+  click('Create new key file')
+  const ask = await dialog('Create a new key file?')
+  click('Create file', ask)
+  expect(button('Create file', ask).disabled).toBe(true)
+  create.resolve({ file: 'PrivateKey = agent' })
+  const key = await dialog('Key file of the Windows computer')
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Create a new key file?' })).toBeNull())
+  expect(sent()).toEqual([{ method: 'POST', path: '/host/agent', body: undefined }])
+  expect(await offered.text()).toBe('PrivateKey = agent')
+  const link = within(key).getByRole('link', { name: 'Download agent.conf' })
+  click('Close', key)
+  await waitFor(() => expect(noDialog()).toBeNull())
+  expect(offered.isThrownAway(link)).toBe(true)
+})
+
+test('the first key file is made without a question, and a failure is said', async () => {
+  const create = held()
+  const sent = await host({ 'GET /host': { connected: false, status: null }, 'POST /host/agent': create.answer }, 'Connect the Windows computer')
+  click('Create new key file')
+  expect(button('Create new key file').disabled).toBe(true)
+  create.resolve(refuse(500, 'No free address')())
+  expect(await alerted()).toBe('No free address')
+  expect(noDialog()).toBeNull()
+  expect(button('Create new key file').disabled).toBe(false)
+  expect(sent()).toHaveLength(1)
+})

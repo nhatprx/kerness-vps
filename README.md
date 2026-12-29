@@ -370,3 +370,7 @@ Every release is signed with `~/.vps-control/release.key`. **Bring this file fro
 - Backups to a second drive in the PC.
 - The versions of `vps-connect` and `vps-agent` in the list of devices.
 - A code signature for `vps-setup.exe`, so that Windows does not warn.
+
+## Licence
+
+[MIT](LICENSE). Programs and libraries of others that VPS Control uses keep their own licences.

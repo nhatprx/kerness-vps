@@ -58,6 +58,28 @@ test('the menu of a narrow window closes when the window gets wide', async () =>
   unmount()
 })
 
+// happy-dom has no layout, so this checks that no part of the page that a width hides is around the form.
+test.each(['the menu of a narrow window', 'the sidebar of a wide one'])('changing the password from %s stays in sight when the width changes', async from => {
+  const wide = Object.assign(new EventTarget(), { matches: false })
+  vi.stubGlobal('matchMedia', () => wide)
+  serve({ ...answers, 'GET /me': member })
+  render(<ToastProvider><Shell me={member} onSignOut={() => {}} /></ToastProvider>)
+  await screen.findByRole('table', { name: 'Project' })
+  const isMenu = from.startsWith('the menu')
+  if (isMenu) click('Open menu')
+  click('Change password', isMenu ? screen.getByRole('dialog', { name: 'Menu' }) : screen.getByRole('complementary'))
+  const form = screen.getByRole('dialog', { name: 'Change password' })
+  const typed = within(form).getByLabelText<HTMLInputElement>('Current password')
+  fireEvent.change(typed, { target: { value: 'half typed' } })
+  act(() => { wide.dispatchEvent(new Event('change')) })
+  expect(screen.queryByRole('dialog', { name: 'Menu' })).toBeNull()
+  expect(screen.getByRole('dialog', { name: 'Change password' })).toBe(form)
+  expect(typed.value).toBe('half typed')
+  expect(form.closest('aside, [aria-label=Menu], [class*="lg:hidden"]')).toBeNull()
+  click('Cancel', form)
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
 test('copying says how to do it by hand where the browser has no clipboard', async () => {
   const Page = () => { const copy = useCopy(); return <button type="button" onClick={() => copy('key')}>Copy</button> }
   render(<ToastProvider><Page /></ToastProvider>)

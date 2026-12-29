@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"vps-control/internal/domains"
 	"vps-control/internal/sites"
 	"vps-control/internal/store"
 	"vps-control/internal/tunnel"
@@ -70,7 +71,7 @@ func (s *server) deleteSite(_ http.ResponseWriter, r *http.Request) (any, error)
 		return nil, err
 	}
 	// The site is gone either way, so this is reported on its own.
-	if err := s.Domains.RemoveSite(context.WithoutCancel(r.Context()), name); err != nil {
+	if err := s.Domains.RemoveAll(context.WithoutCancel(r.Context()), domains.Domain{Site: name}); err != nil {
 		s.event(r, store.Alert, "Domains of "+name+": "+err.Error(), false)
 	}
 	return nil, nil

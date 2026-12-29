@@ -317,7 +317,7 @@ func (c *Connection) connect(ctx context.Context, next credential, accepts Accep
 	client := c.client(next)
 	zones, err := client.Zones(ctx)
 	if err != nil {
-		err = lacksRight("Zone, Zone, Read", err)
+		err = Lacks(ZoneRight, err)
 	} else if next.Kind == byToken { // nothing says which permissions it has
 		err = checkRights(ctx, client, zones)
 	}
@@ -350,17 +350,9 @@ func checkRights(ctx context.Context, client Client, zones []Zone) error {
 		}
 	}
 	if err := client.Call(ctx, http.MethodGet, "/accounts/"+url.PathEscape(zone.Account.ID)+"/cfd_tunnel?per_page=1", nil, nil); err != nil {
-		return lacksRight("Account, Cloudflare Tunnel, Edit", err)
+		return Lacks(TunnelRight, err)
 	}
-	return lacksRight("Zone, DNS, Edit", client.Call(ctx, http.MethodGet, recordsPath(zone.ID)+"?per_page=1", nil, nil))
-}
-
-// lacksRight explains a refusal in terms of the permission that is most likely missing.
-func lacksRight(right string, err error) error {
-	if IsDenied(err) {
-		return InputError("Cloudflare did not accept the token. It is wrong, expired, or does not have this permission: " + right)
-	}
-	return err
+	return Lacks(DNSRight, client.Call(ctx, http.MethodGet, recordsPath(zone.ID)+"?per_page=1", nil, nil))
 }
 
 func infos(zones []Zone) []ZoneInfo {

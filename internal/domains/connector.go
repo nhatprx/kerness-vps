@@ -44,8 +44,9 @@ func (c Cloudflared) Start(ctx context.Context, token string) error {
 }
 
 func (c Cloudflared) Stop(ctx context.Context) error {
-	if err := os.Remove(c.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+	err := os.Remove(c.Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
 	}
-	return c.Act(ctx, unit, "stop")
+	return errors.Join(err, c.Act(ctx, unit, "stop"))
 }

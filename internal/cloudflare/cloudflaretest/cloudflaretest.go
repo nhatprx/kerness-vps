@@ -102,13 +102,16 @@ type Cloud struct {
 	secrets []string
 	calls   map[string]int
 	faults  map[string][]Fault
+	isDown  bool
+	total   int // of all calls
+	failAt  map[int]Fault
 }
 
 // New starts a Cloudflare with the domain example.com, on this computer only.
 func New(t testing.TB) *Cloud {
 	t.Helper()
 	c := &Cloud{Grace: 10 * time.Second, now: time.Now(), codes: map[string]*code{}, access: map[string]*accessToken{}, refresh: map[string]*refreshToken{},
-		calls: map[string]int{}, faults: map[string][]Fault{}, zones: []Zone{{"z1", "example.com", "active", "a1", "Home"}}}
+		calls: map[string]int{}, faults: map[string][]Fault{}, failAt: map[int]Fault{}, zones: []Zone{{"z1", "example.com", "active", "a1", "Home"}}}
 	srv := httptest.NewServer(c)
 	c.URL = srv.URL
 	t.Cleanup(srv.Close)
@@ -161,6 +164,18 @@ func (c *Cloud) Tunnels() (list []Tunnel) {
 		list = append(list, *t)
 	}
 	return list
+}
+
+// DeleteTunnels is the owner who deletes all tunnels at Cloudflare.
+func (c *Cloud) DeleteTunnels() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, t := range c.tunnels {
+		if t.DeletedAt == nil {
+			now := c.now
+			t.DeletedAt = &now
+		}
+	}
 }
 
 // SetTunnels gives all tunnels a status, such as healthy.
@@ -250,6 +265,27 @@ func (c *Cloud) Fail(path string, faults ...Fault) {
 	c.faults[path] = append(c.faults[path], faults...)
 }
 
+// FailCall makes a single request go wrong, whatever it is for: 1 is the next one.
+func (c *Cloud) FailCall(number int, fault Fault) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.failAt[c.total+number] = fault
+}
+
+// SetDown makes every request fail, until it is called with false.
+func (c *Cloud) SetDown(isDown bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.isDown = isDown
+}
+
+// Total counts all requests until now.
+func (c *Cloud) Total() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.total
+}
+
 // Calls counts the requests for a path until now, also those that went wrong.
 func (c *Cloud) Calls(path string) int {
 	c.mu.Lock()
@@ -274,7 +310,11 @@ func (c *Cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	c.mu.Lock()
 	c.calls[path]++
-	var fault Fault
+	c.total++
+	fault := c.failAt[c.total]
+	if c.isDown {
+		fault.Status = 502
+	}
 	if list := c.faults[path]; len(list) > 0 {
 		fault, c.faults[path] = list[0], list[1:]
 	}
@@ -540,8 +580,9 @@ func (c *Cloud) serveTunnels(w http.ResponseWriter, r *http.Request, account str
 	if len(rest) == 0 {
 		if r.Method == "GET" {
 			var list []Tunnel
+			q := r.URL.Query()
 			for _, t := range c.tunnels {
-				if t.Account == account {
+				if t.Account == account && (!q.Has("name") || q.Get("name") == t.Name) && (q.Get("is_deleted") != "false" || t.DeletedAt == nil) {
 					list = append(list, *t)
 				}
 			}
@@ -553,6 +594,10 @@ func (c *Cloud) serveTunnels(w http.ResponseWriter, r *http.Request, account str
 		}
 		if json.NewDecoder(r.Body).Decode(&in) != nil || in.Name == "" {
 			refuse(w, 400, 1003, "A tunnel needs a name")
+			return
+		}
+		if slices.ContainsFunc(c.tunnels, func(t *Tunnel) bool { return t.Account == account && t.Name == in.Name && t.DeletedAt == nil }) {
+			refuse(w, 409, 1013, "You already have a tunnel with this name")
 			return
 		}
 		t := &Tunnel{ID: rand.Text(), Name: in.Name, Status: "inactive", Account: account}

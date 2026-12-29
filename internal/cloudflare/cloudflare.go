@@ -3,7 +3,6 @@ package cloudflare
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,31 +14,42 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
+	"time"
 )
 
 const (
 	API = "https://api.cloudflare.com/client/v4"
 	// Mark is the comment on the DNS records made here. Records without it belong to something else, such as a website.
+	// Auto-update IP adds a number of its own to it, because an address does not show which VPS it is for.
 	Mark = "vps-control"
 
 	userAgent = "vps-control"
 )
 
-var (
-	ErrBadName  = errors.New("This domain name is not valid. A valid example: shop.example.com")
-	ErrBadToken = errors.New("The Cloudflare token is not valid")
-	ErrNoZone   = errors.New("This token has no permission for the domain")
+const (
+	ErrBadName  = InputError("This domain name is not valid. A valid example: shop.example.com")
+	ErrBadToken = InputError("The Cloudflare token is not valid")
+	ErrNoZone   = InputError("The Cloudflare account that is connected does not have the domain")
+)
 
+// The rights that all of this needs, named as Cloudflare does.
+const (
+	ZoneRight   = "Zone, Zone, Read"
+	DNSRight    = "Zone, DNS, Edit"
+	TunnelRight = "Account, Cloudflare Tunnel, Edit"
+)
+
+var (
 	validName  = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
 	validToken = regexp.MustCompile(`^[A-Za-z0-9_-]{20,200}$`)
 )
 
-func Check(name, token string) error {
-	if err := CheckName(name); err != nil {
-		return err
-	}
-	return CheckToken(token)
+// OtherVPSError is about a name whose record has the mark of VPS Control, but was not made by this one. Only the owner
+// knows whether the other one still needs it.
+type OtherVPSError string
+
+func (name OtherVPSError) Error() string {
+	return string(name) + " was set up by VPS Control on another VPS, or before this one was installed again"
 }
 
 func CheckName(name string) error {
@@ -111,6 +121,14 @@ func IsMissing(err error) bool {
 	return errors.As(err, &r) && r.Status == http.StatusNotFound
 }
 
+// Lacks explains a refusal in terms of the right that is most likely missing.
+func Lacks(right string, err error) error {
+	if IsDenied(err) {
+		return InputError("Cloudflare did not accept the token. It is wrong, expired, or does not have this permission: " + right)
+	}
+	return err
+}
+
 // Zone finds the domain that name belongs to: for vps.home.example.com that may be home.example.com or example.com.
 func (c Client) Zone(ctx context.Context, name string) (Zone, error) {
 	for domain := name; strings.Contains(domain, "."); _, domain, _ = strings.Cut(domain, ".") {
@@ -123,6 +141,16 @@ func (c Client) Zone(ctx context.Context, name string) (Zone, error) {
 		}
 	}
 	return Zone{}, fmt.Errorf("%w of %s", ErrNoZone, name)
+}
+
+// ZoneOf does the same in a list of domains.
+func ZoneOf(zones []Zone, name string) (found Zone, ok bool) {
+	for _, z := range zones {
+		if (name == z.Name || strings.HasSuffix(name, "."+z.Name)) && len(z.Name) > len(found.Name) {
+			found, ok = z, true
+		}
+	}
+	return found, ok
 }
 
 func (c Client) Records(ctx context.Context, zone, name string) (found []Record, err error) {
@@ -141,20 +169,44 @@ func (c Client) Marked(ctx context.Context, zone string) ([]Record, error) {
 	return slices.DeleteFunc(found, func(r Record) bool { return r.Comment != Mark && !strings.HasPrefix(r.Comment, Mark+" ") }), err
 }
 
-// MarkedIn does the same for many zones, a few at a time. It gives what it found also when a zone failed.
-func (c Client) MarkedIn(ctx context.Context, zones []Zone) ([]Record, error) {
-	found, failed := make([][]Record, len(zones)), make([]error, len(zones))
-	var wait sync.WaitGroup
-	free := make(chan struct{}, 5)
-	for i, zone := range zones {
-		free <- struct{}{}
-		wait.Go(func() {
-			defer func() { <-free }()
-			found[i], failed[i] = c.Marked(ctx, zone.ID)
-		})
+const (
+	sweepWithin = 15 * time.Second // for each request
+	sweepTries  = 3                // without any answer in a row, then nobody is there
+)
+
+// Sweep deletes the marked records that isOurs picks, in all of these domains. It goes on after a failure. stayed are the
+// names of those that are still there, and unread the domains where nobody knows. Both are empty when all went well.
+func (c Client) Sweep(ctx context.Context, zones []Zone, isOurs func(Record) bool) (stayed []string, unread []Zone) {
+	silent := 0
+	do := func(one func(ctx context.Context) error) error {
+		if silent >= sweepTries {
+			return errors.New("Cloudflare does not answer")
+		}
+		ctx, cancel := context.WithTimeout(ctx, sweepWithin)
+		defer cancel()
+		err := one(ctx)
+		var refusal Refusal
+		if silent++; err == nil || errors.As(err, &refusal) {
+			silent = 0
+		}
+		return err
 	}
-	wait.Wait()
-	return slices.Concat(found...), cmp.Or(failed...)
+	for _, zone := range zones {
+		var found []Record
+		if do(func(ctx context.Context) (err error) { found, err = c.Marked(ctx, zone.ID); return err }) != nil {
+			unread = append(unread, zone)
+			continue
+		}
+		for _, r := range found {
+			if !isOurs(r) {
+				continue
+			}
+			if err := do(func(ctx context.Context) error { return c.Delete(ctx, zone.ID, r.ID) }); err != nil && !IsMissing(err) {
+				stayed = append(stayed, r.Name)
+			}
+		}
+	}
+	return stayed, unread
 }
 
 // Tunnel is what the owner sees of the tunnel of this VPS.

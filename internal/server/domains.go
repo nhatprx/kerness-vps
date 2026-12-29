@@ -7,19 +7,25 @@ import (
 	"slices"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/cloudflare"
 	"vps-control/internal/domains"
 	"vps-control/internal/sites"
 )
 
-// Domains leads domain names to the web apps in projects and to the static sites.
+// Domains leads domain names to the web apps in projects, to the static sites and more.
 type Domains interface {
 	State() domains.State
-	Set(ctx context.Context, d domains.Domain, token string) error
-	Remove(ctx context.Context, project, name string) error
-	RemoveProject(ctx context.Context, project string) error
-	RemoveOfSite(ctx context.Context, site, name string) error
-	RemoveSite(ctx context.Context, site string) error
-	Disconnect(ctx context.Context) error
+	Set(ctx context.Context, d domains.Domain, takeOver bool) error
+	Remove(ctx context.Context, d domains.Domain) error
+	RemoveAll(ctx context.Context, of domains.Domain) error
+	Accepts(ctx context.Context, client cloudflare.Client, zones []cloudflare.Zone) error
+	Repair(ctx context.Context) error
+	Disconnect(ctx context.Context) (left []string, err error)
+}
+
+// takeOver is the answer to the question whether a name of another VPS shall lead here.
+type takeOver struct {
+	TakeOver bool `json:"takeOver"`
 }
 
 func (s *server) domains(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -35,29 +41,27 @@ func (s *server) domains(_ http.ResponseWriter, r *http.Request) (any, error) {
 
 func (s *server) setDomain(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
-		Port  int    `json:"port"`
-		Token string `json:"token"` // empty keeps the stored one
+		Port int `json:"port"`
+		takeOver
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
 	d := domains.Domain{Name: r.PathValue("domain"), Project: r.PathValue("project"), Port: in.Port}
 	return nil, s.logged(r, fmt.Sprintf("Connect %s to port %d of project %s", d.Name, d.Port, d.Project), func(ctx context.Context) error {
-		return s.Domains.Set(ctx, d, in.Token)
+		return s.Domains.Set(ctx, d, in.TakeOver)
 	})
 }
 
 func (s *server) removeDomain(_ http.ResponseWriter, r *http.Request) (any, error) {
 	project, name := r.PathValue("project"), r.PathValue("domain")
 	return nil, s.logged(r, "Remove domain "+name+" of project "+project, func(ctx context.Context) error {
-		return s.Domains.Remove(ctx, project, name)
+		return s.Domains.Remove(ctx, domains.Domain{Name: name, Project: project})
 	})
 }
 
 func (s *server) setSiteDomain(_ http.ResponseWriter, r *http.Request) (any, error) {
-	var in struct {
-		Token string `json:"token"` // empty keeps the stored one
-	}
+	var in takeOver
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
@@ -66,17 +70,13 @@ func (s *server) setSiteDomain(_ http.ResponseWriter, r *http.Request) (any, err
 		return nil, sites.ErrMissing
 	}
 	return nil, s.logged(r, fmt.Sprintf("Connect %s to site %s", d.Name, d.Site), func(ctx context.Context) error {
-		return s.Domains.Set(ctx, d, in.Token)
+		return s.Domains.Set(ctx, d, in.TakeOver)
 	})
 }
 
 func (s *server) removeSiteDomain(_ http.ResponseWriter, r *http.Request) (any, error) {
 	site, name := r.PathValue("name"), r.PathValue("domain")
 	return nil, s.logged(r, "Remove domain "+name+" of site "+site, func(ctx context.Context) error {
-		return s.Domains.RemoveOfSite(ctx, site, name)
+		return s.Domains.Remove(ctx, domains.Domain{Name: name, Site: site})
 	})
-}
-
-func (s *server) disconnectDomains(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return nil, s.logged(r, "Disconnect Cloudflare", s.Domains.Disconnect)
 }

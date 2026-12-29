@@ -118,19 +118,19 @@ func (s *server) setProjectStorage(_ http.ResponseWriter, r *http.Request) (any,
 }
 
 func (s *server) setStorageDomain(_ http.ResponseWriter, r *http.Request) (any, error) {
-	var in struct {
-		Token string `json:"token"` // empty keeps the stored one
-	}
+	var in takeOver
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
 	d := domains.Domain{Name: r.PathValue("domain"), Storage: true}
 	return nil, s.logged(r, "Connect "+d.Name+" to Storage", func(ctx context.Context) error {
-		return s.Domains.Set(ctx, d, in.Token)
+		return s.Domains.Set(ctx, d, in.TakeOver)
 	})
 }
 
 func (s *server) removeStorageDomain(_ http.ResponseWriter, r *http.Request) (any, error) {
 	name := r.PathValue("domain")
-	return nil, s.logged(r, "Remove domain "+name+" of Storage", func(ctx context.Context) error { return s.Domains.Remove(ctx, "", name) })
+	return nil, s.logged(r, "Remove domain "+name+" of Storage", func(ctx context.Context) error {
+		return s.Domains.Remove(ctx, domains.Domain{Name: name, Storage: true})
+	})
 }

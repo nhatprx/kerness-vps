@@ -110,13 +110,13 @@ func (s *server) dynDNS(http.ResponseWriter, *http.Request) (any, error) {
 
 func (s *server) setDynDNS(w http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
-		Name  string `json:"name"`
-		Token string `json:"token"` // empty keeps the stored one
+		Name string `json:"name"`
+		takeOver
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if err := s.DynDNS.Configure(r.Context(), in.Name, in.Token); err != nil {
+	if err := s.DynDNS.Configure(r.Context(), in.Name, in.TakeOver); err != nil {
 		return nil, err
 	}
 	message := "Turned off Auto-update IP"

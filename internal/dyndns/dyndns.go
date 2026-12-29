@@ -3,7 +3,9 @@
 package dyndns
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
@@ -21,6 +23,11 @@ const (
 	callWithin   = 30 * time.Second
 )
 
+// Cloud is the connection to the owner's Cloudflare account.
+type Cloud interface {
+	Client(ctx context.Context) (cloudflare.Client, error)
+}
+
 type Store interface {
 	DynDNS(value any) error
 	SetDynDNS(value any) error
@@ -33,25 +40,27 @@ type Network interface {
 }
 
 type settings struct {
-	Name  string `json:"name"` // "" means off
-	Token string `json:"token"`
+	Name string `json:"name"` // "" means off
+	// Mark is on the records made here. It stays when this is turned off: the record stays too, and is ours the next time.
+	Mark string `json:"mark"`
 }
 
-// State is what the owner sees. It never contains the token.
+// State is what the owner sees.
 type State struct {
-	Name     string  `json:"name"`
-	HasToken bool    `json:"hasToken"`
-	IP       string  `json:"ip"` // "" until the first update
-	Error    *string `json:"error"`
+	Name  string  `json:"name"`
+	IP    string  `json:"ip"` // "" until the first update
+	Error *string `json:"error"`
 }
 
 type Updater struct {
 	store   Store
+	cloud   Cloud
 	network Network
 	notice  func(message string, ok bool)
-	cloud   endpoints
+	trace   string // answers with our address
 
-	busy sync.Mutex // one update at a time
+	wake chan struct{} // for Run
+	busy sync.Mutex    // one update at a time
 
 	mu       sync.Mutex
 	settings settings
@@ -60,9 +69,8 @@ type Updater struct {
 	err      error
 }
 
-func New(store Store, network Network, notice func(message string, ok bool)) (*Updater, error) {
-	u := &Updater{store: store, network: network, notice: notice,
-		cloud: endpoints{api: cloudflare.API, trace: "https://1.1.1.1/cdn-cgi/trace"}}
+func New(store Store, cloud Cloud, network Network, notice func(message string, ok bool)) (*Updater, error) {
+	u := &Updater{store: store, cloud: cloud, network: network, notice: notice, trace: whoAmI, wake: make(chan struct{}, 1)}
 	return u, store.DynDNS(&u.settings)
 }
 
@@ -76,14 +84,35 @@ func (u *Updater) Reload() error {
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	s.Mark = cmp.Or(s.Mark, u.settings.Mark) // from before it was turned on for the first time
 	u.settings, u.updated, u.err = s, time.Time{}, nil
+	return nil
+}
+
+// Refresh has Run look at the record now, after Cloudflare was connected.
+func (u *Updater) Refresh() {
+	u.mu.Lock()
+	u.updated = time.Time{}
+	u.mu.Unlock()
+	select {
+	case u.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Accepts says why another connection to Cloudflare does not fit, or nil.
+func (u *Updater) Accepts(_ context.Context, _ cloudflare.Client, zones []cloudflare.Zone) error {
+	name := u.State().Name
+	if _, ok := cloudflare.ZoneOf(zones, name); !ok && name != "" {
+		return cloudflare.InputError("This Cloudflare account does not have the domain of " + name + ", which Auto-update IP uses")
+	}
 	return nil
 }
 
 func (u *Updater) State() State {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	s := State{Name: u.settings.Name, HasToken: u.settings.Token != ""}
+	s := State{Name: u.settings.Name}
 	if u.ip.IsValid() {
 		s.IP = u.ip.String()
 	}
@@ -94,37 +123,100 @@ func (u *Updater) State() State {
 	return s
 }
 
-// Configure points name at the VPS right away, and saves only when that worked. An empty token keeps the stored one.
-// An empty name turns updates off and forgets the token.
-func (u *Updater) Configure(ctx context.Context, name, token string) error {
+// Configure points name at the VPS right away, and goes on with it only when that worked. An empty name turns updates off.
+// takeOver allows a name that another VPS uses.
+func (u *Updater) Configure(ctx context.Context, name string, takeOver bool) error {
 	u.busy.Lock()
 	defer u.busy.Unlock()
-	next := settings{Name: name, Token: token}
+	u.mu.Lock()
+	now := u.settings
+	u.mu.Unlock()
+	next := settings{Name: name, Mark: now.Mark}
 	if name == "" {
-		next.Token = ""
 		return u.use(next, netip.Addr{})
 	}
-	if token == "" {
-		u.mu.Lock()
-		next.Token = u.settings.Token
-		u.mu.Unlock()
-	}
-	if err := cloudflare.Check(name, next.Token); err != nil {
+	if err := cloudflare.CheckName(name); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, callWithin)
 	defer cancel()
-	ip, err := u.cloud.publicIP(ctx)
+	client, err := u.cloud.Client(ctx)
 	if err != nil {
 		return err
 	}
-	if err := u.cloud.point(ctx, next.Token, name, ip); err != nil {
+	ip, err := publicIP(ctx, u.trace)
+	if err != nil {
+		return err
+	}
+	if next.Mark == "" { // saved before the first record has it, or a power cut could make that the record of a stranger
+		next.Mark = newMark()
+		now.Mark = next.Mark
+		if err := u.store.SetDynDNS(now); err != nil {
+			return err
+		}
+		u.mu.Lock()
+		u.settings = now
+		u.mu.Unlock()
+	}
+	if err := point(ctx, client, next, ip, takeOver); err != nil {
 		return err
 	}
 	if err := u.network.SetEndpoint(withName(u.network.Endpoint(), name, ip)); err != nil {
 		return err
 	}
 	return u.use(next, ip)
+}
+
+// Disconnect turns updates off. With remove, it also deletes the records that were ever made here, and gives the devices
+// the address in the place of the name. left says what is still at Cloudflare then, or is empty.
+func (u *Updater) Disconnect(ctx context.Context, remove bool) (left string, err error) {
+	u.busy.Lock()
+	defer u.busy.Unlock()
+	u.mu.Lock()
+	s, ip := u.settings, u.ip
+	u.mu.Unlock()
+	if remove && s.Mark != "" {
+		if s.Name != "" {
+			if !ip.IsValid() {
+				ctx, cancel := context.WithTimeout(ctx, callWithin)
+				ip, _ = publicIP(ctx, u.trace)
+				cancel()
+			}
+			if ip.IsValid() {
+				if err := u.network.SetEndpoint(withoutName(u.network.Endpoint(), s.Name, ip)); err != nil {
+					return "", err
+				}
+			}
+		}
+		left = u.erase(ctx, s)
+	}
+	return left, u.use(settings{Mark: s.Mark}, netip.Addr{})
+}
+
+func (u *Updater) erase(ctx context.Context, s settings) string {
+	var zones, unread []cloudflare.Zone
+	var names []string
+	isOurs := func(r cloudflare.Record) bool { return r.Type == "A" && r.Comment == s.Mark }
+	client, err := u.cloud.Client(ctx)
+	if err == nil {
+		ctx, cancel := context.WithTimeout(ctx, callWithin)
+		zones, err = client.Zones(ctx)
+		cancel()
+	}
+	if err == nil {
+		names, unread = client.Sweep(ctx, zones, isOurs)
+	}
+	zone, ok := cloudflare.ZoneOf(zones, s.Name)
+	if s.Name != "" && (!ok || slices.Contains(unread, zone)) {
+		names = append(names, s.Name)
+	}
+	if len(names) == 0 && (err != nil || len(unread) > 0) { // turned off before, so its name is not known any more
+		return "There may still be DNS records with the comment " + s.Mark + " at Cloudflare. Delete them there"
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "This DNS record of Auto-update IP may still be at Cloudflare. Delete it there: " + strings.Join(names, ", ")
 }
 
 func (u *Updater) use(next settings, ip netip.Addr) error {
@@ -159,6 +251,23 @@ func withName(endpoints, name string, ip netip.Addr) string {
 	return strings.Join(append(named, others...), ", ")
 }
 
+// withoutName puts ip back in the place of name, with the same port.
+func withoutName(endpoints, name string, ip netip.Addr) string {
+	var list []string
+	for endpoint := range strings.SplitSeq(endpoints, ",") {
+		endpoint = strings.TrimSpace(endpoint)
+		if host, port, err := net.SplitHostPort(endpoint); err == nil && host == name {
+			endpoint = net.JoinHostPort(ip.String(), port)
+		} else if endpoint == name {
+			endpoint = ip.String()
+		}
+		if endpoint != "" && !slices.Contains(list, endpoint) {
+			list = append(list, endpoint)
+		}
+	}
+	return strings.Join(list, ", ")
+}
+
 // Run follows the address until ctx ends.
 func (u *Updater) Run(ctx context.Context) {
 	tick := time.NewTicker(checkEvery)
@@ -169,6 +278,7 @@ func (u *Updater) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		case <-u.wake:
 		}
 	}
 }
@@ -185,7 +295,7 @@ func (u *Updater) update(ctx context.Context) {
 	stopping := ctx
 	ctx, cancel := context.WithTimeout(ctx, callWithin)
 	defer cancel()
-	ip, err := u.cloud.publicIP(ctx)
+	ip, err := publicIP(ctx, u.trace)
 	if err == nil {
 		if ip == before && time.Since(updated) < refreshEvery {
 			u.mu.Lock()
@@ -193,7 +303,11 @@ func (u *Updater) update(ctx context.Context) {
 			u.mu.Unlock()
 			return
 		}
-		if err = u.cloud.point(ctx, settings.Token, settings.Name, ip); err != nil {
+		var client cloudflare.Client
+		if client, err = u.cloud.Client(ctx); err == nil {
+			err = point(ctx, client, settings, ip, false)
+		}
+		if err != nil {
 			// Perhaps only the answer got lost, so nobody knows where the name leads now. Look again next time.
 			u.mu.Lock()
 			u.updated = time.Time{}
@@ -204,7 +318,7 @@ func (u *Updater) update(ctx context.Context) {
 		return
 	}
 	u.mu.Lock()
-	isNews := err != nil && (u.err == nil || u.err.Error() != err.Error())
+	isNews := err != nil && (u.err == nil || u.err.Error() != err.Error()) && !isAboutConnection(err)
 	if u.err = err; err == nil {
 		u.ip, u.updated = ip, time.Now()
 	}
@@ -215,4 +329,9 @@ func (u *Updater) update(ctx context.Context) {
 	case err == nil && before.IsValid() && ip != before:
 		u.notice("The internet IP of your home changed to "+ip.String()+". Updated "+settings.Name, true)
 	}
+}
+
+// isAboutConnection is for what the owner is told anyway, once for all that needs Cloudflare.
+func isAboutConnection(err error) bool {
+	return errors.Is(err, cloudflare.ErrNotConnected) || errors.Is(err, cloudflare.ErrEnded) || errors.Is(err, cloudflare.ErrPaused)
 }

@@ -143,7 +143,7 @@ func TestNewsOfAnUpdate(t *testing.T) {
 	h, _ := NewHub(&fakeMemory{}, nil)
 	conn := dial(t, h)
 	for _, stage := range []string{"downloading", "done"} {
-		if err := wsjson.Write(t.Context(), conn, Reply{Status: &Status{Version: "1.0.0", Update: &UpdateStatus{Stage: stage, At: time.Now().Unix()}}}); err != nil {
+		if err := wsjson.Write(t.Context(), conn, Reply{Status: &Status{Version: "1.0.0", Update: &UpdateStatus{Stage: stage, At: time.Now().UnixMilli()}}}); err != nil {
 			t.Fatal(err)
 		}
 		until(t, func() bool { p := h.Programs(); return p != nil && p.Run != nil && p.Run.Stage == stage })

@@ -49,6 +49,7 @@ type Sensors interface {
 type Updater interface {
 	Start(ctx context.Context) error
 	// Status is how the last update went, nil when there was none. isReady is false when there is nothing to start.
+	// Several goroutines call it at once, and the agent keeps last to notice news. So each answer has to be a new one.
 	Status() (last *host.UpdateStatus, isReady bool)
 }
 
@@ -253,7 +254,9 @@ func (a *Agent) addresses() []string {
 	now := ownAddress(a.settings.Port)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if now != "" { // without a network, the last one is still the best guess
+	// Without a network, the last one is still the best guess. Some systems give themselves an address then that nobody
+	// can call.
+	if len(tunnel.HomeAddresses([]string{now})) > 0 {
 		a.home = now
 	}
 	return tunnel.HomeAddresses([]string{a.home})
@@ -299,7 +302,7 @@ func (a *Agent) update(ctx context.Context) host.Reply {
 
 const (
 	errBusy    = "Another change is in progress. Wait until it is done, then try again"
-	errTooSoon = "The last update of the programs on this computer was started less than a minute ago. Wait a minute, then try again"
+	errTooSoon = "An update of the programs on this computer was already asked for less than a minute ago. Wait a minute, then try again"
 )
 
 func (a *Agent) answer(ctx context.Context, r host.Request) host.Reply {

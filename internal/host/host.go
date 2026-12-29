@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -54,7 +55,7 @@ type UpdateStatus struct {
 	Version string `json:"version"`
 	From    string `json:"from"`
 	Error   string `json:"error,omitempty"`
-	At      int64  `json:"at"`
+	At      int64  `json:"at"` // in milliseconds
 }
 
 // Request goes from the VPS to the agent. Without a Config or Update it only asks for the status, and that is also what an
@@ -113,6 +114,9 @@ type Hub struct {
 	seen   time.Time
 	// machine is nil while the agent is not connected: old readings would mislead.
 	machine *Machine
+
+	// home has no part in mu, which is held while a status is saved. The tunnel asks for it while no device can come in.
+	home atomic.Pointer[[]string]
 }
 
 type link struct {
@@ -131,7 +135,11 @@ type Memory interface {
 // NewHub reports the results of past changes to notice.
 func NewHub(memory Memory, notice func(message string, ok bool)) (*Hub, error) {
 	h := &Hub{notice: notice, memory: memory}
-	return h, memory.Host(&h.status)
+	err := memory.Host(&h.status)
+	if h.status != nil {
+		h.home.Store(&h.status.Addresses)
+	}
+	return h, err
 }
 
 // Serve talks to the agent until the connection ends.
@@ -169,6 +177,7 @@ func (h *Hub) receive(l *link, r Reply) {
 	if r.Status != nil {
 		r.Status.Addresses = tunnel.HomeAddresses(r.Status.Addresses)
 		h.status, h.seen = r.Status, time.Now()
+		h.home.Store(&r.Status.Addresses)
 		if err := h.memory.SetHost(r.Status); err != nil {
 			log.Printf("Could not save the status of the computer that runs the VPS: %v", err)
 		}
@@ -305,12 +314,10 @@ func (h *Hub) Programs() *Programs {
 // Addresses are where devices at home reach the VPS, when it has no address of its own there. They are also known while the
 // agent is not connected.
 func (h *Hub) Addresses() []string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.status == nil {
-		return nil
+	if home := h.home.Load(); home != nil {
+		return *home
 	}
-	return h.status.Addresses
+	return nil
 }
 
 // Machine returns the latest reading of the computer, or nil when there is none.

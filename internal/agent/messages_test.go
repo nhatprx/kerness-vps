@@ -282,8 +282,10 @@ func TestNews(t *testing.T) {
 	updater.missing, updater.last = false, &host.UpdateStatus{Stage: "installing"}
 	updater.mu.Unlock()
 	status("192.0.2.10:51821", true, "installing")
-	set(func() { address = "" }) // the cable was pulled for a moment
-	time.Sleep(50 * time.Millisecond)
+	for _, none := range []string{"169.254.3.4:51821", ""} { // the cable was pulled for a moment
+		set(func() { address = none })
+		time.Sleep(50 * time.Millisecond)
+	}
 	updater.mu.Lock()
 	updater.last = &host.UpdateStatus{Stage: "done"}
 	updater.mu.Unlock()

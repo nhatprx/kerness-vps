@@ -46,7 +46,7 @@ function Get-Switch($vm) { @(Get-VMNetworkAdapter -VM $vm)[0].SwitchName }
 function Join-HomeNetwork($vm) {
   $before = Get-Switch $vm
   $outside = @(Get-VMSwitch | Where-Object { $_.SwitchType -eq 'External' })
-  if ($outside.Name -contains $before) { return '' }
+  if ($before -and $outside.Name -contains $before) { return '' }
   if ($outside.Count -eq 0) {
     # Wi-Fi is left out: many access points drop the traffic of a second computer behind one adapter.
     $wired = @(Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' })
@@ -65,6 +65,31 @@ function Start-Again($id) {
   }
 }
 
+function Set-ShareWithRestart($vm) {
+  # Written down now, because $vm follows the machine.
+  $id = $vm.Id
+  $cpu = $vm.ProcessorCount
+  $memory = @{ DynamicMemoryEnabled = $vm.DynamicMemoryEnabled; StartupBytes = $vm.MemoryStartup }
+  if ($vm.DynamicMemoryEnabled) { $memory.MinimumBytes = $vm.MemoryMinimum; $memory.MaximumBytes = $vm.MemoryMaximum }
+  try {
+    # The guest shuts down cleanly. -Force only skips the prompt, and cuts power if the guest takes over 5 minutes.
+    Stop-VM -VM $vm -Force
+    Set-Share (Get-VM -Id $id)
+    Start-Again $id
+  } catch {
+    $problem = $_
+    $vm = Get-VM -Id $id
+    if ($vm.State -eq 'Off') {
+      # Nobody can start it from the dashboard now, so it comes back with the share that it could start with before.
+      try {
+        Set-VMProcessor -VM $vm -Count $cpu
+        Set-VMMemory -VM $vm @memory
+      } finally { Start-Again $id }
+    }
+    throw $problem
+  }
+}
+
 try {
   $request = $env:VPS_AGENT_REQUEST | ConvertFrom-Json
   $result = $null
@@ -75,13 +100,7 @@ try {
     'switch' { Connect-VMNetworkAdapter -VMNetworkAdapter @(Get-VMNetworkAdapter -VM (Get-TargetVm))[0] -SwitchName $request.switch }
     'configure' {
       $vm = Get-TargetVm
-      if ($request.restart) {
-        # The guest shuts down cleanly. -Force only skips the prompt, and cuts power if the guest takes over 5 minutes.
-        Stop-VM -VM $vm -Force
-        try { Set-Share (Get-VM -Id $vm.Id) } finally { Start-Again $vm.Id }
-      } else {
-        Set-Share $vm
-      }
+      if ($request.restart) { Set-ShareWithRestart $vm } else { Set-Share $vm }
     }
     default { throw 'unknown action' }
   }

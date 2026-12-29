@@ -316,7 +316,7 @@ func TestSetStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	// It must lead to the S3 socket and nothing else on the VPS.
-	if d := sent.Devices["storage"]; len(sent.Devices) != 2 || d["bind"] != "instance" || d["connect"] != "unix:"+StorageSocket || d["listen"] != "tcp:0.0.0.0:3900" {
+	if d := sent.Devices["storage"]; len(sent.Devices) != 2 || d["bind"] != "instance" || d["connect"] != "unix:"+StorageSocket || d["listen"] != "tcp:0.0.0.0:3900" || d["security.uid"] != "65534" || d["security.gid"] != "65534" {
 		t.Errorf("devices %v", sent.Devices)
 	}
 	fake.instances["shop"]["devices"] = sent.Devices

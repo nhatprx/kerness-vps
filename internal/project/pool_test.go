@@ -33,7 +33,9 @@ func TestSetPool(t *testing.T) {
 		t.Fatal(err)
 	}
 	// It must lead to the socket that asks for a key, never to the page of Agent Pool.
-	want := map[string]string{"type": "proxy", "bind": "instance", "listen": "tcp:0.0.0.0:3466", "connect": "unix:/run/vps-control-pool/share.sock"}
+	want := map[string]string{"type": "proxy", "bind": "instance", "listen": "tcp:0.0.0.0:3466", "connect": "unix:/run/vps-control-pool/share.sock",
+		// Not as root, or a link in the place of the socket would lead the project to Incus.
+		"security.uid": "65534", "security.gid": "65534"}
 	devices := fake.sent(t).Devices
 	if !maps.Equal(devices["pool"], want) || len(devices) != 3 || devices["storage"] == nil {
 		t.Errorf("devices %v", devices)
@@ -121,6 +123,7 @@ func TestProjectsHaveNoGuestAPI(t *testing.T) {
 
 	fake.requests, fake.bodies = nil, nil
 	fake.instances["done"] = map[string]any{"name": "done", "config": map[string]string{imageKey: "debian/13", guestAPIKey: "false"}}
+	fake.instances["shop"]["devices"].(map[string]any)["storage"] = map[string]string{"type": "proxy", "connect": "unix:" + StorageSocket}
 	if err := m.CloseGuestAPI(t.Context()); err != nil || !slices.Equal(fake.requests, []string{"PUT /1.0/instances/shop"}) {
 		t.Fatalf("Did %q, %v", fake.requests, err)
 	}
@@ -129,6 +132,22 @@ func TestProjectsHaveNoGuestAPI(t *testing.T) {
 		t.Errorf("the project became %+v", sent)
 	}
 
+	storage := map[string]string{"type": "proxy", "connect": "unix:" + StorageSocket, "security.uid": "65534", "security.gid": "65534"}
+	if !maps.Equal(sent.Devices["storage"], storage) {
+		t.Errorf("the way to Storage became %v", sent.Devices["storage"])
+	}
+	// A project that only lacks the second protection gets it too. After that there is nothing left to do.
+	fake.instances["shop"]["config"].(map[string]string)[guestAPIKey] = "false"
+	fake.requests = nil
+	if err := m.CloseGuestAPI(t.Context()); err != nil || len(fake.requests) != 1 || !maps.Equal(fake.sent(t).Devices["storage"], storage) {
+		t.Errorf("Did %q, %v", fake.requests, err)
+	}
+	fake.instances["shop"]["devices"], fake.requests = sent.Devices, nil
+	if err := m.CloseGuestAPI(t.Context()); err != nil || len(fake.requests) != 0 {
+		t.Errorf("again: did %q, %v", fake.requests, err)
+	}
+
+	delete(sent.Devices["storage"], "security.uid")
 	fake.fail = "PUT /1.0/instances/shop"
 	if err := m.CloseGuestAPI(t.Context()); err == nil || !strings.Contains(err.Error(), "shop") {
 		t.Errorf("a failure says %v", err)

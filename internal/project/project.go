@@ -539,8 +539,8 @@ func (m *Manager) remove(ctx context.Context, name string) error {
 	return nil
 }
 
-// CloseGuestAPI takes the guest API away from projects that were made before new ones came without it. It works while
-// they run.
+// CloseGuestAPI is for projects from before these two protections: it takes the guest API away from them, and root's
+// rights from their way to Storage. It works while they run, but connections to Storage end once.
 func (m *Manager) CloseGuestAPI(ctx context.Context) error {
 	var found []instance
 	if err := m.incus.call(ctx, http.MethodGet, "/1.0/instances?recursion=1", nil, &found); err != nil {
@@ -548,12 +548,13 @@ func (m *Manager) CloseGuestAPI(ctx context.Context) error {
 	}
 	var failed error
 	for _, i := range found {
-		if !i.isOurs() || i.Config[guestAPIKey] == "false" {
+		if !i.isOurs() || !dropRights(i.Devices) && i.Config[guestAPIKey] == "false" {
 			continue
 		}
-		err := m.act(ctx, i.Name, "Closing the guest API", func() error {
+		err := m.act(ctx, i.Name, "Protecting the VPS", func() error {
 			return m.edit(ctx, i.Name, func(s *settings) error {
 				s.Config[guestAPIKey] = "false"
+				dropRights(s.Devices)
 				return nil
 			})
 		})

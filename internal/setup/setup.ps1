@@ -98,6 +98,7 @@ try {
     }
     'forget' { Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false }
     'exists' { $result = [bool](Get-VM | Where-Object { $_.Name -eq $request.name }) }
+    'shared' { $result = @(Get-VMSwitch | Where-Object { "$($_.SwitchType)" -eq 'External' }).Count -gt 0 }
     'create' { New-Vps }
     'start' { $vm = Get-Vps; if ($vm.State -in 'Off', 'Saved') { Start-VM -VM $vm } }
     'ready' {

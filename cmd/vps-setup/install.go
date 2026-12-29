@@ -34,6 +34,9 @@ const (
 	connectWithin = 2 * time.Minute
 )
 
+// announcedWithin is enough for a VPS that is ready: it says where it is every few seconds, once it has started.
+var announcedWithin = time.Minute // tests do not wait that long
+
 // Files that an installation keeps until it is complete, so that it can be continued. Without these keys
 // nobody gets into the VPS.
 const (
@@ -146,9 +149,10 @@ func (in installer) create(ctx context.Context, p plan, f facts, d drive, image 
 // machine is what the VPS gets of this PC.
 func (in installer) machine(p plan, f facts, d drive, disk string) request {
 	memory := f.memoryGB()
+	cpu, maxGB := agent.Share(f.Threads, memory)
 	r := request{
 		Action: "create", Name: p.Name, Folder: in.folder(p), Image: disk, CD: in.cd(p), Pipe: pipeOf(p), MAC: usualMAC, AutoStart: "Start",
-		CPU: max(2, f.Threads-4), MinGB: 2, StartupGB: min(4, memory/2), MaxGB: max(4, memory-max(8, memory/4)),
+		CPU: cpu, MinGB: 2, StartupGB: min(4, memory/2), MaxGB: maxGB,
 		DiskGB: int(d.Free / gigabyte * 4 / 5),
 	}
 	if p.isTrial() { // leaves enough for the main one
@@ -219,18 +223,24 @@ func (in installer) finish(ctx context.Context, p plan, steps *terminal.Steps) e
 	return os.RemoveAll(in.key(p, ""))
 }
 
-// address waits until the VPS is ready, unless an earlier try got that far.
+// address waits until the VPS is ready. If an earlier try got that far, the router may have given the VPS another address
+// since, so this only believes the old one when the VPS says nothing.
 func (in installer) address(p plan, step *terminal.Step) (netip.Addr, error) {
-	if raw, err := os.ReadFile(in.key(p, addressFile)); err == nil {
-		if ip, err := netip.ParseAddr(string(raw)); err == nil { // a power cut can leave an empty file
-			return ip, nil
-		}
+	file := in.key(p, addressFile)
+	raw, _ := os.ReadFile(file)
+	before, err := netip.ParseAddr(string(raw)) // a power cut can leave an empty file
+	wasReady, wait := err == nil, setupWithin
+	if wasReady {
+		wait = announcedWithin
 	}
-	ip, err := follow(pipeOf(p), step)
+	ip, err := follow(pipeOf(p), wait, step)
+	if wasReady && (err != nil || ip == before) {
+		return before, nil
+	}
 	if err != nil {
 		return ip, fmt.Errorf("%w\n\nOpen this setup again to go on. To start over, first delete this VPS in PowerShell as administrator:\n%s", err, removeCommand(p.Name))
 	}
-	return ip, os.WriteFile(in.key(p, addressFile), []byte(ip.String()), 0o600)
+	return ip, errors.Join(os.WriteFile(file+".new", []byte(ip.String()), 0o600), os.Rename(file+".new", file))
 }
 
 func (in installer) client(p plan, file string, address netip.Addr) (tunnel.Client, error) {
@@ -272,7 +282,7 @@ func programsForVPS() (map[string][]byte, error) {
 }
 
 // follow shows what the VPS reports over its serial port, which Hyper-V offers as a named pipe.
-func follow(pipe string, step *terminal.Step) (netip.Addr, error) {
+func follow(pipe string, wait time.Duration, step *terminal.Step) (netip.Addr, error) {
 	var serial *os.File
 	var err error
 	for range 60 {
@@ -297,8 +307,8 @@ func follow(pipe string, step *terminal.Step) (netip.Addr, error) {
 	select {
 	case r := <-done:
 		return r.ip, r.err
-	case <-time.After(setupWithin):
-		return netip.Addr{}, errors.New("The VPS is still not ready after an hour")
+	case <-time.After(wait):
+		return netip.Addr{}, fmt.Errorf("The VPS is still not ready after %.0f minutes", wait.Minutes())
 	}
 }
 

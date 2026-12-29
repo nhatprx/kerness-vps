@@ -19,8 +19,9 @@ const (
 
 	attempts = 5
 	pause    = 10 * time.Second
-	stalled  = time.Minute
 )
+
+var stalled = time.Minute // tests do not wait that long
 
 // Download fetches Ubuntu from its makers and compares it with the checksum they publish.
 func Download(ctx context.Context, path string, progress func(done, total int64)) error {
@@ -98,6 +99,8 @@ func checksum(ctx context.Context, url, file string) (string, error) {
 func fetch(ctx context.Context, url, path string, progress func(done, total int64)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	timeout := time.AfterFunc(stalled, cancel) // a server that does not answer, or stops sending, would otherwise be waited for for ever
+	defer timeout.Stop()
 	res, err := get(ctx, url)
 	if err != nil {
 		return err
@@ -108,8 +111,6 @@ func fetch(ctx context.Context, url, path string, progress func(done, total int6
 		return err
 	}
 	defer file.Close()
-	timeout := time.AfterFunc(stalled, cancel) // a connection that stops sending would otherwise wait for ever
-	defer timeout.Stop()
 	var done int64
 	buffer := make([]byte, megabyte)
 	for {

@@ -104,7 +104,7 @@ func TestSeed(t *testing.T) {
 	for _, f := range files {
 		read[strings.ToLower(f.Name())], _ = os.ReadFile(filepath.Join(mount, f.Name()))
 	}
-	if !bytes.Equal(read["vps-control"], big) || !bytes.HasPrefix(read["user-data"], []byte("#cloud-config\n")) || len(read) != 7 {
+	if !bytes.Equal(read["vps-control"], big) || !bytes.HasPrefix(read["user-data"], []byte("#cloud-config\n")) || len(read) != 8 {
 		t.Errorf("%d files", len(read))
 	}
 	if text := string(read["user-data"]); !strings.Contains(text, "\nhostname: box-1\n") || !strings.Contains(text, `password: "`+root+`"`) || strings.Contains(text, "@") {

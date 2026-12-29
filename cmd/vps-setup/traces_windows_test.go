@@ -591,7 +591,8 @@ func TestRunningPrograms(t *testing.T) {
 		return ended
 	}
 	folder := w.person(otherSID).roaming
-	ours, similar := start(filepath.Join(folder, "vps-connect.exe"), "VpsControlTestA"), start(folder+` 2\vps-connect.exe`, "VpsControlTestB")
+	signal := fmt.Sprintf("VpsControlTest%d", os.Getpid()) // there is one of each name on a computer, and other tests run too
+	ours, similar := start(filepath.Join(folder, "vps-connect.exe"), signal+"A"), start(folder+` 2\vps-connect.exe`, signal+"B")
 	w.save()
 	if code, err, shown := w.uninstall("--yes"); code != exitGone || err != nil || exists(folder) || !strings.Contains(shown, "other is not signed in") {
 		t.Errorf("%d, %v\n%s", code, err, shown)

@@ -23,6 +23,9 @@ var Script []byte
 //go:embed first-boot.sh
 var firstBoot []byte
 
+//go:embed vps-setup.service
+var setupUnit []byte
+
 // The first login needs no password of its own: this user runs the dashboard, whose rights equal root's anyway.
 // SSH takes keys only, and there are none until the owner adds one. The password of root is for the window of Hyper-V.
 const userData = `#cloud-config
@@ -39,14 +42,16 @@ chpasswd:
   expire: false
   users:
     - {name: root, password: "@ROOT@", type: hash}
-runcmd: # lets go of the CD first, because Windows cannot take it out while it is in use
-  - install -d -m 700 /run/vps-cd /run/vps-setup
+runcmd: # only ever runs once, so a unit does the work. Lets go of the CD, because Windows cannot take it out while it is in use
+  - install -d -m 700 /run/vps-cd /var/lib/vps-setup
   - mount -o ro /dev/disk/by-label/CIDATA /run/vps-cd
-  - cp /run/vps-cd/* /run/vps-setup/
+  - cp /run/vps-cd/* /var/lib/vps-setup/
+  - install -m 644 /run/vps-cd/vps-setup.service /etc/systemd/system/
+  - systemctl enable vps-setup.service
+  - sync
   - umount /run/vps-cd
   - eject /dev/disk/by-label/CIDATA || true
-  - sh /run/vps-setup/first-boot.sh
-  - rm -rf /run/vps-setup
+  - systemctl start --no-block vps-setup.service
 `
 
 // Seed is what makes a plain Ubuntu into the owner's VPS.
@@ -116,6 +121,7 @@ func NewSeed(parent string, server Server, programs map[string][]byte) (Seed, er
 	}
 	files := map[string][]byte{
 		"user-data": []byte(strings.NewReplacer("@NAME@", server.Name, "@ROOT@", server.RootHash).Replace(userData)), "meta-data": []byte("instance-id: vps-" + strings.ToLower(rand.Text()) + "\n"), "first-boot.sh": firstBoot,
+		"vps-setup.service": setupUnit,
 	}
 	for name, content := range programs {
 		files[name] = content

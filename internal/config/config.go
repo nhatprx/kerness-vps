@@ -16,7 +16,10 @@ import (
 	"golang.org/x/crypto/argon2"
 )
 
-const MinPasswordLength = 10
+const (
+	MinPasswordLength = 10
+	MaxPasswordLength = 200
+)
 
 type Config struct {
 	PasswordHash string `json:"passwordHash"`

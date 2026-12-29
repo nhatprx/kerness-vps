@@ -36,14 +36,14 @@ func Download(ctx context.Context, path string, progress func(done, total int64)
 		return nil // from an earlier try
 	}
 	if err := retry(func() error { return fetch(ctx, imageDir+imageFile, path, progress) }); err != nil {
-		return fmt.Errorf("tải Ubuntu: %w", err)
+		return fmt.Errorf("Could not download Ubuntu: %w", err)
 	}
 	got, err := hashFile(path)
 	if err != nil {
 		return err
 	}
 	if got != want {
-		return errors.Join(errors.New("file Ubuntu tải về không khớp mã kiểm tra. Hãy chạy lại"), os.Remove(path))
+		return errors.Join(errors.New("The Ubuntu download is damaged. Please run this again"), os.Remove(path))
 	}
 	return nil
 }
@@ -70,7 +70,7 @@ func get(ctx context.Context, url string) (*http.Response, error) {
 	}
 	if res.StatusCode != http.StatusOK {
 		res.Body.Close()
-		return nil, fmt.Errorf("%s trả lời %d", req.URL.Host, res.StatusCode)
+		return nil, fmt.Errorf("%s answered with %d", req.URL.Host, res.StatusCode)
 	}
 	return res, nil
 }
@@ -80,7 +80,7 @@ func checksum(ctx context.Context, url, file string) (string, error) {
 	defer cancel()
 	res, err := get(ctx, url)
 	if err != nil {
-		return "", fmt.Errorf("tải mã kiểm tra của Ubuntu: %w", err)
+		return "", fmt.Errorf("Could not download the checksum of Ubuntu: %w", err)
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, megabyte))
@@ -92,7 +92,7 @@ func checksum(ctx context.Context, url, file string) (string, error) {
 			return sum, nil
 		}
 	}
-	return "", errors.New("không thấy mã kiểm tra của " + file)
+	return "", errors.New("There is no checksum for " + file)
 }
 
 func fetch(ctx context.Context, url, path string, progress func(done, total int64)) error {

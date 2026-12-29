@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,9 +55,29 @@ func TestScript(t *testing.T) {
 		t.Errorf("replaced a machine: %v\n%s", err, got)
 	}
 
+	t.Setenv("SystemDrive", "C:")
+	var drives []struct {
+		Letter, Label, Kind string
+		Free, Size          int64
+		IsSystem            bool
+	}
+	if _, err := do("", map[string]any{"action": "drives"}, &drives); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fmt.Sprint(drives), "[{C Windows SSD 100 500 true} {D Data HDD 900 1000 false} {F Pool  70 80 false}]"; got != want {
+		t.Errorf("drives %s, want %s", got, want)
+	}
+
 	var exists bool
 	if _, err := do("vps 1 /x\n", map[string]any{"action": "exists", "name": "v*"}, &exists); err != nil || exists {
 		t.Errorf("a pattern matched: %v %v", exists, err)
+	}
+	network := map[string]any{"action": "network"}
+	if got, err := do("", network, nil); err != nil || got != "remove switch LAN\n" {
+		t.Errorf("%v\n%s", err, got)
+	}
+	if got, err := do("other 1 LAN\n", network, nil); err != nil || got != "" { // the fake keeps the switch in Path
+		t.Errorf("took the network from another machine: %v\n%s", err, got)
 	}
 	remove := map[string]any{"action": "remove", "name": "vps", "folder": dir}
 	if got, err := do("vps 1 /somewhere/else\n", remove, nil); err == nil || got != "" {

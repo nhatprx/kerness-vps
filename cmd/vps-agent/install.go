@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"vps-control/internal/agent"
+	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
 )
 
@@ -35,7 +36,7 @@ func programDir() (string, error) {
 }
 
 // install also updates an existing installation, and then keeps its key and limits unless new ones are given.
-func install(o options) error {
+func install(screen *terminal.Screen, o options) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -46,7 +47,7 @@ func install(o options) error {
 		return err
 	}
 	if strings.EqualFold(source, dir) {
-		return errors.New("đây là bản đã cài. Hãy mở vps-agent.exe trong thư mục vừa chép sang")
+		return errors.New("This is the installed copy. Open vps-agent.exe in the folder that you copied to this PC")
 	}
 	newKey := filepath.Join(source, keyFile)
 	key, err := os.ReadFile(newKey)
@@ -54,84 +55,115 @@ func install(o options) error {
 		key, err = os.ReadFile(filepath.Join(dir, keyFile))
 	}
 	if err != nil {
-		return fmt.Errorf("không có file %s cạnh chương trình này: %w", keyFile, err)
+		return fmt.Errorf("There is no file %s next to this program: %w", keyFile, err)
 	}
 	if _, err := tunnel.ParseClient(string(key)); err != nil {
 		return err
 	}
 
-	fmt.Println("Đang cài VPS Agent…")
+	const installing, connecting, joining = "Install VPS Agent", "Connect to the VPS", "Bring the VPS into your home network"
+	steps := screen.Steps(installing, connecting, joining)
+	defer steps.End()
 	manager, err := mgr.Connect()
 	if err != nil {
 		return err
 	}
 	defer manager.Disconnect()
-	if err := stopService(manager); err != nil {
+	var settings agent.Settings
+	var service *mgr.Service
+	err = steps.Run(installing, func(*terminal.Step) (err error) {
+		settings, service, err = replaceService(manager, dir, self, key, o)
 		return err
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil { // Program Files: only administrators can write here
-		return err
-	}
-	program, err := os.ReadFile(self)
-	if err != nil {
-		return err
-	}
-	exe := filepath.Join(dir, "vps-agent.exe")
-	if err := errors.Join(os.WriteFile(exe, program, 0o755), os.WriteFile(filepath.Join(dir, scriptFile), agent.Script, 0o644)); err != nil {
-		return err
-	}
-	settings, err := chooseSettings(dir, o)
-	if err != nil {
-		return err
-	}
-	raw, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(dir, settingsFile), raw, 0o644); err != nil {
-		return err
-	}
-
-	service, err := registerService(manager, exe)
+	})
 	if err != nil {
 		return err
 	}
 	defer service.Close()
-	sid, _, _, err := windows.LookupSID("", account)
-	if err != nil {
-		return fmt.Errorf("tìm tài khoản của dịch vụ: %w", err)
-	}
-	if err := changeGroups(procNetLocalGroupAddMembers, sid, windows.ERROR_MEMBER_IN_ALIAS); err != nil {
-		return fmt.Errorf("cấp quyền cho dịch vụ: %w", err)
-	}
-	// The service may read its key file, and note new addresses of the VPS in a file of their own. Nobody else but administrators can open them.
-	if err := writePrivate(filepath.Join(dir, keyFile), key, sid, "FR"); err != nil {
-		return err
-	}
-	if err := writePrivate(tunnel.AddressesFile(filepath.Join(dir, keyFile)), nil, sid, "FRFW"); err != nil {
-		return err
-	}
-	if err := writePrivate(filepath.Join(dir, logFile), nil, sid, "FRFW"); err != nil {
-		return err
-	}
-	if err := service.Start(); err != nil {
-		return fmt.Errorf("khởi động dịch vụ: %w", err)
-	}
-	if err := waitForConnection(filepath.Join(dir, logFile)); err != nil {
+	logPath := filepath.Join(dir, logFile)
+	if err := steps.Run(connecting, func(*terminal.Step) error { return waitForConnection(logPath) }); err != nil {
 		return err
 	}
 	vm, err := hyperV(dir, settings.VMName)
 	if err != nil {
 		return err
 	}
-	if err := joinHomeNetwork(vm, manager, service, filepath.Join(dir, logFile)); err != nil {
-		// The agent itself works, so this is no reason to fail.
-		fmt.Println("\nChưa đưa được VPS ra mạng nhà, VPS vẫn dùng mạng cũ:", err)
-	}
+	_ = steps.Run(joining, func(step *terminal.Step) error {
+		step.Detail("This PC may be offline for a few seconds")
+		if err := joinHomeNetwork(vm, manager, service, logPath); err != nil {
+			// The agent itself works, so this is no reason to fail.
+			step.Warn("The VPS could not join your home network and stays on the old one: " + err.Error())
+		}
+		return nil
+	})
+	steps.End()
 	_ = os.Remove(newKey) // the installed copy is the only one needed
-	fmt.Printf("\nXong. Dashboard được phép cấp cho máy ảo %s tối đa %d vCPU và %d GB RAM.\nMở trang Host trên dashboard để chỉnh.\n",
-		settings.VMName, settings.LimitCPU, settings.LimitMemoryGB)
+	if !noWait {
+		screen.Success("VPS Agent is installed",
+			terminal.Row{Text: fmt.Sprintf("The dashboard may give %s up to %d vCPU and %d GB of memory. You change that on its page Host.", settings.VMName, settings.LimitCPU, settings.LimitMemoryGB)})
+	}
 	return nil
+}
+
+// replaceService puts the files in place and starts the service with them.
+func replaceService(manager *mgr.Mgr, dir, self string, key []byte, o options) (settings agent.Settings, service *mgr.Service, err error) {
+	fail := func(err error) (agent.Settings, *mgr.Service, error) { return settings, nil, err }
+	if err := stopService(manager); err != nil {
+		return fail(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil { // Program Files: only administrators can write here
+		return fail(err)
+	}
+	program, err := os.ReadFile(self)
+	if err != nil {
+		return fail(err)
+	}
+	exe := filepath.Join(dir, "vps-agent.exe")
+	if err := errors.Join(os.WriteFile(exe, program, 0o755), os.WriteFile(filepath.Join(dir, scriptFile), agent.Script, 0o644)); err != nil {
+		return fail(err)
+	}
+	settings, err = chooseSettings(dir, o)
+	if err != nil {
+		return fail(err)
+	}
+	raw, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		return fail(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, settingsFile), raw, 0o644); err != nil {
+		return fail(err)
+	}
+
+	service, err = registerService(manager, exe)
+	if err != nil {
+		return fail(err)
+	}
+	opened := service
+	defer func() {
+		if err != nil {
+			opened.Close()
+		}
+	}()
+	sid, _, _, err := windows.LookupSID("", account)
+	if err != nil {
+		return fail(fmt.Errorf("Could not find the account of the service: %w", err))
+	}
+	if err := changeGroups(procNetLocalGroupAddMembers, sid, windows.ERROR_MEMBER_IN_ALIAS); err != nil {
+		return fail(fmt.Errorf("Could not give the service its rights: %w", err))
+	}
+	// The service may read its key file, and note new addresses of the VPS in a file of their own. Nobody else but administrators can open them.
+	if err := writePrivate(filepath.Join(dir, keyFile), key, sid, "FR"); err != nil {
+		return fail(err)
+	}
+	if err := writePrivate(tunnel.AddressesFile(filepath.Join(dir, keyFile)), nil, sid, "FRFW"); err != nil {
+		return fail(err)
+	}
+	if err := writePrivate(filepath.Join(dir, logFile), nil, sid, "FRFW"); err != nil {
+		return fail(err)
+	}
+	if err := service.Start(); err != nil {
+		return fail(fmt.Errorf("Could not start the service: %w", err))
+	}
+	return settings, service, nil
 }
 
 // joinHomeNetwork goes back to the old network when the VPS cannot be reached on the new one.
@@ -145,7 +177,6 @@ func joinHomeNetwork(vm agent.HyperV, manager *mgr.Mgr, service *mgr.Service, lo
 		}
 		return waitForConnection(logPath)
 	}
-	fmt.Println("Đang đưa VPS ra mạng nhà. Mạng của máy này có thể ngắt vài giây…")
 	undo, err := vm.JoinHomeNetwork(context.Background())
 	if err != nil || undo == nil {
 		return err
@@ -179,7 +210,7 @@ func chooseSettings(dir string, o options) (agent.Settings, error) {
 		s.VMName = names[0]
 	}
 	if !slices.Contains(names, s.VMName) {
-		return s, fmt.Errorf("hãy chọn máy ảo bằng cách chạy: vps-agent.exe -vm TÊN. Hyper-V đang có: %s", strings.Join(names, ", "))
+		return s, fmt.Errorf("Choose a virtual machine with: vps-agent.exe -vm NAME. Hyper-V has these: %s", strings.Join(names, ", "))
 	}
 	vm.VMName = s.VMName
 	status, _, err := vm.Status(ctx)
@@ -197,7 +228,7 @@ func chooseSettings(dir string, o options) (agent.Settings, error) {
 	} {
 		switch {
 		case limit.asked < 0 || limit.asked > limit.most:
-			return s, fmt.Errorf("giới hạn phải từ 1 đến %d", limit.most)
+			return s, fmt.Errorf("The limit must be from 1 to %d", limit.most)
 		case limit.asked > 0:
 			*limit.value = limit.asked
 		case *limit.value == 0:
@@ -211,12 +242,12 @@ func registerService(manager *mgr.Mgr, exe string) (*mgr.Service, error) {
 	service, err := manager.OpenService(serviceName)
 	if err != nil {
 		service, err = manager.CreateService(serviceName, exe, mgr.Config{
-			DisplayName: "VPS Agent", Description: "Cho phép VPS Control đổi CPU và RAM của máy ảo.",
+			DisplayName: "VPS Agent", Description: "Lets VPS Control change the CPU and memory of the virtual machine.",
 			StartType: mgr.StartAutomatic, ServiceStartName: account,
 		})
 	}
 	if err != nil {
-		return nil, fmt.Errorf("đăng ký dịch vụ: %w", err)
+		return nil, fmt.Errorf("Could not register the service: %w", err)
 	}
 	err = service.SetRecoveryActions([]mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: 10 * time.Second}}, 24*60*60)
 	return service, err
@@ -241,7 +272,7 @@ func stopService(manager *mgr.Mgr) error {
 		}
 		time.Sleep(time.Second)
 	}
-	return errors.New("dịch vụ cũ không chịu dừng, có thể đang khởi động lại VPS. Hãy thử lại sau vài phút")
+	return errors.New("The old service does not stop. It may be restarting the VPS. Try again in a few minutes")
 }
 
 var (
@@ -305,7 +336,6 @@ func writePrivate(path string, content []byte, service *windows.SID, rights stri
 
 // waitForConnection follows the log until the service reached both the VPS and Hyper-V.
 func waitForConnection(path string) error {
-	fmt.Println("Đang kết nối tới VPS…")
 	var text string
 	for range 120 { // the VPS may be getting a new address
 		time.Sleep(time.Second)
@@ -317,10 +347,10 @@ func waitForConnection(path string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("đã cài, nhưng dịch vụ chưa làm việc được. Nó vẫn tiếp tục thử. Log ở %s:\n%s", path, text)
+	return fmt.Errorf("It is installed, but the service does not work yet. It keeps trying. This is its log, %s:\n%s", path, text)
 }
 
-func uninstall() error {
+func uninstall(screen *terminal.Screen) error {
 	manager, err := mgr.Connect()
 	if err != nil {
 		return err
@@ -348,6 +378,6 @@ func uninstall() error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	fmt.Println("Đã gỡ VPS Agent. Máy ảo giữ nguyên cấu hình hiện tại.")
+	screen.Success("VPS Agent is removed", terminal.Row{Text: "The virtual machine stays as it is."})
 	return nil
 }

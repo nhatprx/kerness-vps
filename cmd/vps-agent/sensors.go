@@ -54,7 +54,7 @@ func (s *sensors) Read() (host.Machine, error) {
 func (s *sensors) cpu() (float64, error) {
 	var idle, kernel, user windows.Filetime
 	if ok, _, err := procGetSystemTimes.Call(uintptr(unsafe.Pointer(&idle)), uintptr(unsafe.Pointer(&kernel)), uintptr(unsafe.Pointer(&user))); ok == 0 {
-		return 0, fmt.Errorf("đọc CPU: %w", err)
+		return 0, fmt.Errorf("Could not read the CPU: %w", err)
 	}
 	ticks := func(t windows.Filetime) uint64 { return uint64(t.HighDateTime)<<32 | uint64(t.LowDateTime) }
 	nowIdle, nowTotal := ticks(idle), ticks(kernel)+ticks(user) // kernel time includes idle time
@@ -73,7 +73,7 @@ func memory() (total, used uint64, err error) {
 	}
 	m.length = uint32(unsafe.Sizeof(m))
 	if ok, _, err := procGlobalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&m))); ok == 0 {
-		return 0, 0, fmt.Errorf("đọc RAM: %w", err)
+		return 0, 0, fmt.Errorf("Could not read the memory: %w", err)
 	}
 	return m.totalPhys, m.totalPhys - m.availPhys, nil
 }

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -21,6 +23,7 @@ import (
 
 	"vps-control/internal/agent"
 	"vps-control/internal/setup"
+	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
 )
 
@@ -39,7 +42,7 @@ const (
 	addressFile = "address"
 )
 
-func (in installer) folder(p plan) string { return filepath.Join(in.dir, p.Name) }
+func (in installer) folder(p plan) string { return filepath.Join(in.home(p), p.Name) }
 
 // key is apart from the folder of the virtual machine, which Hyper-V's machines can read.
 func (in installer) key(p plan, file string) string {
@@ -48,49 +51,69 @@ func (in installer) key(p plan, file string) string {
 
 func pipeOf(p plan) string { return `\\.\pipe\vps-setup-` + p.Name }
 
-// install makes the virtual machine. finish does the rest.
-func (in installer) install(ctx context.Context, p plan, f facts) error {
-	folder := in.folder(p)
-	// The keys are only there while an installation is not complete. Without them this disk is a VPS that somebody used.
-	if _, err := os.Stat(filepath.Join(folder, "disk.vhdx")); err == nil {
-		if _, err := os.Stat(in.key(p, "")); errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("Hyper-V không có máy ảo tên %s, nhưng ổ đĩa của nó vẫn còn ở %s. Bộ cài không ghi đè để tránh mất dữ liệu. Nếu bạn đã đổi tên máy ảo, hãy đổi lại. Nếu không cần dữ liệu đó nữa, hãy xóa thư mục này rồi chạy lại", p.Name, folder)
-		}
+const (
+	stepDownload = "Download Ubuntu"
+	stepCreate   = "Create the VPS"
+	stepInside   = "Install the software in the VPS"
+	stepWindows  = "Set up this PC"
+	stepTry      = "Try the connection"
+)
+
+func lastStep(p plan) string {
+	if p.isTrial() {
+		return stepTry
 	}
-	// Left over from a try that failed: there is no virtual machine with this name.
-	if err := errors.Join(os.RemoveAll(folder), os.RemoveAll(in.key(p, ""))); err != nil {
+	return stepWindows
+}
+
+// install makes the virtual machine. finish does the rest.
+func (in installer) install(ctx context.Context, p plan, f facts, d drive) error {
+	// There is no virtual machine with this name, so what is there comes from a try that failed.
+	folder := filepath.Join(in.homeOn(d), p.Name)
+	if err := setup.ClearFailedTry(p.Name, in.folder(p), folder, in.key(p, "")); err != nil {
+		return err
+	}
+	if err := in.settle(p, d); err != nil {
 		return err
 	}
 	// S-1-5-83-0 stands for the virtual machines themselves.
 	if err := errors.Join(privateDir(folder, "(A;OICI;GRGWGX;;;S-1-5-83-0)"), os.Mkdir(in.key(p, ""), 0o700)); err != nil {
 		return err
 	}
-	image, disk, cd := filepath.Join(in.dir, "ubuntu.img"), filepath.Join(folder, "ubuntu.vhd"), in.cd(p)
+	steps := in.screen.Steps(stepDownload, stepCreate, stepInside, lastStep(p))
+	defer steps.End()
+	image := filepath.Join(in.dir, "ubuntu.img")
+	if err := steps.Run(stepDownload, func(step *terminal.Step) error { return setup.Download(ctx, image, step.Transfer) }); err != nil {
+		return err
+	}
+	if err := steps.Run(stepCreate, func(step *terminal.Step) error { return in.create(ctx, p, f, d, image, step) }); err != nil {
+		return err
+	}
+	return in.finish(ctx, p, steps)
+}
 
-	fmt.Println("\n1/4 Tải Ubuntu từ trang chính thức")
-	if err := setup.Download(ctx, image, percent()); err != nil {
+func (in installer) create(ctx context.Context, p plan, f facts, d drive, image string, step *terminal.Step) error {
+	folder, disk := in.folder(p), filepath.Join(in.folder(p), "ubuntu.vhd")
+	if err := writeDisk(image, disk, step.Progress); err != nil {
 		return err
 	}
-	fmt.Println("\n2/4 Tạo máy ảo")
-	if err := writeDisk(image, disk); err != nil {
-		return err
-	}
+	step.Detail("Making the virtual machine")
 	programs, err := programsForVPS()
 	if err != nil {
 		return err
 	}
-	seed, err := setup.NewSeed(in.dir, p.PasswordHash, programs)
+	seed, err := setup.NewSeed(in.dir, p.Server, programs)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(cd, seed.CD, 0o600); err != nil {
+	if err := os.WriteFile(in.cd(p), seed.CD, 0o600); err != nil {
 		return err
 	}
 	memory := f.memoryGB()
 	r := request{
-		Action: "create", Name: p.Name, Folder: folder, Image: disk, CD: cd, Pipe: pipeOf(p), MAC: usualMAC, AutoStart: "Start",
+		Action: "create", Name: p.Name, Folder: folder, Image: disk, CD: in.cd(p), Pipe: pipeOf(p), MAC: usualMAC, AutoStart: "Start",
 		CPU: max(2, f.Threads-4), MinGB: 2, StartupGB: min(4, memory/2), MaxGB: max(4, memory-max(8, memory/4)),
-		DiskGB: int(f.FreeDisk / gigabyte * 4 / 5),
+		DiskGB: int(d.Free / gigabyte * 4 / 5),
 	}
 	if p.isTrial() { // leaves enough for the main one
 		r.CPU, r.StartupGB, r.MaxGB, r.DiskGB, r.AutoStart = 2, 2, 4, 40, "Nothing"
@@ -103,12 +126,13 @@ func (in installer) install(ctx context.Context, p plan, f facts) error {
 		return undo(err)
 	}
 	if !p.isTrial() {
+		step.Detail("Connecting it to your home network. This PC may be offline for a few seconds")
 		vm := agent.HyperV{PowerShell: in.powerShell, Script: filepath.Join(in.dir, "hyperv.ps1"), VMName: p.Name}
 		if err := os.WriteFile(vm.Script, agent.Script, 0o600); err != nil {
 			return undo(err)
 		}
 		if _, err := vm.JoinHomeNetwork(ctx); err != nil {
-			return undo(fmt.Errorf("đưa VPS ra mạng nhà: %w", err))
+			return undo(fmt.Errorf("Could not connect the VPS to your home network: %w", err))
 		}
 	}
 	err = errors.Join(
@@ -121,65 +145,82 @@ func (in installer) install(ctx context.Context, p plan, f facts) error {
 		return undo(err)
 	}
 	if err := os.Remove(disk); err != nil {
-		fmt.Println("  Chưa xóa được file tạm:", err)
+		step.Warn("Could not delete a temporary file: " + err.Error())
 	}
-	return in.finish(ctx, p)
+	step.Result(fmt.Sprintf("on drive %s:, up to %d GB", d.Letter, r.DiskGB))
+	return nil
 }
 
 func (in installer) cd(p plan) string { return filepath.Join(in.folder(p), "setup.iso") }
 
 // finish may run again after it failed, and then goes on where it stopped.
-func (in installer) finish(ctx context.Context, p plan) error {
-	fmt.Println("\n3/4 Cài đặt bên trong VPS, mất 5 đến 15 phút")
-	address, err := in.address(p)
+func (in installer) finish(ctx context.Context, p plan, steps *terminal.Steps) error {
+	var address netip.Addr
+	err := steps.Run(stepInside, func(step *terminal.Step) (err error) {
+		step.Detail("Starting. All of this takes 5 to 15 minutes")
+		if address, err = in.address(p, step); err != nil {
+			return err
+		}
+		step.Result("at " + address.String())
+		if _, err := os.Stat(in.cd(p)); err == nil {
+			// The CD has the private key of the VPS.
+			if err := errors.Join(in.do(ctx, request{Action: "eject", Name: p.Name}, nil), os.Remove(in.cd(p))); err != nil {
+				step.Warn("Could not take out the installation CD: " + err.Error())
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return err
-	}
-	fmt.Println("  VPS đang chạy ở", address)
-	if _, err := os.Stat(in.cd(p)); err == nil {
-		// The CD has the private key of the VPS.
-		if err := errors.Join(in.do(ctx, request{Action: "eject", Name: p.Name}, nil), os.Remove(in.cd(p))); err != nil {
-			fmt.Println("  Chưa bỏ được đĩa cài đặt:", err)
-		}
 	}
 	windowsClient, err := in.client(p, windowsKey, address)
 	if err != nil {
 		return err
 	}
 	if p.isTrial() {
-		if err := tryOut(ctx, in.key(p, "trial.conf"), windowsClient); err != nil {
+		if err := steps.Run(stepTry, func(*terminal.Step) error { return tryOut(ctx, in.key(p, "trial.conf"), windowsClient) }); err != nil {
 			return err
 		}
-		fmt.Printf("\nXong. Bộ cài chạy tốt trên máy này: đã kết nối được dashboard của %s.\nXóa VPS thử này bằng:\n%s\n", p.Name, removeCommand(p.Name))
+		steps.End()
+		in.screen.Success("Setup works on this PC", terminal.Row{Text: "The dashboard of " + p.Name + " answers."})
+		in.screen.Say("To delete this trial VPS, use PowerShell as administrator", removeCommand(p.Name))
 		return os.RemoveAll(in.key(p, ""))
 	}
 
-	fmt.Println("\n4/4 Cài chương trình trên Windows")
-	if err := in.do(ctx, request{Action: "awake"}, nil); err != nil {
-		fmt.Println("  Chưa tắt được chế độ ngủ của Windows. Khi Windows ngủ thì VPS cũng ngừng:", err)
-	}
 	agentClient, err := in.client(p, agentKey, address)
 	if err != nil {
 		return err
 	}
-	// One failing is no reason to leave out the other.
-	if err := errors.Join(in.runAgent(p, agentClient.String()), openConnect(ctx, windowsClient.String())); err != nil {
-		return fmt.Errorf("%w\n\nVPS đã cài xong và khóa vẫn được giữ. Chạy lại dòng lệnh cài đặt để làm tiếp", err)
+	err = steps.Run(stepWindows, func(step *terminal.Step) error {
+		if err := in.do(ctx, request{Action: "awake"}, nil); err != nil {
+			step.Warn("Windows can still go to sleep, and then the VPS stops too: " + err.Error())
+		}
+		if err := registerInWindows(); err != nil {
+			step.Warn(notRegistered + err.Error())
+		}
+		// One failing is no reason to leave out the other.
+		return errors.Join(in.runAgent(p, agentClient.String(), step), openConnect(ctx, windowsClient.String(), step))
+	})
+	if err != nil {
+		return fmt.Errorf("%w\n\nThe VPS itself is ready, and its keys are safe. Open this setup again to go on", err)
 	}
-	fmt.Println("\nXong. Dashboard ở http://" + tunnel.LocalHost)
-	fmt.Println("Thêm máy Mac hoặc điện thoại: trang Devices, nút Add device.")
-	fmt.Printf("Muốn vào từ ngoài: modem giữ IP %s cho VPS và chuyển cổng UDP %d tới đó.\n", address, tunnel.Port)
+	steps.End()
+	in.screen.Success("Your VPS is ready",
+		terminal.Row{Name: "Dashboard", Text: "http://" + tunnel.LocalHost},
+		terminal.Row{Name: "Mac or phone", Text: "On the page Devices, press Add device."},
+		terminal.Row{Name: "From outside", Text: fmt.Sprintf("In your router, reserve %s for the VPS and forward UDP port %d to it.", address, tunnel.Port)},
+		terminal.Row{Name: "To remove it", Text: "In Windows, open Settings, Apps, VPS Control."})
 	return os.RemoveAll(in.key(p, ""))
 }
 
 // address waits until the VPS is ready, unless an earlier try got that far.
-func (in installer) address(p plan) (netip.Addr, error) {
+func (in installer) address(p plan, step *terminal.Step) (netip.Addr, error) {
 	if raw, err := os.ReadFile(in.key(p, addressFile)); err == nil {
 		return netip.ParseAddr(string(raw))
 	}
-	ip, err := follow(pipeOf(p))
+	ip, err := follow(pipeOf(p), step)
 	if err != nil {
-		return ip, fmt.Errorf("%w\n\nChạy lại dòng lệnh cài đặt để nghe tiếp. Muốn làm lại từ đầu thì xóa VPS này trước, bằng:\n%s", err, removeCommand(p.Name))
+		return ip, fmt.Errorf("%w\n\nOpen this setup again to go on. To start over, first delete this VPS in PowerShell as administrator:\n%s", err, removeCommand(p.Name))
 	}
 	return ip, os.WriteFile(in.key(p, addressFile), []byte(ip.String()), 0o600)
 }
@@ -193,7 +234,7 @@ func (in installer) client(p plan, file string, address netip.Addr) (tunnel.Clie
 	return client.At(address), err
 }
 
-func writeDisk(image, disk string) error {
+func writeDisk(image, disk string, progress func(done, total int64)) error {
 	in, err := os.Open(image)
 	if err != nil {
 		return err
@@ -203,11 +244,7 @@ func writeDisk(image, disk string) error {
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(setup.WriteVHD(in, out, percent()), out.Close()); err != nil {
-		return err
-	}
-	fmt.Println()
-	return nil
+	return errors.Join(setup.WriteVHD(in, out, progress), out.Close())
 }
 
 func programsForVPS() (map[string][]byte, error) {
@@ -227,7 +264,7 @@ func programsForVPS() (map[string][]byte, error) {
 }
 
 // follow shows what the VPS reports over its serial port, which Hyper-V offers as a named pipe.
-func follow(pipe string) (netip.Addr, error) {
+func follow(pipe string, step *terminal.Step) (netip.Addr, error) {
 	var serial *os.File
 	var err error
 	for range 60 {
@@ -237,7 +274,7 @@ func follow(pipe string) (netip.Addr, error) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	if err != nil {
-		return netip.Addr{}, fmt.Errorf("nghe VPS: %w", err)
+		return netip.Addr{}, fmt.Errorf("Could not listen to the VPS: %w", err)
 	}
 	defer serial.Close()
 	type result struct {
@@ -246,33 +283,19 @@ func follow(pipe string) (netip.Addr, error) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		ip, err := setup.Follow(serial, func(step string) { fmt.Println("  " + step + "…") })
+		ip, err := setup.Follow(serial, step.Detail)
 		done <- result{ip, err}
 	}()
 	select {
 	case r := <-done:
 		return r.ip, r.err
 	case <-time.After(setupWithin):
-		return netip.Addr{}, errors.New("VPS cài quá lâu mà chưa xong")
-	}
-}
-
-// percent prints progress on one line.
-func percent() func(done, total int64) {
-	last := int64(-1)
-	return func(done, total int64) {
-		if total <= 0 {
-			return
-		}
-		if now := done * 100 / total; now != last {
-			last = now
-			fmt.Printf("\r  %d%%", now)
-		}
+		return netip.Addr{}, errors.New("The VPS is still not ready after an hour")
 	}
 }
 
 // runAgent runs the agent's own installer. Without a key it updates the agent that is there.
-func (in installer) runAgent(p plan, key string) error {
+func (in installer) runAgent(p plan, key string, step *terminal.Step) error {
 	dir, err := os.MkdirTemp(in.dir, "agent-")
 	if err != nil {
 		return err
@@ -287,10 +310,34 @@ func (in installer) runAgent(p plan, key string) error {
 			return err
 		}
 	}
-	cmd := exec.Command(program, "-no-wait", "-vm", p.Name)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("cài VPS Agent: %w", err)
+	return quietly(exec.Command(program, "-no-wait", "-vm", p.Name), step)
+}
+
+// quietly runs one of our own programs without its window: what it does is the detail of the step.
+func quietly(cmd *exec.Cmd, step *terminal.Step) error {
+	var problems bytes.Buffer
+	cmd.Stderr = &problems
+	progress, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	for lines := bufio.NewScanner(progress); lines.Scan(); {
+		if text := strings.TrimSpace(lines.Text()); text != "" {
+			step.Detail(text)
+		}
+	}
+	err = cmd.Wait()
+	text := strings.TrimSpace(problems.String())
+	switch {
+	case err != nil && text != "":
+		return errors.New(text)
+	case err != nil:
+		return fmt.Errorf("Could not install VPS Agent: %w", err)
+	case text != "":
+		step.Warn(text)
 	}
 	return nil
 }
@@ -305,7 +352,8 @@ func unpack(name, dir string) (string, error) {
 }
 
 // openConnect installs vps-connect for the user at the screen. Going through Explorer sheds the administrator rights.
-func openConnect(ctx context.Context, key string) error {
+func openConnect(ctx context.Context, key string, step *terminal.Step) error {
+	step.Detail("Installing VPS Connect, which opens the dashboard")
 	dir, err := os.MkdirTemp("", "vps-connect-") // in the user's own profile
 	if err != nil {
 		return err
@@ -339,7 +387,7 @@ func openConnect(ctx context.Context, key string) error {
 			}
 		}
 	}
-	return errors.New("VPS đã chạy nhưng máy này chưa kết nối được")
+	return errors.New("The VPS runs, but this PC could not connect to it yet")
 }
 
 func sameFile(a, b string) bool {
@@ -370,40 +418,31 @@ func agentDir() (string, error) {
 	return filepath.Join(files, "VPS Agent"), err
 }
 
-// removeAgent takes away the agent of a VPS that is gone.
-func removeAgent() error {
-	dir, err := agentDir()
-	if err != nil {
-		return err
-	}
-	if _, err := os.Stat(filepath.Join(dir, "agent.conf")); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	temp, err := os.MkdirTemp(filepath.Dir(dir), "vps-agent-") // a program cannot delete its own file
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(temp)
-	program, err := unpack("vps-agent.exe", temp)
-	if err != nil {
-		return err
-	}
-	cmd := exec.Command(program, "-no-wait", "-uninstall")
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return cmd.Run()
-}
-
 func (in installer) update(ctx context.Context, p plan) error {
 	if p.isTrial() {
-		return fmt.Errorf("đã có máy ảo tên %s. Xóa nó bằng:\n%s", p.Name, removeCommand(p.Name))
+		return fmt.Errorf("There is a VPS called %s already. You can delete it in PowerShell as administrator:\n%s", p.Name, removeCommand(p.Name))
 	}
 	dir, err := agentDir()
 	if err != nil {
 		return err
 	}
 	if _, err := os.Stat(filepath.Join(dir, agentKey)); errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("đã có máy ảo tên %s nhưng bộ cài không có khóa của nó. Muốn làm lại từ đầu, xóa nó bằng:\n%s", p.Name, removeCommand(p.Name))
+		return fmt.Errorf("There is a virtual machine called %s already, but this PC has no key for it. To start over, delete it in PowerShell as administrator:\n%s", p.Name, removeCommand(p.Name))
 	}
-	fmt.Println("\nMáy này đã có VPS. Đang cập nhật các chương trình trên Windows, VPS giữ nguyên.")
-	return errors.Join(in.runAgent(p, ""), openConnect(ctx, ""))
+	const updating = "Update the programs on this PC"
+	steps := in.screen.Steps(updating)
+	defer steps.End()
+	err = steps.Run(updating, func(step *terminal.Step) error {
+		if err := registerInWindows(); err != nil {
+			step.Warn(notRegistered + err.Error())
+		}
+		return errors.Join(in.runAgent(p, "", step), openConnect(ctx, "", step))
+	})
+	steps.End()
+	if err != nil {
+		return err
+	}
+	in.screen.Success("Everything is up to date", terminal.Row{Name: "Dashboard", Text: "http://" + tunnel.LocalHost},
+		terminal.Row{Name: "The VPS", Text: "It has an Update button of its own, on the page Settings."})
+	return nil
 }

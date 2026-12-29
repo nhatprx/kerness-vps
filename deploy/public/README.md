@@ -1,19 +1,21 @@
 # VPS Control
 
-Biến một máy Windows thành nơi chạy VPS Linux có dashboard riêng. Mở **PowerShell** và dán:
+Turns a Windows PC into the home of your own Linux server, with a dashboard. Open **PowerShell** and paste:
 
 ```powershell
 irm https://raw.githubusercontent.com/nhatprx/vps-setup/main/cai.ps1 | iex
 ```
 
-Nếu dòng trên không tải được vì kho này đang để riêng tư: tải `vps-setup.exe` ở mục *Releases* rồi bấm đúp.
+While this repository is private, that line cannot download anything. Get `vps-setup.exe` from *Releases* instead, and double-click it.
 
-Bấm **Yes** khi Windows hỏi quyền, rồi đặt mật khẩu cho dashboard. Windows khởi động lại một lần để bật Hyper-V, sau khi đăng nhập thì bộ cài tự chạy tiếp. Chạy lại dòng này khi đã cài xong sẽ cập nhật các chương trình trên Windows.
+Press **Yes** when Windows asks. Setup then asks for a name, the drive, and two passwords: one for the dashboard and one for root. Windows restarts once to turn on Hyper-V. After you sign in again, setup goes on by itself. Opening it later updates the programs on Windows.
 
-**Cần có:** Windows 10 hoặc 11 bản Pro 64-bit, ảo hóa bật trong BIOS, 8 GB RAM, trống 60 GB ở ổ đĩa Windows, máy cắm dây mạng.
+**You need:** Windows 10 or 11 Pro, 64-bit. Virtualization turned on in the BIOS. 8 GB of memory. A built-in drive with 60 GB of free space. A network cable.
 
-**Bộ cài làm gì:** bật Hyper-V, tải Ubuntu từ ubuntu.com, tạo máy ảo `vps`, nối nó vào mạng nhà, cài dashboard bên trong, cài `vps-agent` và `vps-connect` trên Windows, tắt chế độ tự ngủ khi cắm điện.
+**What it does:** turns on Hyper-V, downloads Ubuntu from ubuntu.com, makes the virtual machine `vps` on the drive that you choose, connects it to your home network, installs the dashboard in it, installs `vps-agent` and `vps-connect` on Windows, and stops Windows from going to sleep while it is plugged in.
 
-Khóa và mật khẩu được tạo trên máy của bạn. Kho này không chứa khóa hay mật khẩu nào.
+**To remove everything:** in Windows open *Settings*, *Apps*, *VPS Control*, *Uninstall*. Or open `vps-setup.exe` again and choose *Remove*. This deletes the VPS with all of its data.
 
-Chỉ thử, không đụng tới VPS chính: đặt `$env:VPS_SETUP='-name vps-test'` trước khi chạy dòng trên.
+Keys and passwords are made on your PC. There are none in this repository.
+
+To only try it, next to a VPS that you have: set `$env:VPS_SETUP='-name vps-test'` before you paste the line.

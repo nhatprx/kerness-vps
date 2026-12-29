@@ -15,26 +15,42 @@ import (
 	"syscall"
 	"time"
 
+	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
 )
 
-const usage = `Cách dùng:
-  vps-connect install FILE_KHÓA.conf   chạy ngầm mỗi khi mở máy
-  vps-connect install                  cập nhật bản đã cài bằng chương trình này
-  vps-connect uninstall                gỡ
-  vps-connect FILE_KHÓA.conf           chỉ chạy tới khi đóng cửa sổ này`
+const usage = `This is how to use it:
+  vps-connect install KEY_FILE.conf   run in the background, always
+  vps-connect install                 update the installed copy with this program
+  vps-connect uninstall               remove it
+  vps-connect KEY_FILE.conf           run until this window is closed`
 
 const dashboard = "http://" + tunnel.LocalHost
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
-		log.Printf("Lỗi: %v", err)
-		pause()
+	if len(os.Args) == 3 && os.Args[1] == "background" { // what install sets up. It has a log and no window
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := background(ctx, os.Args[2]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	screen := terminal.Open("VPS Connect")
+	err := run(screen, os.Args[1:])
+	if err != nil {
+		screen.Fail("VPS Connect stopped", err)
+		if runtime.GOOS == "windows" { // or a window from a double click closes before anyone can read it
+			screen.Wait("Press Enter to close.")
+		}
+	}
+	screen.Close()
+	if err != nil {
 		os.Exit(1)
 	}
 }
 
-func run(args []string) error {
+func run(screen *terminal.Screen, args []string) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	switch {
@@ -45,20 +61,18 @@ func run(args []string) error {
 		}
 		key := filepath.Join(filepath.Dir(self), "windows.conf")
 		if _, err := os.Stat(key); errors.Is(err, os.ErrNotExist) {
-			return update(ctx)
+			return update(ctx, screen)
 		}
-		return installAndOpen(ctx, key)
+		return installAndOpen(ctx, screen, key)
 	case len(args) == 2 && args[0] == "install":
-		return installAndOpen(ctx, args[1])
+		return installAndOpen(ctx, screen, args[1])
 	case len(args) == 1 && args[0] == "install":
-		return update(ctx)
+		return update(ctx, screen)
 	case len(args) == 1 && args[0] == "uninstall":
 		return uninstall()
-	case len(args) == 2 && args[0] == "background": // what install sets up
-		return background(ctx, args[1])
 	case len(args) == 1:
 		return connect(ctx, args[0], func() {
-			fmt.Printf("Đã kết nối. Mở %s (giữ cửa sổ này, Ctrl+C để ngắt)\n", dashboard)
+			screen.Success("Connected", terminal.Row{Name: "Dashboard", Text: dashboard}, terminal.Row{Text: "Keep this window open. Ctrl+C ends the connection."})
 			openBrowser()
 		})
 	}
@@ -77,15 +91,43 @@ const (
 )
 
 // update installs this program over the one that is there, and keeps the key.
-func update(ctx context.Context) error {
+func update(ctx context.Context, screen *terminal.Screen) error {
 	dir, err := programFiles()
 	if err != nil {
 		return err
 	}
-	return installAndOpen(ctx, filepath.Join(dir, installedKey))
+	return installAndOpen(ctx, screen, filepath.Join(dir, installedKey))
 }
 
-func installAndOpen(ctx context.Context, keyFile string) error {
+func installAndOpen(ctx context.Context, screen *terminal.Screen, keyFile string) error {
+	const installing, connecting = "Install VPS Connect", "Connect to your VPS"
+	screen.Card("VPS Connect", "", terminal.Row{Text: "Opens the dashboard of your VPS on this computer."})
+	steps := screen.Steps(installing, connecting)
+	defer steps.End()
+	if err := steps.Run(installing, func(*terminal.Step) error { return install(ctx, keyFile) }); err != nil {
+		return err
+	}
+	err := steps.Run(connecting, func(*terminal.Step) error {
+		if !answers(ctx, 40*time.Second) {
+			return fmt.Errorf("It is installed, but the VPS does not answer yet. It keeps trying. Once there is a connection, open %s", dashboard)
+		}
+		return nil
+	})
+	steps.End()
+	if err != nil {
+		return err
+	}
+	rows := []terminal.Row{{Name: "Dashboard", Text: dashboard}, {Text: "From now on, just open this address."}}
+	if dir, err := programFiles(); err == nil && filepath.Dir(keyFile) != dir {
+		rows = append(rows, terminal.Row{Text: "The key has its own place now. Please delete the downloaded file " + filepath.Base(keyFile) + "."})
+	}
+	screen.Success("Connected", rows...)
+	openBrowser()
+	return nil
+}
+
+// install puts this program and the key in place, and starts it in the background.
+func install(ctx context.Context, keyFile string) error {
 	dir, err := programFiles()
 	if err != nil {
 		return err
@@ -101,7 +143,7 @@ func installAndOpen(ctx context.Context, keyFile string) error {
 		return err
 	}
 	if answers(ctx, 0) {
-		return fmt.Errorf("cổng %s đang được dùng. Hãy đóng cửa sổ vps-connect đang chạy rồi thử lại", tunnel.LocalHost)
+		return fmt.Errorf("Another program uses %s. Close the window in which vps-connect runs, then try again", tunnel.LocalHost)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -125,19 +167,7 @@ func installAndOpen(ctx context.Context, keyFile string) error {
 	if err := os.WriteFile(key, raw, 0o600); err != nil {
 		return err
 	}
-	if err := startBackground(installed, key, filepath.Join(dir, installedLog)); err != nil {
-		return err
-	}
-	fmt.Println("Đang kết nối tới VPS…")
-	if !answers(ctx, 40*time.Second) {
-		return fmt.Errorf("đã cài, nhưng VPS chưa trả lời. Chương trình vẫn tiếp tục thử. Khi có kết nối, mở %s", dashboard)
-	}
-	fmt.Printf("Xong. Từ nay chỉ cần mở %s\n", dashboard)
-	if keyFile != key {
-		fmt.Printf("Khóa đã được chép vào %s, hãy xóa file %s\n", dir, keyFile)
-	}
-	openBrowser()
-	return nil
+	return startBackground(installed, key, filepath.Join(dir, installedLog))
 }
 
 func uninstall() error {
@@ -172,13 +202,5 @@ func openBrowser() {
 		_ = exec.Command("open", dashboard).Run()
 	case "windows":
 		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", dashboard).Run()
-	}
-}
-
-// pause keeps a double-clicked window open on Windows, or nobody could read the message.
-func pause() {
-	if runtime.GOOS == "windows" {
-		fmt.Print("Nhấn Enter để đóng.")
-		fmt.Scanln()
 	}
 }

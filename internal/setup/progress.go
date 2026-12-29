@@ -22,7 +22,7 @@ func Follow(serial io.Reader, step func(string)) (netip.Addr, error) {
 			case "log":
 				log = append(log, rest)
 			case "failed":
-				return netip.Addr{}, errors.New("cài đặt bên trong VPS bị lỗi:\n" + strings.Join(log, "\n"))
+				return netip.Addr{}, errors.New("The installation inside the VPS failed:\n" + strings.Join(log, "\n"))
 			case "ready":
 				if ip, err := netip.ParseAddr(rest); err == nil {
 					return ip, nil
@@ -30,7 +30,7 @@ func Follow(serial io.Reader, step func(string)) (netip.Addr, error) {
 			}
 		}
 		if err != nil {
-			return netip.Addr{}, errors.New("VPS dừng trước khi cài xong")
+			return netip.Addr{}, errors.New("The VPS stopped before it was ready")
 		}
 	}
 }

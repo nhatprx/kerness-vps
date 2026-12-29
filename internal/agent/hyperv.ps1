@@ -51,7 +51,8 @@ function Join-HomeNetwork($vm) {
     # Wi-Fi is left out: many access points drop the traffic of a second computer behind one adapter.
     $wired = @(Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' })
     if ($wired.Count -ne 1) { throw "expected one connected network cable, found $($wired.Count)" }
-    $outside = @(New-VMSwitch -Name 'LAN' -NetAdapterName $wired[0].Name -AllowManagementOS $true)
+    # setup.ps1 knows by the note that it may remove this one again.
+    $outside = @(New-VMSwitch -Name 'LAN' -Notes 'Made by VPS Control' -NetAdapterName $wired[0].Name -AllowManagementOS $true)
   }
   Connect-VMNetworkAdapter -VMNetworkAdapter @(Get-VMNetworkAdapter -VM $vm)[0] -SwitchName $outside[0].Name
   $before

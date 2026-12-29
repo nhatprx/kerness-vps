@@ -26,7 +26,25 @@ function Get-Facts {
     cables = @(Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' }).Count
     # Empty in a remote session. Otherwise it tells whether somebody else gave the administrator password.
     otherUser = [bool]($system.UserName -and $system.UserName -ne [Security.Principal.WindowsIdentity]::GetCurrent().Name)
-    freeDisk = (Get-PSDrive $env:SystemDrive.Substring(0, 1)).Free
+  }
+}
+
+# The drives that a VPS can live on: built in, unlocked, and with the rights that keep other people out.
+function Get-Drives {
+  Get-Volume | Where-Object { $_.DriveLetter -and "$($_.DriveType)" -eq 'Fixed' -and $_.FileSystem -in 'NTFS', 'ReFS' } | ForEach-Object {
+    $number = (Get-Partition -DriveLetter $_.DriveLetter -ErrorAction SilentlyContinue).DiskNumber
+    # Empty for a disk that Windows builds out of others.
+    $disk = if ($null -ne $number) { Get-PhysicalDisk | Where-Object { $_.DeviceId -eq "$number" } }
+    if ("$($disk.BusType)" -ne 'USB') {
+      @{
+        letter = "$($_.DriveLetter)"
+        label = "$($_.FileSystemLabel)"
+        kind = "$($disk.MediaType)"
+        free = $_.SizeRemaining
+        size = $_.Size
+        isSystem = "$($_.DriveLetter):" -eq $env:SystemDrive
+      }
+    }
   }
 }
 
@@ -67,6 +85,7 @@ try {
   $result = $null
   switch -CaseSensitive ($request.action) {
     'facts' { $result = Get-Facts }
+    'drives' { $result = @(Get-Drives) }
     'enable' { $result = (Enable-WindowsOptionalFeature -Online -FeatureName $feature -All -NoRestart -WarningAction SilentlyContinue).RestartNeeded }
     'resume' {
       # A task instead of a Run key: it starts with administrator rights, without asking again.
@@ -101,6 +120,11 @@ try {
       if ($vm.Path -notlike "$($request.folder)*") { throw 'this virtual machine was not made by VPS Setup' }
       if ($vm.State -ne 'Off') { Stop-VM -VM $vm -TurnOff -Force }
       Remove-VM -VM $vm -Force
+    }
+    'network' {
+      # The switch between the network cable and the VPS, unless another virtual machine uses it by now.
+      $used = @(Get-VM | Get-VMNetworkAdapter).SwitchName
+      Get-VMSwitch | Where-Object { $_.Notes -eq 'Made by VPS Control' -and $used -notcontains $_.Name } | Remove-VMSwitch -Force
     }
     default { throw 'unknown action' }
   }

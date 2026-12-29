@@ -6,7 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"vps-control/internal/config"
 	"vps-control/internal/tunnel"
@@ -21,9 +24,9 @@ var Script []byte
 var firstBoot []byte
 
 // The first login needs no password of its own: this user runs the dashboard, whose rights equal root's anyway.
-// SSH takes keys only, and there are none until the owner adds one.
+// SSH takes keys only, and there are none until the owner adds one. The password of root is for the window of Hyper-V.
 const userData = `#cloud-config
-hostname: vps
+hostname: @NAME@
 ssh_pwauth: false
 disable_root: true
 users:
@@ -32,6 +35,10 @@ users:
     shell: /bin/bash
     lock_passwd: true
     sudo: ALL=(ALL) NOPASSWD:ALL
+chpasswd:
+  expire: false
+  users:
+    - {name: root, password: "@ROOT@", type: hash}
 runcmd: # lets go of the CD first, because Windows cannot take it out while it is in use
   - install -d -m 700 /run/vps-cd /run/vps-setup
   - mount -o ro /dev/disk/by-label/CIDATA /run/vps-cd
@@ -48,9 +55,43 @@ type Seed struct {
 	Windows, Agent tunnel.Client
 }
 
+// Server is what the owner chose for the VPS.
+type Server struct {
+	Name         string `json:"server"`
+	PasswordHash string `json:"passwordHash"` // of the dashboard
+	RootHash     string `json:"rootHash"`
+}
+
+var validName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
+
+// CheckName accepts what Linux takes as the name of a computer.
+func CheckName(name string) error {
+	if !validName.MatchString(name) {
+		return errors.New("Use 1 to 32 small letters, digits and hyphens, with no hyphen at either end")
+	}
+	return nil
+}
+
+var validHash = regexp.MustCompile(`^\$2a\$[0-9]{2}\$[./A-Za-z0-9]{53}$`)
+
+// MaxRootPassword is in bytes. What comes after would not count.
+const MaxRootPassword = 72
+
+// HashRoot returns the password in a form that Linux knows.
+func HashRoot(password string) (string, error) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), 12)
+	return string(hash), err
+}
+
 // NewSeed makes new keys, for a moment also in a directory below parent, which has to be private. programs is what deploy/install.sh needs next to it, by file name.
-func NewSeed(parent, passwordHash string, programs map[string][]byte) (Seed, error) {
+func NewSeed(parent string, server Server, programs map[string][]byte) (Seed, error) {
 	var s Seed
+	if err := CheckName(server.Name); err != nil {
+		return s, err
+	}
+	if !validHash.MatchString(server.RootHash) {
+		return s, errors.New("The password of root is not valid")
+	}
 	dir, err := os.MkdirTemp(parent, "seed-")
 	if err != nil {
 		return s, err
@@ -70,11 +111,11 @@ func NewSeed(parent, passwordHash string, programs map[string][]byte) (Seed, err
 		return s, err
 	}
 	state.Endpoint = ""
-	if err := errors.Join(state.Save(), config.Save(dir, config.Config{PasswordHash: passwordHash})); err != nil {
+	if err := errors.Join(state.Save(), config.Save(dir, config.Config{PasswordHash: server.PasswordHash})); err != nil {
 		return s, err
 	}
 	files := map[string][]byte{
-		"user-data": []byte(userData), "meta-data": []byte("instance-id: vps-" + strings.ToLower(rand.Text()) + "\n"), "first-boot.sh": firstBoot,
+		"user-data": []byte(strings.NewReplacer("@NAME@", server.Name, "@ROOT@", server.RootHash).Replace(userData)), "meta-data": []byte("instance-id: vps-" + strings.ToLower(rand.Text()) + "\n"), "first-boot.sh": firstBoot,
 	}
 	for name, content := range programs {
 		files[name] = content

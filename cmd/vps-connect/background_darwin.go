@@ -68,7 +68,7 @@ func stopBackground() error {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return errors.New("không dừng được bản đang chạy ngầm")
+	return errors.New("Could not stop the copy that runs in the background")
 }
 
 func forgetBackground() error {

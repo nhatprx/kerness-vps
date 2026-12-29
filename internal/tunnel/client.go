@@ -49,7 +49,7 @@ var Forwards = []Forward{
 }
 
 // ErrNoAnswer hides which of many reasons it was: WireGuard never reports a wrong key or address.
-var ErrNoAnswer = errors.New("VPS không trả lời. Kiểm tra VPS đang bật, và máy này đang có mạng")
+var ErrNoAnswer = errors.New("The VPS does not answer. Check that it is running, and that this computer is online")
 
 // Client is one device's side of the tunnel. Its text form is a standard WireGuard file,
 // so the official WireGuard apps can use it as well. Those only use the first address.
@@ -101,7 +101,7 @@ func ParseClient(file string) (Client, error) {
 	endpoints, err2 := parseEndpoints(list)
 	err := errors.Join(err1, err2, c.PrivateKey.UnmarshalText([]byte(values["PrivateKey"])), c.ServerKey.UnmarshalText([]byte(values["PublicKey"])))
 	if err != nil {
-		return c, errors.New("file khóa không hợp lệ")
+		return c, errors.New("This is not a valid key file")
 	}
 	c.Address, c.Endpoints = address.Addr(), endpoints
 	return c, nil
@@ -246,7 +246,7 @@ func resolve(ctx context.Context, endpoint string) (string, error) {
 	}
 	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 	if err != nil {
-		return "", fmt.Errorf("không tìm thấy địa chỉ %s: %w", host, err)
+		return "", fmt.Errorf("Could not find the address %s: %w", host, err)
 	}
 	for _, ip := range ips { // prefer IPv4: home IPv6 is often firewalled
 		if ip.Unmap().Is4() {

@@ -47,7 +47,7 @@ func connect(ctx context.Context, keyFile string, ready func()) error {
 		},
 		Transport: &http.Transport{DialContext: conn.Dial, IdleConnTimeout: time.Minute},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			http.Error(w, "Mất kết nối tới VPS", http.StatusBadGateway)
+			http.Error(w, "The connection to the VPS is lost", http.StatusBadGateway)
 		},
 	}
 	srv := &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
@@ -57,13 +57,13 @@ func connect(ctx context.Context, keyFile string, ready func()) error {
 	for _, f := range tunnel.Forwards {
 		local, err := net.Listen("tcp", f.Local)
 		if err != nil {
-			log.Printf("%s chưa dùng được: %v", f.Name, err) // the dashboard is what matters
+			log.Printf("%s does not work yet: %v", f.Name, err) // the dashboard is what matters
 			continue
 		}
 		defer local.Close()
 		go forward(ctx, local, conn, f)
 	}
-	log.Printf("Đã kết nối VPS qua %s", conn.Endpoint)
+	log.Printf("Connected to the VPS through %s", conn.Endpoint)
 	ready()
 
 	tick := time.NewTicker(checkEvery)
@@ -82,7 +82,7 @@ func connect(ctx context.Context, keyFile string, ready func()) error {
 			failures++
 		}
 	}
-	return errors.New("mất kết nối tới VPS")
+	return errors.New("The connection to the VPS is lost")
 }
 
 func forward(ctx context.Context, listener net.Listener, conn *tunnel.Connection, f tunnel.Forward) {

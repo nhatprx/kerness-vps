@@ -40,7 +40,7 @@ function Get-NetAdapter { param([switch]$Physical)
   [pscustomobject]@{ Name = 'Wi-Fi'; Status = 'Up'; MediaType = 'Native 802.11' }
   [pscustomobject]@{ Name = 'Ethernet'; Status = (Read-Vm).Cable; MediaType = '802.3' }
 }
-function New-VMSwitch { param($Name, $NetAdapterName, $AllowManagementOS)
+function New-VMSwitch { param($Name, $Notes, $NetAdapterName, $AllowManagementOS)
   $vm = Read-Vm; $vm.HasLan = $true; Save-Vm $vm; Write-Call "new switch $Name on $NetAdapterName shared $AllowManagementOS"
   [pscustomobject]@{ Name = $Name; SwitchType = 'External' }
 }

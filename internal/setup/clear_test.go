@@ -1,0 +1,55 @@
+package setup
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestClearFailedTryKeepsDisksThatWereUsed(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		isUnfinished, isSameDrive bool
+		onLast, onNext            bool // a disk is there
+		fails                     bool
+		keepsLast                 bool
+	}{
+		{name: "a first try", isSameDrive: true},
+		{name: "again after a failure", isUnfinished: true, isSameDrive: true, onLast: true},
+		{name: "again, on another drive", isUnfinished: true, onLast: true},
+		{name: "a used disk in the same place", isSameDrive: true, onLast: true, fails: true, keepsLast: true},
+		{name: "a used disk on the other drive, after a failure on this one", isUnfinished: true, onLast: true, onNext: true, fails: true},
+		{name: "a used disk on the drive of before", onLast: true, keepsLast: true},
+	} {
+		dir := t.TempDir()
+		last, next, keys := filepath.Join(dir, "C", "vps"), filepath.Join(dir, "D", "vps"), filepath.Join(dir, "keys-vps")
+		if tc.isSameDrive {
+			next = last
+		}
+		put := func(folder string) {
+			os.MkdirAll(folder, 0o700)
+			os.WriteFile(filepath.Join(folder, DiskFile), []byte("data"), 0o600)
+		}
+		if tc.onLast {
+			put(last)
+		}
+		if tc.onNext {
+			put(next)
+		}
+		if tc.isUnfinished {
+			os.Mkdir(keys, 0o700)
+		}
+		if err := ClearFailedTry("vps", last, next, keys); (err != nil) != tc.fails {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if got := exists(filepath.Join(last, DiskFile)); got != tc.keepsLast {
+			t.Errorf("%s: the last disk is there: %v", tc.name, got)
+		}
+		if tc.onNext && !exists(filepath.Join(next, DiskFile)) {
+			t.Errorf("%s: deleted the used disk", tc.name)
+		}
+		if !tc.fails && exists(keys) {
+			t.Errorf("%s: the keys are still there", tc.name)
+		}
+	}
+}

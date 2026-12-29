@@ -2,7 +2,6 @@
 package main
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"errors"
@@ -35,6 +34,7 @@ import (
 	"vps-control/internal/storage"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
+	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
 	"vps-control/internal/update"
 	"vps-control/web"
@@ -42,9 +42,9 @@ import (
 
 func main() {
 	log.SetFlags(0) // journald adds timestamps
-	dir := flag.String("data", "/var/lib/vps-control", "thư mục dữ liệu")
+	dir := flag.String("data", "/var/lib/vps-control", "folder with the data")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "Cách dùng: %s [tùy chọn] setup|serve|serve-sites\n", os.Args[0])
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage: %s [options] setup|serve|serve-sites\n", os.Args[0])
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -79,7 +79,7 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		log.Fatalf("Lỗi: %v", err)
+		log.Fatalf("Error: %v", err)
 	}
 }
 
@@ -108,11 +108,18 @@ func setup(dir string) error {
 	if err != nil {
 		return err
 	}
-	password, err := config.AskPassword(current.PasswordHash != "")
+	screen := terminal.Open("VPS Control")
+	defer screen.Close()
+	screen.Say("Password of the dashboard", "")
+	keep := ""
+	if current.PasswordHash != "" {
+		keep = "Press Enter to keep the one you have."
+	}
+	password, err := screen.NewPassword(config.MinPasswordLength, config.MaxPasswordLength, keep)
 	if err != nil {
 		return err
 	}
-	if err := askEndpoint(state); err != nil {
+	if err := askEndpoint(screen, state); err != nil {
 		return err
 	}
 	if !state.HasDeviceOf(accounts.Owner) {
@@ -133,22 +140,25 @@ func setup(dir string) error {
 	return config.Save(dir, current)
 }
 
-func askEndpoint(state *tunnel.State) error {
-	in := bufio.NewScanner(os.Stdin)
+func askEndpoint(screen *terminal.Screen, state *tunnel.State) error {
+	hint := "An IP address or a domain, where your devices reach the VPS. Put commas between several."
+	if state.Endpoint != "" {
+		hint += " Press Enter to keep " + state.Endpoint + "."
+	}
+	screen.Say("Address of the VPS", hint)
 	for {
-		fmt.Printf("Địa chỉ để thiết bị gọi tới VPS, IP hoặc tên miền, nhiều địa chỉ thì cách nhau bằng dấu phẩy [%s]: ", state.Endpoint)
-		if !in.Scan() {
-			return errors.Join(errors.New("chưa nhập địa chỉ"), in.Err())
+		answer, err := screen.Ask("Address")
+		if answer == "" && err != nil {
+			return fmt.Errorf("There is no address: %w", err)
 		}
-		answer := strings.TrimSpace(in.Text())
 		if answer == "" && state.Endpoint != "" {
 			return nil
 		}
-		err := state.SetEndpoint(answer)
+		err = state.SetEndpoint(answer)
 		if err == nil {
 			return nil
 		}
-		fmt.Printf("  Lỗi: %v\n", err)
+		screen.Warn(err.Error())
 	}
 }
 
@@ -293,13 +303,13 @@ func serve(ctx context.Context, dir string) error {
 	}
 	go func() {
 		if err := tun.ServeSSH("127.0.0.1:22"); ctx.Err() == nil {
-			log.Printf("SSH qua WireGuard dừng: %v", err)
+			log.Printf("SSH over WireGuard has ended: %v", err)
 		}
 	}()
 	go serveHTTP(ctx, poolListener, handlers.PoolUI)
 	go serveHTTP(ctx, apiListener, handlers.PoolAPI)
 	go serveHTTP(ctx, previewListener, handlers.Previews)
-	log.Printf("Đang chờ thiết bị ở cổng UDP %d", tunnel.Port)
+	log.Printf("Waiting for devices on UDP port %d", tunnel.Port)
 	err = serveHTTP(ctx, listener, handlers.Dashboard)
 	stop()
 	<-monitoring

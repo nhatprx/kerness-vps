@@ -19,7 +19,7 @@ const (
 	zeroCluster       = 1
 )
 
-var errImage = errors.New("file Ubuntu có định dạng không hỗ trợ")
+var errImage = errors.New("The Ubuntu file has a format that is not supported")
 
 // qcow2 reads the disk images that Ubuntu publishes.
 type qcow2 struct {
@@ -116,7 +116,7 @@ func (q *qcow2) inflate(entry uint64, into []byte) error {
 	sectors := int64(entry&(compressedCluster-1)) >> offsetBits
 	size := (sectors+1)*512 - at%512
 	if _, err := io.ReadFull(flate.NewReader(io.NewSectionReader(q.file, at, size)), into); err != nil {
-		return fmt.Errorf("giải nén file Ubuntu: %w", err)
+		return fmt.Errorf("Could not unpack Ubuntu: %w", err)
 	}
 	return nil
 }

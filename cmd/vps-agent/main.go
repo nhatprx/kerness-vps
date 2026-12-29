@@ -18,6 +18,7 @@ import (
 
 	"vps-control/internal/agent"
 	"vps-control/internal/elevate"
+	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
 )
 
@@ -40,38 +41,44 @@ func main() {
 		return
 	}
 	var o options
-	flag.StringVar(&o.vm, "vm", "", "tên máy ảo, chỉ cần khi Hyper-V có nhiều máy ảo")
-	flag.IntVar(&o.cpu, "max-cpu", 0, "số vCPU tối đa mà dashboard được phép đặt")
-	flag.IntVar(&o.memoryGB, "max-memory", 0, "số GB RAM tối đa mà dashboard được phép đặt")
-	uninstalling := flag.Bool("uninstall", false, "gỡ agent khỏi máy này")
-	flag.BoolVar(&noWait, "no-wait", false, "đóng ngay khi xong, dành cho bộ cài")
+	flag.StringVar(&o.vm, "vm", "", "name of the virtual machine, only needed when Hyper-V has several")
+	flag.IntVar(&o.cpu, "max-cpu", 0, "most vCPUs that the dashboard may set")
+	flag.IntVar(&o.memoryGB, "max-memory", 0, "most GB of memory that the dashboard may set")
+	uninstalling := flag.Bool("uninstall", false, "remove the agent from this PC")
+	flag.BoolVar(&noWait, "no-wait", false, "close at the end, for the installer")
 	flag.Parse()
 
 	if elevate.IsNeeded() {
 		if err := elevate.Again(); err != nil {
-			finish(fmt.Errorf("cần quyền quản trị viên để cài: %w", err))
+			finish(terminal.Open(product), fmt.Errorf("This needs administrator rights. Open it again, and press Yes when Windows asks (%w)", err))
 		}
 		return
 	}
+	screen := terminal.Open(product)
 	if *uninstalling {
-		finish(uninstall())
+		finish(screen, uninstall(screen))
 	}
-	finish(install(o))
+	if !noWait {
+		screen.Card(product, "", terminal.Row{Text: "Lets the dashboard show this PC, and change the CPU and memory of the VPS."})
+	}
+	finish(screen, install(screen, o))
 }
+
+const product = "VPS Agent"
 
 var noWait bool
 
 // finish keeps the window open: it belongs to a double click, and would close before anyone can read it.
-func finish(err error) {
+func finish(screen *terminal.Screen, err error) {
 	code := 0
 	if err != nil {
-		fmt.Println("\nLỗi:", err)
+		screen.Fail("VPS Agent stopped", err)
 		code = 1
 	}
 	if !noWait {
-		fmt.Print("\nNhấn Enter để đóng.")
-		fmt.Scanln()
+		screen.Wait("Press Enter to close.")
 	}
+	screen.Close()
 	os.Exit(code)
 }
 

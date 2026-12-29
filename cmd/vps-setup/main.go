@@ -24,6 +24,7 @@ import (
 	"vps-control/internal/config"
 	"vps-control/internal/elevate"
 	"vps-control/internal/setup"
+	"vps-control/internal/terminal"
 )
 
 const (
@@ -33,8 +34,10 @@ const (
 
 	gigabyte    = 1 << 30
 	leastMemory = 8 // GB
-	leastDisk   = 60
 )
+
+// version is set by deploy/release.sh.
+var version string
 
 //go:embed payload
 var payload embed.FS
@@ -43,67 +46,71 @@ var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
 
 // plan is what the owner decided. It outlives the restart of Windows in a file that only administrators can read.
 type plan struct {
-	Name         string `json:"name"`
-	PasswordHash string `json:"passwordHash"`
+	Name string `json:"name"` // of the virtual machine
+	setup.Server
+	Drive string `json:"drive"` // the letter
 }
 
 // isTrial says that this VPS is only for trying out: the programs on Windows stay with the main one.
 func (p plan) isTrial() bool { return p.Name != usualName }
 
 type installer struct {
+	screen     *terminal.Screen
 	dir        string // private to administrators
 	powerShell string
 }
 
 func main() {
-	name := flag.String("name", usualName, "tên máy ảo; tên khác thì chỉ tạo VPS để thử")
-	resume := flag.Bool("resume", false, "tiếp tục sau khi Windows khởi động lại")
-	remove := flag.Bool("remove", false, "xóa VPS có tên ở -name và mọi dữ liệu của nó")
+	name := flag.String("name", usualName, "name of the virtual machine; with another name it is only a VPS for trying out")
+	resume := flag.Bool("resume", false, "continue after Windows has restarted")
+	remove := flag.Bool("remove", false, "remove the VPS called -name, all of its data and the programs on Windows")
 	flag.Parse()
 	if elevate.IsNeeded() { // started with a double click
 		err := elevate.Again()
 		if err == nil {
 			return // the other window goes on
 		}
-		fmt.Println("\nLỗi: cần quyền quản trị viên. Hãy mở lại chương trình và bấm Yes khi Windows hỏi:", err)
-		wait("Nhấn Enter để đóng.")
-		os.Exit(1)
+		end(terminal.Open(product), fmt.Errorf("Setup needs administrator rights. Open it again, and press Yes when Windows asks (%w)", err))
 	}
-	if err := run(*name, *resume, *remove); err != nil {
-		fmt.Println("\nLỗi:", err)
-		wait("Nhấn Enter để đóng.")
-		os.Exit(1)
-	}
-	wait("Nhấn Enter để đóng.")
+	screen := terminal.Open(product)
+	end(screen, run(screen, *name, *resume, *remove))
 }
 
-// removeCommand is what to type to start over.
+const product = "VPS Control"
+
+func end(screen *terminal.Screen, err error) {
+	code := 0
+	if err != nil {
+		screen.Fail("Setup stopped", err)
+		code = 1
+	}
+	screen.Wait("Press Enter to close.")
+	screen.Close()
+	os.Exit(code)
+}
+
+// removeCommand is what to type into PowerShell, as administrator, to start over.
 func removeCommand(name string) string {
 	self, err := os.Executable()
 	if err != nil {
 		self = "vps-setup.exe"
 	}
-	return fmt.Sprintf(`& "%s" -remove -name %s   (trong PowerShell quyền quản trị viên)`, self, name)
+	return fmt.Sprintf(`  & "%s" -remove -name %s`, self, name)
 }
 
-func wait(message string) {
-	fmt.Print("\n" + message)
-	fmt.Scanln()
-}
-
-func run(name string, resume, remove bool) error {
+func run(screen *terminal.Screen, name string, resume, remove bool) error {
 	if !validName.MatchString(name) {
-		return errors.New("tên chỉ gồm chữ thường không dấu, số và dấu gạch ngang")
+		return errors.New("The name can only have small letters, digits and hyphens")
 	}
-	in, err := newInstaller()
+	in, err := newInstaller(screen)
 	if err != nil {
 		return err
 	}
 	ctx := context.Background()
 	if remove {
-		return in.remove(ctx, name)
+		return in.remove(ctx, plan{Name: name})
 	}
-	fmt.Println("VPS Control\n===========")
+	screen.Card(product, version, terminal.Row{Text: "Your own server, on this PC."})
 	p := plan{Name: name}
 	saved := filepath.Join(in.dir, "plan.json")
 	if resume {
@@ -115,34 +122,35 @@ func run(name string, resume, remove bool) error {
 			return err
 		}
 	}
-	facts, err := in.check(ctx)
+	facts, drives, exists, err := in.look(ctx, p)
 	if err != nil {
 		return err
 	}
-	if facts.HyperV {
-		// From here on the task has done its work, whatever happens next.
-		if err := errors.Join(in.do(ctx, request{Action: "ready"}, nil), in.forget(ctx)); err != nil {
-			return err
-		}
-		exists, err := in.exists(ctx, p.Name)
-		if err != nil {
-			return err
-		}
-		if exists {
-			_ = os.Remove(saved)
-			return in.again(ctx, p)
-		}
+	if exists {
+		_ = os.Remove(saved)
+		return in.manage(ctx, p)
 	}
-	if err := facts.roomFor(p); err != nil {
+	if err := facts.fits(p); err != nil {
 		return err
 	}
-	if p.PasswordHash == "" {
-		fmt.Println("\nĐặt mật khẩu để vào dashboard. Hãy ghi lại, vì không có cách xem lại.")
-		password, err := config.AskPassword(false)
+	if p.Server.Name == "" {
+		if p.Server.Name, err = in.askName(); err != nil {
+			return err
+		}
+	}
+	drive, err := in.chooseDrive(drives, p)
+	if err != nil {
+		return err
+	}
+	p.Drive = drive.Letter
+	if p.RootHash == "" {
+		passwords, err := in.askPasswords(&p)
 		if err != nil {
 			return err
 		}
-		p.PasswordHash = config.HashPassword(password)
+		screen.Card("Ready", "", terminal.Row{Name: "Name", Text: p.Server.Name}, terminal.Row{Name: "Drive", Text: drive.Letter + ":  " + drive.String()},
+			terminal.Row{Name: "Passwords", Text: passwords})
+		screen.Wait("Press Enter to install, or close this window to stop.")
 	}
 	if !facts.HyperV {
 		raw, err := json.Marshal(p)
@@ -155,22 +163,107 @@ func run(name string, resume, remove bool) error {
 		return in.enableHyperV(ctx)
 	}
 	_ = os.Remove(saved)
-	return in.install(ctx, p, facts)
+	return in.install(ctx, p, facts, drive)
 }
 
-// again is for a computer that has this VPS already: finish an installation that broke off, or update.
+const usualServer = "vps"
+
+func (in installer) askName() (string, error) {
+	in.screen.Say("Name your server", "It is shown in the dashboard. Small letters, digits and hyphens. Press Enter for "+usualServer+".")
+	for {
+		name, err := in.screen.Ask("Name")
+		if err != nil {
+			return "", err
+		}
+		if name == "" {
+			return usualServer, nil
+		}
+		if err := setup.CheckName(name); err == nil {
+			return name, nil
+		} else {
+			in.screen.Warn(err.Error())
+		}
+	}
+}
+
+// askPasswords also returns what to say about them.
+func (in installer) askPasswords(p *plan) (summary string, err error) {
+	in.screen.Say("Password of the dashboard", "For signing in with your browser. Write it down: nobody can show it to you again.")
+	dashboard, err := in.screen.NewPassword(config.MinPasswordLength, setup.MaxRootPassword, "")
+	if err != nil {
+		return "", err
+	}
+	in.screen.Say("Password of root", "For signing in at the window of the VPS in Hyper-V Manager, if the dashboard ever fails. It does not work over the network.")
+	root, err := in.screen.NewPassword(config.MinPasswordLength, setup.MaxRootPassword, "Press Enter to use the same one.")
+	if err != nil {
+		return "", err
+	}
+	summary = "one for the dashboard, one for root"
+	if root == "" {
+		root, summary = dashboard, "the same one for the dashboard and for root"
+	}
+	p.PasswordHash = config.HashPassword(dashboard)
+	p.RootHash, err = setup.HashRoot(root)
+	return summary, err
+}
+
+// look finds out what this PC is, and whether it has this VPS already.
+func (in installer) look(ctx context.Context, p plan) (f facts, drives []drive, exists bool, err error) {
+	const checking = "Check this PC"
+	steps := in.screen.Steps(checking)
+	defer steps.End()
+	err = steps.Run(checking, func(step *terminal.Step) (err error) {
+		if f, err = in.check(ctx); err != nil {
+			return err
+		}
+		step.Result(fmt.Sprintf("%d threads, %d GB memory", f.Threads, f.memoryGB()))
+		if f.HyperV {
+			step.Detail("Waiting for Hyper-V")
+			// From here on the task has done its work, whatever happens next.
+			if err := errors.Join(in.do(ctx, request{Action: "ready"}, nil), in.forget(ctx)); err != nil {
+				return err
+			}
+			if exists, err = in.exists(ctx, p.Name); err != nil || exists {
+				return err
+			}
+		}
+		step.Detail("Looking at the drives")
+		return in.do(ctx, request{Action: "drives"}, &drives)
+	})
+	return f, drives, exists, err
+}
+
+// manage is for a computer that has this VPS already.
+func (in installer) manage(ctx context.Context, p plan) error {
+	goOn := terminal.Option{Name: "Update", Detail: "the programs on Windows. The VPS stays as it is"}
+	if _, err := os.Stat(in.key(p, windowsKey)); err == nil {
+		goOn = terminal.Option{Name: "Continue", Detail: "the installation that did not get to its end"}
+	}
+	in.screen.Say("This PC has a VPS already", "What do you want to do? Use the arrows, then Enter.")
+	chosen, err := in.screen.Choose([]terminal.Option{goOn, {Name: "Remove", Detail: "the VPS with all of its data, and everything that setup installed"}, {Name: "Nothing", Detail: "close this window"}})
+	switch {
+	case err != nil || chosen == 2:
+		return err
+	case chosen == 1:
+		return in.remove(ctx, p)
+	}
+	return in.again(ctx, p)
+}
+
+// again finishes an installation that broke off, or updates.
 func (in installer) again(ctx context.Context, p plan) error {
 	if _, err := os.Stat(in.key(p, windowsKey)); err == nil {
-		fmt.Println("\nLần cài trước chưa xong. Đang làm tiếp…")
 		if err := in.do(ctx, request{Action: "start", Name: p.Name}, nil); err != nil {
 			return err
 		}
-		return in.finish(ctx, p)
+		steps := in.screen.Steps(stepInside, lastStep(p))
+		defer steps.End()
+		return in.finish(ctx, p, steps)
 	}
 	return in.update(ctx, p)
 }
 
-func newInstaller() (installer, error) {
+func newInstaller(screen *terminal.Screen) (installer, error) {
 	files, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
 	if err != nil {
 		return installer{}, err
@@ -179,7 +272,7 @@ func newInstaller() (installer, error) {
 	if err != nil {
 		return installer{}, err
 	}
-	in := installer{filepath.Join(files, "VPS Control"), filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe")}
+	in := installer{screen, filepath.Join(files, "VPS Control"), filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe")}
 	if err := privateDir(in.dir, ""); err != nil {
 		return in, err
 	}
@@ -205,7 +298,7 @@ func privateDir(path, more string) error {
 		return err
 	}
 	// Everybody may create folders here, so one that somebody else has prepared is not to be trusted.
-	strange := fmt.Errorf("thư mục %s không phải do bộ cài này tạo. Hãy đổi tên hoặc xóa nó rồi chạy lại", path)
+	strange := fmt.Errorf("This setup did not make the folder %s. Rename or delete it, then try again", path)
 	handle, err := windows.CreateFile(name, windows.READ_CONTROL|windows.WRITE_DAC|windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil,
 		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
@@ -271,7 +364,6 @@ type facts struct {
 	Threads        int    `json:"threads"`
 	Virtualization bool   `json:"virtualization"`
 	HyperV         bool   `json:"hyperV"`
-	FreeDisk       int64  `json:"freeDisk"`
 	Cables         int    `json:"cables"`
 	OtherUser      bool   `json:"otherUser"`
 }
@@ -279,86 +371,67 @@ type facts struct {
 func (f facts) memoryGB() int { return int((f.Memory + gigabyte/2) / gigabyte) }
 
 func (in installer) check(ctx context.Context) (facts, error) {
-	fmt.Println("Đang kiểm tra máy…")
 	var f facts
 	if err := in.do(ctx, request{Action: "facts"}, &f); err != nil {
 		return f, err
 	}
 	switch {
 	case strings.HasPrefix(f.Edition, "Core"):
-		return f, errors.New("bản Windows Home không có Hyper-V. Cần Windows Pro")
+		return f, errors.New("Windows Home has no Hyper-V. This needs Windows Pro")
 	case f.OtherUser:
-		return f, errors.New("người đang dùng máy không phải quản trị viên. Hãy đăng nhập Windows bằng tài khoản quản trị viên rồi chạy lại")
+		return f, errors.New("The person who uses this PC now is not an administrator. Sign in to Windows as an administrator, then try again")
 	case !f.Virtualization:
-		return f, errors.New("ảo hóa đang tắt trong BIOS. Hãy bật Intel VT-x hoặc AMD-V (SVM) trong BIOS rồi chạy lại")
+		return f, errors.New("Virtualization is off. Turn on Intel VT-x or AMD-V (SVM) in the BIOS, then try again")
 	case f.memoryGB() < leastMemory:
-		return f, fmt.Errorf("máy cần ít nhất %d GB RAM", leastMemory)
+		return f, fmt.Errorf("This PC needs at least %d GB of memory", leastMemory)
 	}
 	return f, nil
 }
 
-// roomFor is asked only before a new VPS is made.
-func (f facts) roomFor(p plan) error {
-	switch {
-	case f.FreeDisk < leastDisk*gigabyte:
-		return fmt.Errorf("ổ đĩa Windows cần còn trống ít nhất %d GB", leastDisk)
-	case f.Cables == 0 && !p.isTrial():
+// fits is asked only before a new VPS is made.
+func (f facts) fits(p plan) error {
+	if f.Cables == 0 && !p.isTrial() {
 		// Over Wi-Fi most access points refuse a second computer, and Hyper-V's own network changes with every restart.
-		return errors.New("máy này chưa cắm dây mạng. Hãy cắm dây từ modem vào máy rồi chạy lại")
+		return errors.New("This PC has no network cable. Connect it to your router with one, then try again")
 	}
 	return nil
 }
 
 func (in installer) enableHyperV(ctx context.Context) error {
-	fmt.Println("\nĐang bật Hyper-V, mất vài phút…")
-	// A copy, since the downloaded file may be gone after the restart, and other programs could change it there.
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	program := filepath.Join(in.dir, "vps-setup.exe")
-	if !strings.EqualFold(self, program) {
-		raw, err := os.ReadFile(self)
+	const enabling = "Turn on Hyper-V"
+	steps := in.screen.Steps(enabling)
+	defer steps.End()
+	err := steps.Run(enabling, func(step *terminal.Step) error {
+		step.Detail("This is a part of Windows. It takes a few minutes")
+		// A copy, since the downloaded file may be gone after the restart, and other programs could change it there.
+		self, err := os.Executable()
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(program, raw, 0o700); err != nil {
+		program := filepath.Join(in.dir, "vps-setup.exe")
+		if !strings.EqualFold(self, program) {
+			raw, err := os.ReadFile(self)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(program, raw, 0o700); err != nil {
+				return err
+			}
+		}
+		if err := in.do(ctx, request{Action: "enable"}, nil); err != nil {
 			return err
 		}
-	}
-	if err := in.do(ctx, request{Action: "enable"}, nil); err != nil {
+		return in.do(ctx, request{Action: "resume", Program: program}, nil)
+	})
+	steps.End()
+	if err != nil {
 		return err
 	}
-	if err := in.do(ctx, request{Action: "resume", Program: program}, nil); err != nil {
-		return err
-	}
-	wait("Windows cần khởi động lại một lần. Hãy lưu việc đang làm, rồi nhấn Enter.\nSau khi bạn đăng nhập lại, bộ cài tự chạy tiếp. ")
+	in.screen.Say("Windows has to restart once", "Save your work first. After you sign in again, this setup goes on by itself.")
+	in.screen.Wait("Press Enter to restart now.")
 	if err := exec.Command("shutdown.exe", "/r", "/t", "3").Run(); err != nil {
 		return err
 	}
 	time.Sleep(time.Minute)
-	return nil
-}
-
-func (in installer) remove(ctx context.Context, name string) error {
-	fmt.Printf("Sắp xóa hẳn VPS %q và MỌI dữ liệu bên trong. Gõ lại tên để đồng ý: ", name)
-	var typed string
-	fmt.Scanln(&typed)
-	if typed != name {
-		return errors.New("tên không khớp, không xóa gì")
-	}
-	p := plan{Name: name}
-	if err := in.do(ctx, request{Action: "remove", Name: name, Folder: in.folder(p)}, nil); err != nil {
-		return err
-	}
-	if err := errors.Join(os.RemoveAll(in.folder(p)), os.RemoveAll(in.key(p, ""))); err != nil {
-		return err
-	}
-	if !p.isTrial() {
-		if err := removeAgent(); err != nil {
-			return err
-		}
-	}
-	fmt.Println("Đã xóa.")
 	return nil
 }

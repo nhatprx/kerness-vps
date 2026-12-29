@@ -8,8 +8,8 @@ set -eu
 user=$1
 step=${2:-all}
 here=$(dirname "$0")
-[ "$(id -u)" = 0 ] || { echo "Cần chạy bằng sudo" >&2; exit 1; }
-[ "$user" != root ] || { echo "Hãy dùng một user thường, không dùng root" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || { echo "Please run this with sudo" >&2; exit 1; }
+[ "$user" != root ] || { echo "Use an ordinary user, not root" >&2; exit 1; }
 id "$user" >/dev/null
 
 # Puts a unit in place: unit NAME [CHANGED]. It restarts only when it is new, or when CHANGED says that its program is:
@@ -51,7 +51,7 @@ systemctl enable -q vps-control-recover
 
 # Incus runs the projects, and ZFS gives each of them a disk with a size of its own.
 if ! command -v incus >/dev/null || ! command -v zpool >/dev/null; then
-  echo "Đang cài Incus và ZFS…"
+  echo "Installing Incus and ZFS…"
   export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
   apt-get update -qq
   apt-get -o DPkg::Lock::Timeout=300 install -y -qq incus zfsutils-linux iptables >/dev/null

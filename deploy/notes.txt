@@ -1,3 +1,3 @@
-Backups: every night the VPS keeps a copy of each project, for seven days. One click brings a project back.
-Backups can also go to a place outside the VPS, encrypted, so that everything can be restored on a new VPS.
-The installer no longer waits forever when the disk for projects is not ready at once.
+The installer has a new look, and asks for the name of the server, the drive, and a password for root.
+The programs on Windows and the messages of the VPS are in English.
+Everything can be removed again from the list of apps in Windows.

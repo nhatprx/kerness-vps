@@ -54,7 +54,7 @@ func New(settings Settings, vm VM, sensors Sensors) *Agent {
 }
 
 // ConnectedLog starts the log line that says that both the VPS and Hyper-V answer. The installer waits for it.
-const ConnectedLog = "Đã kết nối VPS"
+const ConnectedLog = "Connected to the VPS"
 
 const (
 	retryEvery    = 5 * time.Second
@@ -72,7 +72,7 @@ func (a *Agent) Run(ctx context.Context, key *tunnel.KeyFile) {
 		err := a.session(ctx, key)
 		// Only log what is new: the VPS may be off for days.
 		if text := fmt.Sprint(err); ctx.Err() == nil && text != lastError {
-			log.Printf("Chưa kết nối được VPS, sẽ thử lại liên tục: %s", text)
+			log.Printf("Could not connect to the VPS, and keeps trying: %s", text)
 			lastError = text
 		}
 		select {
@@ -108,9 +108,9 @@ func (a *Agent) Serve(ctx context.Context, conn *websocket.Conn) error {
 	defer conn.CloseNow()
 	hello := a.status(ctx)
 	if hello.Error != "" {
-		log.Printf("Không đọc được máy ảo: %s", hello.Error)
+		log.Printf("Could not read the virtual machine: %s", hello.Error)
 	} else {
-		log.Printf("%s và đọc được máy ảo %s", ConnectedLog, a.settings.VMName)
+		log.Printf("%s, and the virtual machine %s answers", ConnectedLog, a.settings.VMName)
 	}
 	if err := write(ctx, conn, hello); err != nil {
 		return err
@@ -163,7 +163,7 @@ func (a *Agent) report(ctx context.Context, conn *websocket.Conn) {
 	for {
 		m, err := a.sensors.Read()
 		if err != nil {
-			log.Printf("Không đọc được số liệu của máy: %v", err)
+			log.Printf("Could not read the numbers of this PC: %v", err)
 			return
 		}
 		if write(ctx, conn, host.Reply{Machine: &m}) != nil {
@@ -234,7 +234,7 @@ func needsRestart(now host.Status, c host.Config) bool {
 
 func (a *Agent) restart(ctx context.Context, c host.Config) {
 	defer a.busy.Unlock()
-	log.Printf("Tắt máy ảo để đổi thành %d vCPU, RAM %d đến %d GB", c.CPU, c.MinGB, c.MaxGB)
+	log.Printf("Stopping the virtual machine to change it to %d vCPU and %d to %d GB of memory", c.CPU, c.MinGB, c.MaxGB)
 	result := host.Reply{Notice: fmt.Sprintf("Changed the VPS to %d vCPU and %d to %d GB RAM", c.CPU, c.MinGB, c.MaxGB)}
 	if err := a.vm.Configure(ctx, c, true); err != nil {
 		result = host.Reply{Notice: "Could not change the resources of the VPS: " + err.Error(), Error: err.Error()}

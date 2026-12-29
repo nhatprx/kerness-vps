@@ -23,9 +23,8 @@ const (
 	Owner = "owner"
 
 	// temporaryLife is how long a password that the owner passes on opens the first sign-in.
-	temporaryLife     = 3 * 24 * time.Hour
-	maxPasswordLength = 200
-	maxMembers        = 100
+	temporaryLife = 3 * 24 * time.Hour
+	maxMembers    = 100
 )
 
 // Right is what a member may do with one project. Everything else belongs to the owner.
@@ -72,7 +71,7 @@ var (
 	ErrNameTaken     = errors.New("There is already a person with this name")
 	ErrBadName       = errors.New("A name can only have lowercase letters a to z, numbers and hyphens. It starts with a letter or number and has at most 31 characters")
 	ErrBadRight      = errors.New("This permission is not valid")
-	ErrBadPassword   = fmt.Errorf("The password must have %d to %d characters", config.MinPasswordLength, maxPasswordLength)
+	ErrBadPassword   = fmt.Errorf("The password must have %d to %d characters", config.MinPasswordLength, config.MaxPasswordLength)
 	ErrSamePassword  = errors.New("Choose a password that is different from the current one")
 	ErrTooMany       = fmt.Errorf("There can be at most %d people", maxMembers)
 	ErrWrongPassword = errors.New("Wrong password")
@@ -293,7 +292,7 @@ func (m *Manager) ResetPassword(id string) (password string, err error) {
 
 // SetPassword is for the person's own choice. It returns the person as they are from now on.
 func (m *Manager) SetPassword(p Person, password string) (Person, error) {
-	if n := utf8.RuneCountInString(password); n < config.MinPasswordLength || n > maxPasswordLength {
+	if n := utf8.RuneCountInString(password); n < config.MinPasswordLength || n > config.MaxPasswordLength {
 		return Person{}, ErrBadPassword
 	}
 	hash := m.hash(password)

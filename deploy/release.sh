@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 repo=nhatprx/vps-setup
 payload=cmd/vps-setup/payload
 version=$(date -u +%Y.%m.%d-%H%M) # in UTC, so that it never goes back
-build() { go build -trimpath -ldflags="-s -w -X vps-control/internal/update.Version=$version" "$@"; }
+build() { go build -trimpath -ldflags="-s -w -X vps-control/internal/update.Version=$version -X main.version=$version" "$@"; }
 
 go build -o bin/vps-release ./cmd/vps-release # now, since GOOS below stays set in some shells
 bin/vps-release check

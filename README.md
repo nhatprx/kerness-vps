@@ -27,17 +27,18 @@ irm https://raw.githubusercontent.com/nhatprx/vps-setup/main/cai.ps1 | iex
 
 Khi kho [vps-setup](https://github.com/nhatprx/vps-setup) đang để riêng tư thì dòng trên không tải được. Hãy đăng nhập GitHub trong trình duyệt, tải `vps-setup.exe` ở [trang phát hành](https://github.com/nhatprx/vps-setup/releases) rồi bấm đúp. Nếu Windows báo chương trình lạ, chọn *More info*, *Run anyway*.
 
-Bấm **Yes** khi Windows hỏi quyền, đặt mật khẩu dashboard. Windows khởi động lại một lần để bật Hyper-V, sau khi đăng nhập thì bộ cài tự chạy tiếp và mở dashboard khi xong.
+Bấm **Yes** khi Windows hỏi quyền. Bộ cài (tiếng Anh) hỏi tên máy chủ, ổ đĩa để cài, mật khẩu dashboard và mật khẩu root. Mật khẩu root chỉ dùng ở cửa sổ của máy ảo trong Hyper-V Manager, khi dashboard hỏng: SSH chỉ nhận khóa. Windows khởi động lại một lần để bật Hyper-V, sau khi đăng nhập thì bộ cài tự chạy tiếp và mở dashboard khi xong.
 
-**Cần có:** Windows 10 hoặc 11 bản Pro 64-bit, ảo hóa bật trong BIOS, 8 GB RAM, trống 60 GB ở ổ đĩa Windows, máy cắm dây mạng.
+**Cần có:** Windows 10 hoặc 11 bản Pro 64-bit, ảo hóa bật trong BIOS, 8 GB RAM, một ổ gắn trong còn trống 60 GB, máy cắm dây mạng.
 
 Trong bộ cài và kho đó không có khóa hay mật khẩu nào, tất cả được tạo trên máy của bạn.
 
 | Muốn | Cách làm |
 |---|---|
-| Cập nhật chương trình trên Windows | Chạy lại đúng dòng trên, hoặc tải và mở `vps-setup.exe` mới |
+| Cập nhật chương trình trên Windows | Chạy lại đúng dòng trên, hoặc tải và mở `vps-setup.exe` mới, chọn *Update* |
+| Gỡ sạch VPS khỏi máy | Windows *Settings*, *Apps*, *VPS Control*, *Uninstall*; hoặc mở `vps-setup.exe`, chọn *Remove* |
 | Thử bộ cài mà không đụng VPS chính | Chạy `$env:VPS_SETUP='-name vps-test'` trước, rồi chạy dòng trên |
-| Xóa một VPS và toàn bộ dữ liệu của nó | Chạy `$env:VPS_SETUP='-remove -name vps-test'` trước, rồi chạy dòng trên |
+| Xóa một VPS thử và toàn bộ dữ liệu của nó | Chạy `$env:VPS_SETUP='-remove -name vps-test'` trước, rồi chạy dòng trên |
 
 ### Thêm máy Mac
 
@@ -243,7 +244,7 @@ VPS tự xem có phiên bản mới không, 6 giờ một lần, và báo trong 
 
 ### Gỡ cài đặt
 
-Xóa VPS cùng toàn bộ dữ liệu: xem bảng ở phần Cài đặt, với tên `vps`. Gỡ agent, trong PowerShell quyền quản trị viên: `& "C:\Program Files\VPS Agent\vps-agent.exe" -uninstall`. Gỡ kết nối: `& "$env:APPDATA\VPS Control\vps-connect.exe" uninstall`.
+Windows *Settings*, *Apps*, *VPS Control*, *Uninstall*; hoặc mở `vps-setup.exe` rồi chọn *Remove*; hoặc trong PowerShell quyền quản trị viên: `& "C:\Program Files\VPS Control\vps-setup.exe" -remove`. Phải gõ `delete` để đồng ý. Cách nào cũng xóa máy ảo và toàn bộ dữ liệu của nó, `vps-agent`, `vps-connect`, card mạng ảo và các file đã tải. Hyper-V vẫn bật và Windows vẫn không tự ngủ, chỉnh trong cài đặt của Windows. Trên máy khác: `vps-connect uninstall`.
 
 ## Bảo mật
 
@@ -281,6 +282,7 @@ go test ./...
 | `internal/accounts` | Người dùng, mật khẩu và quyền trên từng project |
 | `internal/project` | Project, qua API của Incus |
 | `internal/host`, `internal/agent` | Hai đầu của đường nói chuyện với máy Windows |
+| `internal/terminal` | Giao diện trong cửa sổ dòng lệnh, dùng chung cho `vps-setup`, `vps-agent`, `vps-connect` |
 | `internal/setup` | Phần của bộ cài không cần Windows: ổ đĩa, đĩa cấu hình, lần khởi động đầu của VPS |
 | `internal/tunnel` | WireGuard và danh sách thiết bị |
 | `internal/pool` | Đường tới Agent Pool |

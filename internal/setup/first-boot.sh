@@ -15,7 +15,7 @@ trap finish EXIT
 exec >"$log" 2>&1
 
 # Downloads go on where they stopped, so trying again is cheap.
-say "step Đang tải Docker, Incus và ZFS"
+say "step Downloading Docker, Incus and ZFS"
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
 for try in $(seq 40); do
   if apt-get -o APT::Update::Error-Mode=any -o Acquire::http::Timeout=15 update &&
@@ -24,20 +24,20 @@ for try in $(seq 40); do
     break
   fi
   [ "$try" != 40 ] || exit 1
-  say "step Mạng chậm hoặc máy chủ Ubuntu đang bận, thử lại lần $try"
+  say "step The network is slow or Ubuntu is busy. Trying again, number $try"
   sleep 10
 done
 ufw allow 22/tcp
 ufw --force enable
 
-say "step Đang cài dashboard"
+say "step Installing the dashboard"
 install -d -m 700 -o "$user" -g "$user" /var/lib/vps-control
 for file in config.json tunnel.json; do
   install -m 600 -o "$user" -g "$user" "$here/$file" /var/lib/vps-control/
 done
 sh "$here/install.sh" "$user"
 
-say "step Đang khởi động dashboard"
+say "step Starting the dashboard"
 for try in $(seq 60); do
   sleep 2
   if ss -lunH | grep -q ':51820 '; then break; fi

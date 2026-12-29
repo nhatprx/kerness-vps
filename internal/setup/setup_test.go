@@ -68,7 +68,16 @@ func TestWriteVHD(t *testing.T) {
 
 func TestSeed(t *testing.T) {
 	big := bytes.Repeat([]byte("x"), 3*sector+5)
-	seed, err := NewSeed(t.TempDir(), "a hash", map[string][]byte{"vps-control-firewall.service": []byte("unit"), "vps-control": big})
+	root, err := HashRoot("a password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []Server{{"Bad name", "a hash", root}, {"-x", "a hash", root}, {"x\nruncmd:", "a hash", root}, {"box", "a hash", "x\"}"}, {"box", "a hash", ""}} {
+		if _, err := NewSeed(t.TempDir(), bad, nil); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	seed, err := NewSeed(t.TempDir(), Server{"box-1", "a hash", root}, map[string][]byte{"vps-control-firewall.service": []byte("unit"), "vps-control": big})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +107,9 @@ func TestSeed(t *testing.T) {
 	if !bytes.Equal(read["vps-control"], big) || !bytes.HasPrefix(read["user-data"], []byte("#cloud-config\n")) || len(read) != 7 {
 		t.Errorf("%d files", len(read))
 	}
+	if text := string(read["user-data"]); !strings.Contains(text, "\nhostname: box-1\n") || !strings.Contains(text, `password: "`+root+`"`) || strings.Contains(text, "@") {
+		t.Errorf("user-data:\n%s", text)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), read["config.json"], 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -109,8 +121,8 @@ func TestSeed(t *testing.T) {
 func TestFollow(t *testing.T) {
 	var steps []string
 	step := func(s string) { steps = append(steps, s) }
-	ip, err := Follow(strings.NewReader("[ 1.0] kernel\r\n@@vps step Một\r\nnoise @@vps ready 192.168.1.8\r\n"), step)
-	if err != nil || ip.String() != "192.168.1.8" || len(steps) != 1 || steps[0] != "Một" {
+	ip, err := Follow(strings.NewReader("[ 1.0] kernel\r\n@@vps step One\r\nnoise @@vps ready 192.168.1.8\r\n"), step)
+	if err != nil || ip.String() != "192.168.1.8" || len(steps) != 1 || steps[0] != "One" {
 		t.Errorf("%v, %v, %q", ip, err, steps)
 	}
 	for _, output := range []string{"@@vps log no space left\n@@vps failed\n", "cut off"} {

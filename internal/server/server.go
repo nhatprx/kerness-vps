@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 
+	"vps-control/internal/accounts"
 	"vps-control/internal/cloudflare"
 	"vps-control/internal/dyndns"
 	"vps-control/internal/host"
@@ -25,9 +26,9 @@ import (
 // Network is the tunnel that every request comes through.
 type Network interface {
 	Host() string
-	Authorize(remoteAddr string) (agent bool, err error)
+	Authorize(remoteAddr string) (tunnel.Caller, error)
 	Devices(ctx context.Context, remoteAddr string) ([]tunnel.Device, error)
-	AddDevice(name string) (file string, err error)
+	AddDevice(person, name string) (file string, err error)
 	RemoveDevice(name string) error
 	ReplaceAgent() (file string, err error)
 	Addresses() []string
@@ -55,91 +56,113 @@ type Machine interface {
 
 // Parts is what the dashboard is made of.
 type Parts struct {
-	Network      Network
-	Machine      Machine
-	Projects     Projects
-	Windows      Windows
-	DynDNS       DynDNS
-	Pool         Pool
-	Domains      Domains
-	Updates      Updates
-	Store        *store.Store
-	Monitor      *monitor.Monitor
-	PasswordHash string
-	UI           fs.FS
+	Network  Network
+	Accounts *accounts.Manager
+	Machine  Machine
+	Projects Projects
+	Windows  Windows
+	DynDNS   DynDNS
+	Pool     Pool
+	Domains  Domains
+	Updates  Updates
+	Store    *store.Store
+	Monitor  *monitor.Monitor
+	UI       fs.FS
 }
 
 type server struct {
 	Parts
 	sessions *sessions
+	requests requests
 }
 
 // Sites are the handlers of the tunnel's ports.
 type Sites struct{ Dashboard, PoolUI, PoolAPI http.Handler }
 
 // New builds the handlers. Sessions and open sockets end when ctx does.
-func New(ctx context.Context, parts Parts) Sites {
-	s := &server{parts, &sessions{base: ctx, passwordHash: parts.PasswordHash, live: map[string]session{}}}
+func New(ctx context.Context, parts Parts) Sites { return build(ctx, parts).sites() }
 
-	private := http.NewServeMux()
-	private.Handle("POST /api/logout", api(s.logout))
-	private.Handle("GET /api/snapshot", api(s.snapshot))
-	private.Handle("GET /api/history", api(s.history))
-	private.Handle("GET /api/events", api(s.events))
-	private.Handle("GET /api/devices", api(s.devices))
-	private.Handle("POST /api/devices", api(s.addDevice))
-	private.Handle("DELETE /api/devices/{name}", api(s.removeDevice))
-	private.Handle("GET /api/endpoint", api(s.endpoint))
-	private.Handle("PUT /api/endpoint", api(s.setEndpoint))
-	private.Handle("GET /api/dyndns", api(s.dynDNS))
-	private.Handle("PUT /api/dyndns", api(s.setDynDNS))
-	private.Handle("POST /api/vm/power", api(s.power))
-	private.Handle("GET /api/projects", api(s.listProjects))
-	private.Handle("POST /api/projects", api(s.createProject))
-	private.Handle("PUT /api/projects/{name}", api(s.configureProject))
-	private.Handle("POST /api/projects/{name}/state", api(s.setProjectState))
-	private.Handle("DELETE /api/projects/{name}", api(s.deleteProject))
-	private.Handle("GET /api/domains", api(s.domains))
-	private.Handle("PUT /api/domains/{name}", api(s.setDomain))
-	private.Handle("DELETE /api/domains/{name}", api(s.removeDomain))
-	private.Handle("DELETE /api/domains", api(s.disconnectDomains))
-	private.Handle("GET /api/host", api(s.hostState))
-	private.Handle("PUT /api/host", api(s.configureHost))
-	private.Handle("POST /api/host/agent", api(s.replaceAgent))
-	private.Handle("GET /api/pool", api(s.poolState))
-	private.Handle("POST /api/pool/keys", api(s.addPoolKey))
-	private.Handle("POST /api/pool/codex", api(s.finishCodex))
-	private.Handle("GET /api/containers", api(s.containers))
-	private.Handle("POST /api/containers", api(s.containerAction))
-	private.Handle("GET /api/containers/logs", api(s.containerLogs))
-	private.Handle("GET /api/services", api(s.services))
-	private.Handle("POST /api/services", api(s.serviceAction))
-	private.Handle("GET /api/services/logs", api(s.serviceLogs))
-	private.Handle("GET /api/processes", api(s.processes))
-	private.Handle("GET /api/settings", api(s.settings))
-	private.Handle("PUT /api/settings", api(s.saveSettings))
-	private.Handle("POST /api/settings/telegram-test", api(s.testTelegram))
-	private.Handle("GET /api/update", api(s.updateState))
-	private.Handle("POST /api/update", api(s.startUpdate))
-	private.Handle("POST /api/update/check", api(s.checkUpdate))
-	private.Handle("POST /api/update/key", api(s.createUpdateKey))
-	private.Handle("DELETE /api/update/key", api(s.deleteUpdateKey))
-	private.HandleFunc("GET /ws/live", s.live)
-	private.HandleFunc("GET /ws/terminal", s.terminal)
+func build(ctx context.Context, parts Parts) *server {
+	return &server{Parts: parts, sessions: newSessions(ctx), requests: requests{open: map[*func()]struct{}{}}}
+}
+
+func (s *server) sites() Sites {
+	private := s.routes()
 
 	// Everything under /api/ and /ws/ needs a session because of where it is mounted, not because of
 	// what the URL looks like. A new private route cannot be left open by mistake.
 	public := http.NewServeMux()
+	public.Handle("GET /api/login", api(s.loginForm))
 	public.Handle("POST /api/login", api(s.login))
-	public.Handle("/api/", s.requireSession(private))
-	public.Handle("/ws/", s.requireSession(private))
+	public.Handle("/api/", private.mux)
+	public.Handle("/ws/", private.mux)
 	public.Handle("/", http.FileServerFS(s.UI))
 
 	return Sites{
 		Dashboard: s.guard(http.NewCrossOriginProtection().Handler(public)),
 		PoolUI:    s.poolUI(),
-		PoolAPI:   s.devicesOnly(s.Pool.API()),
+		PoolAPI:   s.whileAllowed(s.ownersDevice, s.Pool.API()),
 	}
+}
+
+// routes lists all that needs a session, each with who may use it. See rule.
+func (s *server) routes() *router {
+	private := s.newRouter()
+	private.handle("POST /api/logout", ownAccount, api(s.logout))
+	private.handle("GET /api/me", ownAccount, api(s.me))
+	private.handle("PUT /api/me/password", ownAccount, api(s.changePassword))
+	private.handle("GET /api/people", ownerOnly, api(s.people))
+	private.handle("POST /api/people", ownerOnly, api(s.addPerson))
+	private.handle("DELETE /api/people/{person}", ownerOnly, api(s.removePerson))
+	private.handle("PUT /api/people/{person}/rights", ownerOnly, api(s.setRights))
+	private.handle("PUT /api/people/{person}/state", ownerOnly, api(s.setPersonState))
+	private.handle("POST /api/people/{person}/password", ownerOnly, api(s.resetPassword))
+	private.handle("POST /api/people/{person}/sign-out", ownerOnly, api(s.signOutPerson))
+	private.handle("GET /api/snapshot", ownerOnly, api(s.snapshot))
+	private.handle("GET /api/history", ownerOnly, api(s.history))
+	private.handle("GET /api/events", ownerOnly, api(s.events))
+	private.handle("GET /api/devices", ownerOnly, api(s.devices))
+	private.handle("POST /api/devices", ownerOnly, api(s.addDevice))
+	private.handle("DELETE /api/devices/{name}", ownerOnly, api(s.removeDevice))
+	private.handle("GET /api/endpoint", ownerOnly, api(s.endpoint))
+	private.handle("PUT /api/endpoint", ownerOnly, api(s.setEndpoint))
+	private.handle("GET /api/dyndns", ownerOnly, api(s.dynDNS))
+	private.handle("PUT /api/dyndns", ownerOnly, api(s.setDynDNS))
+	private.handle("POST /api/vm/power", ownerOnly, api(s.power))
+	private.handle("GET /api/projects", anyMember, api(s.listProjects))
+	private.handle("POST /api/projects", ownerOnly, api(s.createProject))
+	private.handle("PUT /api/projects/{project}", ownerOnly, api(s.configureProject))
+	private.handle("POST /api/projects/{project}/state", onProject(accounts.Manage), api(s.setProjectState))
+	private.handle("DELETE /api/projects/{project}", ownerOnly, api(s.deleteProject))
+	private.handle("GET /api/domains", anyMember, api(s.domains))
+	private.handle("PUT /api/projects/{project}/domains/{domain}", onProject(accounts.Manage), api(s.setDomain))
+	private.handle("DELETE /api/projects/{project}/domains/{domain}", onProject(accounts.Manage), api(s.removeDomain))
+	private.handle("DELETE /api/domains", ownerOnly, api(s.disconnectDomains))
+	private.handle("GET /api/host", ownerOnly, api(s.hostState))
+	private.handle("PUT /api/host", ownerOnly, api(s.configureHost))
+	private.handle("POST /api/host/agent", ownerOnly, api(s.replaceAgent))
+	private.handle("GET /api/pool", ownerOnly, api(s.poolState))
+	private.handle("POST /api/pool/keys", ownerOnly, api(s.addPoolKey))
+	private.handle("POST /api/pool/codex", ownerOnly, api(s.finishCodex))
+	private.handle("GET /api/containers", ownerOnly, api(s.containers))
+	private.handle("POST /api/containers", ownerOnly, api(s.containerAction))
+	private.handle("GET /api/containers/logs", ownerOnly, api(s.containerLogs))
+	private.handle("GET /api/services", ownerOnly, api(s.services))
+	private.handle("POST /api/services", ownerOnly, api(s.serviceAction))
+	private.handle("GET /api/services/logs", ownerOnly, api(s.serviceLogs))
+	private.handle("GET /api/processes", ownerOnly, api(s.processes))
+	private.handle("GET /api/settings", ownerOnly, api(s.settings))
+	private.handle("PUT /api/settings", ownerOnly, api(s.saveSettings))
+	private.handle("POST /api/settings/telegram-test", ownerOnly, api(s.testTelegram))
+	private.handle("GET /api/update", ownerOnly, api(s.updateState))
+	private.handle("POST /api/update", ownerOnly, api(s.startUpdate))
+	private.handle("POST /api/update/check", ownerOnly, api(s.checkUpdate))
+	private.handle("POST /api/update/key", ownerOnly, api(s.createUpdateKey))
+	private.handle("DELETE /api/update/key", ownerOnly, api(s.deleteUpdateKey))
+	private.handle("GET /ws/live", ownerOnly, http.HandlerFunc(s.live))
+	private.handle("GET /ws/terminal", ownerOnly, http.HandlerFunc(s.machineTerminal))
+	private.handle("GET /ws/projects/{project}/terminal", onProject(accounts.Manage), http.HandlerFunc(s.projectTerminal))
+	return private
 }
 
 // guard runs before everything else: it sets security headers and turns away unknown hosts and devices.
@@ -153,20 +176,20 @@ func (s *server) guard(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy", policy)
 		if r.Host != s.Network.Host() && r.Host != tunnel.LocalHost { // blocks DNS rebinding
-			fail(w, failure{http.StatusForbidden, "This address is not allowed"})
+			fail(w, errBadAddress)
 			return
 		}
-		agent, err := s.Network.Authorize(r.RemoteAddr)
+		caller, err := s.caller(r)
 		if err != nil {
 			log.Printf("Refused %s: %v", r.RemoteAddr, err)
-			fail(w, failure{http.StatusForbidden, "This device is not allowed"})
+			fail(w, errBadDevice)
 			return
 		}
 		if r.URL.Path == tunnel.AddressesPath && r.Method == http.MethodGet { // for programs, which have no session
 			reply(w, http.StatusOK, s.Network.Addresses())
 			return
 		}
-		if agent {
+		if caller.Agent {
 			s.agentOnly(w, r)
 			return
 		}
@@ -174,21 +197,6 @@ func (s *server) guard(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
-
-type sessionKey struct{}
-
-func (s *server) requireSession(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		found, ok := s.sessions.find(r)
-		if !ok {
-			fail(w, failure{http.StatusUnauthorized, "You are not signed in"})
-			return
-		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), sessionKey{}, found)))
-	})
-}
-
-func currentSession(r *http.Request) session { return r.Context().Value(sessionKey{}).(session) }
 
 // failure is an error with a specific HTTP status.
 type failure struct {
@@ -230,6 +238,8 @@ func fail(w http.ResponseWriter, err error) {
 	case errors.As(err, &input), errors.As(err, &refused), errors.Is(err, pool.ErrBadAddress), errors.Is(err, pool.ErrNoSignIn), errors.Is(err, pool.ErrOldAddress),
 		errors.Is(err, system.ErrBadName), errors.Is(err, store.ErrBadRange),
 		errors.Is(err, tunnel.ErrBadName), errors.Is(err, tunnel.ErrNameTaken), errors.Is(err, tunnel.ErrNoDevice), errors.Is(err, tunnel.ErrBadEndpoint),
+		errors.Is(err, accounts.ErrNoPerson), errors.Is(err, accounts.ErrNameTaken), errors.Is(err, accounts.ErrBadName), errors.Is(err, accounts.ErrBadRight),
+		errors.Is(err, accounts.ErrBadPassword), errors.Is(err, accounts.ErrSamePassword), errors.Is(err, accounts.ErrTooMany),
 		errors.Is(err, cloudflare.ErrBadName), errors.Is(err, cloudflare.ErrBadToken),
 		errors.Is(err, update.ErrRunning), errors.Is(err, update.ErrNoOffer), errors.Is(err, update.ErrHasKey):
 		status = http.StatusBadRequest

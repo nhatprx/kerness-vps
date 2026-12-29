@@ -31,7 +31,7 @@ export function UpdatePanel() {
     title: `Update to ${version}?`, button: 'Update',
     text: 'The dashboard stops for up to a minute, and you sign in again afterwards. Open terminals close, and SSH and Agent Pool connections from your devices break off. '
       + 'Projects keep running. Their websites can pause for a few seconds. '
-      + `If the new version does not work, the VPS goes back to ${current || 'the old one'} by itself. Changes that you make in the dashboard before the update is finished can be lost.`,
+      + `If the new version does not work, the VPS goes back to ${current || 'the old one'} by itself. You cannot change anything in the dashboard until it is finished.`,
     action: async () => { await api('/update', 'POST', { version }); await reload() },
   })
   // Browsers offer the clipboard only to HTTPS and localhost, so not at the VPS's own address.

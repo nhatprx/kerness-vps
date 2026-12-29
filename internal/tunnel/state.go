@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"vps-control/internal/accounts"
 	"vps-control/internal/config"
 )
 
@@ -42,6 +43,7 @@ var (
 	ErrNameTaken   = errors.New("There is already a device with this name")
 	ErrNoDevice    = errors.New("This device does not exist")
 	ErrBadEndpoint = errors.New("Addresses must be IPs or domain names, with or without a port, with commas between them. Example: 203.0.113.5, vps.example.com:51820")
+	errNoPerson    = errors.New("A device must belong to a person")
 	errFull        = errors.New("There are no addresses left for new devices")
 )
 
@@ -84,6 +86,8 @@ type peer struct {
 	CreatedAt time.Time  `json:"createdAt"`
 	// Agent marks the agent on the Windows machine. It may only use its own endpoint, not the dashboard.
 	Agent bool `json:"agent,omitempty"`
+	// Person is the ID of the person whose device this is. Only the agent has none.
+	Person string `json:"person,omitempty"`
 }
 
 // AgentName is the device name of the Windows agent.
@@ -112,7 +116,17 @@ func LoadState(dir string) (*State, error) {
 	if err := json.Unmarshal(raw, s); err != nil {
 		return nil, fmt.Errorf("Could not read %s: %w", s.path, err)
 	}
+	for i, p := range s.Peers {
+		if p.Person == "" && !p.Agent { // from before there were members
+			s.Peers[i].Person = accounts.Owner
+		}
+	}
 	return s, nil
+}
+
+// HasDeviceOf tells whether a person can connect at all.
+func (s *State) HasDeviceOf(person string) bool {
+	return slices.ContainsFunc(s.Peers, func(p peer) bool { return p.Person == person })
 }
 
 func (s *State) Save() error { return config.WriteJSON(s.path, s) }
@@ -120,6 +134,9 @@ func (s *State) Save() error { return config.WriteJSON(s.path, s) }
 // SetEndpoint accepts one or more addresses with commas in between, each with or without a port.
 func (s *State) SetEndpoint(addresses string) error {
 	list, err := parseEndpoints(addresses)
+	if len(list) > maxEndpoints {
+		err = ErrBadEndpoint
+	}
 	if err == nil {
 		s.Endpoint = strings.Join(list, ", ")
 	}
@@ -145,9 +162,6 @@ func parseEndpoints(addresses string) ([]string, error) {
 			list = append(list, endpoint)
 		}
 	}
-	if len(list) > maxEndpoints {
-		return nil, ErrBadEndpoint
-	}
 	return list, nil
 }
 
@@ -172,22 +186,33 @@ func ownAddress() string {
 
 var hostname = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
 
-// AddDevice registers a device and returns its configuration file, which holds the only copy of its private key.
+// OwnersFirst is the device that "vps-control setup" makes when the owner has none. No member can take its name.
+const OwnersFirst = "first"
+
+// AddDevice registers a device of the owner and returns its configuration file, which holds the only copy of its private key.
 func (s *State) AddDevice(name string) (file string, err error) {
-	if name == AgentName {
+	return s.AddDeviceOf(accounts.Owner, name)
+}
+
+// AddDeviceOf is AddDevice for any person.
+func (s *State) AddDeviceOf(person, name string) (file string, err error) {
+	if person == "" {
+		return "", errNoPerson
+	}
+	if name == AgentName || (name == OwnersFirst && person != accounts.Owner) {
 		return "", ErrNameTaken
 	}
-	return s.add(name, false)
+	return s.add(peer{Name: name, Person: person})
 }
 
 // AddAgent is AddDevice for the Windows agent.
-func (s *State) AddAgent() (file string, err error) { return s.add(AgentName, true) }
+func (s *State) AddAgent() (file string, err error) { return s.add(peer{Name: AgentName, Agent: true}) }
 
-func (s *State) add(name string, agent bool) (file string, err error) {
-	if !deviceName.MatchString(name) {
+func (s *State) add(p peer) (file string, err error) {
+	if !deviceName.MatchString(p.Name) {
 		return "", ErrBadName
 	}
-	if s.find(name) >= 0 {
+	if s.find(p.Name) >= 0 {
 		return "", ErrNameTaken
 	}
 	ip, err := s.freeIP()
@@ -206,7 +231,8 @@ func (s *State) add(name string, agent bool) (file string, err error) {
 	if err != nil {
 		return "", err
 	}
-	s.Peers = append(s.Peers, peer{Name: name, PublicKey: public, IP: ip, CreatedAt: time.Now(), Agent: agent})
+	p.PublicKey, p.IP, p.CreatedAt = public, ip, time.Now()
+	s.Peers = append(s.Peers, p)
 	return Client{PrivateKey: private, Address: ip, ServerKey: server, Endpoints: s.endpoints()}.String(), nil
 }
 

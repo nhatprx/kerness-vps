@@ -17,7 +17,14 @@ export interface GuestMetrics {
   uptimeSec: number
 }
 export interface SiteStatus { url: string; ok: boolean | null; status: number | null; latencyMs: number | null; error: string | null; checkedAt: number | null }
-export interface EventRow { id: number; ts: number; kind: 'action' | 'alert' | 'recovery' | 'auth'; message: string; ok: boolean }
+/** `person` is empty for what happened by itself. */
+export interface EventRow { id: number; ts: number; kind: 'action' | 'alert' | 'recovery' | 'auth'; message: string; ok: boolean; person: string }
+
+/** Manage includes View. */
+export type Right = 'view' | 'manage'
+/** Who is signed in. `rights` are by project, and empty for the owner, who may do everything. */
+export interface Me { name: string; isOwner: boolean; mustChoosePassword: boolean; rights: Record<string, Right> }
+export interface Person { id: string; name: string; isOwner: boolean; isDisabled: boolean; isTemporary: boolean; rights: Record<string, Right>; devices: string[] }
 
 export interface Snapshot {
   ts: number
@@ -55,7 +62,7 @@ export interface ProjectLimits { cpu: number; memoryGB: number; diskGB: number }
 export interface ProjectUsage { cpu: number; memory: number; disk: number | null }
 export interface ProjectList {
   projects: Project[]
-  /** What one project may be given at most, and the images it can start from. diskFreeGB is what the pool has left. */
+  /** What one project may be given at most, and the images it can start from. diskFreeGB is what the pool has left. All zero for members. */
   capacity: { cpu: number; memoryGB: number; diskGB: number; diskFreeGB: number }
   images: { id: string; label: string }[]
 }
@@ -92,7 +99,7 @@ export interface HostStatus {
 }
 export interface HostConfig { cpu: number; minGB: number; maxGB: number }
 
-export interface Device { name: string; ip: string; agent: boolean; current: boolean; online: boolean; lastSeen: number | null; createdAt: number }
+export interface Device { name: string; person: string; ip: string; agent: boolean; current: boolean; online: boolean; lastSeen: number | null; createdAt: number }
 export interface Container { id: string; name: string; image: string; state: string; status: string; ports: string; cpu: string | null; mem: string | null }
 export interface Service { name: string; active: string; sub: string; description: string }
 export interface Process { pid: number; user: string; cpu: number; mem: number; rss: number; command: string }

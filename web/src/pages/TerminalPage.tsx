@@ -29,7 +29,7 @@ export function TerminalPage({ project }: { project: string | null }) {
     term.loadAddon(fit)
     term.open(box.current!)
     fit.fit()
-    const ws = new WebSocket(wsUrl(`/ws/terminal${project ? `?project=${project}` : ''}`))
+    const ws = new WebSocket(wsUrl(project ? `/ws/projects/${project}/terminal` : '/ws/terminal'))
     ws.binaryType = 'arraybuffer'
     const send = (message: object) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)) }
     const size = () => send({ t: 'size', cols: term.cols, rows: term.rows })

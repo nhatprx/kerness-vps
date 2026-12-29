@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"vps-control/internal/accounts"
 	"vps-control/internal/config"
 	"vps-control/internal/domains"
 	"vps-control/internal/dyndns"
@@ -70,7 +71,7 @@ func main() {
 	}
 }
 
-// firstKey is the key file that setup makes when there is no device yet. A VPS from vps-setup has some already.
+// firstKey is the key file that setup makes when the owner has no device yet. A VPS from vps-setup has some already.
 const firstKey = "first-device.conf"
 
 func setup(dir string) error {
@@ -89,8 +90,8 @@ func setup(dir string) error {
 	if err := askEndpoint(state); err != nil {
 		return err
 	}
-	if len(state.Peers) == 0 {
-		file, err := state.AddDevice("first")
+	if !state.HasDeviceOf(accounts.Owner) {
+		file, err := state.AddDevice(tunnel.OwnersFirst)
 		if err != nil {
 			return err
 		}
@@ -188,10 +189,17 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	people, err := accounts.New(st, cfg.PasswordHash, func(hash string) error {
+		cfg.PasswordHash = hash
+		return config.Save(dir, cfg)
+	})
+	if err != nil {
+		return err
+	}
 	mon = monitor.New(name, st, machine, windows)
 	sites := server.New(ctx, server.Parts{
 		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs, Updates: updates,
-		Pool: pool.New(pool.UIAddress, pool.APIAddress), Store: st, Monitor: mon, PasswordHash: cfg.PasswordHash, UI: ui,
+		Pool: pool.New(pool.UIAddress, pool.APIAddress), Store: st, Monitor: mon, Accounts: people, UI: ui,
 	})
 	monitoring := make(chan struct{})
 	go func() { defer close(monitoring); mon.Run(ctx) }()

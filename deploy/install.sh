@@ -99,6 +99,10 @@ if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
     echo "Could not install cloudflared, so domains for projects do not work yet. Run this again later." >&2
   fi
 fi
+resolv=/usr/local/lib/vps-control/web-resolv.conf
+printf 'nameserver 1.1.1.1\nnameserver 1.0.0.1\n' >$resolv.new
+cmp -s $resolv.new $resolv || changed=yes
+mv $resolv.new $resolv
 unit vps-control-web.service "$changed" || true
 
 if ufw status 2>/dev/null | grep -q "^Status: active"; then ufw allow 51820/udp >/dev/null; fi

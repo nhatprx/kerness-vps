@@ -35,6 +35,7 @@ type Event struct {
 	TS      int64     `json:"ts"`
 	Kind    EventKind `json:"kind"`
 	Message string    `json:"message"`
+	Person  string    `json:"person"` // who did it, by the name at that time; "" for what happened by itself
 	OK      bool      `json:"ok"`
 }
 
@@ -54,6 +55,7 @@ const (
 	keyDynDNS        = "dyndns"
 	keyDomains       = "domains"
 	keyPool          = "pool"
+	keyPeople        = "people"
 )
 
 var ranges = map[string]struct{ span, bucket time.Duration }{
@@ -81,13 +83,27 @@ func Open(path string) (*Store, error) {
 	_, err = db.Exec(`
 		PRAGMA journal_mode = WAL;
 		CREATE TABLE IF NOT EXISTS metrics (ts INTEGER PRIMARY KEY, cpu REAL, mem REAL, disk REAL, rx REAL, tx REAL);
-		CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL, ok INTEGER NOT NULL);
+		CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL, ok INTEGER NOT NULL, person TEXT NOT NULL DEFAULT '');
 		CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);`)
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("Could not open the database: %w", err)
 	}
+	if err := addPerson(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("Could not update the database: %w", err)
+	}
 	return &Store{db}, nil
+}
+
+// addPerson is for databases from before there were members.
+func addPerson(db *sql.DB) error {
+	var has bool
+	err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('events') WHERE name = 'person'`).Scan(&has)
+	if err == nil && !has {
+		_, err = db.Exec(`ALTER TABLE events ADD COLUMN person TEXT NOT NULL DEFAULT ''`)
+	}
+	return err
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -128,9 +144,9 @@ func (s *Store) History(name string, now time.Time) ([]Point, error) {
 	return points, rows.Err()
 }
 
-func (s *Store) AddEvent(kind EventKind, message string, ok bool) (Event, error) {
-	e := Event{TS: time.Now().UnixMilli(), Kind: kind, Message: message, OK: ok}
-	res, err := s.db.Exec(`INSERT INTO events (ts, kind, message, ok) VALUES (?,?,?,?)`, e.TS, e.Kind, e.Message, e.OK)
+func (s *Store) AddEvent(kind EventKind, person, message string, ok bool) (Event, error) {
+	e := Event{TS: time.Now().UnixMilli(), Kind: kind, Person: person, Message: message, OK: ok}
+	res, err := s.db.Exec(`INSERT INTO events (ts, kind, message, ok, person) VALUES (?,?,?,?,?)`, e.TS, e.Kind, e.Message, e.OK, e.Person)
 	if err != nil {
 		return e, err
 	}
@@ -139,7 +155,7 @@ func (s *Store) AddEvent(kind EventKind, message string, ok bool) (Event, error)
 }
 
 func (s *Store) Events() ([]Event, error) {
-	rows, err := s.db.Query(`SELECT id, ts, kind, message, ok FROM events ORDER BY id DESC LIMIT 200`)
+	rows, err := s.db.Query(`SELECT id, ts, kind, message, ok, person FROM events ORDER BY id DESC LIMIT 200`)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +163,7 @@ func (s *Store) Events() ([]Event, error) {
 	events := []Event{}
 	for rows.Next() {
 		var e Event
-		if err := rows.Scan(&e.ID, &e.TS, &e.Kind, &e.Message, &e.OK); err != nil {
+		if err := rows.Scan(&e.ID, &e.TS, &e.Kind, &e.Message, &e.OK, &e.Person); err != nil {
 			return nil, err
 		}
 		events = append(events, e)
@@ -211,6 +227,10 @@ func (s *Store) SetDomains(value any) error { return s.save(keyDomains, value) }
 // Pool holds where Agent Pool comes from.
 func (s *Store) Pool(value any) error    { return s.load(keyPool, value) }
 func (s *Store) SetPool(value any) error { return s.save(keyPool, value) }
+
+// People holds the members and the hashes of their passwords.
+func (s *Store) People(value any) error    { return s.load(keyPeople, value) }
+func (s *Store) SetPeople(value any) error { return s.save(keyPeople, value) }
 
 func (s *Store) load(key string, value any) error {
 	raw, err := s.get(key)

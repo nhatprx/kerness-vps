@@ -48,10 +48,10 @@ type Seed struct {
 	Windows, Agent tunnel.Client
 }
 
-// NewSeed makes new keys. programs is what deploy/install.sh needs next to it, by file name.
-func NewSeed(passwordHash string, programs map[string][]byte) (Seed, error) {
+// NewSeed makes new keys, for a moment also in a directory below parent, which has to be private. programs is what deploy/install.sh needs next to it, by file name.
+func NewSeed(parent, passwordHash string, programs map[string][]byte) (Seed, error) {
 	var s Seed
-	dir, err := os.MkdirTemp("", "vps-setup-")
+	dir, err := os.MkdirTemp(parent, "seed-")
 	if err != nil {
 		return s, err
 	}

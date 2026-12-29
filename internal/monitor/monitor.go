@@ -132,8 +132,14 @@ func (m *Monitor) publish() {
 	}
 }
 
+// Event records what happened by itself.
 func (m *Monitor) Event(kind store.EventKind, message string, ok bool) {
-	e, err := m.store.AddEvent(kind, message, ok)
+	m.EventBy("", kind, message, ok)
+}
+
+// EventBy records what a person did.
+func (m *Monitor) EventBy(person string, kind store.EventKind, message string, ok bool) {
+	e, err := m.store.AddEvent(kind, person, message, ok)
 	if err != nil {
 		log.Printf("Could not save the event %q: %v", message, err)
 		return

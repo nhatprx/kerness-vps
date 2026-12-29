@@ -53,6 +53,7 @@ if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
     echo "Could not install cloudflared, so domains for projects do not work yet. Run this again later." >&2
   fi
 fi
+printf 'nameserver 1.1.1.1\nnameserver 1.0.0.1\n' >/usr/local/lib/vps-control/web-resolv.conf
 install -m 644 "$here/vps-control-web.service" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable -q vps-control-web

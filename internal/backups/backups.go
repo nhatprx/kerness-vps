@@ -117,6 +117,8 @@ type results struct {
 	Copies    map[string]record `json:"copies"`
 	Upkeep    record            `json:"upkeep"`
 	Size      uint64            `json:"size"` // of everything at the place outside, in bytes
+	// Unfreed is true when the owner has deleted copies, but not yet what only those needed.
+	Unfreed bool `json:"unfreed"`
 }
 
 // Working is what is being copied right now.
@@ -143,6 +145,7 @@ type Manager struct {
 	isListed bool      // copies is known
 	problem  string    // why the place cannot be used
 	retryAt  time.Time // when to try it again
+	freeAt   time.Time // when to try again to free the space of deleted copies
 	asked    time.Time // when the owner last wanted a backup of everything at once
 	started  time.Time
 	placed   time.Time // when copies to the place could begin, if that was after the start

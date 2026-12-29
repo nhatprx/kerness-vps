@@ -184,9 +184,9 @@ func (m *Manager) stopWaiting(at repository, isAgeKnown bool) error {
 // reset forgets everything about the place before.
 func (m *Manager) reset(target) {
 	m.mu.Lock()
-	m.copies, m.isListed, m.problem, m.retryAt = nil, false, "", time.Time{}
+	m.copies, m.isListed, m.problem, m.retryAt, m.freeAt = nil, false, "", time.Time{}, time.Time{}
 	m.placed = time.Now()
-	m.results.Copies, m.results.Size = map[string]record{}, 0
+	m.results.Copies, m.results.Size, m.results.Unfreed = map[string]record{}, 0, false
 	m.results.Upkeep = record{OK: time.Now().UnixMilli()} // the first one is a week away
 	saved := m.Store.SetBackupResults(m.results)
 	m.mu.Unlock()
@@ -195,6 +195,7 @@ func (m *Manager) reset(target) {
 	}
 	m.Alert("backup:place", false, "")
 	m.Alert("backup:upkeep", false, "")
+	m.Alert("backup:free", false, "")
 	m.endAlerts(func(key alertKey) bool { return key.of == ofCopies })
 	_ = os.RemoveAll(m.cache())
 }

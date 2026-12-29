@@ -317,9 +317,12 @@ func (m *Manager) DeleteCopies(ctx context.Context, name string) error {
 		if err := program.run(ctx, true, nil, "forget", "--host", host, "--tag", projectTag+name, "--unsafe-allow-remove-all"); err != nil {
 			return fmt.Errorf("Could not delete the copies: %w", err)
 		}
+		// The space is freed soon, but not by the weekly check: that also deletes the old copies of everything else, and
+		// after StartHere the owner has a week before it does.
 		m.mu.Lock()
-		m.results.Upkeep.OK = 0 // frees the space soon
+		m.results.Unfreed, m.freeAt = true, time.Time{}
+		saved := m.Store.SetBackupResults(m.results)
 		m.mu.Unlock()
-		return m.refresh(ctx, true)
+		return errors.Join(saved, m.refresh(ctx, true))
 	})
 }

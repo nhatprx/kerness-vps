@@ -343,6 +343,7 @@ func (m *Manager) copyRound(ctx context.Context) {
 	}
 	m.mu.Lock()
 	isResting, isListed := time.Now().Before(m.retryAt), m.isListed
+	isUnfreed := !t.Waiting && m.results.Unfreed && !time.Now().Before(m.freeAt)
 	m.mu.Unlock()
 	if isResting {
 		return
@@ -360,7 +361,7 @@ func (m *Manager) copyRound(ctx context.Context) {
 			due = append(due, s)
 		}
 	}
-	if isListed && len(due) == 0 && !isUpkeepDue {
+	if isListed && len(due) == 0 && !isUpkeepDue && !isUnfreed {
 		m.lateCopies(all, at, now)
 		return
 	}
@@ -398,6 +399,9 @@ func (m *Manager) copyRound(ctx context.Context) {
 		m.note(ofCopies, s.tag, s.what, start, err)
 		_ = m.turn.background(ctx, func(ctx context.Context) error { return m.refresh(ctx, false) })
 	}
+	if isUnfreed {
+		m.free(ctx, t)
+	}
 	if isUpkeepDue {
 		m.upkeep(ctx, t)
 	}
@@ -416,6 +420,48 @@ func (m *Manager) upkeepRecord() record {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.results.Upkeep
+}
+
+// free deletes what only the copies needed that the owner has deleted. It deletes no copies.
+func (m *Manager) free(ctx context.Context, t target) {
+	err := m.turn.background(ctx, func(ctx context.Context) error {
+		defer m.setWorking(nil)
+		m.setWorking(&Working{What: "Freeing the space of deleted copies"})
+		ctx, cancel := context.WithTimeout(ctx, upkeepWithin)
+		defer cancel()
+		if now := m.current().Target; now == nil || now.repository != t.repository {
+			return errInterrupted
+		}
+		r := m.restic(t.repository)
+		if err := r.unlock(ctx, false); err != nil {
+			return err
+		}
+		prune := r
+		prune.tries = 20
+		// A rule at the place may protect files that are not old enough. They go with other copies later.
+		if err := prune.run(ctx, false, nil, "prune"); err != nil && !isProtected(err) {
+			return err
+		}
+		size, err := r.size(ctx)
+		if err != nil {
+			return err
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.results.Size, m.results.Unfreed = size, false
+		return m.Store.SetBackupResults(m.results)
+	})
+	if errors.Is(err, errInterrupted) || ctx.Err() != nil {
+		return
+	}
+	message := "Could not free the space of deleted copies"
+	if err != nil {
+		message += ": " + err.Error()
+		m.mu.Lock()
+		m.freeAt = time.Now().Add(retryAfter)
+		m.mu.Unlock()
+	}
+	m.Alert("backup:free", err != nil, message)
 }
 
 // upkeep deletes old copies and checks the rest.
@@ -450,14 +496,12 @@ func (m *Manager) upkeep(ctx context.Context, t target) {
 		if err := r.run(ctx, false, nil, "check", "--read-data-subset", checkedData); err != nil {
 			return fmt.Errorf("The copies are damaged or could not be checked: %w", err)
 		}
-		var stats struct {
-			Size uint64 `json:"total_size"`
-		}
-		if err := r.output(ctx, false, &stats, "stats", "--mode", "raw-data"); err != nil {
+		size, err := r.size(ctx)
+		if err != nil {
 			return err
 		}
 		m.mu.Lock()
-		m.results.Size = stats.Size
+		m.results.Size = size
 		m.mu.Unlock()
 		return m.refresh(ctx, false)
 	})

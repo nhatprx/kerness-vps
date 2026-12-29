@@ -224,6 +224,50 @@ func TestTheOwnerCanStartNewBackupsNextToOldOnes(t *testing.T) {
 	firstRoundKeepsOldCopies(t, f, calls)
 }
 
+// The week after StartHere is also for the other copies, when the owner deletes those of one project.
+func TestDeletingCopiesFreesSpaceButNoOtherCopies(t *testing.T) {
+	const two = `[{"id":"GONE","time":"2026-10-29T03:00:00Z","tags":["project:gone"],"paths":["/old"]},` + `{"id":"OLD","time":"2026-10-29T03:00:00Z","tags":["folder:dashboard"],"paths":["/old"]}]`
+	f, calls := newVPS(t, two)
+	if err := f.StartHere(); err != nil {
+		t.Fatal(err)
+	}
+	week := f.results.Upkeep
+	f.copyRound(t.Context())
+	if err := f.DeleteCopies(t.Context(), "gone"); err != nil || !strings.Contains(calls(), "--tag project:gone") {
+		t.Fatalf("It ran %q, %v", calls(), err)
+	}
+	again, err := New(f.Parts)
+	if err != nil || !again.results.Unfreed {
+		t.Fatalf("A restart forgets to free the space: %v", err)
+	}
+
+	// The first try fails.
+	works := must(os.ReadFile(f.program))
+	broken := strings.Replace(string(works), "case \"$*\" in\n", "case \"$*\" in\n*prune*) echo no luck >&2; exit 1 ;;\n", 1)
+	if err := os.WriteFile(f.program, []byte(broken), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.copyRound(t.Context())
+	if !strings.Contains(f.alerts["backup:free"], "no luck") {
+		t.Fatalf("The alerts are %v", f.alerts)
+	}
+	if err := os.WriteFile(f.program, works, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if f.copyRound(t.Context()); strings.Contains(calls(), "prune") {
+		t.Fatalf("It tried again at once: %q", calls())
+	}
+	f.freeAt = time.Now()
+	f.copyRound(t.Context())
+	f.copyRound(t.Context())
+	if got := calls(); strings.Count(got, "prune") != 1 || strings.Contains(got, "--keep-within") || f.alerts["backup:free"] != "" {
+		t.Fatalf("It ran %q, and the alerts are %v", got, f.alerts)
+	}
+	if f.results.Upkeep != week {
+		t.Fatalf("The weekly check moved from %+v to %+v", week, f.results.Upkeep)
+	}
+}
+
 func TestAPlaceWithoutCopiesNeedsNoChoice(t *testing.T) {
 	f, _ := newVPS(t, `[]`)
 	if f.current().Target.Waiting {

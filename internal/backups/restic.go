@@ -228,6 +228,15 @@ func used(ctx context.Context, snapshot string) (uint64, error) {
 	return strconv.ParseUint(strings.TrimSpace(string(out)), 10, 64)
 }
 
+// size is how much everything at the place takes, in bytes.
+func (r restic) size(ctx context.Context) (uint64, error) {
+	var stats struct {
+		Size uint64 `json:"total_size"`
+	}
+	err := r.output(ctx, false, &stats, "stats", "--mode", "raw-data")
+	return stats.Size, err
+}
+
 func (r restic) copies(ctx context.Context, isUrgent bool) ([]Copy, error) {
 	var found []struct {
 		ID      string    `json:"id"`

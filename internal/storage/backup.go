@@ -10,7 +10,18 @@ import (
 
 // What follows is for the backups, which copy Dir themselves.
 
-func (m *Manager) InUse() bool { return m.garage.isOn() }
+// InUse is also false while Garage only runs to remove the files of deleted buckets.
+func (m *Manager) InUse() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.garage.isOn() && m.unusedSince.IsZero()
+}
+
+// Emptied is the error of a fill that has removed again what it brought to Dir.
+type Emptied struct{ Err error }
+
+func (e Emptied) Error() string { return e.Err.Error() }
+func (e Emptied) Unwrap() error { return e.Err }
 
 // Prepare lets Garage save its list of files to meta/snapshots, and returns what else belongs to a copy.
 func (m *Manager) Prepare(ctx context.Context) (any, error) {
@@ -58,10 +69,17 @@ func (m *Manager) Restore(ctx context.Context, size uint64, description json.Raw
 			return err
 		}
 	}
-	if err := fill(ctx); err != nil {
+	m.setUnused(false)
+	if err := m.save(settings{Restoring: true}); err != nil {
 		return err
 	}
-	if err := m.save(saved); err != nil {
+	if err := fill(ctx); err != nil {
+		if errors.As(err, new(Emptied)) {
+			err = errors.Join(err, m.save(settings{}))
+		}
+		return err
+	}
+	if err := m.save(settings{Paused: saved.Paused, Taken: saved.Taken}); err != nil {
 		return err
 	}
 	return m.garage.start(ctx)

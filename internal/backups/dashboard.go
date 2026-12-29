@@ -42,6 +42,13 @@ func (m *Manager) dashboard() Folder {
 	}
 }
 
+// takeSchedule is for before the other settings, so that a failure there does not leave a new VPS with the default.
+func (m *Manager) takeSchedule(dir string, isLast bool) {
+	if err := m.takeOver(dir, isLast); err != nil {
+		m.Event("The schedule of the backups could not be brought back. Check it on the Backups page: "+err.Error(), false)
+	}
+}
+
 func (m *Manager) saveOwn(dir string) error {
 	if err := errors.Join(os.RemoveAll(dir), os.MkdirAll(dir, 0o700)); err != nil {
 		return err
@@ -62,10 +69,14 @@ func (m *Manager) ownDir() string { return filepath.Join(m.Dir, "snapshots") }
 
 func (m *Manager) takeOwnSnapshot() error {
 	final := filepath.Join(m.ownDir(), time.Now().UTC().Format(stampFormat))
-	if err := m.saveOwn(final + ".new"); err != nil {
-		return err
+	err := m.saveOwn(final + ".new")
+	if err == nil {
+		err = os.Rename(final+".new", final)
 	}
-	return os.Rename(final+".new", final)
+	if err != nil { // the next try has another name
+		err = errors.Join(err, os.RemoveAll(final+".new"))
+	}
+	return err
 }
 
 func (m *Manager) ownSnapshots() []project.Snapshot {

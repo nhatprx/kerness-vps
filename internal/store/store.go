@@ -310,12 +310,25 @@ func (s *Store) save(key string, value any) error {
 func (s *Store) Backups(value any) error    { return s.load(keyBackups, value) }
 func (s *Store) SetBackups(value any) error { return s.save(keyBackups, value) }
 
+// BackupsIn reads the same from a file that SaveCopy made.
+func (s *Store) BackupsIn(path string, value any) error {
+	if _, err := os.Stat(path); err != nil { // or Open would make an empty one
+		return err
+	}
+	old, err := Open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(old.Backups(value), old.Close())
+}
+
 // BackupResults holds how the last backups went.
 func (s *Store) BackupResults(value any) error    { return s.load(keyBackupResults, value) }
 func (s *Store) SetBackupResults(value any) error { return s.save(keyBackupResults, value) }
 
 // restored are the values that a new VPS takes over from a backup as they are. People are not among them, because
-// they are merged with the ones that exist, and the rest belongs to one VPS only.
+// they are merged with the ones that exist. The schedule of the backups is not either, because it is kept together with the
+// place outside: package backups takes it over. The rest belongs to one VPS only.
 var restored = []string{keySettings, keyTelegramToken, keyDynDNS, keyDomains}
 
 // SaveCopy writes a complete and consistent copy of the database to a new file, also while it is in use.

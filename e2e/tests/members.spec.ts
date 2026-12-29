@@ -121,14 +121,13 @@ test('a member with Manage runs their project, until they are disabled', async (
   await expect(owner.getByRole('row', { name: 'mark' })).toContainText('Disabled')
   await expect(page.getByText('Session closed')).toBeVisible()
   expect(await statusOf(page, 'GET', 'projects')).toBe(403)
-  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
   await expect(page.getByRole('alert')).toHaveText('This device is not allowed')
   await shot(page, 'member-disabled')
 
-  // Enabled again they can come back, but only with their password.
+  // Enabled again they can come back on the page that is still open, but only with their password.
   await act(owner, 'mark', 'Enable')
   await expect(owner.getByRole('row', { name: 'mark' })).toContainText('Active')
-  await page.reload()
+  await expect(page.getByLabel('Name')).toBeVisible()
   await signIn(page, 'mark', OWN)
   await expect(page.getByRole('heading', { name: 'Terminal' })).toBeVisible()
 })

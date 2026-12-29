@@ -28,7 +28,7 @@ export function ScheduleModal({ current, onSaved, onClose }: ScheduleProps) {
       <SettingRow label="Every day at" hint={`In your time zone, ${zone}. Choose a quiet hour in which the PC is on.`} type="time" required value={time} onChange={setTime} />
       <SettingRow label="Keep snapshots for" hint="More days need more space on the VPS. A snapshot only takes the space of what has changed since." unit="days" type="number" required min={1} max={90} value={snapshotDays} onChange={setSnapshotDays} />
       <SettingRow label="Keep outside copies for" hint="The last copy of each project always stays, also after the project is deleted." unit="days" type="number" required min={1} max={3650} value={copyDays} onChange={setCopyDays} />
-      <SettingRow label="Limit the upload to" hint="So that the internet at home does not get slow. 0 is no limit." unit="Mbit/s" type="number" required min={0} max={10000} value={uploadMbit} onChange={setUploadMbit} />
+      <SettingRow label="Limit the upload to" hint="In Mbit/s, so that the internet at home does not get slow. 0 is no limit." type="number" required min={0} max={10000} value={uploadMbit} onChange={setUploadMbit} />
     </Modal>
   )
 }
@@ -113,19 +113,18 @@ export function PasswordModal({ password, isConfirmed, onSaved, onClose }: Passw
 interface RestoreProps {
   item: BackupItem
   onStart: (path: string, method: string, body: unknown, success: string) => void
-  onChanged: () => Promise<void>
+  onDelete: (path: string, moment: string) => void
   onClose: () => void
 }
 
-export function RestoreModal({ item: { kind, name, label, exists }, onStart, onChanged, onClose }: RestoreProps) {
+export function RestoreModal({ item: { kind, name, label, exists }, onStart, onDelete, onClose }: RestoreProps) {
   const isProject = kind === 'project'
   const path = isProject ? `/projects/${name}` : `/backups/folders/${name}`
-  const { data, error, reload } = usePoll<BackupVersions>(isProject ? `${path}/backups` : path, 30_000)
+  const { data, error } = usePoll<BackupVersions>(isProject ? `${path}/backups` : path, 30_000)
   const [chosen, setChosen] = useState('')
   const [way, setWay] = useState('new')
   const [as, setAs] = useState(exists ? '' : name)
   const [typed, setTyped] = useState('')
-  const { isPending, run } = useAction()
 
   const versions = [
     ...(data?.snapshots.map(one => ({ value: `snapshot ${one.name}`, at: one.createdAt, text: one.automatic || !isProject ? 'snapshot' : 'snapshot, taken by hand' })) ?? []),
@@ -141,12 +140,11 @@ export function RestoreModal({ item: { kind, name, label, exists }, onStart, onC
     else onStart(`${path}/restore`, 'POST', from, `Restored ${label}`)
     onClose()
   }
-  const remove = async () => { if (await run(() => api(`${path}/snapshots/${id}`, 'DELETE'), 'Deleted the snapshot')) await Promise.all([reload(), onChanged()]) }
   return (
     <Modal title={`Restore ${label}`} size="medium" onSubmit={restore} onClose={onClose} footer={<>
-      {isProject && source === 'snapshot' && <Button className="mr-auto" disabled={isPending} onClick={remove}>Delete this snapshot</Button>}
+      {isProject && source === 'snapshot' && <Button className="mr-auto" onClick={() => onDelete(`${path}/snapshots/${id}`, versions.find(({ value }) => value === version)?.name ?? '')}>Delete this snapshot</Button>}
       <Button onClick={onClose}>Cancel</Button>
-      <Button type="submit" look={isInPlace ? 'danger' : 'primary'} disabled={!version || isPending || (isInPlace && typed !== name)}>Restore</Button>
+      <Button type="submit" look={isInPlace ? 'danger' : 'primary'} disabled={!version || (isInPlace && typed !== name)}>Restore</Button>
     </>}>
       {error && <Notice tone="danger">{error}</Notice>}
       {data && versions.length === 0 ? <p>There is nothing left to restore.</p> : <LabelledSelect label="Go back to" options={versions} value={version} onChange={setChosen} />}

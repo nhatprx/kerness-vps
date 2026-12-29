@@ -108,7 +108,10 @@ export function BackupsPage() {
       {open === 'schedule' && <ScheduleModal current={settings} onSaved={reload} onClose={close} />}
       {open === 'place' && <PlaceModal current={place} onClose={close} onSaved={async password => { await reload(); setOpen(password ? { password } : null) }} />}
       {open && typeof open === 'object' && 'password' in open && <PasswordModal password={open.password} isConfirmed={!!place?.confirmed} onSaved={reload} onClose={close} />}
-      {open && typeof open === 'object' && 'restore' in open && <RestoreModal item={open.restore} onStart={start} onChanged={reload} onClose={close} />}
+      {open && typeof open === 'object' && 'restore' in open && <RestoreModal item={open.restore} onStart={start} onDelete={(path, moment) => { close(); setConfirmation({
+        title: 'Delete this snapshot?', button: 'Delete', isDanger: true, text: `${moment}. The project itself stays as it is, but cannot go back to this moment any more.`,
+        action: async () => { await api(path, 'DELETE'); await reload() },
+      }) }} onClose={close} />}
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
     </>
   )

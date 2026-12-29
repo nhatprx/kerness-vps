@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -117,11 +118,16 @@ func newVPS(t *testing.T) (*vps, string) {
 	if err := state.SetEndpoint("127.0.0.1:" + strconv.Itoa(port)); err != nil {
 		t.Fatal(err)
 	}
-	key, err := state.AddDevice("mac")
+	text, err := state.AddDevice("mac")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &vps{state: state, port: port}, key
+	key, err := tunnel.ParseClient(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The other addresses of this computer do not answer, and each would take 4 seconds at every connection.
+	return &vps{state: state, port: port}, key.AtPort(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port))).String()
 }
 
 func (v *vps) start(t *testing.T, sshServer string) *tunnel.Server {

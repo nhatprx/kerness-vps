@@ -92,6 +92,23 @@ func TestStopBackgroundAndReplace(t *testing.T) {
 	}
 }
 
+// A new version has its try under the installed name. Meanwhile the copy in the background has another one.
+func TestStopBackgroundDuringATry(t *testing.T) {
+	dir := inTemp(t)
+	program := programIn(dir)
+	copyOfThis(t, program)
+	if err := start(program, filepath.Join(dir, firstKey), filepath.Join(dir, installedLog)); err != nil {
+		t.Fatal(err)
+	}
+	within(t, 10*time.Second, "the start", hasStarted(dir))
+	if err := errors.Join(os.Rename(program, beside(program, randomName(".old"))), stopBackground()); err != nil {
+		t.Fatal(err)
+	}
+	if isAlive(t, filepath.Join(dir, pidFile)) {
+		t.Error("it still runs")
+	}
+}
+
 // Windows gives the number of a process that has ended to another one.
 func TestStopBackgroundLeavesOthersAlone(t *testing.T) {
 	dir := inTemp(t)

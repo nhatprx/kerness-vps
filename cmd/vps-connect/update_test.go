@@ -538,12 +538,12 @@ func TestTry(t *testing.T) {
 		t.Errorf("without a VPS: %v", err)
 	}
 	far.start(t, "127.0.0.1:1")
-	tryWithin = 6 * time.Second // the key has an address that does not answer, which takes 4 of them
+	tryWithin = 3 * time.Second
 	if err := reachVPS(t.Context(), path); err == nil || !strings.Contains(err.Error(), "which version") {
 		t.Errorf("without a dashboard: %v", err)
 	}
 	tryWithin = 20 * time.Second
-	time.AfterFunc(5*time.Second, func() { isReady.Store(true) })
+	time.AfterFunc(time.Second, func() { isReady.Store(true) })
 	if err := reachVPS(t.Context(), path); err != nil {
 		t.Errorf("a VPS that was starting: %v", err)
 	}

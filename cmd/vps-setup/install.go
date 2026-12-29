@@ -26,7 +26,7 @@ import (
 const (
 	sizeOfAttributes = unsafe.Sizeof(windows.SecurityAttributes{})
 
-	setupWithin   = 40 * time.Minute // inside the VPS; mostly downloads
+	setupWithin   = time.Hour // inside the VPS; mostly downloads
 	connectWithin = 2 * time.Minute
 )
 

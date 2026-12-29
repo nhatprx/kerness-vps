@@ -14,20 +14,23 @@ finish() {
 trap finish EXIT
 exec >"$log" 2>&1
 
-say "step Đang chờ mạng"
-for try in $(seq 60); do
-  apt-get -o APT::Update::Error-Mode=any update && break
-  [ "$try" != 60 ] || exit 1
-  sleep 5
-done
-
-say "step Đang cài Docker"
+# Downloads go on where they stopped, so trying again is cheap.
+say "step Đang tải Docker, Incus và ZFS"
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
-apt-get -o DPkg::Lock::Timeout=300 install -y docker.io docker-compose-v2 ufw
+for try in $(seq 40); do
+  if apt-get -o APT::Update::Error-Mode=any -o Acquire::http::Timeout=15 update &&
+    apt-get -o DPkg::Lock::Timeout=300 -o Acquire::http::Timeout=15 -o Acquire::Retries=2 install -y \
+      docker.io docker-compose-v2 ufw incus zfsutils-linux iptables; then
+    break
+  fi
+  [ "$try" != 40 ] || exit 1
+  say "step Mạng chậm hoặc máy chủ Ubuntu đang bận, thử lại lần $try"
+  sleep 10
+done
 ufw allow 22/tcp
 ufw --force enable
 
-say "step Đang cài Incus, ZFS và dashboard"
+say "step Đang cài dashboard"
 install -d -m 700 -o "$user" -g "$user" /var/lib/vps-control
 for file in config.json tunnel.json; do
   install -m 600 -o "$user" -g "$user" "$here/$file" /var/lib/vps-control/

@@ -70,7 +70,7 @@ func (s *server) deleteSite(_ http.ResponseWriter, r *http.Request) (any, error)
 	}
 	// The site is gone either way, so this is reported on its own.
 	if err := s.Domains.RemoveSite(context.WithoutCancel(r.Context()), name); err != nil {
-		s.Monitor.Event(store.Alert, "Domains of "+name+": "+err.Error(), false)
+		s.event(r, store.Alert, "Domains of "+name+": "+err.Error(), false)
 	}
 	return nil, nil
 }
@@ -102,7 +102,7 @@ func (s *server) siteLog(_ http.ResponseWriter, r *http.Request) (any, error) {
 // previews let the owner see a site without a domain. The scripts of a site are not to be trusted with the dashboard,
 // so each site has an address like http://blog.localhost:8791. To a browser that is another website than localhost:
 // it does not even send along the cookie of the dashboard, which it would for another port of the same name. A pass
-// takes over: it opens one site, for as long as the session lasts that it was made in.
+// takes over: it opens one site, for as long as the session is good that it was made in.
 type previews struct {
 	mu     sync.Mutex
 	passes map[string]pass
@@ -135,12 +135,11 @@ func (p *previews) add(new pass) string {
 	return token
 }
 
-// use returns the pass for a site.
-func (p *previews) use(token, site string, isLink bool) (pass, bool) {
+func (p *previews) find(token, site string, isLink bool) (pass, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	found, ok := p.passes[token]
-	if !ok || found.site != site || found.isLink != isLink || found.session.ctx.Err() != nil {
+	if !ok || found.site != site || found.isLink != isLink {
 		return pass{}, false
 	}
 	if isLink {
@@ -167,12 +166,12 @@ func (s *server) openSite(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) preview(w http.ResponseWriter, r *http.Request) {
 	name, _, _ := strings.Cut(r.Host, ".")
-	if r.Host != previewHost(name) || !s.StaticSites.Exists(name) {
-		fail(w, failure{http.StatusForbidden, "This address is not allowed"})
+	if r.Host != previewHost(name) || !s.StaticSites.Exists(name) { // blocks DNS rebinding
+		fail(w, errBadAddress)
 		return
 	}
 	if r.URL.Path == previewPath {
-		if link, ok := s.previews.use(r.FormValue("pass"), name, true); ok {
+		if link, ok := s.previews.find(r.FormValue("pass"), name, true); ok {
 			link.isLink = false
 			http.SetCookie(w, &http.Cookie{Name: previewCookie, Value: s.previews.add(link), Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
 			w.Header().Set("Cache-Control", "no-store")
@@ -180,18 +179,31 @@ func (s *server) preview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	cookie, err := r.Cookie(previewCookie)
-	if err == nil {
-		_, ok := s.previews.use(cookie.Value, name, false)
-		if !ok {
-			err = http.ErrNoCookie
+	s.whileAllowed(s.withPass(name), previewProxy(name)).ServeHTTP(w, r)
+}
+
+// withPass asks for a pass, and for all that the session behind it needs at the dashboard.
+func (s *server) withPass(site string) check {
+	return func(r *http.Request) (session, error) {
+		caller, err := s.caller(r)
+		if err != nil {
+			return session{}, errBadDevice
 		}
+		var found pass
+		var ok bool
+		if cookie, err := r.Cookie(previewCookie); err == nil {
+			found, ok = s.previews.find(cookie.Value, site, false)
+		}
+		if !ok || !s.stillAllowed(found.session, caller, r, ownerOnly) {
+			return session{}, failure{http.StatusUnauthorized, "Open this site from the dashboard"}
+		}
+		return found.session, nil
 	}
-	if err != nil {
-		fail(w, failure{http.StatusUnauthorized, "Open this site from the dashboard"})
-		return
-	}
-	previewProxy(name).ServeHTTP(w, r)
+}
+
+func (s *server) stillAllowed(old session, caller tunnel.Caller, r *http.Request, allowed rule) bool {
+	now, ok := s.Accounts.Find(old.person.ID)
+	return ok && old.ctx.Err() == nil && old.device == caller.Device && old.person.ID == caller.Person && now.Epoch == old.person.Epoch && allowed(now, r)
 }
 
 // previewProxy asks the same web server that visitors get.

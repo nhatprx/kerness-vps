@@ -1,0 +1,300 @@
+package server
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"slices"
+	"strings"
+
+	"vps-control/internal/accounts"
+	"vps-control/internal/store"
+)
+
+// loginForm tells the sign-in page what to ask for. The owner's own devices need no name. A member's do, and the page
+// does not say whose they are.
+func (s *server) loginForm(_ http.ResponseWriter, r *http.Request) (any, error) {
+	caller, err := s.caller(r)
+	if err != nil {
+		return nil, errBadDevice
+	}
+	return map[string]bool{"asksName": !caller.IsOwners()}, nil
+}
+
+// login only ever opens the account of the person whose device it is, so nobody can guess at the account of another.
+func (s *server) login(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Name     string `json:"name"`
+		Password string `json:"password"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	caller, err := s.caller(r)
+	if err != nil {
+		return nil, errBadDevice
+	}
+	if in.Name == "" && caller.IsOwners() {
+		in.Name = accounts.Owner
+	}
+	p, justLocked, err := s.sessions.attempt(caller, func() (accounts.Person, error) {
+		return s.Accounts.Verify(caller.Person, in.Name, in.Password)
+	})
+	if justLocked {
+		s.Monitor.Event(store.Auth, "Locked sign-in from "+caller.Device+" for a short time after too many wrong passwords", false)
+	}
+	if err != nil {
+		if errors.Is(err, accounts.ErrWrongPassword) && !caller.IsOwners() {
+			return nil, failure{http.StatusUnauthorized, "Wrong name or password"}
+		}
+		return nil, signInFailure(err)
+	}
+	s.Monitor.EventBy(p.Name, store.Auth, "Signed in to the dashboard from "+caller.Device, true)
+	s.startSession(w, p, caller.Device)
+	return nil, nil
+}
+
+func signInFailure(err error) error {
+	var locked lockedError
+	switch {
+	case errors.As(err, &locked):
+		return failure{http.StatusTooManyRequests, err.Error()}
+	case errors.Is(err, accounts.ErrWrongPassword), errors.Is(err, accounts.ErrExpired):
+		return failure{http.StatusUnauthorized, err.Error()}
+	}
+	return err
+}
+
+func (s *server) startSession(w http.ResponseWriter, p accounts.Person, device string) {
+	http.SetCookie(w, sessionCookie(s.sessions.create(p, device), int(sessionLife.Seconds())))
+}
+
+func (s *server) logout(w http.ResponseWriter, r *http.Request) (any, error) {
+	currentSession(r).end()
+	http.SetCookie(w, sessionCookie("", -1))
+	return nil, nil
+}
+
+// sessionCookie is not marked Secure: the browser sees plain HTTP, and WireGuard does the encryption.
+func sessionCookie(value string, maxAge int) *http.Cookie {
+	return &http.Cookie{Name: cookieName, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteStrictMode}
+}
+
+// me tells the UI what to show. The server decides on each request again.
+func (s *server) me(_ http.ResponseWriter, r *http.Request) (any, error) {
+	p := visitor(r)
+	return map[string]any{"name": p.Name, "isOwner": p.IsOwner(), "mustChoosePassword": p.MustChoosePassword(), "rights": rightsOf(p)}, nil
+}
+
+func rightsOf(p accounts.Person) map[string]accounts.Right {
+	if p.Rights == nil {
+		return map[string]accounts.Right{}
+	}
+	return p.Rights
+}
+
+// changePassword ends all other sessions of the person, and gives this browser a new one.
+func (s *server) changePassword(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Current  string `json:"current"`
+		Password string `json:"password"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	caller, err := s.caller(r)
+	if err != nil {
+		return nil, errBadDevice
+	}
+	who := visitor(r)
+	p, _, err := s.sessions.attempt(caller, func() (accounts.Person, error) { return s.Accounts.Verify(who.ID, who.Name, in.Current) })
+	if errors.Is(err, accounts.ErrWrongPassword) {
+		return nil, badRequest("The current password is wrong") // a 401 would show the sign-in page
+	}
+	if err != nil {
+		return nil, signInFailure(err)
+	}
+	if in.Password == in.Current {
+		return nil, accounts.ErrSamePassword
+	}
+	if p, err = s.Accounts.SetPassword(p, in.Password); err != nil {
+		return nil, err
+	}
+	s.startSession(w, p, caller.Device)
+	s.endOldSessions()
+	s.event(r, store.Auth, "Changed their password", true)
+	return nil, nil
+}
+
+// endOldSessions has to follow every change of a person.
+func (s *server) endOldSessions() {
+	s.sessions.endWhere(func(one session) bool {
+		now, ok := s.Accounts.Find(one.person.ID)
+		return !ok || now.Epoch != one.person.Epoch
+	})
+	s.requests.checkAgain()
+}
+
+// personView never contains a password or its hash.
+type personView struct {
+	ID          string                    `json:"id"`
+	Name        string                    `json:"name"`
+	IsOwner     bool                      `json:"isOwner"`
+	IsDisabled  bool                      `json:"isDisabled"`
+	IsTemporary bool                      `json:"isTemporary"` // the password
+	Rights      map[string]accounts.Right `json:"rights"`
+	Devices     []string                  `json:"devices"`
+}
+
+func (s *server) people(_ http.ResponseWriter, r *http.Request) (any, error) {
+	devices, err := s.Network.Devices(r.Context(), r.RemoteAddr)
+	if err != nil {
+		return nil, err
+	}
+	list := []personView{}
+	for _, p := range s.Accounts.People() {
+		v := personView{ID: p.ID, Name: p.Name, IsOwner: p.IsOwner(), IsDisabled: p.Disabled, IsTemporary: p.MustChoosePassword(), Rights: rightsOf(p), Devices: []string{}}
+		for _, d := range devices {
+			if d.Person == p.ID {
+				v.Devices = append(v.Devices, d.Name)
+			}
+		}
+		list = append(list, v)
+	}
+	return list, nil
+}
+
+func (s *server) addPerson(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	p, password, err := s.Accounts.Add(in.Name)
+	if err != nil {
+		return nil, err
+	}
+	s.event(r, store.Auth, "Added person "+p.Name, true)
+	return map[string]string{"id": p.ID, "password": password}, nil
+}
+
+// member finds the person that a route is about. The owner is not one of them, so cannot be locked out here.
+func (s *server) member(r *http.Request) (accounts.Person, error) {
+	p, ok := s.Accounts.Find(r.PathValue("person"))
+	if !ok || p.IsOwner() {
+		return p, accounts.ErrNoPerson
+	}
+	return p, nil
+}
+
+func (s *server) setRights(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in map[string]accounts.Right
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	p, err := s.member(r)
+	if err != nil {
+		return nil, err
+	}
+	var given []string
+	for name, right := range in {
+		given = append(given, fmt.Sprintf("%s (%s)", name, right))
+		if _, had := p.Rights[name]; had {
+			continue // taking rights away must work even while Incus does not answer
+		}
+		list, err := s.Projects.List(r.Context())
+		if err != nil {
+			return nil, err
+		}
+		if !list.Has(name) { // or a later project of that name would be shared by surprise
+			return nil, badRequest("There is no project named " + name)
+		}
+	}
+	if err := s.Accounts.SetRights(p.ID, in); err != nil {
+		return nil, err
+	}
+	s.requests.checkAgain()
+	slices.Sort(given)
+	s.event(r, store.Auth, "Set the permissions of "+p.Name+": "+cmp.Or(strings.Join(given, ", "), "none"), true)
+	return nil, nil
+}
+
+func (s *server) setPersonState(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Disabled *bool `json:"disabled"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if in.Disabled == nil {
+		return nil, badRequest("The data sent is not valid")
+	}
+	p, err := s.member(r)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Accounts.SetDisabled(p.ID, *in.Disabled); err != nil {
+		return nil, err
+	}
+	s.endOldSessions()
+	s.event(r, store.Auth, map[bool]string{true: "Disabled ", false: "Enabled "}[*in.Disabled]+p.Name, true)
+	return nil, nil
+}
+
+func (s *server) resetPassword(_ http.ResponseWriter, r *http.Request) (any, error) {
+	p, err := s.member(r)
+	if err != nil {
+		return nil, err
+	}
+	password, err := s.Accounts.ResetPassword(p.ID)
+	if err != nil {
+		return nil, err
+	}
+	s.endOldSessions()
+	s.event(r, store.Auth, "Reset the password of "+p.Name, true)
+	return map[string]string{"password": password}, nil
+}
+
+// signOutPerson is also for the owner.
+func (s *server) signOutPerson(_ http.ResponseWriter, r *http.Request) (any, error) {
+	p, ok := s.Accounts.Find(r.PathValue("person"))
+	if !ok {
+		return nil, accounts.ErrNoPerson
+	}
+	if err := s.Accounts.SignOut(p.ID); err != nil {
+		return nil, err
+	}
+	s.event(r, store.Auth, "Signed out "+p.Name+" everywhere", true)
+	s.endOldSessions()
+	return nil, nil
+}
+
+func (s *server) removePerson(_ http.ResponseWriter, r *http.Request) (any, error) {
+	p, err := s.member(r)
+	if err != nil {
+		return nil, err
+	}
+	devices, err := s.Network.Devices(r.Context(), r.RemoteAddr)
+	if err != nil {
+		return nil, err
+	}
+	// First the person: from then on their devices are refused, also if one of the deletions below fails.
+	if err := s.Accounts.Remove(p.ID); err != nil {
+		return nil, err
+	}
+	s.endOldSessions()
+	s.event(r, store.Auth, "Removed person "+p.Name, true)
+	for _, d := range devices {
+		if d.Person != p.ID {
+			continue
+		}
+		if err := s.Network.RemoveDevice(d.Name); err != nil {
+			log.Printf("Could not delete the device %s: %v", d.Name, err)
+			return nil, fmt.Errorf("%s is removed, but the device %s could not be deleted. Delete it on the Devices page", p.Name, d.Name)
+		}
+	}
+	return nil, nil
+}

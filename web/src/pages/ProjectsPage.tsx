@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, bytes, num, usePoll } from '../lib.ts'
-import type { DomainState, Project, ProjectLimits, ProjectList, Verb } from '../types.ts'
+import type { DomainState, Me, Project, ProjectLimits, ProjectList, Verb } from '../types.ts'
 import type { Action } from '../ui/ActionMenu.tsx'
 import { Button } from '../ui/Button.tsx'
 import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
@@ -18,7 +18,8 @@ const STATES = {
   other: { tone: 'warning', text: 'Unknown' },
 } as const
 
-export function ProjectsPage() {
+/** The server only sends the projects that `me` may see, and refuses all that is not offered here. */
+export function ProjectsPage({ me: { isOwner, rights } }: { me: Me }) {
   const { data, error, reload } = usePoll<ProjectList>('/projects', 5000)
   const { data: web, error: webError, reload: reloadWeb } = usePoll<DomainState>('/domains', 5000)
   const { run } = useAction()
@@ -39,21 +40,21 @@ export function ProjectsPage() {
 
   const actionsOf = (project: Project): Action[] => {
     const { name, state, busy } = project
-    if (busy) return []
+    if (busy || !(isOwner || rights[name] === 'manage')) return []
     const limits = { name: 'Change resources', onSelect: () => setChanging(project) }
     const domains = { name: 'Domains', onSelect: () => setPublishing(name) }
     const remove = { name: 'Delete', onSelect: () => ask({
       title: `Delete project ${name}?`, button: 'Delete', isDanger: true, typeName: name,
       text: 'This Linux machine and all data in it are deleted for good. This cannot be undone.',
     }, () => start(`/projects/${name}`, 'DELETE', { confirm: name })) }
-    if (state === 'stopped') return [limits, domains, { name: 'Start', onSelect: () => setState(name, 'start') }, remove]
+    if (state === 'stopped') return [...(isOwner ? [limits] : []), domains, { name: 'Start', onSelect: () => setState(name, 'start') }, ...(isOwner ? [remove] : [])]
     return [
       ...(state === 'running' ? [{ name: 'Terminal', onSelect: () => { location.hash = `terminal/${name}` } }] : []),
-      limits,
+      ...(isOwner ? [limits] : []),
       domains,
       { name: 'Restart', onSelect: () => ask({ title: `Restart ${name}?`, text: 'All apps in this project are interrupted for a moment.', button: 'Restart' }, () => setState(name, 'restart')) },
       { name: 'Stop', onSelect: () => ask({ title: `Stop ${name}?`, text: 'All apps in this project stop until you start it again. The data is kept.', button: 'Stop' }, () => setState(name, 'stop')) },
-      remove,
+      ...(isOwner ? [remove] : []),
     ]
   }
   const lost = web?.domains.filter(({ project }) => project && !data.projects.some(({ name }) => name === project)) ?? []
@@ -62,38 +63,38 @@ export function ProjectsPage() {
     <>
       <div className="flex shrink-0 items-center justify-between gap-3">
         <p className="max-w-180 text-mini text-text-secondary">Each project is a small Linux machine of its own, with its own CPU, RAM, disk and network. It cannot reach other projects.</p>
-        {data.projects.length > 0 && create}
+        {isOwner && data.projects.length > 0 && create}
       </div>
       {error && <Notice tone="danger">{error}</Notice>}
       {(web?.error ?? webError) && <Notice tone="warning">Domains: {web?.error ?? webError}</Notice>}
       {lost.map(({ name, project }) => (
         <Notice key={name} tone="warning">
           {name} leads to the project {project}, which does not exist any more.{' '}
-          <button type="button" className="underline underline-offset-2" onClick={() => run(() => api(`/domains/${name}`, 'DELETE')).then(reloadWeb)}>Remove this domain</button>
+          <button type="button" className="underline underline-offset-2" onClick={() => run(() => api(`/projects/${project}/domains/${name}`, 'DELETE')).then(reloadWeb)}>Remove this domain</button>
         </Notice>
       ))}
-      <Promised data={data} />
+      {isOwner && <Promised data={data} />}
       <Table label="Project" items={data.projects} idOf={({ name }) => name} nameOf={({ name }) => name} actionsOf={actionsOf}
-        empty={<div className="flex flex-col items-center gap-3">
+        empty={!isOwner ? 'No project is shared with you yet. Ask the owner of the VPS.' : <div className="flex flex-col items-center gap-3">
           <p className="text-small text-text">No projects yet</p>
           <p className="max-w-110">Create one project per app to keep them apart. If one project breaks, the others keep running.</p>
           {create}
         </div>}
         columns={[
           { name: 'Project', show: ({ name, image }) => <TwoLines main={name} sub={data.images.find(({ id }) => id === image)?.label ?? image} /> },
-          { name: 'State', width: 'w-44', show: ({ state, busy }) => <Status tone={busy ? 'info' : STATES[state].tone}>{busy ? `${busy}…` : STATES[state].text}</Status> },
-          { name: 'Domains', width: 'w-44', show: ({ name }) => {
+          { name: 'State', width: 'w-36', show: ({ state, busy }) => <Status tone={busy ? 'info' : STATES[state].tone}>{busy ? `${busy}…` : STATES[state].text}</Status> },
+          { name: 'Domains', width: 'w-40', show: ({ name }) => {
             const mine = web?.domains.filter(({ project }) => project === name) ?? []
             return mine.length > 0 ? <div className="flex min-w-0 flex-col">{mine.map(domain => <DomainLink key={domain.name} domain={domain} />)}</div> : '–'
           } },
-          { name: 'CPU', width: 'w-34', show: ({ limits, usage }) => <Share label="CPU" percent={usage?.cpu} text={usage ? `${num(usage.cpu)}% of ${limits.cpu} CPU` : `${limits.cpu} CPU`} /> },
-          { name: 'RAM', width: 'w-34', show: ({ limits, usage }) => <Size label="RAM" used={usage?.memory} limitGB={limits.memoryGB} /> },
-          { name: 'Disk', width: 'w-34', show: ({ limits, usage }) => <Size label="Disk" used={usage?.disk} limitGB={limits.diskGB} /> },
-          { name: 'IP address', width: 'w-32', show: ({ ip }) => ip ?? '–' },
+          { name: 'CPU', width: 'w-30', show: ({ limits, usage }) => <Share label="CPU" percent={usage?.cpu} text={usage ? `${num(usage.cpu)}% of ${limits.cpu} CPU` : `${limits.cpu} CPU`} /> },
+          { name: 'RAM', width: 'w-30', show: ({ limits, usage }) => <Size label="RAM" used={usage?.memory} limitGB={limits.memoryGB} /> },
+          { name: 'Disk', width: 'w-30', show: ({ limits, usage }) => <Size label="Disk" used={usage?.disk} limitGB={limits.diskGB} /> },
+          { name: 'IP address', width: 'w-28', show: ({ ip }) => ip ?? '–' },
         ]} />
       {isCreating && <NewProjectModal list={data} onClose={() => setIsCreating(false)} onCreate={project => { setIsCreating(false); start('/projects', 'POST', project) }} />}
       {changing && <LimitsModal project={changing} capacity={data.capacity} onClose={() => setChanging(null)} onSaved={reload} />}
-      {publishing && web && <DomainsModal target={{ project: publishing }} state={web} onChanged={reloadWeb} onClose={() => setPublishing(null)} />}
+      {publishing && web && <DomainsModal isOwner={isOwner} target={{ project: publishing }} state={web} onChanged={reloadWeb} onClose={() => setPublishing(null)} />}
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
     </>
   )

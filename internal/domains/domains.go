@@ -52,13 +52,15 @@ type Domain struct {
 	Site    string `json:"site,omitempty"`
 }
 
-// owner says what the domain belongs to.
-func (d Domain) owner() string {
+func (d Domain) kind() string {
 	if d.Site != "" {
-		return "site " + d.Site
+		return "site"
 	}
-	return "project " + d.Project
+	return "project"
 }
+
+// owner says what the domain belongs to. A site can have the name of a project.
+func (d Domain) owner() string { return d.kind() + " " + d.Project + d.Site }
 
 func (d Domain) socket() string {
 	if d.Site != "" {
@@ -201,7 +203,8 @@ func (m *Manager) Set(ctx context.Context, d Domain, token string) error {
 	}
 	at := next.index(d.Name)
 	if at >= 0 && next.Domains[at].owner() != d.owner() {
-		return refuse("%s already leads to the %s. Remove it there first", d.Name, next.Domains[at].owner())
+		// Does not say what: whoever asks may not know about that project.
+		return refuse("%s already leads to something else on this VPS. Remove it there first", d.Name)
 	}
 	ctx, cancel := context.WithTimeout(ctx, callWithin)
 	defer cancel()
@@ -333,9 +336,22 @@ func (m *Manager) route(ctx context.Context, s settings) error {
 	return needs(tunnelRight, err)
 }
 
-// Remove takes a domain off the internet.
-func (m *Manager) Remove(ctx context.Context, name string) error {
-	return m.leave(ctx, func(d Domain) bool { return d.Name == name })
+// Remove takes a domain of a project off the internet.
+func (m *Manager) Remove(ctx context.Context, project, name string) error {
+	return m.remove(ctx, Domain{Name: name, Project: project})
+}
+
+// RemoveOfSite takes a domain of a site off the internet.
+func (m *Manager) RemoveOfSite(ctx context.Context, site, name string) error {
+	return m.remove(ctx, Domain{Name: name, Site: site})
+}
+
+func (m *Manager) remove(ctx context.Context, asked Domain) error {
+	isIt := func(d Domain) bool { return d.Name == asked.Name && d.owner() == asked.owner() }
+	if !slices.ContainsFunc(m.current().Domains, isIt) {
+		return refuse("%s does not lead to this %s", asked.Name, asked.kind())
+	}
+	return m.leave(ctx, isIt)
 }
 
 // RemoveProject is for a project that was deleted.

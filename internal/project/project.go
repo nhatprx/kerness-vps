@@ -76,6 +76,10 @@ type List struct {
 	Images   []Image   `json:"images"`
 }
 
+func (l List) Has(name string) bool {
+	return slices.ContainsFunc(l.Projects, func(p Project) bool { return p.Name == name })
+}
+
 // InputError is a request that cannot be carried out as asked. Its text is for the user.
 type InputError string
 

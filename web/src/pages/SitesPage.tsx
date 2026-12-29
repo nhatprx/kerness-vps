@@ -32,7 +32,7 @@ export function SitesPage() {
       {lost.map(({ name, site }) => (
         <Notice key={name} tone="warning">
           {name} leads to the site {site}, which does not exist any more.{' '}
-          <button type="button" className="underline underline-offset-2" onClick={() => run(() => api(`/domains/${name}`, 'DELETE')).then(reloadWeb)}>Remove this domain</button>
+          <button type="button" className="underline underline-offset-2" onClick={() => run(() => api(`/sites/${site}/domains/${name}`, 'DELETE')).then(reloadWeb)}>Remove this domain</button>
         </Notice>
       ))}
       <Table label="Sites" items={data} idOf={({ name }) => name} nameOf={({ name }) => name}

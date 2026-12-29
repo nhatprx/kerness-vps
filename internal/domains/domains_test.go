@@ -239,7 +239,7 @@ func TestDomainFromStartToEnd(t *testing.T) {
 		t.Errorf("a token got out: %s, %s", raw, f.store.raw)
 	}
 
-	if err := f.Remove(t.Context(), "example.com"); err != nil {
+	if err := f.Remove(t.Context(), "shop", "example.com"); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.Disconnect(t.Context()); err == nil {
@@ -266,7 +266,7 @@ func TestRefusals(t *testing.T) {
 		{Domain{Name: "www.example.com", Project: "shop", Port: 80}, "", "already used"},
 		{Domain{Name: "vps.example.com", Project: "shop", Port: 80}, "", "already used"},
 		{Domain{Name: "other.example.com", Project: "shop", Port: 80}, "", "already used"}, // another VPS
-		{Domain{Name: "shop.example.com", Project: "blog", Port: 80}, "", "project shop"},
+		{Domain{Name: "shop.example.com", Project: "blog", Port: 80}, "", "something else"},
 		{Domain{Name: "a.b.example.com", Project: "shop", Port: 80}, "", "Free HTTPS"},
 		{Domain{Name: "a.example.org", Project: "shop", Port: 80}, "", "another Cloudflare account"},
 		{Domain{Name: "a.waiting.com", Project: "shop", Port: 80}, "", "not active"},
@@ -280,6 +280,11 @@ func TestRefusals(t *testing.T) {
 	} {
 		if err := f.Set(t.Context(), c.d, c.token); err == nil || !strings.Contains(err.Error(), c.says) || strings.Contains(err.Error(), token[1:]) {
 			t.Errorf("%v: %v", c.d, err)
+		}
+	}
+	for _, name := range []string{"shop.example.com", "none.example.com"} { // the same answer, so nothing is learned from it
+		if err := f.Remove(t.Context(), "blog", name); err == nil || err.Error() != name+" does not lead to this project" {
+			t.Errorf("blog removed %s: %v", name, err)
 		}
 	}
 	if after := fmt.Sprint(f.cloud.records, f.cloud.ingress, f.projects.open, f.State()); after != before {
@@ -306,6 +311,12 @@ func TestSite(t *testing.T) {
 	}
 	if err := f.RemoveProject(t.Context(), "shop"); err != nil || !slices.Equal(f.cloud.names(), []string{"www2.example.com"}) {
 		t.Errorf("without the project: %v, %v", f.cloud.names(), err)
+	}
+	if err := f.RemoveOfSite(t.Context(), "blog", "www2.example.com"); err == nil {
+		t.Error("another site gave the domain away")
+	}
+	if err := f.Remove(t.Context(), "shop", "www2.example.com"); err == nil {
+		t.Error("a project with the name of the site gave the domain away")
 	}
 	if err := f.RemoveSite(t.Context(), "shop"); err != nil || len(f.cloud.names()) != 0 || len(f.cloud.ingress) != 1 {
 		t.Errorf("without the site: %v, %v", f.cloud.names(), err)
@@ -344,7 +355,7 @@ func TestRemovalIsFinishedLater(t *testing.T) {
 	f := setup(t)
 	f.set(t, "shop.example.com", "shop", 3000)
 	f.cloud.down = true
-	if err := f.Remove(t.Context(), "shop.example.com"); err == nil {
+	if err := f.Remove(t.Context(), "shop", "shop.example.com"); err == nil {
 		t.Error("no word about the failure")
 	}
 	if len(f.projects.open["shop"]) != 0 || len(f.State().Domains) != 0 {
@@ -388,7 +399,7 @@ func TestDisconnectWithABadToken(t *testing.T) {
 	f := setup(t)
 	f.set(t, "shop.example.com", "shop", 3000)
 	f.cloud.denied = "/"
-	_ = f.Remove(t.Context(), "shop.example.com")
+	_ = f.Remove(t.Context(), "shop", "shop.example.com")
 	if err := f.Disconnect(t.Context()); err == nil || f.State().HasToken || f.connector.token != "" {
 		t.Errorf("%v, %+v", err, f.State())
 	}

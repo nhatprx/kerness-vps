@@ -56,15 +56,15 @@ func (s *server) configureHost(_ http.ResponseWriter, r *http.Request) (any, err
 	case restarting:
 		label += ". The VPS is shutting down and will start again"
 	}
-	s.Monitor.Event(store.Action, label, err == nil)
+	s.event(r, store.Action, label, err == nil)
 	return map[string]bool{"restarting": restarting}, err
 }
 
-func (s *server) replaceAgent(http.ResponseWriter, *http.Request) (any, error) {
+func (s *server) replaceAgent(_ http.ResponseWriter, r *http.Request) (any, error) {
 	file, err := s.Network.ReplaceAgent()
 	if err != nil {
 		return nil, err
 	}
-	s.Monitor.Event(store.Auth, "Created a new key file for the Windows computer", true)
+	s.event(r, store.Auth, "Created a new key file for the Windows computer", true)
 	return map[string]string{"file": file}, nil
 }

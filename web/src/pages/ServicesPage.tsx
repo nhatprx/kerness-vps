@@ -49,7 +49,8 @@ function Services({ search }: { search: string }) {
     { name: 'View log', onSelect: () => setLog(name) },
     ...(isPending ? [] : active === 'active' ? [
       { name: 'Restart', onSelect: () => setConfirmation({ title: `Restart ${name}?`, text: `The service will be down for a moment.${warningFor(name)}`, button: 'Restart', action: () => act(name, 'restart') }) },
-      { name: 'Stop', onSelect: () => setConfirmation({ title: `Stop ${name}?`, text: `The service will not work until you start it again.${warningFor(name)}`, button: 'Stop', action: () => act(name, 'stop') }) },
+      // Without the dashboard nobody could start it again.
+      ...(name === 'vps-control.service' ? [] : [{ name: 'Stop', onSelect: () => setConfirmation({ title: `Stop ${name}?`, text: `The service will not work until you start it again.${warningFor(name)}`, button: 'Stop', action: () => act(name, 'stop') }) }]),
     ] : [{ name: 'Start', onSelect: () => { void run(() => act(name, 'start')) } }]),
   ]
   return (

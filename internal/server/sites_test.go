@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"vps-control/internal/accounts"
 	"vps-control/internal/sites"
 	"vps-control/internal/tunnel"
 )
@@ -40,10 +41,10 @@ func TestSites(t *testing.T) {
 	f.expect(200, "GET", "/api/sites/blog/log?deployment=3", "")
 	f.expect(400, "DELETE", "/api/sites/blog", `{"confirm":"shop"}`)
 	f.expect(200, "DELETE", "/api/sites/blog", `{"confirm":"blog"}`)
-	f.expect(200, "PUT", "/api/domains/blog.example.com", `{"site":"blog"}`)
-	f.expect(400, "PUT", "/api/domains/blog.example.com", `{"site":"none"}`)
-	f.expect(400, "PUT", "/api/domains/blog.example.com", `{"site":"blog","project":"shop","port":80}`)
-	want := []string{"create site blog a/b 1\n", "update site blog\n", "deploy blog\n", "go to blog 3\n", "delete site blog\n", "remove domains of site blog\n", "domain {blog.example.com  0 blog}\n"}
+	f.expect(200, "PUT", "/api/sites/blog/domains/blog.example.com", `{}`)
+	f.expect(400, "PUT", "/api/sites/none/domains/blog.example.com", `{}`)
+	f.expect(200, "DELETE", "/api/sites/blog/domains/blog.example.com", "")
+	want := []string{"create site blog a/b 1\n", "update site blog\n", "deploy blog\n", "go to blog 3\n", "delete site blog\n", "remove domains of site blog\n", "domain {blog.example.com  0 blog}\n", "remove domain of site blog blog.example.com\n"}
 	if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
 		t.Errorf("did %q, want %q", got, want)
 	}
@@ -108,6 +109,15 @@ func TestPreviewNeedsAPass(t *testing.T) {
 		if w := send(f.sites.Previews, tc.host, tc.path, tc.cookie); w.Code != tc.want {
 			t.Errorf("%s = %d %s, want %d", name, w.Code, w.Body, tc.want)
 		}
+	}
+	f.network.callers["10.213.77.9:1"] = tunnel.Caller{Device: "ipad", Person: accounts.Owner}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Host, r.RemoteAddr = blog, "10.213.77.9:1"
+	r.AddCookie(cookie)
+	w = httptest.NewRecorder()
+	f.sites.Previews.ServeHTTP(w, r)
+	if w.Code != 401 {
+		t.Errorf("on another device = %d", w.Code)
 	}
 	// The pass is no good for the dashboard, and ends with the session.
 	if w := send(f.handler, tunnel.LocalHost, "/api/sites", &http.Cookie{Name: cookieName, Value: cookie.Value}); w.Code != 401 {

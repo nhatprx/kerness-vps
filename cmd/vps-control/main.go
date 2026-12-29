@@ -340,13 +340,19 @@ func missingDevices(saved string, tun *tunnel.Server, people *accounts.Manager, 
 	return nil
 }
 
-// serveHTTP answers until ctx ends.
+// serveHTTP answers until ctx ends. What is being answered then gets a moment to finish.
 func serveHTTP(ctx context.Context, listener net.Listener, handler http.Handler) error {
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
-	context.AfterFunc(ctx, func() {
+	finished := make(chan struct{})
+	keep := context.AfterFunc(ctx, func() {
+		defer close(finished)
 		deadline, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(deadline)
 	})
-	return srv.Serve(listener)
+	err := srv.Serve(listener) // returns before Shutdown does
+	if !keep() {
+		<-finished
+	}
+	return err
 }

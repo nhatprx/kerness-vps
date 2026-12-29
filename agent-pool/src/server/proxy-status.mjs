@@ -3,7 +3,8 @@
 import { request } from 'node:http';
 import { createConnection } from 'node:net';
 import { demoStatus } from './demo.mjs';
-import { DEMO } from './environment.mjs';
+import { DEMO, HOSTED } from './environment.mjs';
+import { isOwnPort } from './own-port.mjs';
 
 export function portOpen(port) {
   return new Promise(res => {
@@ -17,6 +18,12 @@ export function portOpen(port) {
     s.setTimeout(800, () => done(false));
   });
 }
+
+/**
+ * Whether the proxy listens there. Asked before anything sends it a key or a request.
+ * VPS Control: on a server it has to be our own, and not somebody who took the port.
+ */
+export const proxyUp = async port => !!port && (HOSTED ? isOwnPort(port) : portOpen(port));
 
 /** One of the proxy's own JSON answers. Null when there is none. */
 export function askProxy(cfg, path) {
@@ -36,10 +43,9 @@ export function askProxy(cfg, path) {
   });
 }
 
-/** The same, but only when something listens on the port. */
+/** The same, but only when the proxy is there. */
 export async function askIfUp(cfg, path) {
-  const port = cfg?.proxy?.port;
-  return port && await portOpen(port) ? askProxy(cfg, path) : null;
+  return await proxyUp(cfg?.proxy?.port) ? askProxy(cfg, path) : null;
 }
 
 export const proxyStatus = cfg => askIfUp(cfg, '/teamclaude/status');

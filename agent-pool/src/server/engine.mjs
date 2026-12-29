@@ -38,7 +38,10 @@ export function childEnv() {
   env.TEAMCLAUDE_DISABLE_AUTOUPDATE = '1';
   env.TEAMROUTER_DISABLE_AUTOUPDATE = '1';
   // VPS Control: the browser is on another computer, so sign-ins end with something to paste on the page.
-  if (HOSTED) Object.assign(env, { TEAMCLAUDE_PASTE: '1', TEAMCLAUDE_REMOTE: '1' });
+  // Other users are there too, and a command must not send one of them the key of the pool.
+  if (HOSTED) {
+    Object.assign(env, { TEAMCLAUDE_PASTE: '1', TEAMCLAUDE_REMOTE: '1', AGENT_POOL_OWN_PORT: new URL('own-port.mjs', import.meta.url).href });
+  }
   env.NO_COLOR = '1';
   env.FORCE_COLOR = '0';
   return env;

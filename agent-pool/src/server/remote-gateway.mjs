@@ -9,7 +9,7 @@
 import { createServer, request as httpRequest } from 'node:http';
 import { cleanHeaders, deny, fail, headOf, isPath, passHead, refusedPath, UNREACHABLE } from './gateway-headers.mjs';
 import { listenOn } from './hosted.mjs';
-import { portOpen } from './proxy-status.mjs';
+import { proxyUp } from './proxy-status.mjs';
 
 const toProxy = (req, port) =>
   ({ host: '127.0.0.1', port, method: req.method, path: req.url, headers: cleanHeaders(req.headers, port) });
@@ -42,8 +42,7 @@ export async function startGateway({ proxyPort, readConfig, tap, log, socket = n
     if (!isPath(req.url)) return [400, 'Bad Request', 'Agent Pool: the address must be a path that starts with "/".'];
     if (refusedPath(req.url)) return [403, 'Forbidden', 'Agent Pool: control routes are only available on the host machine.'];
     if (socket && !await deviceOf(req)) return [401, 'Unauthorized', 'Agent Pool: this key is not known, or was revoked.'];
-    const port = await proxyPort();
-    if (!port || !(await portOpen(port))) return [503, 'Service Unavailable', 'Agent Pool: the proxy on the host machine is off.'];
+    if (!(await proxyUp(await proxyPort()))) return [503, 'Service Unavailable', 'Agent Pool: the proxy on the host machine is off.'];
     return null;
   }
 

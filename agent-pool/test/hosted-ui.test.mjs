@@ -85,7 +85,8 @@ test('a sign-in that failed before anything was pasted is not blamed on the code
 test('Codex asks for the address, and says why one was not taken', async () => {
   const stream = await signIn('codex'), question = 'Paste the address here (or wait for the browser): ';
   assert.deepEqual(asked.at(-1), ['/api/run', { args: ['login', '--codex'] }]);
-  assert.match(element('#wzWaitText').textContent, /vps-connect it then finishes by itself.*does not load/);
+  assert.match(element('#wzWaitText').textContent, /a page that does not load.*copy the address of that page and paste it below/);
+  assert.doesNotMatch(element('#wzWaitText').textContent, /by itself|vps-connect/, 'nothing brings the address back');
   assert.match(element('#wzPasteLabel').textContent, /address of the page that does not load/);
   stream.say({ t: `Open this URL to sign in (on any device):\nhttps://auth.example.com/oauth/authorize?x\n\n${question}` });
   assert.equal(element('#wzPasteNote').hidden, true);

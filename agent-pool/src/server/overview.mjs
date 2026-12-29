@@ -5,13 +5,13 @@ import { demoActivity } from './activity.mjs';
 import { demoStatus } from './demo.mjs';
 import { CONFIG_PATH, DEMO, ENTRY } from './environment.mjs';
 import { readConfig } from './pool-config.mjs';
-import { askProxy, portOpen } from './proxy-status.mjs';
+import { askProxy, proxyUp } from './proxy-status.mjs';
 import { runLine } from './run-line.mjs';
 
-/** Whether something listens on the proxy's port, and what it says. */
+/** Whether the proxy is there, and what it says. */
 async function look(cfg, port) {
   if (DEMO) return { up: true, status: demoStatus(cfg) };
-  const up = port ? await portOpen(port) : false;
+  const up = await proxyUp(port);
   return { up, status: up ? await askProxy(cfg, '/teamclaude/status') : null };
 }
 

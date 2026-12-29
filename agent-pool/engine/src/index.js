@@ -52,6 +52,7 @@ import { createResetActions } from './reset-actions.js';
 import { createDashboardLogin, WrongAccountError } from './dashboard-login.js';
 import { Warmer, warmApplicable } from './warmer.js';
 import { claudeCommand } from './claude-finder.js';
+import { fetchServer } from './own-server.js';
 import { formatWarmupScheduleConfirmation, resolveWarmupConfig } from './warmup-schedule.js';
 import { TUI, ACCOUNT_SORTS } from './tui.js';
 import { SessionTitles } from './session-titles.js';
@@ -2165,7 +2166,6 @@ function writeStdout(text) {
 
 async function statusCommand() {
   const config = await loadOrCreateConfig();
-  const url = `http://localhost:${config.proxy.port}/teamclaude/status`;
   const json = args.includes('--json');
   const colorArg = argValue('--color') || args.find(arg => arg.startsWith('--color='))?.slice('--color='.length);
   const color = colorArg === 'always'
@@ -2178,7 +2178,7 @@ async function statusCommand() {
   const timeoutMs = configuredTimeout > 0 ? configuredTimeout : 5_000;
 
   try {
-    const res = await fetch(url, {
+    const res = await fetchServer(config.proxy.port, '/teamclaude/status', {
       headers: { 'x-api-key': config.proxy.apiKey },
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -2239,7 +2239,7 @@ async function localCommand() {
   }
   if (sub === 'status' || sub === undefined) {
     try {
-      const res = await fetch(`http://localhost:${config.proxy.port}/teamclaude/status`, {
+      const res = await fetchServer(config.proxy.port, '/teamclaude/status', {
         headers: { 'x-api-key': config.proxy.apiKey },
         signal: AbortSignal.timeout(5_000),
       });
@@ -2354,7 +2354,7 @@ async function switchCommand() {
 
   try {
     if (!name) {
-      const res = await fetch(`http://localhost:${port}/teamclaude/status`, { headers });
+      const res = await fetchServer(port, '/teamclaude/status', { headers });
       // Something answered on the port. Whether it is our proxy is a separate
       // question, and getting it wrong would blame a down server for a reply we
       // simply could not read — or report an unreadable reply as an empty fleet.
@@ -2379,7 +2379,7 @@ async function switchCommand() {
       return;
     }
 
-    const res = await fetch(`http://localhost:${port}/teamclaude/switch`, {
+    const res = await fetchServer(port, '/teamclaude/switch', {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify({ account: name }),
@@ -2465,7 +2465,7 @@ async function switchSessionCommand(port, headers, positional) {
       await sessionAdviceReport(port, headers, sessionId);
       return;
     }
-    res = await fetch(`http://localhost:${port}/teamclaude/${decline ? 'session-advice/decline' : 'session-pin'}`, {
+    res = await fetchServer(port, `/teamclaude/${decline ? 'session-advice/decline' : 'session-pin'}`, {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify(decline ? { sessionId } : { sessionId, account: clear ? null : name }),
@@ -2516,7 +2516,7 @@ async function switchSessionCommand(port, headers, positional) {
  * @param {string} sessionId
  */
 async function sessionAdviceReport(port, headers, sessionId) {
-  const res = await fetch(`http://localhost:${port}/teamclaude/session-advice?session=${encodeURIComponent(sessionId)}`, { headers });
+  const res = await fetchServer(port, `/teamclaude/session-advice?session=${encodeURIComponent(sessionId)}`, { headers });
   const advice = await res.json().catch(() => ({}));
   if (!res.ok) {
     console.error(typeof advice.error === 'string' ? advice.error : `Session advice failed: unexpected reply from localhost:${port} (HTTP ${res.status}).`);
@@ -2526,7 +2526,7 @@ async function sessionAdviceReport(port, headers, sessionId) {
     await writeStdout(`${JSON.stringify(advice, null, 2)}\n`);
     return;
   }
-  const quotaRes = await fetch(`http://localhost:${port}/teamclaude/quota`, { headers });
+  const quotaRes = await fetchServer(port, '/teamclaude/quota', { headers });
   const quota = quotaRes.ok ? await quotaRes.json().catch(() => null) : null;
   console.log(renderStatusLine(advice, quota));
   console.log(`reason: ${advice.reason}`);
@@ -2596,7 +2596,7 @@ function surfaceTimeoutMs() {
  */
 async function surfaceGet(config, path) {
   try {
-    const res = await fetch(`http://localhost:${config.proxy.port}${path}`, {
+    const res = await fetchServer(config.proxy.port, path, {
       headers: { 'x-api-key': config.proxy.apiKey },
       signal: AbortSignal.timeout(surfaceTimeoutMs()),
     });
@@ -3522,7 +3522,7 @@ async function callbackCommand() {
     let status = null;
     for (let i = 0; i < 20 && !status?.callbackSync?.lastSyncAt && !status?.callbackSync?.lastError; i++) {
       await new Promise(resolve => setTimeout(resolve, 500));
-      status = await fetch(`http://localhost:${config.proxy.port}/teamclaude/status`, { headers: { 'x-api-key': config.proxy.apiKey }, signal: AbortSignal.timeout(5_000) })
+      status = await fetchServer(config.proxy.port, '/teamclaude/status', { headers: { 'x-api-key': config.proxy.apiKey }, signal: AbortSignal.timeout(5_000) })
         .then(r => r.json()).catch(() => null);
     }
     const s = status?.callbackSync;
@@ -3897,7 +3897,7 @@ async function releaseCommand() {
     process.exit(1);
   }
   try {
-    const res = await fetch(`http://localhost:${port}/teamclaude/account-release`, {
+    const res = await fetchServer(port, '/teamclaude/account-release', {
       method: 'POST',
       headers: { 'x-api-key': config.proxy.apiKey, 'Content-Type': 'application/json' },
       body: JSON.stringify({ account: name }),
@@ -4611,7 +4611,7 @@ async function notifyRunningServer(config) {
   if (!port) return { state: 'absent' };
   let res;
   try {
-    res = await fetch(`http://localhost:${port}/teamclaude/reload`, {
+    res = await fetchServer(port, '/teamclaude/reload', {
       method: 'POST',
       headers: { 'x-api-key': config.proxy?.apiKey || '' },
     });

@@ -6,7 +6,7 @@ import { request as httpRequest } from 'node:http';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { portOpen } from './proxy-status.mjs';
+import { proxyUp } from './proxy-status.mjs';
 
 const CONFIG_EDIT = fileURLToPath(new URL('config-edit.mjs', import.meta.url));
 const NAME_RE = /^[\p{L}\p{N} ._-]{1,40}$/u;
@@ -33,7 +33,7 @@ export function createDevices({ engineDir, childEnv, proxyPort, getStatus, readC
   /** Resolves with false when the proxy runs, but did not take over the change. */
   async function reloadProxy() {
     const port = await proxyPort();
-    if (!port || !(await portOpen(port))) return;
+    if (!(await proxyUp(port))) return;
     // VPS Control: with its key, which the proxy asks for when it does not trust the programs of this computer.
     const apiKey = (await readConfig())?.proxy?.apiKey, headers = apiKey ? { 'x-api-key': apiKey } : {};
     return new Promise(res => {

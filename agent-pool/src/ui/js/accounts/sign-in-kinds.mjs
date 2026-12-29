@@ -7,12 +7,11 @@ const PASTE = 'Open the sign-in page, sign in, then paste the code below.';
 const accountName = () => $('#wzName').value.trim();
 
 // VPS Control: the browser is on another computer than the command, so what the sign-in ends with is carried over by hand.
-// Only vps-connect can bring the answer of OpenAI back by itself.
 const CLAUDE = HOSTED ? { args: ['login', '--token'], wait: PASTE }
   : { args: ['login', '--oauth'], wait: 'Waiting for you to sign in in the browser…' };
 const CODEX = HOSTED ? {
-  wait: 'Open the sign-in page and sign in to ChatGPT. On a computer with vps-connect it then finishes by itself. Elsewhere the '
-    + 'browser ends on a page that does not load: copy the address of that page and paste it below.',
+  wait: 'Open the sign-in page and sign in to ChatGPT. The browser then ends on a page that does not load, as it should: '
+    + 'copy the address of that page and paste it below.',
   paste: 'Paste the address of the page that does not load', example: 'http://localhost:1455/auth/callback?code=…',
 } : { wait: 'Waiting for you to sign in to ChatGPT in the browser…' };
 

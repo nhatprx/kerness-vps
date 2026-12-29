@@ -3,6 +3,7 @@ Only what runs is here: src/, package.json, LICENSE. Its plugin for Claude Code 
 
 Local changes:
 - VPS Control: `loginCodex` in `src/codex-auth.js` also lets the address be pasted, and waits 5 minutes instead of 2, when `TEAMCLAUDE_PASTE=1` says that a page stands in for the terminal.
+- VPS Control: `src/own-server.js` (new), used in `src/index.js` wherever a command asks the running server: with `AGENT_POOL_OWN_PORT` the key only goes to a server of the same user.
 - `src/server.js`: the browser dashboard route (`GET /teamclaude/dashboard`) is removed; the Agent Pool app shows the same information.
 - `src/server.js`: `GET /teamclaude/chats` lists the session ids seen lately, for the app's Telegram feature.
 - `src/stop-guard.js` (new), its call in `forwardRequest` in `src/server.js`, `stopped` in `getStatus` in `src/account-manager.js`, and `stopWhenOut` in `src/index.js`: stops serving when the accounts the user chose are out of quota or, all of them, need a new sign-in.

@@ -12,7 +12,7 @@ import { DATA_DIR, DEMO } from './environment.mjs';
 import { listed } from './open-sessions.mjs';
 import { configuredPort } from './pool-config.mjs';
 import { poolSessions, poolSessionsForSure } from './pool-sessions.mjs';
-import { portOpen } from './proxy-status.mjs';
+import { proxyUp } from './proxy-status.mjs';
 import { createTap } from './tap.mjs';
 import { createTelegramHook } from './telegram-hook.mjs';
 import { createTelegram } from './telegram.mjs';
@@ -65,7 +65,7 @@ export function createTelegramService({ ide, overview, pool }) {
     dataDir: DATA_DIR, chats, telegram, helper, wrapTaken: () => hook.wrapTaken(), reaches: () => hook.reachesEditors(),
     async proxyPort() {
       const port = await configuredPort();
-      return port && await portOpen(port) ? port : null;
+      return await proxyUp(port) ? port : null;
     },
   });
   const hook = createTelegramHook({ telegram, ide, deliver, helper, onAsk: createAgentPrompts({ chats, telegram, deliver }) });

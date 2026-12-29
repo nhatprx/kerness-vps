@@ -1,4 +1,4 @@
-// On a server the browser is somewhere else: what a sign-in ends with is carried over by hand, or by vps-connect.
+// On a server the browser is somewhere else: what a sign-in ends with is carried over by hand.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -30,7 +30,7 @@ test('Codex: the address of the page that does not load, also without localhost 
   assert.equal(w.config().accounts.length, 1, 'the same account each time');
 });
 
-test('Codex: what vps-connect brings back finishes it, and an answer to another sign-in does not', async () => {
+test('Codex: a browser on the server itself finishes it, and an answer to another sign-in does not', async () => {
   const job = await codex();
   assert.equal((await ask(1455, '/auth/callback?code=good-code&state=other')).status, 400);
   assert.equal(job.exit, undefined, 'it still waits');

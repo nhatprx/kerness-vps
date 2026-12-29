@@ -63,6 +63,15 @@ var routes = []struct{ method, path string }{
 	{"PUT", "/api/domains/shop.example.com"},
 	{"DELETE", "/api/domains/shop.example.com"},
 	{"DELETE", "/api/domains"},
+	{"GET", "/api/storage"},
+	{"POST", "/api/storage/buckets"},
+	{"PUT", "/api/storage/buckets/photos"},
+	{"DELETE", "/api/storage/buckets/photos"},
+	{"POST", "/api/storage/keys"},
+	{"PUT", "/api/storage/keys/GK1"},
+	{"DELETE", "/api/storage/keys/GK1"},
+	{"PUT", "/api/storage/projects/shop"},
+	{"PUT", "/api/storage/domains/files.example.com"},
 	{"GET", "/api/host"},
 	{"PUT", "/api/host"},
 	{"POST", "/api/host/agent"},
@@ -195,6 +204,9 @@ func (f fakeProjects) Start(_ context.Context, name string) error   { return f.r
 func (f fakeProjects) Stop(_ context.Context, name string) error    { return f.record("stop", name) }
 func (f fakeProjects) Restart(_ context.Context, name string) error { return f.record("restart", name) }
 func (f fakeProjects) Delete(_ context.Context, name string) error  { return f.record("delete", name) }
+func (f fakeProjects) SetStorage(_ context.Context, name string, on bool) error {
+	return f.record("storage of", name, on)
+}
 func (f fakeProjects) Shell(_ context.Context, name string) ([]string, error) {
 	return []string{"echo", "shell of " + name}, nil
 }
@@ -239,7 +251,7 @@ func newHandler(t *testing.T) *fixture {
 	f := &fixture{t: t, network: &fakeNetwork{host: "vps.test"}, machine: &fakeMachine{}, store: st, pool: fakePool{make(chan struct{})}}
 	ui := fstest.MapFS{"index.html": {Data: []byte("the page")}}
 	f.sites = New(ctx, Parts{
-		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine},
+		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, Storage: fakeStorage{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), PasswordHash: passwordHash(), UI: ui,
 	})
 	f.handler = f.sites.Dashboard
@@ -787,7 +799,7 @@ func TestDomains(t *testing.T) {
 	f.expect(200, "PUT", "/api/domains/shop.example.com", `{"project":"shop","port":3000,"token":"a-secret-token"}`)
 	f.expect(200, "DELETE", "/api/domains/shop.example.com", "")
 	f.expect(200, "DELETE", "/api/domains", "")
-	want := []string{"domain {shop.example.com shop 3000}\n", "remove domain shop.example.com\n", "disconnect\n"}
+	want := []string{"domain {shop.example.com shop 3000 false}\n", "remove domain shop.example.com\n", "disconnect\n"}
 	if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
 		t.Errorf("did %q, want %q", got, want)
 	}

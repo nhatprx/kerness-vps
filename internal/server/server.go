@@ -61,6 +61,7 @@ type Parts struct {
 	DynDNS       DynDNS
 	Pool         Pool
 	Domains      Domains
+	Storage      Storage
 	Store        *store.Store
 	Monitor      *monitor.Monitor
 	PasswordHash string
@@ -101,6 +102,15 @@ func New(ctx context.Context, parts Parts) Sites {
 	private.Handle("PUT /api/domains/{name}", api(s.setDomain))
 	private.Handle("DELETE /api/domains/{name}", api(s.removeDomain))
 	private.Handle("DELETE /api/domains", api(s.disconnectDomains))
+	private.Handle("GET /api/storage", api(s.storage))
+	private.Handle("POST /api/storage/buckets", api(s.createBucket))
+	private.Handle("PUT /api/storage/buckets/{name}", api(s.configureBucket))
+	private.Handle("DELETE /api/storage/buckets/{name}", api(s.deleteBucket))
+	private.Handle("POST /api/storage/keys", api(s.createStorageKey))
+	private.Handle("PUT /api/storage/keys/{id}", api(s.setStorageRights))
+	private.Handle("DELETE /api/storage/keys/{id}", api(s.deleteStorageKey))
+	private.Handle("PUT /api/storage/projects/{name}", api(s.setProjectStorage))
+	private.Handle("PUT /api/storage/domains/{name}", api(s.setStorageDomain))
 	private.Handle("GET /api/host", api(s.hostState))
 	private.Handle("PUT /api/host", api(s.configureHost))
 	private.Handle("POST /api/host/agent", api(s.replaceAgent))

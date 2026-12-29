@@ -53,6 +53,7 @@ const (
 	keyHost          = "host"
 	keyDynDNS        = "dyndns"
 	keyDomains       = "domains"
+	keyStorage       = "storage"
 )
 
 var ranges = map[string]struct{ span, bucket time.Duration }{
@@ -206,6 +207,10 @@ func (s *Store) SetDynDNS(value any) error { return s.save(keyDynDNS, value) }
 // Domains holds the domain names of projects, and the token that sets them up at Cloudflare.
 func (s *Store) Domains(value any) error    { return s.load(keyDomains, value) }
 func (s *Store) SetDomains(value any) error { return s.save(keyDomains, value) }
+
+// Storage holds the access keys that Storage has paused.
+func (s *Store) Storage(value any) error    { return s.load(keyStorage, value) }
+func (s *Store) SetStorage(value any) error { return s.save(keyStorage, value) }
 
 func (s *Store) load(key string, value any) error {
 	raw, err := s.get(key)

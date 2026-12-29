@@ -26,17 +26,23 @@ type Screen struct {
 	out, errOut io.Writer
 	in          *bufio.Reader
 	isLive      bool // a window that understands colors
+	hasKeyboard bool // and not a file or another program that writes the answers
 	signs       signs
 	columns     func() int
 	prepare     func()                       // before each drawing
 	restore     func()                       // when the program ends
 	raw         func() (func() error, error) // until the returned function runs, keys arrive one by one and unseen
+	discard     func()                       // throws away what was typed and not read yet
+	ownsWindow  func() bool                  // it closes together with the program
+	prompt      *term.Terminal               // see Prompt
+	history     term.History
 }
 
 // Open takes over the window that the program runs in. Close gives it back.
 func Open(title string) *Screen {
 	in, out := int(os.Stdin.Fd()), int(os.Stdout.Fd())
-	s := &Screen{out: os.Stdout, errOut: os.Stderr, in: bufio.NewReader(os.Stdin), signs: modern, prepare: func() {}, restore: func() {}}
+	s := &Screen{out: os.Stdout, errOut: os.Stderr, in: bufio.NewReader(os.Stdin), signs: modern, prepare: func() {}, restore: func() {},
+		hasKeyboard: term.IsTerminal(in), discard: func() { discard(in) }, ownsWindow: ownsWindow}
 	s.columns = func() int {
 		if columns, _, err := term.GetSize(out); err == nil && columns > 0 {
 			return columns
@@ -44,7 +50,7 @@ func Open(title string) *Screen {
 		return usualWidth
 	}
 	s.raw = func() (func() error, error) {
-		if !term.IsTerminal(in) {
+		if !s.hasKeyboard {
 			return func() error { return nil }, nil
 		}
 		before, err := term.MakeRaw(in)

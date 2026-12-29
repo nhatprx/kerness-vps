@@ -1,0 +1,43 @@
+# Garage keeps the files of Storage and answers in the S3 language. Without a token, so as long as there is no bucket,
+# it does not start.
+[Unit]
+Description=S3 storage of VPS Control
+After=local-fs.target
+ConditionPathExists=/var/lib/vps-control/storage.token
+StartLimitIntervalSec=0
+
+[Service]
+User=vps-control-storage
+LoadCredential=token:/var/lib/vps-control/storage.token
+Environment=GARAGE_RPC_SECRET_FILE=%d/token GARAGE_ADMIN_TOKEN_FILE=%d/token GARAGE_ALLOW_WORLD_READABLE_SECRETS=true
+# At the usual level it logs every address, and those of presigned links work like a password.
+Environment=RUST_LOG=warn
+ExecStart=/usr/local/lib/vps-control/garage --config /usr/local/lib/vps-control/garage.toml server --single-node
+Restart=always
+RestartSec=5
+StateDirectory=vps-control-storage
+StateDirectoryMode=0700
+RuntimeDirectory=vps-control-storage
+UMask=0077
+MemoryMax=768M
+
+# It is only reached by its two socket files. There is no network at all, not even the localhost of the VPS.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

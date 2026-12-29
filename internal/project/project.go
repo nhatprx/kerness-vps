@@ -64,6 +64,7 @@ type Project struct {
 	CreatedAt int64   `json:"createdAt"`
 	Limits    Limits  `json:"limits"`
 	Usage     *Usage  `json:"usage"`
+	Storage   bool    `json:"storage"` // whether it can reach Storage
 }
 
 type Capacity struct {
@@ -221,6 +222,7 @@ func (m *Manager) describe(i instance, now time.Time) Project {
 		Name: i.Name, State: "other", Image: imageLabel(i.Config[imageKey]), CreatedAt: i.CreatedAt.UnixMilli(),
 		Limits: i.limits(),
 	}
+	_, p.Storage = i.Devices[storageDevice]
 	switch i.Status {
 	case "Stopped":
 		p.State = "stopped"

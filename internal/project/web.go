@@ -35,8 +35,8 @@ func webGroup() (string, error) {
 // only cloudflared may open the file.
 func (m *Manager) SetPorts(ctx context.Context, name string, ports []int) error {
 	return m.act(ctx, name, "Changing domains", func() error {
-		return m.edit(ctx, name, func(now *settings) error {
-			maps.DeleteFunc(now.Devices, isWeb)
+		return m.changeDevices(ctx, name, func(devices map[string]map[string]string) error {
+			maps.DeleteFunc(devices, func(device string, _ map[string]string) bool { return strings.HasPrefix(device, webDevice) })
 			if len(ports) == 0 {
 				return nil
 			}
@@ -46,7 +46,7 @@ func (m *Manager) SetPorts(ctx context.Context, name string, ports []int) error 
 			}
 			for _, port := range ports {
 				number := strconv.Itoa(port)
-				now.Devices[webDevice+number] = map[string]string{
+				devices[webDevice+number] = map[string]string{
 					"type": "proxy", "bind": "host", "listen": "unix:" + WebSocket(name, port), "connect": "tcp:127.0.0.1:" + number,
 					"uid": "0", "gid": group, "mode": "0660",
 				}
@@ -56,4 +56,7 @@ func (m *Manager) SetPorts(ctx context.Context, name string, ports []int) error 
 	})
 }
 
-func isWeb(device string, _ map[string]string) bool { return strings.HasPrefix(device, webDevice) }
+// changeDevices keeps everything else about a project as it is.
+func (m *Manager) changeDevices(ctx context.Context, name string, change func(devices map[string]map[string]string) error) error {
+	return m.edit(ctx, name, func(now *settings) error { return change(now.Devices) })
+}

@@ -251,21 +251,21 @@ func (m *Manager) CopySnapshot(ctx context.Context, name, snapshot, as string) e
 	}
 	defer endSource()
 	err = m.build(ctx, as, from.Config[imageKey], p.Limits, object{"type": "copy", "source": name + "/" + snapshot},
-		map[string]string{originKey: fmt.Sprintf("%s %d", name, source.CreatedAt.UnixMilli())}, webOff(source.Devices))
+		map[string]string{originKey: fmt.Sprintf("%s %d", name, source.CreatedAt.UnixMilli())}, extrasOff(source.Devices))
 	if err != nil {
 		return err
 	}
 	return m.orRemove(ctx, as, m.edit(ctx, as, func(s *settings) error {
-		maps.DeleteFunc(s.Devices, isWeb)
+		maps.DeleteFunc(s.Devices, func(_ string, d map[string]string) bool { return d["type"] == "none" })
 		return nil
 	}))
 }
 
-// webOff keeps Incus from taking over the web ports of the source, which lead to the first project.
-func webOff(devices map[string]map[string]string) map[string]map[string]string {
+// extrasOff keeps Incus from taking over the domains and the Storage of the source. They belong to that project.
+func extrasOff(devices map[string]map[string]string) map[string]map[string]string {
 	off := map[string]map[string]string{}
 	for device := range devices {
-		if isWeb(device, nil) {
+		if device != "root" && device != "eth0" {
 			off[device] = map[string]string{"type": "none"}
 		}
 	}
@@ -295,6 +295,8 @@ type Saved struct {
 	Architecture string `json:"architecture"`
 	// Owners tells which user numbers the files have on the disk.
 	Owners string `json:"owners"`
+	// Storage is whether it could reach Storage.
+	Storage bool `json:"storage"`
 }
 
 const ownersKey = "volatile.last_state.idmap"
@@ -349,7 +351,7 @@ func (m *Manager) Read(ctx context.Context, name string, copy func(ctx context.C
 		m.mu.Unlock()
 		close(r.done)
 	}()
-	saved := Saved{Image: i.Config[imageKey], Limits: i.limits(), Architecture: runtime.GOARCH, Owners: state.Config[ownersKey]}
+	saved := Saved{Image: i.Config[imageKey], Limits: i.limits(), Architecture: runtime.GOARCH, Owners: state.Config[ownersKey], Storage: i.Devices[storageDevice] != nil}
 	return copy(ctx, saved, parent+"/"+name+"@snapshot-"+snapshot)
 }
 

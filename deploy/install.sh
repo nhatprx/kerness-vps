@@ -81,9 +81,57 @@ if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
 fi
 install -m 644 "$here/vps-control-copy.service" /etc/systemd/system/
 
+# Garage is the S3 server of Storage. Its makers publish no checksums. These are of the files at garagehq.deuxfleurs.fr,
+# which are the same as in their image dxflrs/garage on Docker Hub.
+version=2.6.0
+case $(uname -m) in
+  x86_64) arch=x86_64 sum=c270bd65431ca32f0b0d5df23bab71e3b64a08517fdf9037968f146ed17c51c7 ;;
+  *) arch=aarch64 sum=529903efab83da4a0284e66891edcec6491af26e2dacca148f860245d39e7ff4 ;;
+esac
+getent passwd vps-control-storage >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin vps-control-storage
+install -d -m 700 -o vps-control-storage -g vps-control-storage /var/lib/vps-control-storage
+program=/usr/local/lib/vps-control/garage
+if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
+  echo "Downloading Garage…"
+  if curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1000 --speed-time 60 -o "$program.new" "https://garagehq.deuxfleurs.fr/_releases/v$version/$arch-unknown-linux-musl/garage" &&
+    echo "$sum  $program.new" | sha256sum -c --status; then
+    chmod 755 "$program.new"
+    mv "$program.new" "$program"
+  else
+    rm -f "$program.new"
+    echo "Could not install Garage, so Storage does not work yet. Run this again later." >&2
+  fi
+fi
+# The fsync settings and SQLite are what makes it survive a power cut. Everybody on the VPS may open the S3 socket, where
+# each request needs a key. The admin socket is for the dashboard, through its group.
+cat >/usr/local/lib/vps-control/garage.toml <<'CONFIG'
+metadata_dir = "/var/lib/vps-control-storage/meta"
+data_dir = "/var/lib/vps-control-storage/data"
+db_engine = "sqlite"
+metadata_fsync = true
+data_fsync = true
+compression_level = "none"
+block_ram_buffer_max = "64MiB"
+replication_factor = 1
+rpc_bind_addr = "127.0.0.1:3901"
+rpc_public_addr = "127.0.0.1:3901"
+
+[s3_api]
+s3_region = "garage"
+api_bind_addr = "/run/vps-control-storage/s3.sock"
+
+[admin]
+api_bind_addr = "/run/vps-control-storage/admin.sock"
+CONFIG
+chmod 644 /usr/local/lib/vps-control/garage.toml
+install -m 644 "$here/vps-control-storage.service" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable -q vps-control-storage
+systemctl restart vps-control-storage || true
+
 if ufw status 2>/dev/null | grep -q "^Status: active"; then ufw allow 51820/udp >/dev/null; fi
 
-for group in docker incus-admin systemd-journal; do
+for group in docker incus-admin systemd-journal vps-control-storage; do
   if getent group "$group" >/dev/null; then usermod -aG "$group" "$user"; fi
 done
 

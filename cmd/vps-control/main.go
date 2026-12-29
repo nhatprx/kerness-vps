@@ -29,6 +29,7 @@ import (
 	"vps-control/internal/pool"
 	"vps-control/internal/project"
 	"vps-control/internal/server"
+	"vps-control/internal/storage"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
 	"vps-control/internal/tunnel"
@@ -177,6 +178,12 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	files, err := storage.New(st, projects, storage.Garage{
+		Token: filepath.Join(dir, storage.TokenFile), Program: storage.Program, Admin: storage.AdminSocket, Act: machine.ServiceAction,
+	}, notice)
+	if err != nil {
+		return err
+	}
 	people, err := accounts.New(st, cfg.PasswordHash, func(hash string) error {
 		cfg.PasswordHash = hash
 		return config.Save(dir, cfg)
@@ -187,6 +194,7 @@ func serve(ctx context.Context, dir string) error {
 	mon = monitor.New(name, st, machine, windows)
 	saver, err := backups.New(backups.Parts{
 		Store: st, Projects: projects, Dir: dir, Alert: mon.Report, Event: notice, Reconnect: webs.Reconnect,
+		Folders: []backups.Folder{{Name: "storage", Label: "Storage", Path: storage.Dir, InUse: files.InUse, Prepare: files.Prepare, Restore: files.Restore}},
 		Import: func(saved string) error {
 			old, err := store.Open(filepath.Join(saved, "dashboard.db"))
 			if err != nil {
@@ -203,13 +211,14 @@ func serve(ctx context.Context, dir string) error {
 		return err
 	}
 	sites := server.New(ctx, server.Parts{
-		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs, Backups: saver,
+		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs, Storage: files, Backups: saver,
 		Pool: pool.New(pool.UIAddress, pool.APIAddress), Store: st, Monitor: mon, Accounts: people, UI: ui,
 	})
 	monitoring := make(chan struct{})
 	go func() { defer close(monitoring); mon.Run(ctx) }()
 	go names.Run(ctx)
 	go webs.Run(ctx)
+	go files.Run(ctx)
 	saving := make(chan struct{})
 	go func() { defer close(saving); saver.Run(ctx) }()
 	go func() {

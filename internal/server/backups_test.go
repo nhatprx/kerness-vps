@@ -14,8 +14,10 @@ import (
 type fakeBackups struct{ *fakeMachine }
 
 func (fakeBackups) State(context.Context) (backups.State, error) { return backups.State{}, nil }
-func (f fakeBackups) SaveSettings(s backups.Settings) error      { return f.record("backup settings", s.Time) }
-func (f fakeBackups) RunNow()                                    { _ = f.record("backup now") }
+func (f fakeBackups) SaveSettings(s backups.Settings) error {
+	return f.record("backup settings", s.Time)
+}
+func (f fakeBackups) RunNow() { _ = f.record("backup now") }
 func (fakeBackups) Versions(context.Context, string, string) (backups.Versions, error) {
 	return backups.Versions{}, nil
 }

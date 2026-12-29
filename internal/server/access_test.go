@@ -184,7 +184,7 @@ func TestMemberOnTheirProjects(t *testing.T) {
 	lan.expect(200, "PUT", "/api/projects/shop/domains/a.example.com", `{"port":80}`)
 	lan.expect(200, "DELETE", "/api/projects/shop/domains/a.example.com", "")
 	lan.expect(403, "PUT", "/api/projects/shop/domains/a.example.com", `{"port":80,"token":"their-own"}`)
-	want := []string{"restart shop\n", "domain {a.example.com shop 80}\n", "remove domain shop a.example.com\n"}
+	want := []string{"restart shop\n", "domain {a.example.com shop 80 false}\n", "remove domain shop a.example.com\n"}
 	if got := f.machine.recorded(); !slices.Equal(got, want) {
 		t.Errorf("did %q, want %q", got, want)
 	}

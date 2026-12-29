@@ -3,6 +3,7 @@ package backups
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -27,9 +28,16 @@ func (m *Manager) dashboard() Folder {
 	path := filepath.Join(m.Dir, "backup")
 	return Folder{
 		Name: dashboardFolder, Label: "Dashboard settings", Path: path,
-		Prepare: func(context.Context) error { return m.saveOwn(path) },
+		InUse:   func() bool { return true },
+		Prepare: func(context.Context) (any, error) { return nil, m.saveOwn(path) },
 		// Devices and the owner's password stay as they are. With those of an old VPS, the device in use would be locked out.
-		Restore: func(_ context.Context, dir string) error { return m.Import(dir) },
+		Restore: func(ctx context.Context, _ uint64, _ json.RawMessage, fill func(ctx context.Context) error) error {
+			defer os.RemoveAll(path)
+			if err := fill(ctx); err != nil {
+				return err
+			}
+			return m.Import(path)
+		},
 	}
 }
 
@@ -48,8 +56,6 @@ func (m *Manager) saveOwn(dir string) error {
 	}
 	return m.Store.SaveCopy(filepath.Join(dir, databaseFile))
 }
-
-func (m *Manager) restoreDir() string { return filepath.Join(m.Dir, "restore") }
 
 func (m *Manager) ownDir() string { return filepath.Join(m.Dir, "snapshots") }
 
@@ -85,7 +91,6 @@ func (m *Manager) deleteOwnSnapshot(name string) error {
 
 // clean removes what a power cut left in the data directory.
 func (m *Manager) clean() {
-	_ = os.RemoveAll(m.restoreDir())
 	_ = os.Remove(filepath.Join(m.Dir, jobFile))
 	entries, err := os.ReadDir(m.ownDir())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {

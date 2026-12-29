@@ -1,7 +1,6 @@
 package backups
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,14 +28,17 @@ func (m *Manager) copyProject(ctx context.Context, t target, name string) error 
 }
 
 func (m *Manager) copyFolder(ctx context.Context, t target, f Folder) error {
-	if f.Prepare != nil {
-		if err := f.Prepare(ctx); err != nil {
-			return err
-		}
-	}
 	progress := m.progress("Copying " + strings.ToLower(f.Label))
 	progress(0, 0)
-	return m.worker.run(ctx, job{ID: newID(), Subject: folderTag + f.Name, Path: f.Path, Repository: t.repository, UploadKBps: m.uploadKBps()}, progress)
+	about, err := f.Prepare(ctx)
+	if err != nil {
+		return err
+	}
+	description, err := json.Marshal(about)
+	if err != nil {
+		return err
+	}
+	return m.worker.run(ctx, job{ID: newID(), Subject: folderTag + f.Name, Path: f.Path, Description: description, Repository: t.repository, UploadKBps: m.uploadKBps()}, progress)
 }
 
 // TakeSnapshot is for the owner. The snapshot stays until the owner deletes it.
@@ -100,12 +102,12 @@ func (m *Manager) restoreCopy(ctx context.Context, name, id, as string) error {
 	defer m.setWorking(nil)
 	progress := m.progress("Restoring " + as)
 	progress(0, c.Size)
-	var raw bytes.Buffer
-	if err := m.restic(t.repository).run(ctx, true, func(line []byte) { raw.Write(line) }, "dump", c.ID, path.Join(c.path, descriptionFile)); err != nil {
+	raw, err := m.describe(ctx, t, c)
+	if err != nil {
 		return err
 	}
 	var saved project.Saved
-	if err := json.Unmarshal(raw.Bytes(), &saved); err != nil {
+	if err := json.Unmarshal(raw, &saved); err != nil {
 		return errors.New("The description of the project in this copy is damaged")
 	}
 	isSame := as == name
@@ -114,6 +116,11 @@ func (m *Manager) restoreCopy(ctx context.Context, name, id, as string) error {
 	})
 	if err != nil || !isSame {
 		return err
+	}
+	if saved.Storage {
+		if err := m.Projects.SetStorage(ctx, name, true); err != nil {
+			m.Event("The project "+name+" is back, but it cannot reach Storage. Turn that on again on the Storage page: "+err.Error(), false)
+		}
 	}
 	if err := m.Reconnect(ctx, name); err != nil {
 		m.Event("The project "+name+" is back, but its domains are not: "+err.Error(), false)
@@ -124,21 +131,25 @@ func (m *Manager) restoreCopy(ctx context.Context, name, id, as string) error {
 // RestoreFolder brings back the files of a folder. snapshot and id are alternatives, and only the dashboard has snapshots.
 func (m *Manager) RestoreFolder(ctx context.Context, name, snapshot, id string) error {
 	at := slices.IndexFunc(m.Folders, func(f Folder) bool { return f.Name == name })
-	if at < 0 || m.Folders[at].Restore == nil {
-		return refuse("This cannot be restored here")
+	if at < 0 {
+		return refuse("This folder does not exist")
 	}
 	f := m.Folders[at]
-	if snapshot != "" {
+	return m.turn.urgent(ctx, func() error {
+		if snapshot == "" {
+			return m.restoreFolder(ctx, f, id)
+		}
 		if at != 0 || !slices.ContainsFunc(m.ownSnapshots(), func(s project.Snapshot) bool { return s.Name == snapshot }) {
 			return refuse("This snapshot does not exist")
 		}
-		return m.turn.urgent(ctx, func() error {
-			return m.restoreInto(ctx, f, func(dir string) error {
-				return os.CopyFS(dir, os.DirFS(filepath.Join(m.ownDir(), snapshot)))
-			})
+		err := f.Restore(ctx, 0, nil, func(context.Context) error {
+			return errors.Join(os.RemoveAll(f.Path), os.CopyFS(f.Path, os.DirFS(filepath.Join(m.ownDir(), snapshot))))
 		})
-	}
-	return m.turn.urgent(ctx, func() error { return m.restoreFolder(ctx, f, id) })
+		if err != nil {
+			return err
+		}
+		return m.reconnectAll(ctx)
+	})
 }
 
 func (m *Manager) restoreFolder(ctx context.Context, f Folder, id string) error {
@@ -151,28 +162,38 @@ func (m *Manager) restoreFolder(ctx context.Context, f Folder, id string) error 
 		return err
 	}
 	defer m.setWorking(nil)
-	m.progress("Restoring "+strings.ToLower(f.Label))(0, c.Size)
-	return m.restoreInto(ctx, f, func(dir string) error {
-		return m.restic(t.repository).run(ctx, true, nil, "restore", c.ID+":"+c.path, "--target", dir)
+	progress := m.progress("Restoring " + strings.ToLower(f.Label))
+	progress(0, c.Size)
+	if f.Name == dashboardFolder {
+		err := f.Restore(ctx, c.Size, nil, func(ctx context.Context) error {
+			if err := errors.Join(os.RemoveAll(f.Path), os.Mkdir(f.Path, 0o700)); err != nil {
+				return err
+			}
+			return m.restic(t.repository).run(ctx, true, nil, "restore", c.ID+":"+c.path, "--target", f.Path)
+		})
+		if err != nil {
+			return err
+		}
+		return m.reconnectAll(ctx)
+	}
+	description, err := m.describe(ctx, t, c)
+	if err != nil {
+		return err
+	}
+	return f.Restore(ctx, c.Size, description, func(ctx context.Context) error {
+		return m.worker.run(ctx, job{ID: newID(), Subject: c.subject, Path: f.Path, Restore: c.ID, From: c.path, Repository: t.repository}, progress)
 	})
 }
 
-func (m *Manager) restoreInto(ctx context.Context, f Folder, fill func(dir string) error) error {
-	dir := m.restoreDir()
-	if err := errors.Join(os.RemoveAll(dir), os.Mkdir(dir, 0o700)); err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	if err := fill(dir); err != nil {
-		return err
-	}
-	if err := f.Restore(ctx, dir); err != nil {
-		return err
-	}
-	if f.Name != dashboardFolder {
-		return nil
-	}
-	// The domains are known again, so the projects that are here get theirs back.
+// describe reads what was kept with a copy.
+func (m *Manager) describe(ctx context.Context, t target, c Copy) (json.RawMessage, error) {
+	var raw json.RawMessage
+	err := m.restic(t.repository).output(ctx, true, &raw, "dump", c.ID, path.Join(c.path, descriptionFile))
+	return raw, err
+}
+
+// reconnectAll is for when the domains are known again: the projects that are here get theirs back.
+func (m *Manager) reconnectAll(ctx context.Context) error {
 	projects, err := m.Projects.Snapshots(ctx)
 	if err != nil {
 		return err
@@ -205,7 +226,7 @@ func (m *Manager) RestoreEverything(ctx context.Context) error {
 		m.mu.Unlock()
 		var failed error
 		for _, f := range m.Folders {
-			if f.Restore != nil && slices.ContainsFunc(copies, func(c Copy) bool { return c.subject == folderTag+f.Name }) {
+			if slices.ContainsFunc(copies, func(c Copy) bool { return c.subject == folderTag+f.Name }) {
 				err := m.restoreFolder(ctx, f, "")
 				m.tell("Restore "+strings.ToLower(f.Label), err)
 				failed = errors.Join(failed, err)

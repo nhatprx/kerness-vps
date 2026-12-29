@@ -15,7 +15,7 @@ Windows chứa VPS: vps-agent ── WireGuard ───────────
 | `vps-setup` | Máy Windows | Bộ cài: tạo VPS và cài hai chương trình còn lại trên Windows |
 | `vps-agent` | Máy Windows chứa VPS | Gửi CPU, RAM, ổ đĩa, nhiệt độ của máy Windows; đổi vCPU và RAM của VPS qua Hyper-V |
 
-Dashboard làm được: tạo và quản lý project, dùng chung tài khoản Claude và Codex qua Agent Pool, đổi tài nguyên của VPS, xem số liệu và lịch sử 7 ngày, terminal, Docker, dịch vụ hệ thống, theo dõi web, cảnh báo Telegram, tài khoản cho người khác trong nhóm, quản lý thiết bị, nhật ký thao tác.
+Dashboard làm được: tạo và quản lý project, kho file S3 riêng, dùng chung tài khoản Claude và Codex qua Agent Pool, đổi tài nguyên của VPS, xem số liệu và lịch sử 7 ngày, terminal, Docker, dịch vụ hệ thống, theo dõi web, cảnh báo Telegram, tài khoản cho người khác trong nhóm, quản lý thiết bị, nhật ký thao tác.
 
 ## Cài đặt
 
@@ -74,6 +74,18 @@ Từ đó chỉ cần mở http://localhost:8787. Gỡ bằng `bin/vps-connect u
 - Tên đang dùng cho việc khác thì bị từ chối, không bao giờ bị ghi đè.
 - App nghe HTTP ở `127.0.0.1` hoặc `0.0.0.0` trong project đều được. App thấy khách đến từ `127.0.0.1`; IP thật nằm trong header `CF-Connecting-IP`.
 - Project tắt thì khách thấy trang lỗi của Cloudflare. Xóa project thì tên miền của nó cũng được gỡ.
+
+**Kho file (S3):** trang *Storage*. App trong project cất ảnh, tài liệu vào đó bằng thư viện S3 bất kỳ, giống Amazon S3.
+
+1. *Create bucket*: mỗi app một bucket, kèm giới hạn dung lượng.
+2. Tab *Keys*, *Create key*: chọn quyền chỉ đọc hoặc đọc và ghi cho từng bucket. Khóa bí mật chỉ hiện một lần, cùng đoạn cấu hình để chép vào app.
+3. Tab *Projects*, *Connect*: cho project đó gọi tới kho. App gọi `http://127.0.0.1:3900` ngay trong project, hoặc `http://172.17.0.1:3900` nếu app chạy trong Docker của project.
+
+- Muốn trình duyệt của khách tải file lên hoặc xuống bằng link có chữ ký: tab *Public*, thêm một tên miền ở Cloudflare. Khi tạo link, app dùng tên miền đó làm endpoint. Không có khóa hoặc link có chữ ký thì không ai mở được file.
+- Dung lượng đã hứa cho project không bao giờ được tính là chỗ trống của kho. Khi ổ đĩa sắp đầy, app chỉ đọc được, và bạn nhận cảnh báo.
+- Upload nhiều phần bị bỏ dở được tự xóa sau khoảng một ngày. File đã xóa trả lại chỗ trống sau khoảng 10 phút.
+- Mất điện thì kho không hỏng, nhưng file vừa tải lên trong khoảng nửa phút cuối có thể mất.
+- Chưa có: xem danh sách file trong dashboard, bucket công khai không cần link có chữ ký, phiên bản cũ của file (versioning).
 
 **Thêm thiết bị** ở trang *Devices*. Mỗi file khóa chỉ tải được một lần. File đúng chuẩn WireGuard, nên điện thoại có thể dùng ứng dụng WireGuard chính thức rồi mở `http://10.213.77.1`.
 
@@ -163,7 +175,7 @@ sudo systemctl start vps-control
 
 Lệnh này đặt lại mật khẩu của chủ VPS. Nếu chủ không còn thiết bị nào, nó tạo thêm file khóa `/var/lib/vps-control/first-device.conf`. Thành viên quên mật khẩu thì dùng *Reset password* ở trang *People*.
 
-Dữ liệu nằm trong `/var/lib/vps-control`: hash mật khẩu, khóa WireGuard, token Telegram và Cloudflare, lịch sử. Không chia sẻ thư mục này.
+File của kho S3 nằm trong `/var/lib/vps-control-storage`. Dữ liệu nằm trong `/var/lib/vps-control`: hash mật khẩu, khóa WireGuard, token Telegram và Cloudflare, lịch sử. Không chia sẻ thư mục này.
 
 ### Gỡ cài đặt
 
@@ -176,9 +188,10 @@ Xóa VPS cùng toàn bộ dữ liệu: xem bảng ở phần Cài đặt, với 
 - **Agent không mở cổng nào trên Windows.** Khóa của nó chỉ dùng được cho việc của agent, không vào được dashboard. Nó chỉ gửi số liệu của máy, và đổi tài nguyên của đúng một máy ảo trong trần đặt trên Windows. Dù VPS bị chiếm quyền cũng không vượt được trần đó.
 - **File khóa giống chìa khóa nhà:** không gửi qua chat hay đưa lên git. Mất thiết bị thì xóa nó ở trang *Devices*, khóa mất hiệu lực ngay.
 - **Web của project đi qua Cloudflare Tunnel.** `cloudflared` chỉ gọi ra ngoài, chạy bằng user riêng không có quyền gì, và không tới được VPS hay mạng trong nhà. Nó vào project qua một file socket cho từng cổng, nên tường lửa của project vẫn đóng. Ai chiếm được tài khoản Cloudflare của bạn thì đổi được web mà khách thấy, nhưng không vào được mạng nhà.
+- **Kho file chạy riêng, không có mạng.** [Garage](https://garagehq.deuxfleurs.fr) chạy bằng user riêng và chỉ mở hai file socket. Project được bật chỉ tới được socket S3, nơi mỗi lần gọi đều cần khóa. Socket quản trị chỉ dashboard mở được.
 - **Vào được dashboard bằng tài khoản của chủ gần như có quyền root:** user `vps` chạy dashboard dùng được `sudo` không cần mật khẩu, và nằm trong nhóm `incus-admin` và `docker`. Hãy dùng mật khẩu mạnh.
 - **Project dùng chung nhân Linux với VPS.** Root trong project không phải root của VPS, nhưng ngăn cách này yếu hơn máy ảo thật. Không cho người lạ chạy code trong project, và chỉ cho quyền *Manage* với người bạn tin.
-- Lỗ hổng trong thư viện chỉ được vá khi bạn cập nhật: `go get -u ./... && go mod tidy`, chạy test rồi cài lại. Riêng `cloudflared` thì đổi phiên bản và mã SHA-256 trong `deploy/install.sh`.
+- Lỗ hổng trong thư viện chỉ được vá khi bạn cập nhật: `go get -u ./... && go mod tidy`, chạy test rồi cài lại. Riêng `cloudflared` và Garage thì đổi phiên bản và mã SHA-256 trong `deploy/install.sh`.
 
 ## Giới hạn
 
@@ -206,6 +219,7 @@ go test ./...
 | `internal/tunnel` | WireGuard và danh sách thiết bị |
 | `internal/pool` | Đường tới Agent Pool |
 | `internal/domains` | Tên miền của project, qua Cloudflare Tunnel |
+| `internal/storage` | Kho file S3, qua Garage |
 | `internal/cloudflare` | Phần API của Cloudflare dùng chung |
 | `internal/dyndns` | Ghi IP mới vào tên miền trên Cloudflare |
 | `internal/system`, `internal/monitor`, `internal/store` | Đọc và điều khiển Linux, cảnh báo, SQLite |

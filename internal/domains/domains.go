@@ -47,6 +47,16 @@ type Domain struct {
 	Name    string `json:"name"`
 	Project string `json:"project"`
 	Port    int    `json:"port"`
+	// Storage is true for a name that leads to the S3 server of the VPS. Then there is no project and no port.
+	Storage bool `json:"storage,omitempty"`
+}
+
+// socket is where cloudflared finds what the name leads to.
+func (d Domain) socket() string {
+	if d.Storage {
+		return project.StorageSocket
+	}
+	return project.WebSocket(d.Project, d.Port)
 }
 
 type settings struct {
@@ -203,10 +213,13 @@ func (m *Manager) Set(ctx context.Context, d Domain, token string) error {
 	if err := cloudflare.Check(d.Name, next.Token); err != nil {
 		return err
 	}
-	if d.Port < 1 || d.Port > 65535 {
+	if !d.Storage && (d.Port < 1 || d.Port > 65535) {
 		return refuse("The port must be from 1 to 65535")
 	}
 	at := next.index(d.Name)
+	if at >= 0 && next.Domains[at].Storage != d.Storage {
+		return refuse("%s is already used here for something else. Remove it there first", d.Name)
+	}
 	if at >= 0 && next.Domains[at].Project != d.Project {
 		// Does not say which one: whoever asks may not know about that project.
 		return refuse("%s already leads to another project. Remove it there first", d.Name)
@@ -297,7 +310,7 @@ func (m *Manager) createTunnel(ctx context.Context, s *settings, account string)
 
 // publish goes from the inside out: visitors only find the name when all the rest is ready.
 func (m *Manager) publish(ctx context.Context, s settings, d Domain, zone, record string) error {
-	if err := m.projects.SetPorts(ctx, d.Project, s.ports(d.Project)); err != nil {
+	if err := m.setPorts(ctx, s, d); err != nil {
 		return err
 	}
 	if err := m.route(ctx, s); err != nil {
@@ -313,6 +326,14 @@ func (m *Manager) publish(ctx context.Context, s settings, d Domain, zone, recor
 	return needs(dnsRight, m.client(s).Put(ctx, zone, record, s.record(d.Name)))
 }
 
+// setPorts opens the ports of the project that a name leads to. Storage always has its socket.
+func (m *Manager) setPorts(ctx context.Context, s settings, d Domain) error {
+	if d.Storage {
+		return nil
+	}
+	return m.projects.SetPorts(ctx, d.Project, s.ports(d.Project))
+}
+
 type rule struct {
 	Hostname string `json:"hostname,omitempty"`
 	Service  string `json:"service"`
@@ -322,7 +343,7 @@ type rule struct {
 func (m *Manager) route(ctx context.Context, s settings) error {
 	rules := []rule{}
 	for _, d := range s.Domains {
-		rules = append(rules, rule{d.Name, "unix:" + project.WebSocket(d.Project, d.Port)})
+		rules = append(rules, rule{d.Name, "unix:" + d.socket()})
 	}
 	rules = append(rules, rule{Service: "http_status:404"})
 	body := map[string]any{"config": map[string]any{"ingress": rules}}
@@ -385,7 +406,7 @@ func (m *Manager) tidy(ctx context.Context) error {
 		}
 	}
 	for _, d := range s.Leaving {
-		if err := m.projects.SetPorts(ctx, d.Project, s.ports(d.Project)); !errors.Is(err, project.ErrMissing) {
+		if err := m.setPorts(ctx, s, d); !errors.Is(err, project.ErrMissing) {
 			keep(err)
 		}
 	}

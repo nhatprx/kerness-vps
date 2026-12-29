@@ -9,12 +9,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"vps-control/internal/config"
+	"vps-control/internal/storage"
 )
 
 // The files of a project belong to its own users, so only root can read and write them. The dashboard is not root.
@@ -62,14 +64,20 @@ var (
 	subjectName = regexp.MustCompile(`^(project|folder):[a-z][a-z0-9-]*$`)
 )
 
+// restorable are the folders that Work may replace.
+var restorable = []string{storage.Dir}
+
 // check does not trust the job blindly: this side is root.
 func (j job) check() error {
 	bad := errors.New("The job is not valid")
 	if !subjectName.MatchString(j.Subject) || !strings.HasPrefix(j.Repository.Endpoint, "http") {
 		return bad
 	}
-	if j.Path != "" { // folders are only copied, never written
-		if j.Dataset != "" || j.Restore != "" || !filepath.IsAbs(j.Path) || filepath.Clean(j.Path) != j.Path {
+	if j.Restore != "" && (!copyID.MatchString(j.Restore) || !isInside(j.From, "/run") && !isInside(j.From, "/var/lib")) {
+		return bad
+	}
+	if j.Path != "" {
+		if j.Dataset != "" || !isInside(j.Path, "/var/lib") || j.Restore != "" && !slices.Contains(restorable, j.Path) {
 			return bad
 		}
 		return nil
@@ -78,11 +86,7 @@ func (j job) check() error {
 	if parts == nil || strings.Contains(j.Dataset, "..") {
 		return bad
 	}
-	isSnapshot := parts[2] != ""
-	if j.Restore != "" && (isSnapshot || !copyID.MatchString(j.Restore) || !isInside(j.From, filepath.Join(runtimeDir, "data"))) {
-		return bad
-	}
-	if j.Restore == "" && !isSnapshot {
+	if isSnapshot := parts[2] != ""; isSnapshot == (j.Restore != "") { // a snapshot is read, a dataset is filled
 		return bad
 	}
 	return nil
@@ -147,6 +151,9 @@ func (j job) work(ctx context.Context, progress func(done, total uint64)) error 
 			progress(p.Copied+p.Restored, p.Total)
 		}
 	}
+	if j.Path == storage.Dir {
+		return j.workOnStorage(ctx, r, line)
+	}
 	source := j.Path
 	if j.Dataset != "" {
 		_, name, _ := strings.Cut(j.Subject, ":")
@@ -171,9 +178,88 @@ func (j job) work(ctx context.Context, progress func(done, total uint64)) error 
 			return err
 		}
 	}
-	return r.run(ctx, false, line, "backup", source, "--host", host, "--tag", j.Subject, "--group-by", "host,tags",
-		// Incus writes this file itself. One file at a time leaves the disk to the projects.
-		"--exclude", filepath.Join(source, diskDir, "backup.yaml"), "--read-concurrency", "1")
+	// Incus writes this file itself.
+	return r.backup(ctx, line, j.Subject, source, "--exclude", filepath.Join(source, diskDir, "backup.yaml"))
+}
+
+func (r restic) backup(ctx context.Context, line func([]byte), subject, path string, more ...string) error {
+	// One file at a time leaves the disk to the projects.
+	args := []string{"backup", path, "--host", host, "--tag", subject, "--group-by", "host,tags", "--read-concurrency", "1"}
+	return r.run(ctx, false, line, append(args, more...)...)
+}
+
+// workOnStorage knows how Garage keeps its files. A block never changes once it is written, and one that is not needed
+// any more stays for ten minutes. So hard links to all blocks, made right after Garage has saved its list of files,
+// are a consistent state. Garage goes on working meanwhile.
+func (j job) workOnStorage(ctx context.Context, r restic, line func([]byte)) error {
+	if j.Restore != "" {
+		if err := empty(j.Path); err != nil {
+			return err
+		}
+		err := r.run(ctx, true, line, "restore", j.Restore+":"+j.From, "--target", j.Path)
+		if err == nil {
+			err = giveToOwner(ctx, j.Path)
+		}
+		if err != nil { // half of the files are worse than none
+			return errors.Join(err, empty(j.Path))
+		}
+		return nil
+	}
+	meta := filepath.Join(j.Path, "meta")
+	links := filepath.Join(j.Path, "backup") // on the same disk, or there are no hard links
+	if err := errors.Join(os.RemoveAll(links), os.MkdirAll(filepath.Join(links, "meta"), 0o700)); err != nil {
+		return err
+	}
+	defer os.RemoveAll(links)
+	saved, err := filepath.Glob(filepath.Join(meta, "snapshots", "*", "db.sqlite"))
+	if err != nil || len(saved) == 0 {
+		return errors.New("Garage did not save its list of files")
+	}
+	slices.Sort(saved) // named by time
+	if err := os.Link(saved[len(saved)-1], filepath.Join(links, "meta", "db.sqlite")); err != nil {
+		return err
+	}
+	if out, err := exec.CommandContext(ctx, "cp", "-al", filepath.Join(j.Path, "data"), links).CombinedOutput(); err != nil {
+		return fmt.Errorf("Could not prepare the files of Storage: %s", lastMessage(string(out)))
+	}
+	entries, err := os.ReadDir(meta)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries { // the key and the layout of Garage
+		if !e.Type().IsRegular() || strings.HasPrefix(e.Name(), "db.sqlite") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(meta, e.Name()))
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(links, "meta", e.Name()), raw, 0o600); err != nil {
+			return err
+		}
+	}
+	if err := os.WriteFile(filepath.Join(links, descriptionFile), j.Description, 0o600); err != nil {
+		return err
+	}
+	// Making a link changes the ctime of a file, and restic would read all of them again.
+	return r.backup(ctx, line, j.Subject, links, "--ignore-ctime")
+}
+
+func empty(dir string) error {
+	entries, err := os.ReadDir(dir)
+	for _, e := range entries {
+		err = errors.Join(err, os.RemoveAll(filepath.Join(dir, e.Name())))
+	}
+	return err
+}
+
+// giveToOwner makes the owner of a directory the owner of all that is in it. On a new VPS the number may be another.
+func giveToOwner(ctx context.Context, dir string) error {
+	out, err := exec.CommandContext(ctx, "chown", "-R", "--no-dereference", "--reference="+dir, dir).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("Could not hand over the files: %s", lastMessage(string(out)))
+	}
+	return nil
 }
 
 // worker is the dashboard's side.

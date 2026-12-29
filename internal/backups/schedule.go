@@ -262,6 +262,9 @@ func (m *Manager) subjects(ctx context.Context) ([]subject, error) {
 	}
 	var all []subject
 	for i, f := range m.Folders {
+		if !f.InUse() {
+			continue
+		}
 		what := "The outside copy of " + f.Name
 		if i == 0 {
 			what = "The outside copy of the dashboard settings"

@@ -158,7 +158,7 @@ func TestOnlyOwnProjectsAreTouched(t *testing.T) {
 	ctx := t.Context()
 	for _, name := range []string{"someone-elses", "missing", "../networks/x", ""} {
 		_, shell := m.Shell(ctx, name)
-		for i, err := range []error{m.Configure(ctx, name, Limits{1, 1, 10}), m.Start(ctx, name), m.Stop(ctx, name), m.Restart(ctx, name), m.Delete(ctx, name), m.SetPorts(ctx, name, []int{80}), shell} {
+		for i, err := range []error{m.Configure(ctx, name, Limits{1, 1, 10}), m.Start(ctx, name), m.Stop(ctx, name), m.Restart(ctx, name), m.Delete(ctx, name), m.SetPorts(ctx, name, []int{80}), m.SetStorage(ctx, name, true), shell} {
 			if !errors.Is(err, ErrMissing) {
 				t.Errorf("action %d on %q = %v", i, name, err)
 			}
@@ -253,5 +253,30 @@ func TestSetPorts(t *testing.T) {
 	// Linux allows 107 characters for the path of a socket.
 	if path := WebSocket(strings.Repeat("a", 30), 65535); len(path) > 107 {
 		t.Errorf("%s is too long", path)
+	}
+}
+
+func TestSetStorage(t *testing.T) {
+	m, fake := newManager(t)
+	if err := m.SetStorage(t.Context(), "shop", true); err != nil {
+		t.Fatal(err)
+	}
+	var sent struct{ Devices map[string]map[string]string }
+	if err := json.Unmarshal(fake.body, &sent); err != nil {
+		t.Fatal(err)
+	}
+	// It must lead to the S3 socket and nothing else on the VPS.
+	if d := sent.Devices["storage"]; len(sent.Devices) != 2 || d["bind"] != "instance" || d["connect"] != "unix:"+StorageSocket || d["listen"] != "tcp:0.0.0.0:3900" {
+		t.Errorf("devices %v", sent.Devices)
+	}
+	fake.instances["shop"]["devices"] = sent.Devices
+	if list, err := m.List(t.Context()); err != nil || !list.Projects[0].Storage {
+		t.Errorf("%+v, %v", list, err)
+	}
+	if err := m.SetPorts(t.Context(), "shop", []int{80}); err != nil || !strings.Contains(string(fake.body), StorageSocket) {
+		t.Errorf("a domain took storage away: %v, %s", err, fake.body)
+	}
+	if err := m.SetStorage(t.Context(), "shop", false); err != nil || strings.Contains(string(fake.body), StorageSocket) {
+		t.Errorf("%v, %s", err, fake.body)
 	}
 }

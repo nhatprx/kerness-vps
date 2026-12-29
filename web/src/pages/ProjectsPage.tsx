@@ -57,7 +57,7 @@ export function ProjectsPage({ me: { isOwner, rights } }: { me: Me }) {
       ...(isOwner ? [remove] : []),
     ]
   }
-  const lost = web?.domains.filter(({ project }) => !data.projects.some(({ name }) => name === project)) ?? []
+  const lost = web?.domains.filter(({ project, storage }) => !storage && !data.projects.some(({ name }) => name === project)) ?? []
   const create = <Button look="primary" onClick={() => setIsCreating(true)}>Create project</Button>
   return (
     <>

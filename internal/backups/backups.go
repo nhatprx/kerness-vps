@@ -5,6 +5,7 @@ package backups
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -26,6 +27,7 @@ type Projects interface {
 	Space(ctx context.Context) (free, total uint64, err error)
 	Read(ctx context.Context, name string, copy func(ctx context.Context, saved project.Saved, snapshot string) error) error
 	Write(ctx context.Context, name string, saved project.Saved, start bool, fill func(ctx context.Context, dataset string) error) error
+	SetStorage(ctx context.Context, name string, on bool) error
 	RemoveUnfinished(ctx context.Context) (names []string, err error)
 }
 
@@ -37,16 +39,21 @@ type Store interface {
 	SaveCopy(path string) error
 }
 
-// Folder is data outside the projects. It has no snapshots, only copies outside the VPS. To back up one more, add it
-// to Parts.Folders.
+// Folder is data outside the projects. It has no snapshots, only copies outside the VPS.
+//
+// To back up one more, add it to Parts.Folders. If its files belong to another user than the dashboard's, bringing
+// them back needs root: then add its path to restorable in worker.go and to ReadWritePaths in vps-control-copy.service.
 type Folder struct {
 	Name  string // lowercase letters, digits and hyphens. It marks the copies, so it must never change
 	Label string // for the owner
-	Path  string // the copy is made by root, so it does not matter whose files they are
-	// Prepare may bring the files into a state that can be copied. Without it they are copied as they are.
-	Prepare func(ctx context.Context) error
-	// Restore takes over the files of a copy from a directory that is deleted afterwards. The dashboard's user owns them.
-	Restore func(ctx context.Context, dir string) error
+	Path  string // copied by root, so it does not matter whose files they are
+	// InUse is false as long as there is nothing to copy.
+	InUse func() bool
+	// Prepare brings the files into a state that can be copied. What it returns is kept with the copy.
+	Prepare func(ctx context.Context) (description any, err error)
+	// Restore calls fill, which replaces everything at Path with the files of a copy, and does what is needed before and
+	// after it. size is in bytes.
+	Restore func(ctx context.Context, size uint64, description json.RawMessage, fill func(ctx context.Context) error) error
 }
 
 type Parts struct {
@@ -283,10 +290,11 @@ func (m *Manager) State(ctx context.Context) (State, error) {
 	}
 	slices.SortFunc(s.Items, func(a, b Item) int { return cmp.Compare(a.Name, b.Name) })
 	for i, f := range m.Folders {
-		if i == 0 {
+		switch {
+		case i == 0:
 			add(Item{Kind: "folder", Name: f.Name, Label: f.Label, Exists: true}, own)
-		} else {
-			add(Item{Kind: "folder", Name: f.Name, Label: f.Label, Exists: true}, nil)
+		case f.InUse() || slices.ContainsFunc(m.copies, func(c Copy) bool { return c.subject == folderTag+f.Name }):
+			add(Item{Kind: "folder", Name: f.Name, Label: f.Label, Exists: f.InUse()}, nil)
 		}
 	}
 	if t := m.settings.Target; t != nil {

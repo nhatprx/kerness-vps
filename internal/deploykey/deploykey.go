@@ -38,7 +38,8 @@ var (
 )
 
 // maxFile is for each file that git writes, in blocks of 512 bytes. It keeps a repository from filling the disk.
-const maxFile = 1 << 30 / 512
+// Tests make it smaller.
+var maxFile = 1 << 30 / 512
 
 var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
 
@@ -204,7 +205,8 @@ func (r Repository) explain(ctx context.Context, err error, output string) error
 	case has("Could not resolve", "Failed to connect", "Connection timed out", "Connection refused", "Connection reset", "Connection closed",
 		"Network is unreachable", "No route to host", "not responding", "Operation too slow"):
 		return ErrUnreachable
-	case has("File too large", "file size limit"):
+	// The system stops git with signal 25 (SIGXFSZ) at the limit. When that hits a helper of git, only git tells about it.
+	case has("File too large", "file size limit", "died of signal 25"), strings.Contains(err.Error(), "file size limit"):
 		return ErrTooLarge
 	case r.KeyFile != "" && has("Permission denied", "Repository not found"):
 		return ErrDenied

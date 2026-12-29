@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,6 +37,8 @@ type restic struct {
 	repository
 	// uploadKBps limits the upload, unless it is 0.
 	uploadKBps int
+	// tries is after how many failed requests to give up, or 0 to do as restic does and go on for a quarter of an hour.
+	tries int
 }
 
 var (
@@ -54,6 +57,8 @@ func (r restic) run(ctx context.Context, isUrgent bool, line func([]byte), args 
 	if !isUrgent {
 		all = append([]string{"nice", "-n", "19"}, all...)
 	}
+	ctx, giveUp := context.WithCancelCause(ctx)
+	defer giveUp(nil)
 	cmd := exec.CommandContext(ctx, all[0], all[1:]...)
 	// Secrets go through the environment, which only this user and root can read.
 	cmd.Env = []string{
@@ -67,7 +72,12 @@ func (r restic) run(ctx context.Context, isUrgent bool, line func([]byte), args 
 	// Restic then takes its lock away before it ends.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = 20 * time.Second
-	var stderr bytes.Buffer
+	var stderr complaints
+	stderr.each = func(count int, reason string) {
+		if count == r.tries {
+			giveUp(errors.New("The place for the backups does not work: " + reason))
+		}
+	}
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -91,7 +101,7 @@ func (r restic) run(ctx context.Context, isUrgent bool, line func([]byte), args 
 	}
 	err = cmd.Wait()
 	if ctx.Err() == context.DeadlineExceeded {
-		return fmt.Errorf("The place for the backups did not answer in time. %s", lastMessage(stderr.String()))
+		return errors.New(strings.TrimSpace("The place for the backups did not answer in time. " + stderr.reason))
 	}
 	if ctx.Err() != nil {
 		return context.Cause(ctx)
@@ -108,7 +118,35 @@ func (r restic) run(ctx context.Context, isUrgent bool, line func([]byte), args 
 	case 12:
 		return errWrongPassword
 	}
-	return errors.New("Backup program: " + lastMessage(stderr.String()))
+	return errors.New("Backup program: " + cmp.Or(lastMessage(stderr.all.String()), stderr.reason, err.Error()))
+}
+
+// complaints collects what restic writes to stderr. Restic says there why a request failed before it tries again, and
+// forgets the reason when it gives up.
+type complaints struct {
+	all    bytes.Buffer
+	seen   int // bytes
+	count  int
+	reason string // of the last failed request
+	each   func(count int, reason string)
+}
+
+var failedRequest = regexp.MustCompile(`returned error, retrying after [^:]+: (?:\w+: )?(.*)`)
+
+func (c *complaints) Write(p []byte) (int, error) {
+	c.all.Write(p)
+	for {
+		line, _, isWhole := bytes.Cut(c.all.Bytes()[c.seen:], []byte("\n"))
+		if !isWhole {
+			return len(p), nil
+		}
+		c.seen += len(line) + 1
+		if match := failedRequest.FindSubmatch(line); match != nil {
+			c.count++
+			c.reason = string(match[1][:min(len(match[1]), 300)])
+			c.each(c.count, c.reason)
+		}
+	}
 }
 
 // lastMessage finds what went wrong in the output of restic, which is JSON for the most part.
@@ -125,7 +163,8 @@ func lastMessage(output string) string {
 		if json.Unmarshal([]byte(text), &message) == nil {
 			text = message.Message + message.Error.Message
 		}
-		if text != "" {
+		text, _, _ = strings.Cut(text, "\n")
+		if text != "" && !failedRequest.MatchString(text) {
 			last = text
 		}
 	}

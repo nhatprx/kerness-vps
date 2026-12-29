@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 )
 
@@ -15,7 +16,16 @@ func (m *Manager) InUse() bool { return m.garage.isOn() }
 func (m *Manager) Prepare(ctx context.Context) (any, error) {
 	m.busy.Lock()
 	defer m.busy.Unlock()
-	return m.current(), m.garage.call(ctx, http.MethodPost, "CreateMetadataSnapshot?node=self", nil, nil)
+	var answer struct {
+		Error map[string]string `json:"error"` // by node, in an answer that is a success otherwise
+	}
+	if err := m.garage.call(ctx, http.MethodPost, "CreateMetadataSnapshot?node=self", nil, &answer); err != nil {
+		return nil, err
+	}
+	for _, reason := range answer.Error {
+		return nil, fmt.Errorf("Storage could not save its list of files: %s", reason)
+	}
+	return m.current(), nil
 }
 
 // Restore replaces all buckets and keys with those of a copy. fill brings the files to Dir. It refuses while there are

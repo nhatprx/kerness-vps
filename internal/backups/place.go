@@ -92,8 +92,10 @@ func tidyPassword(typed string) string {
 func (m *Manager) look(ctx context.Context, r repository) error {
 	ctx, cancel := context.WithTimeout(ctx, testWithin)
 	defer cancel()
+	program := m.restic(r)
+	program.tries = 4
 	var ignored struct{}
-	return m.restic(r).output(ctx, true, &ignored, "cat", "config")
+	return program.output(ctx, true, &ignored, "cat", "config")
 }
 
 // Connect chooses the place outside. A place without backups gets a new password, which has to be confirmed before

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -18,8 +19,9 @@ func Sockets(name string) string { return "/run/vps-host/" + name }
 // awake: a service of its own keeps the computer awake, see vps-awake.service.
 func awake(int) {}
 
-// processes are the commands that run on this computer, with their arguments.
-func processes() (map[int]string, error) {
+// processes are the commands that the user of this program runs, with their arguments. Which hypervisor it is does not matter:
+// on some systems QEMU is started by a script.
+func processes(string) (map[int]string, error) {
 	folders, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil, err
@@ -28,6 +30,12 @@ func processes() (map[int]string, error) {
 	for _, folder := range folders {
 		pid, err := strconv.Atoi(folder.Name())
 		if err != nil {
+			continue
+		}
+		// The owner of the folder is not always the user: it is root when a program may not be looked into.
+		status, _ := os.ReadFile(filepath.Join("/proc", folder.Name(), "status"))
+		_, users, _ := strings.Cut(string(status), "\nUid:")
+		if ids := strings.Fields(users); len(ids) < 2 || ids[1] != strconv.Itoa(os.Geteuid()) {
 			continue
 		}
 		raw, err := os.ReadFile(filepath.Join("/proc", folder.Name(), "cmdline"))

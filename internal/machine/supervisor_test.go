@@ -16,6 +16,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -718,6 +720,87 @@ func TestEndsAnOldVirtualMachineFirst(t *testing.T) {
 	}
 	neighbour.Process.Kill()
 	neighbour.Wait()
+}
+
+// named is a process that only has the words of the virtual machine in its command, as any user of this computer can have it.
+func named(t *testing.T, s Settings, user *syscall.Credential) (*exec.Cmd, io.Writer) {
+	t.Helper()
+	cmd := exec.Command("/bin/sh", "-c", "echo; read x", "-drive", qemu{}.disk(s), "end")
+	cmd.Dir, cmd.SysProcAttr = "/", &syscall.SysProcAttr{Credential: user}
+	in, err := cmd.StdinPipe() // it lives until a line comes here
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { in.Close(); cmd.Process.Kill(); cmd.Wait() })
+	if _, err := out.Read(make([]byte, 1)); err != nil { // now it is not a copy of this program any more
+		t.Fatal(err)
+	}
+	return cmd, in
+}
+
+func TestAnotherUserHasTheWordsOfTheDisk(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("only root can start something as another user")
+	}
+	s := settings(t)
+	other, in := named(t, s, &syscall.Credential{Uid: 65534, Gid: 65534})
+	r := begin(t, s, nil)
+	if now := r.untilRunning(); now.Error != "" {
+		t.Error("it kept the VPS off:", now.Error)
+	}
+	io.WriteString(in, "\n")
+	if err := other.Wait(); err != nil {
+		t.Error("the process of another user was ended:", err)
+	}
+}
+
+func TestOldOnesOfOurUser(t *testing.T) {
+	s := settings(t)
+	script, _ := named(t, s, nil)
+	r := &supervisor{Settings: s, h: qemu{}}
+	old, err := r.old()
+	// On Linux a script can stand for QEMU. On macOS root has many programs, and only the file of the hypervisor counts.
+	if found := slices.Contains(old, script.Process.Pid); err != nil || found != (runtime.GOOS == "linux") {
+		t.Error(old, err)
+	}
+	vm := orphan(t, s)
+	if old, err := r.old(); err != nil || !slices.Contains(old, vm.Process.Pid) {
+		t.Error("the virtual machine was not found:", old, err)
+	}
+	vm.Process.Kill()
+	vm.Wait()
+}
+
+// Only card can do this for the end of vfkit.
+func TestRoomInTheCardOfVfkit(t *testing.T) {
+	size := func(hasDatagrams bool, option int) int {
+		ours, theirs, err := card(hasDatagrams)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ours.Close()
+		defer theirs.Close()
+		n, err := syscall.GetsockoptInt(int(theirs.Fd()), syscall.SOL_SOCKET, option)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for option, want := range map[int]int{syscall.SO_SNDBUF: 1 << 20, syscall.SO_RCVBUF: 4 << 20} {
+		if runtime.GOOS == "linux" { // it has a limit of its own, but this is still more than usual
+			want = size(false, option) + 1
+		}
+		if got := size(true, option); got < want {
+			t.Errorf("option %d is %d, not %d", option, got, want)
+		}
+	}
 }
 
 // The disk can stay locked for a moment after its virtual machine has gone. Nobody should wait longer for that, or hear of it.

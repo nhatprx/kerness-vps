@@ -240,9 +240,9 @@ func (v *supervisor) endOld(ctx context.Context) error {
 	}
 }
 
-// old finds them by the disk alone, because on some systems QEMU is started by a script.
+// old finds them by the disk. Any user of this computer can write the same words into a command, so only our own ones count.
 func (v *supervisor) old() ([]int, error) {
-	all, err := processes()
+	all, err := processes(v.Hypervisor)
 	var old []int
 	for pid, command := range all {
 		if strings.Contains(command+" ", " "+v.h.disk(v.Settings)+" ") {
@@ -525,6 +525,12 @@ func card(hasDatagrams bool) (*net.UnixConn, *os.File, error) {
 	syscall.ForkLock.RUnlock()
 	if err != nil {
 		return nil, nil, err
+	}
+	if hasDatagrams {
+		// The sizes that Apple advises. usernet sets them for our end only, and vfkit leaves its own as it is. macOS would have
+		// room for 4 KB there, two frames, and that makes everything that comes to the VPS slow.
+		_ = syscall.SetsockoptInt(pair[1], syscall.SOL_SOCKET, syscall.SO_SNDBUF, 1<<20)
+		_ = syscall.SetsockoptInt(pair[1], syscall.SOL_SOCKET, syscall.SO_RCVBUF, 4<<20)
 	}
 	ours, theirs := os.NewFile(uintptr(pair[0]), "card"), os.NewFile(uintptr(pair[1]), "card of the VPS")
 	defer ours.Close()

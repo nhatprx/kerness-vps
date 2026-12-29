@@ -1,7 +1,10 @@
 package machine
 
 import (
+	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -22,18 +25,30 @@ func awake(pid int) {
 	}
 }
 
-// processes are the commands that run on this computer, with their arguments.
-func processes() (map[int]string, error) {
-	raw, err := exec.Command("/bin/ps", "-axww", "-o", "pid=,command=").Output()
+// processes are the commands of the hypervisor that the user of this program runs, with their arguments. That user is root,
+// like the shells of the owner after sudo, and like sudo itself whoever starts it. So the file that runs counts too. Its name
+// comes from macOS: the first word of a command can be anything.
+func processes(hypervisor string) (map[int]string, error) {
+	// Not from ps, where the words of others could look like a line of their own.
+	list, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {
 		return nil, err
 	}
+	name := filepath.Base(hypervisor)
+	name = name[:min(len(name), 16)] // macOS keeps no more
 	all := map[int]string{}
-	for line := range strings.Lines(string(raw)) {
-		number, command, _ := strings.Cut(strings.TrimSpace(line), " ")
-		if pid, err := strconv.Atoi(number); err == nil {
-			all[pid] = strings.TrimSpace(command)
+	for _, p := range list {
+		if p.Eproc.Ucred.Uid != uint32(os.Geteuid()) || unix.ByteSliceToString(p.Proc.P_comm[:]) != name {
+			continue
 		}
+		pid := int(p.Proc.P_pid)
+		raw, err := exec.Command("/bin/ps", "-ww", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
+		if ended := new(exec.ExitError); errors.As(err, &ended) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		all[pid] = strings.TrimSpace(string(raw))
 	}
 	return all, nil
 }

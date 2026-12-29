@@ -49,6 +49,11 @@ LockPersonality=yes
 SystemCallArchitectures=native
 # There is no MemoryDenyWriteExecute here: Node makes machine code while it runs.
 SystemCallFilter=@system-service
+# The dashboard connects to the two sockets, and may use Docker and Incus. With a link to one of theirs in the place of
+# ours, somebody who has taken over Agent Pool would be root. io_uring, which is in @aio, can make links too.
+SystemCallFilter=~symlink symlinkat @aio
+# Node goes on when these are refused. Without this line it would be killed.
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=multi-user.target

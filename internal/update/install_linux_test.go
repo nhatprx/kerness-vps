@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -359,5 +360,25 @@ func TestUnitsShareNoRuntimeDirectory(t *testing.T) {
 	}
 	if owner["vps-control-pool"] != "vps-control-pool.service" {
 		t.Errorf("the sockets of Agent Pool belong to %q", owner["vps-control-pool"])
+	}
+}
+
+// The dashboard follows a link in the place of a socket of Agent Pool, and it may open the socket of Docker. So the
+// service must not be able to make one.
+func TestAgentPoolCannotMakeLinks(t *testing.T) {
+	text, err := os.ReadFile("../../deploy/vps-control-pool.service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first line says what is allowed, and "~" takes something away from it. A later line without "~" could give it back.
+	lines := regexp.MustCompile(`(?m)^SystemCallFilter=(.*)$`).FindAllStringSubmatch(string(text), -1)
+	if len(lines) != 2 || lines[0][1] != "@system-service" || !strings.HasPrefix(lines[1][1], "~") {
+		t.Fatalf("the filter is not a list of what is allowed and one of what is not: %q", lines)
+	}
+	refused := strings.Fields(lines[1][1][1:])
+	for _, call := range []string{"symlink", "symlinkat", "@aio"} { // @aio has io_uring, which does it without the other two
+		if !slices.Contains(refused, call) {
+			t.Errorf("%s is allowed", call)
+		}
 	}
 }

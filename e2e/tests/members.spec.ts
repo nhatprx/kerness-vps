@@ -1,0 +1,134 @@
+import type { Page } from '@playwright/test'
+import { act, download, expect, open, PAGES, PASSWORD, shot, signIn, statusOf, test } from './fixtures.ts'
+
+test.beforeEach(({ vps }) => vps.incus.start('blog', 'secret', 'shop'))
+test.afterEach(({ vps }) => vps.incus.stop())
+
+const OWN = 'my very own password'
+
+/** The owner adds a person and hands over the password and the key file. */
+async function addPerson(owner: Page, name: string, rights: Record<string, string>) {
+  await open(owner, 'people')
+  await owner.getByRole('button', { name: 'Add person' }).click()
+  await owner.getByLabel('Name').fill(name)
+  for (const [project, right] of Object.entries(rights)) await owner.getByLabel(project).selectOption(right)
+  await shot(owner, `add-person-${name}`)
+  await owner.getByRole('button', { name: 'Add', exact: true }).click()
+  const handover = owner.getByRole('dialog', { name: `Temporary password of ${name}` })
+  const password = (await handover.getByText(/^[A-Z2-7]{26}$/).textContent())!
+  await handover.getByRole('button', { name: 'Next: key file' }).click()
+  const key = await download(owner, `Download ${name}-first.conf`)
+  await owner.getByRole('button', { name: 'Close' }).click()
+  await expect(owner.getByRole('row', { name })).toContainText('Temporary password')
+  return { password, key }
+}
+
+async function firstSignIn(page: Page, name: string, temporary: string) {
+  await signIn(page, name, temporary)
+  await expect(page.getByRole('heading', { name: 'Choose your password' })).toBeVisible()
+  expect(await statusOf(page, 'GET', 'projects'), 'before choosing a password').toBe(403)
+  await shot(page, 'choose-password')
+  await page.getByLabel('Temporary password').fill(temporary)
+  await page.getByLabel('New password', { exact: true }).fill(OWN)
+  await page.getByLabel('New password again').fill(OWN)
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+}
+
+/** Everything that the pages of the owner ask for, and some of what they do. */
+const OWNERS = [
+  ...['people', 'snapshot', 'history?range=1h', 'events', 'devices', 'endpoint', 'dyndns', 'backups', 'sites', 'storage', 'host', 'pool',
+    'containers', 'services', 'processes', 'settings', 'update'].map(path => ['GET', path] as const),
+  ['POST', 'people'], ['POST', 'devices'], ['DELETE', 'devices/first'], ['PUT', 'endpoint'], ['POST', 'vm/power'], ['POST', 'projects'], ['PUT', 'projects/shop'],
+  ['DELETE', 'projects/shop'], ['PUT', 'projects/shop/domains/example.com'], ['POST', 'projects/shop/snapshots'], ['PUT', 'settings'], ['POST', 'update'],
+] as const
+
+/** What the browser of a member gets when it asks for more than the pages offer. */
+async function expectOnlyMembersThings(page: Page) {
+  await expect(page.getByRole('navigation').getByRole('link')).toHaveText(['Projects'])
+  for (const id of Object.keys(PAGES)) {
+    await page.evaluate(id => { location.hash = id }, id)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Projects')
+  }
+  for (const [method, path] of OWNERS) {
+    expect(await statusOf(page, method, path), `${method} ${path}`).toBe(403)
+  }
+  for (const path of ['live', 'terminal', 'projects/secret/terminal']) expect(await opensSocket(page, path), path).toBe(false)
+  expect(await statusOf(page, 'POST', 'projects/secret/state', { verb: 'stop' })).toBe(403)
+}
+
+const opensSocket = (page: Page, path: string) => page.evaluate(path => new Promise<boolean>(done => {
+  const ws = new WebSocket(`ws://${location.host}/ws/${path}`)
+  ws.onopen = () => { ws.close(); done(true) }
+  ws.onerror = () => done(false)
+}), path)
+
+/** What a browser reports when it asks for a socket that is not for it, and when the person is disabled. */
+const REFUSED = /WebSocket connection to .* failed|^GET \/: 403$/
+
+test('a member with View sees a project and can do nothing to it', async ({ owner, openWith }) => {
+  const { password, key } = await addPerson(owner, 'vera', { shop: 'view' })
+  const page = await openWith(key, REFUSED)
+  // Their device never opens the account of the owner.
+  await signIn(page, 'owner', PASSWORD)
+  await expect(page.getByRole('alert')).toHaveText('Wrong name or password')
+  await firstSignIn(page, 'vera', password)
+
+  const row = page.getByRole('row', { name: 'shop' })
+  await expect(row).toContainText('Running')
+  await expect(row).toContainText('10.20.30.2')
+  await expect(page.getByRole('button', { name: 'Actions for shop' })).toBeDisabled()
+  await expect(page.getByText(/blog|secret/)).toHaveCount(0)
+  await shot(page, 'member-view')
+  await expectOnlyMembersThings(page)
+  expect(await statusOf(page, 'POST', 'projects/shop/state', { verb: 'stop' })).toBe(403)
+  expect(await opensSocket(page, 'projects/shop/terminal')).toBe(false)
+
+  await expect(owner.getByRole('row', { name: 'vera' })).toContainText('Active')
+  // The owner takes the project away, and it leaves the page of the member by itself.
+  await act(owner, 'vera', 'Permissions')
+  await owner.getByLabel('shop').selectOption('')
+  await owner.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('No project is shared with you yet')).toBeVisible()
+})
+
+test('a member with Manage runs their project, until they are disabled', async ({ owner, openWith }) => {
+  const { password, key } = await addPerson(owner, 'mark', { shop: 'manage', blog: 'view' })
+  const page = await openWith(key, REFUSED)
+  await firstSignIn(page, 'mark', password)
+  await expect(page.getByRole('row', { name: 'blog' })).toBeVisible()
+  await expect(page.getByText('secret')).toHaveCount(0)
+  await expectOnlyMembersThings(page)
+
+  await page.getByRole('button', { name: 'Actions for shop' }).click()
+  await expect(page.locator('[popover]:popover-open').getByRole('button')).toHaveText(['Terminal', 'Restart', 'Stop'])
+  await shot(page, 'member-manage')
+  await page.keyboard.press('Escape')
+  await act(page, 'shop', 'Stop')
+  await page.getByRole('dialog').getByRole('button', { name: 'Stop' }).click()
+  await expect(page.getByRole('row', { name: 'shop' })).toContainText('Stopped')
+  await act(page, 'shop', 'Start')
+  await expect(page.getByRole('row', { name: 'shop' })).toContainText('Running')
+
+  await act(page, 'shop', 'Terminal')
+  await expect(page.locator('.xterm-rows')).toContainText('shop#')
+  await page.keyboard.type('echo $((6*7))-works\n')
+  await expect(page.locator('.xterm-rows')).toContainText('42-works')
+  await shot(page, 'member-terminal')
+
+  await act(owner, 'mark', 'Disable')
+  await owner.getByRole('dialog').getByRole('button', { name: 'Disable' }).click()
+  await expect(owner.getByRole('row', { name: 'mark' })).toContainText('Disabled')
+  await expect(page.getByText('Session closed')).toBeVisible()
+  expect(await statusOf(page, 'GET', 'projects')).toBe(403)
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveText('This device is not allowed')
+  await shot(page, 'member-disabled')
+
+  // Enabled again they can come back, but only with their password.
+  await act(owner, 'mark', 'Enable')
+  await expect(owner.getByRole('row', { name: 'mark' })).toContainText('Active')
+  await page.reload()
+  await signIn(page, 'mark', OWN)
+  await expect(page.getByRole('heading', { name: 'Terminal' })).toBeVisible()
+})

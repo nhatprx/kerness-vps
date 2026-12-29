@@ -1,0 +1,13 @@
+{
+  "name": "vps-control-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bash run.sh"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"errors"
 	"os"
@@ -106,6 +107,82 @@ func TestStopBackgroundDuringATry(t *testing.T) {
 	}
 	if isAlive(t, filepath.Join(dir, pidFile)) {
 		t.Error("it still runs")
+	}
+}
+
+// startsTry returns when the copy in the background has a new version in its try, which hangs.
+func startsTry(t *testing.T) *turns {
+	t.Helper()
+	c := newTurns(t, " hangs", []byte(deviceKey(t)), false)
+	t.Cleanup(func() {
+		if err := stopBackground(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := start(c.program, c.keyFile, filepath.Join(c.dir, installedLog)); err != nil {
+		t.Fatal(err)
+	}
+	within(t, 20*time.Second, "the try", func() bool { return c.runs() == "background 1.0.0, try 1.1.0" })
+	return c
+}
+
+// The dashboard is away during a try, so somebody may well ask for an update by hand.
+func TestUpdateByHandDuringATry(t *testing.T) {
+	c := startsTry(t)
+	is(t, "1.0.0")
+	old := tryWithin
+	t.Cleanup(func() { tryWithin = old })
+	tryWithin = -3 * time.Second
+	var started []byte
+	system.stop = stopBackground
+	system.start = func(program, _, _ string) (err error) { started, err = os.ReadFile(program); return err }
+	if code, err := run(t.Context(), screen(t), []string{"update"}); code != exitFailed || !errors.Is(err, errNotTaken) {
+		t.Errorf("%d, %v", code, err)
+	}
+	if !bytes.Equal(started, c.before) {
+		t.Errorf("it starts another version than the one from before, after %s", c.runs())
+	}
+	clean(c.program, ".old", ".new") // which the started one does first
+	if got, _ := os.ReadFile(c.program); !bytes.Equal(got, c.before) || isInTry(c.program) {
+		t.Errorf("the wrong program is installed, with %v", filesIn(c.dir))
+	}
+}
+
+// When this user signs out during a try, or the power goes out, the version that did not pass is what starts next.
+func TestATryThatWasCutOff(t *testing.T) {
+	c := startsTry(t)
+	if err := stopBackground(); err != nil {
+		t.Fatal(err)
+	}
+	within(t, 5*time.Second, "the end of the try too", func() bool {
+		file, err := os.OpenFile(c.program, os.O_RDWR, 0) // Windows allows that when it does not run
+		if err == nil {
+			file.Close()
+		}
+		return err == nil
+	})
+	if got, _ := os.ReadFile(c.program); !bytes.Equal(got, c.after) {
+		t.Fatal("the new version was not in its place")
+	}
+	if err := start(c.program, c.keyFile, filepath.Join(c.dir, installedLog)); err != nil {
+		t.Fatal(err)
+	}
+	within(t, 20*time.Second, "the version from before, with another try", func() bool {
+		return c.runs() == "background 1.0.0, try 1.1.0, background 1.1.0, background 1.0.0, try 1.1.0"
+	})
+	if got, _ := os.ReadFile(beside(c.program, beforeFile)); !bytes.Equal(got, c.before) {
+		t.Errorf("the version from before is gone: %v", filesIn(c.dir))
+	}
+}
+
+// Disconnect deletes the folder at once, and Windows does not delete a program that runs.
+func TestRemoveDuringATry(t *testing.T) {
+	c := startsTry(t)
+	if err := stopBackground(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := removeFiles(c.dir); err != nil {
+		t.Error(err)
 	}
 }
 

@@ -201,6 +201,9 @@ func background(ctx context.Context, keyFile string) error {
 	if err != nil {
 		return err
 	}
+	if stepBack(program, keyFile) {
+		return nil
+	}
 	clean(program, ".old", ".new")
 	reconnect(ctx, keyFile, "", &lookout{program: program})
 	return nil

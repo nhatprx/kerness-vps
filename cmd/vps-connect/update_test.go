@@ -90,6 +90,9 @@ func actAsVersion(word, keyFile string) {
 	case word == "background":
 		reach = func(context.Context, string) error { return nil }
 		err = os.WriteFile(filepath.Join(filepath.Dir(self), pidFile), []byte(strconv.Itoa(os.Getpid())), 0o600)
+		if stepBack(self, keyFile) {
+			return
+		}
 		clean(self, ".old", ".new")
 		look := &lookout{program: self}
 		for end := time.Now().Add(time.Minute); err == nil && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
@@ -296,6 +299,60 @@ func TestChange(t *testing.T) {
 	}
 }
 
+// The power can go out at any point of a try. The next start of either program finds this.
+func TestPutBack(t *testing.T) {
+	const good, tried = "the one from before", "the new one"
+	for _, tc := range []struct {
+		why, program, before string
+		isBack               bool
+	}{
+		{"no try", good, "", false},
+		{"during the try", tried, good, true},
+		{"before the new one had its place", "", good, true},
+	} {
+		dir := t.TempDir()
+		program := programIn(dir)
+		for path, content := range map[string]string{program: tc.program, beside(program, beforeFile): tc.before} {
+			if content != "" {
+				write(t, path, []byte(content), 0o700)
+			}
+		}
+		clean(program, ".old", ".new")
+		if isBack, err := putBack(program); isBack != tc.isBack || err != nil {
+			t.Errorf("%s: %v, %v", tc.why, isBack, err)
+		}
+		if raw, _ := os.ReadFile(program); string(raw) != good || len(filesIn(dir)) != 1 {
+			t.Errorf("%s: %q is installed, with %v", tc.why, raw, filesIn(dir))
+		}
+	}
+}
+
+// Somebody who installs a version by hand does not get the one from before the try with the next start.
+func TestInstallAfterATryThatWasCutOff(t *testing.T) {
+	dir := inTemp(t)
+	program := programIn(dir)
+	write(t, program, []byte("tried"), 0o700)
+	write(t, beside(program, beforeFile), []byte("before"), 0o700)
+	key := filepath.Join(t.TempDir(), "mac.conf")
+	write(t, key, []byte(deviceKey(t)), 0o600)
+	started := false
+	system.start = func(string, string, string) error { started = true; return nil }
+	if _, err := install(key, "mac.conf"); err != nil || !started {
+		t.Fatal(started, err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(program); !bytes.Equal(got, want) || isInTry(program) {
+		t.Errorf("the wrong program is installed, with %v", filesIn(dir))
+	}
+}
+
 // A VPS or a network that is gone says nothing about the new version. So that one gets another try.
 func TestOnlyAVersionThatIsAtFaultIsSkipped(t *testing.T) {
 	inTemp(t)
@@ -401,28 +458,43 @@ func TestTheConnectionOutlivesAnUpdate(t *testing.T) {
 	}
 }
 
-func takesTurns(t *testing.T, fault string, key []byte) {
+// turns is version 1.0.0, installed with this key, and a 1.1.0 that waits at github.
+type turns struct {
+	*github
+	dir, program, keyFile string
+	before, after         []byte
+	runs                  func() string // which programs were started so far
+}
+
+func newTurns(t *testing.T, fault string, key []byte, hasTunnel bool) *turns {
+	t.Helper()
 	dir := inTemp(t)
-	hasTunnel := key != nil
-	if !hasTunnel {
-		key = []byte("key")
-	}
-	program, keyFile := programIn(dir), filepath.Join(dir, "mac.conf")
-	before, after := programOf(t, "1.0.0"), programOf(t, "1.1.0"+fault)
-	write(t, program, before, 0o700)
-	write(t, keyFile, key, 0o600)
-	g := offer(t, "1.1.0", after)
+	c := &turns{dir: dir, program: programIn(dir), keyFile: filepath.Join(dir, "mac.conf"), before: programOf(t, "1.0.0"), after: programOf(t, "1.1.0"+fault)}
+	write(t, c.program, c.before, 0o700)
+	write(t, c.keyFile, key, 0o600)
+	write(t, filepath.Join(dir, currentKey), []byte("mac.conf\n"), 0o600)
+	c.github = offer(t, "1.1.0", c.after)
 	settings := filepath.Join(t.TempDir(), "copy.json")
-	raw, err := json.Marshal(copySettings{g.keys, g.address, localHost, hasTunnel})
+	raw, err := json.Marshal(copySettings{c.keys, c.address, localHost, hasTunnel})
 	if err != nil {
 		t.Fatal(err)
 	}
 	write(t, settings, raw, 0o600)
 	t.Setenv(copyFile, settings)
-	runs := func() string {
+	c.runs = func() string {
 		raw, _ := os.ReadFile(settings + ".runs")
 		return strings.ReplaceAll(strings.TrimSpace(string(raw)), "\n", ", ")
 	}
+	return c
+}
+
+func takesTurns(t *testing.T, fault string, key []byte) {
+	hasTunnel := key != nil
+	if !hasTunnel {
+		key = []byte("key")
+	}
+	g := newTurns(t, fault, key, hasTunnel)
+	dir, program, keyFile, before, after, runs := g.dir, g.program, g.keyFile, g.before, g.after, g.runs
 	output := asService(t, program, keyFile)
 	want, installed := "background 1.0.0, try 1.1.0, background 1.1.0", after
 	if fault != "" {
@@ -443,7 +515,7 @@ func takesTurns(t *testing.T, fault string, key []byte) {
 	if hasTunnel {
 		within(t, 15*time.Second, "the dashboard", func() bool { return get("http://"+localHost+"/x") == localHost+" /x" })
 	}
-	files := []string{"mac.conf"}
+	files := []string{"mac.conf", currentKey}
 	if fault != "" {
 		files = append(files, skippedFile)
 	}
@@ -620,6 +692,15 @@ func TestUpdateByHand(t *testing.T) {
 		localHost = echo(t)
 		system.start = func(string, string, string) error { *steps = append(*steps, "start"); return nil }
 		check(t, t.Context(), exitFailed, "Another program", "stop, start", steps, dir, old)
+	})
+	t.Run("after a try that was cut off", func(t *testing.T) {
+		dir, steps := setUp(t, []byte("tried"))
+		write(t, filepath.Join(dir, beforeFile), old, 0o700)
+		offer(t, "1.1.0", []byte("no program"))
+		if runtime.GOOS != "windows" { // where a try is never in the place of the installed program
+			t.Skip()
+		}
+		check(t, t.Context(), exitFailed, "stays", "stop, start mac.conf", steps, dir, old)
 	})
 	t.Run("without GitHub", func(t *testing.T) {
 		dir, steps := setUp(t, old)

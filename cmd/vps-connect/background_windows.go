@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -53,6 +54,25 @@ func start(program, key, logFile string) error {
 
 // startNext starts the new version. It has the installed name by now, so the command for the sign-in stays right.
 func startNext(program, key, logFile string) error { return start(program, key, logFile) }
+
+// runWithUs runs a program that also ends when this one is ended. Windows ends the programs of a job when nobody has the
+// job open any more. Without a job, the try still ends by itself, only later.
+func runWithUs(cmd *exec.Cmd) error {
+	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{
+		BasicLimitInformation: windows.JOBOBJECT_BASIC_LIMIT_INFORMATION{LimitFlags: windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE}}
+	job, err := windows.CreateJobObject(nil, nil)
+	if err == nil {
+		defer windows.CloseHandle(job)
+		_, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)))
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	if err == nil {
+		_ = cmd.Process.WithHandle(func(process uintptr) { _ = windows.AssignProcessToJobObject(job, windows.Handle(process)) })
+	}
+	return cmd.Wait()
+}
 
 // startCommand is what Windows runs at sign-in. There, a console program gets a window. PowerShell's hidden start avoids
 // that. Windows ignores a command with more than 260 characters, so the folder, which has the name of the user in it, is

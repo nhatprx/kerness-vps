@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -157,22 +158,72 @@ func change(ctx context.Context, program, fresh, keyFile string) error {
 	return nil
 }
 
+// beforeFile is the program from before while a new one has its try under the installed name. As long as it is there, the
+// installed program has not passed, and nobody deletes this one.
+const beforeFile = "vps-connect.before"
+
+func isInTry(program string) bool {
+	_, err := os.Stat(beside(program, beforeFile))
+	return !errors.Is(err, os.ErrNotExist)
+}
+
 // changeInPlace tries the new program where it will stay. Anywhere else, Windows would ask the person at the screen
 // about the firewall, and once more for every version. A program that runs can be renamed there, but not replaced.
-// When the power goes out during the try, the new one stays without having passed it.
 func changeInPlace(ctx context.Context, program, fresh, keyFile string) error {
-	old := beside(program, randomName(".old"))
-	if err := move(program, old); err != nil {
+	if _, err := putBack(program); err != nil {
+		return err
+	}
+	before := beside(program, beforeFile)
+	if err := move(program, before); err != nil {
 		return err
 	}
 	err := move(fresh, program)
 	if err == nil {
-		if err = try(ctx, program, keyFile); err == nil {
+		err = try(ctx, program, keyFile)
+	}
+	if err == nil {
+		if err = move(before, beside(program, randomName(".old"))); err == nil {
 			return nil
 		}
-		_ = move(program, fresh)
 	}
-	return errors.Join(err, move(old, program))
+	_, failed := putBack(program)
+	return errors.Join(err, failed)
+}
+
+// putBack ends a try that failed or was cut off: the program from before gets its place back. It is false when there was
+// no try.
+func putBack(program string) (bool, error) {
+	if !isInTry(program) {
+		return false, nil
+	}
+	before := beside(program, beforeFile)
+	if os.Rename(before, program) == nil {
+		return true, nil
+	}
+	// The other one still runs. It may be this program.
+	aside := beside(program, randomName(".old"))
+	if err := move(program, aside); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	if err := move(before, program); err != nil {
+		return false, errors.Join(err, move(aside, program)) // it can do this again at its next start
+	}
+	return true, nil
+}
+
+// stepBack is the first thing that the copy in the background does. When the computer was turned off during a try, this
+// is the version that had it. Then the one from before runs instead, and this program has to end now. That one looks for
+// a new version again, and gives it a whole try.
+func stepBack(program, keyFile string) bool {
+	isBack, err := putBack(program)
+	if err == nil && isBack {
+		log.Printf("The try of version %s was cut off, so the one from before goes on", release.Version)
+		err = system.next(program, keyFile, beside(program, installedLog))
+	}
+	if err != nil {
+		log.Print(err)
+	}
+	return isBack && err == nil
 }
 
 // move has patience, because on Windows a virus scanner may hold on to a new file for a moment.
@@ -192,9 +243,10 @@ func try(ctx context.Context, path, keyFile string) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "try", keyFile)
 	cmd.WaitDelay = 5 * time.Second
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%w. %s", errNotTaken, cmp.Or(strings.TrimSpace(string(out[:min(len(out), 500)])), err.Error()))
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := runWithUs(cmd); err != nil {
+		return fmt.Errorf("%w. %s", errNotTaken, cmp.Or(strings.TrimSpace(string(out.Next(500))), err.Error()))
 	}
 	return nil
 }
@@ -306,7 +358,8 @@ func update(ctx context.Context, screen *terminal.Screen) error {
 	}
 	steps.End()
 	if !release.IsNewer(newest.Version, release.Version) {
-		if self, err := os.Executable(); err != nil || !isSameFile(self, program) { // the installed one may be older than this one
+		// The installed one may be older than this one, or this one is installed but has not passed its try.
+		if self, err := os.Executable(); err != nil || !isSameFile(self, program) || isInTry(program) {
 			return reinstall(ctx, screen)
 		}
 		screen.Success("This is the newest version", terminal.Row{Name: "Version", Text: release.Version})
@@ -341,9 +394,12 @@ func changeInstalled(ctx context.Context, program, fresh, keyFile string) error 
 	if err := system.stop(); err != nil {
 		return errors.Join(err, os.Remove(fresh))
 	}
-	var err error
-	if isTaken() {
-		err = errors.Join(errTaken(), os.Remove(fresh))
+	_, err := putBack(program) // it may have been in the middle of a try
+	if err == nil && isTaken() {
+		err = errTaken()
+	}
+	if err != nil {
+		err = errors.Join(err, os.Remove(fresh))
 	} else {
 		err = change(ctx, program, fresh, keyFile)
 	}

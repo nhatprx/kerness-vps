@@ -265,6 +265,9 @@ func install(keyFile, name string) (installed string, err error) {
 	if err := system.stop(); err != nil {
 		return "", err
 	}
+	if _, err := putBack(programIn(dir)); err != nil { // or the next start would take it for the end of a try
+		return "", err
+	}
 	if isTaken() {
 		return "", errTaken()
 	}

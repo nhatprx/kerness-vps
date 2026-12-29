@@ -18,14 +18,14 @@ const (
 	pingEvery    = 30 * time.Second
 )
 
-// accept upgrades the request. Accept itself refuses other origins. The context ends with the session.
+// accept upgrades the request. Accept itself refuses other origins. The context ends when the request is no longer allowed.
 func accept(w http.ResponseWriter, r *http.Request) (*websocket.Conn, context.Context, context.CancelFunc, error) {
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	conn.SetReadLimit(256 << 10)
-	ctx, cancel := context.WithCancel(currentSession(r).ctx)
+	ctx, cancel := context.WithCancel(r.Context())
 	return conn, ctx, cancel, nil
 }
 
@@ -70,7 +70,18 @@ func (m message) size() (cols, rows uint16) {
 	return uint16(min(max(m.Cols, 2), 500)), uint16(min(max(m.Rows, 2), 300))
 }
 
-func (s *server) terminal(w http.ResponseWriter, r *http.Request) {
+// machineTerminal is a shell on the VPS itself, which equals root.
+func (s *server) machineTerminal(w http.ResponseWriter, r *http.Request) {
+	s.terminal(w, r, "", func(context.Context) ([]string, error) { return nil, nil })
+}
+
+// projectTerminal is a root shell inside a project.
+func (s *server) projectTerminal(w http.ResponseWriter, r *http.Request) {
+	project := r.PathValue("project")
+	s.terminal(w, r, " in project "+project, func(ctx context.Context) ([]string, error) { return s.Projects.Shell(ctx, project) })
+}
+
+func (s *server) terminal(w http.ResponseWriter, r *http.Request, where string, shell func(context.Context) (command []string, err error)) {
 	conn, ctx, cancel, err := accept(w, r)
 	if err != nil {
 		return
@@ -83,12 +94,7 @@ func (s *server) terminal(w http.ResponseWriter, r *http.Request) {
 		conn.Close(websocket.StatusPolicyViolation, "")
 		return
 	}
-	where := ""
-	var command []string
-	if project := r.FormValue("project"); project != "" {
-		where = " in project " + project
-		command, err = s.Projects.Shell(ctx, project)
-	}
+	command, err := shell(ctx)
 	var term *system.Terminal
 	if err == nil {
 		cols, rows := first.size()
@@ -102,8 +108,8 @@ func (s *server) terminal(w http.ResponseWriter, r *http.Request) {
 	defer term.Close()
 	// A program that stops reading its input blocks term.Write below; closing the terminal unblocks it.
 	defer context.AfterFunc(ctx, func() { term.Close() })()
-	s.Monitor.Event(store.Action, "Opened terminal"+where, true)
-	defer s.Monitor.Event(store.Action, "Closed terminal"+where, true)
+	s.event(r, store.Action, "Opened terminal"+where, true)
+	defer s.event(r, store.Action, "Closed terminal"+where, true)
 
 	go func() { // ends when the shell exits or term.Close runs
 		defer cancel()

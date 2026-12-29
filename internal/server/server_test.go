@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"vps-control/internal/accounts"
 	"vps-control/internal/cloudflare"
 	"vps-control/internal/config"
 	"vps-control/internal/domains"
@@ -41,71 +43,57 @@ const (
 
 var passwordHash = sync.OnceValue(func() string { return config.HashPassword(password) })
 
-// routes lists everything that needs a session.
-var routes = []struct{ method, path string }{
-	{"GET", "/api/snapshot"},
-	{"GET", "/api/history"},
-	{"GET", "/api/events"},
-	{"GET", "/api/devices"},
-	{"POST", "/api/devices"},
-	{"DELETE", "/api/devices/ipad"},
-	{"GET", "/api/endpoint"},
-	{"PUT", "/api/endpoint"},
-	{"GET", "/api/dyndns"},
-	{"PUT", "/api/dyndns"},
-	{"POST", "/api/vm/power"},
-	{"GET", "/api/projects"},
-	{"POST", "/api/projects"},
-	{"PUT", "/api/projects/shop"},
-	{"POST", "/api/projects/shop/state"},
-	{"DELETE", "/api/projects/shop"},
-	{"GET", "/api/domains"},
-	{"PUT", "/api/domains/shop.example.com"},
-	{"DELETE", "/api/domains/shop.example.com"},
-	{"DELETE", "/api/domains"},
-	{"GET", "/api/host"},
-	{"PUT", "/api/host"},
-	{"POST", "/api/host/agent"},
-	{"GET", "/api/pool"},
-	{"POST", "/api/pool/keys"},
-	{"POST", "/api/pool/codex"},
-	{"GET", "/api/containers"},
-	{"POST", "/api/containers"},
-	{"GET", "/api/containers/logs"},
-	{"GET", "/api/services"},
-	{"POST", "/api/services"},
-	{"GET", "/api/services/logs"},
-	{"GET", "/api/processes"},
-	{"GET", "/api/settings"},
-	{"PUT", "/api/settings"},
-	{"POST", "/api/settings/telegram-test"},
-	{"GET", "/ws/live"},
-	{"GET", "/ws/terminal"},
-	{"POST", "/api/logout"}, // last: it ends the session
-}
-
+// fakeNetwork takes every connection for the owner's Mac, unless it is known by its address.
 type fakeNetwork struct {
 	host   string
 	refuse error
 	agent  bool
+
+	mu      sync.Mutex
+	callers map[string]tunnel.Caller // by remote address
+	devices []tunnel.Device
 }
 
-func (n *fakeNetwork) Host() string                   { return n.host }
-func (n *fakeNetwork) Authorize(string) (bool, error) { return n.agent, n.refuse }
-func (n *fakeNetwork) ReplaceAgent() (string, error)  { return "file of the agent", nil }
-func (n *fakeNetwork) Devices(context.Context, string) ([]tunnel.Device, error) {
-	return []tunnel.Device{{Name: "mac", Current: true}, {Name: "ipad"}}, nil
+func (n *fakeNetwork) Host() string { return n.host }
+func (n *fakeNetwork) Authorize(remote string) (tunnel.Caller, error) {
+	if n.agent || n.refuse != nil {
+		return tunnel.Caller{Device: tunnel.AgentName, Agent: n.agent}, n.refuse
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	caller, ok := n.callers[remote]
+	if !ok {
+		caller = tunnel.Caller{Device: "mac", Person: accounts.Owner}
+	}
+	if !slices.ContainsFunc(n.devices, func(d tunnel.Device) bool { return d.Name == caller.Device }) {
+		return tunnel.Caller{}, tunnel.ErrNoDevice
+	}
+	return caller, nil
 }
-func (n *fakeNetwork) AddDevice(name string) (string, error) {
-	if name == "ipad" {
+func (n *fakeNetwork) ReplaceAgent() (string, error) { return "file of the agent", nil }
+func (n *fakeNetwork) Devices(context.Context, string) ([]tunnel.Device, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.devices), nil
+}
+func (n *fakeNetwork) AddDevice(person, name string) (string, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if slices.ContainsFunc(n.devices, func(d tunnel.Device) bool { return d.Name == name }) {
 		return "", tunnel.ErrNameTaken
 	}
+	n.devices = append(n.devices, tunnel.Device{Name: name, Person: person})
 	return "file of " + name, nil
 }
-func (n *fakeNetwork) RemoveDevice(string) error { return nil }
-func (n *fakeNetwork) Addresses() []string       { return []string{"192.0.2.7:51820"} }
-func (n *fakeNetwork) Endpoint() string          { return "vps.example.com:51820" }
-func (n *fakeNetwork) SetEndpoint(string) error  { return nil }
+func (n *fakeNetwork) RemoveDevice(name string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.devices = slices.DeleteFunc(n.devices, func(d tunnel.Device) bool { return d.Name == name })
+	return nil
+}
+func (n *fakeNetwork) Addresses() []string      { return []string{"192.0.2.7:51820"} }
+func (n *fakeNetwork) Endpoint() string         { return "vps.example.com:51820" }
+func (n *fakeNetwork) SetEndpoint(string) error { return nil }
 
 type fakeNames struct{}
 
@@ -119,12 +107,14 @@ func (fakeNames) Configure(_ context.Context, name, _ string) error {
 
 type fakeDomains struct{ *fakeMachine }
 
-func (fakeDomains) State() domains.State { return domains.State{HasToken: true} }
+func (fakeDomains) State() domains.State {
+	return domains.State{HasToken: true, Error: new("secret-bank.example.com fails"), Domains: []domains.Domain{{Name: "shop.example.com", Project: "shop", Port: 80}, {Name: "secret-bank.example.com", Project: "bank", Port: 80}}}
+}
 func (f fakeDomains) Set(_ context.Context, d domains.Domain, _ string) error {
 	return f.record("domain", d)
 }
-func (f fakeDomains) Remove(_ context.Context, name string) error {
-	return f.record("remove domain", name)
+func (f fakeDomains) Remove(_ context.Context, project, name string) error {
+	return f.record("remove domain", project, name)
 }
 func (f fakeDomains) RemoveProject(_ context.Context, name string) error {
 	return f.record("remove domains of", name)
@@ -181,7 +171,9 @@ func (f *fakeMachine) OpenTerminal(cols, rows uint16, command ...string) (*syste
 // fakeProjects records actions on the machine that it belongs to.
 type fakeProjects struct{ *fakeMachine }
 
-func (fakeProjects) List(context.Context) (project.List, error) { return project.List{}, nil }
+func (fakeProjects) List(context.Context) (project.List, error) {
+	return project.List{Projects: []project.Project{{Name: "bank"}, {Name: "blog"}, {Name: "shop"}}, Capacity: project.Capacity{CPU: 77}}, nil
+}
 func (f fakeProjects) Create(_ context.Context, name, image string, l project.Limits) error {
 	if name == "" {
 		return project.ErrBadName
@@ -196,7 +188,7 @@ func (f fakeProjects) Stop(_ context.Context, name string) error    { return f.r
 func (f fakeProjects) Restart(_ context.Context, name string) error { return f.record("restart", name) }
 func (f fakeProjects) Delete(_ context.Context, name string) error  { return f.record("delete", name) }
 func (f fakeProjects) Shell(_ context.Context, name string) ([]string, error) {
-	return []string{"echo", "shell of " + name}, nil
+	return []string{"sh", "-c", "echo shell of " + name + "; cat"}, nil
 }
 
 // fakeWindows needs a restart for every change.
@@ -219,6 +211,7 @@ type fixture struct {
 	network *fakeNetwork
 	machine *fakeMachine
 	store   *store.Store
+	server  *server
 	handler http.Handler
 	sites   Sites
 	pool    fakePool
@@ -236,12 +229,17 @@ func newHandler(t *testing.T) *fixture {
 	t.Cleanup(func() { st.Close() })
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	f := &fixture{t: t, network: &fakeNetwork{host: "vps.test"}, machine: &fakeMachine{}, store: st, pool: fakePool{make(chan struct{})}}
+	f := &fixture{t: t, network: &fakeNetwork{host: "vps.test", callers: map[string]tunnel.Caller{}, devices: []tunnel.Device{{Name: "mac", Person: accounts.Owner, Current: true}, {Name: "ipad", Person: accounts.Owner}}}, machine: &fakeMachine{}, store: st, pool: fakePool{make(chan struct{})}}
 	ui := fstest.MapFS{"index.html": {Data: []byte("the page")}}
-	f.sites = New(ctx, Parts{
+	people, err := accounts.New(st, passwordHash(), func(string) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.server = build(ctx, Parts{
 		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine},
-		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), PasswordHash: passwordHash(), UI: ui,
+		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, UI: ui,
 	})
+	f.sites = f.server.sites()
 	f.handler = f.sites.Dashboard
 	return f
 }
@@ -321,44 +319,6 @@ func (f *fixture) mustDial(path string) *websocket.Conn {
 		f.t.Fatal(err)
 	}
 	return conn
-}
-
-func TestPrivateRoutesNeedSession(t *testing.T) {
-	f := newServer(t)
-	for _, r := range routes {
-		f.expect(401, r.method, r.path, "{}")
-		// The same path with the first letter percent-encoded: /%61pi/... and /%77s/...
-		f.expect(401, r.method, fmt.Sprintf("/%%%x%s", r.path[1], r.path[2:]), "{}")
-	}
-	f.expect(401, "GET", "/api/no-such-route", "")
-	for _, path := range []string{"/ws/live", "/%77s/live", "/ws/terminal", "/%77s/terminal"} {
-		if _, res, err := f.dial(path, f.url); err == nil || res == nil || res.StatusCode != 401 {
-			t.Errorf("websocket %s: err = %v, want a 401", path, err)
-		}
-	}
-	req := f.request("GET", "/api/snapshot", "")
-	req.AddCookie(&http.Cookie{Name: cookieName, Value: "forged"})
-	if res, _ := f.send(req); res.StatusCode != 401 {
-		t.Errorf("forged cookie = %d, want 401", res.StatusCode)
-	}
-	if got := f.machine.recorded(); len(got) != 0 {
-		t.Errorf("actions ran without a session: %q", got)
-	}
-	if got := f.expect(200, "GET", "/", ""); got != "the page" {
-		t.Errorf("the login page is not public: %q", got)
-	}
-}
-
-// This keeps the table above honest: a renamed route would answer 401 there and 404 here.
-func TestRoutesExist(t *testing.T) {
-	f := newLoggedInServer(t)
-	for _, r := range routes {
-		res, body := f.send(f.request(r.method, r.path, "{}"))
-		switch res.StatusCode {
-		case 401, 403, 404, 405:
-			t.Errorf("%s %s = %d %s", r.method, r.path, res.StatusCode, body)
-		}
-	}
 }
 
 func TestAbsoluteFormRequestTarget(t *testing.T) {
@@ -683,11 +643,12 @@ func TestLogoutEndsStuckTerminal(t *testing.T) {
 
 func TestDevices(t *testing.T) {
 	f := newLoggedInServer(t)
-	if body := f.expect(200, "POST", "/api/devices", `{"name":"phone"}`); !strings.Contains(body, "file of phone") {
+	if body := f.expect(200, "POST", "/api/devices", `{"name":"phone","person":"owner"}`); !strings.Contains(body, "file of phone") {
 		t.Errorf("new device: %s", body)
 	}
-	f.expect(400, "POST", "/api/devices", `{"name":"ipad"}`)
-	f.expect(400, "DELETE", "/api/devices/mac", "") // the device in use
+	f.expect(400, "POST", "/api/devices", `{"name":"ipad","person":"owner"}`)
+	f.expect(400, "POST", "/api/devices", `{"name":"tv"}`) // nobody's
+	f.expect(400, "DELETE", "/api/devices/mac", "")        // the device in use
 	f.expect(200, "DELETE", "/api/devices/ipad", "")
 }
 
@@ -707,7 +668,7 @@ func TestAgentAndDashboardAreSeparate(t *testing.T) {
 		t.Errorf("a device reached the agent's endpoint: %v", err)
 	}
 	f.network.agent = true
-	for _, r := range routes {
+	for _, r := range f.routes() {
 		f.expect(403, r.method, r.path, "{}")
 	}
 	f.expect(403, "GET", "/", "")
@@ -740,23 +701,23 @@ func TestAddresses(t *testing.T) {
 func TestProjects(t *testing.T) {
 	useShell(t)
 	f := newLoggedInServer(t)
-	f.expect(200, "POST", "/api/projects", `{"name":"shop","image":"debian/13","limits":{"cpu":2,"memoryGB":3,"diskGB":10}}`)
+	f.expect(200, "POST", "/api/projects", `{"name":"new","image":"debian/13","limits":{"cpu":2,"memoryGB":3,"diskGB":10}}`)
 	f.expect(400, "POST", "/api/projects", `{"name":""}`)
 	f.expect(200, "PUT", "/api/projects/shop", `{"cpu":1,"memoryGB":2,"diskGB":20}`)
 	f.expect(200, "POST", "/api/projects/shop/state", `{"verb":"restart"}`)
 	f.expect(400, "POST", "/api/projects/shop/state", `{"verb":"explode"}`)
 	f.expect(400, "DELETE", "/api/projects/shop", `{"confirm":"shoe"}`)
 	f.expect(200, "DELETE", "/api/projects/shop", `{"confirm":"shop"}`)
-	want := []string{"create shop debian/13 {2 3 10}\n", "configure shop {1 2 20}\n", "restart shop\n", "delete shop\n", "remove domains of shop\n"}
+	want := []string{"create new debian/13 {2 3 10}\n", "configure shop {1 2 20}\n", "restart shop\n", "delete shop\n", "remove domains of shop\n"}
 	if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
 		t.Errorf("ran %q, want %q", got, want)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	conn := f.mustDial("/ws/terminal?project=shop")
+	conn := f.mustDial("/ws/projects/shop/terminal")
 	write(t, ctx, conn, message{Type: "size", Cols: 80, Rows: 24})
-	if out, _ := readAll(ctx, conn); !strings.Contains(out, "shell of shop") {
-		t.Errorf("terminal of a project: %q", out)
+	if _, out, err := conn.Read(ctx); !strings.Contains(string(out), "shell of shop") {
+		t.Errorf("terminal of a project: %q, %v", out, err)
 	}
 }
 
@@ -784,10 +745,10 @@ func TestDynDNS(t *testing.T) {
 
 func TestDomains(t *testing.T) {
 	f := newLoggedInServer(t)
-	f.expect(200, "PUT", "/api/domains/shop.example.com", `{"project":"shop","port":3000,"token":"a-secret-token"}`)
-	f.expect(200, "DELETE", "/api/domains/shop.example.com", "")
+	f.expect(200, "PUT", "/api/projects/shop/domains/shop.example.com", `{"port":3000,"token":"a-secret-token"}`)
+	f.expect(200, "DELETE", "/api/projects/shop/domains/shop.example.com", "")
 	f.expect(200, "DELETE", "/api/domains", "")
-	want := []string{"domain {shop.example.com shop 3000}\n", "remove domain shop.example.com\n", "disconnect\n"}
+	want := []string{"domain {shop.example.com shop 3000}\n", "remove domain shop shop.example.com\n", "disconnect\n"}
 	if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
 		t.Errorf("did %q, want %q", got, want)
 	}

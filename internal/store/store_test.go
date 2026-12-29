@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -108,14 +109,14 @@ func TestPrune(t *testing.T) {
 	s := open(t)
 	addCPU(t, s, now.AddDate(0, 0, -9), 1)
 	addCPU(t, s, now.AddDate(0, 0, -7), 2)
-	old, err := s.AddEvent(Action, "old", true)
+	old, err := s.AddEvent(Action, "lan", "old", true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec(`UPDATE events SET ts = ? WHERE id = ?`, now.AddDate(0, 0, -91).UnixMilli(), old.ID); err != nil {
 		t.Fatal(err)
 	}
-	recent, err := s.AddEvent(Alert, "recent", false)
+	recent, err := s.AddEvent(Alert, "", "recent", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,5 +129,29 @@ func TestPrune(t *testing.T) {
 	}
 	if events, err := s.Events(); err != nil || !reflect.DeepEqual(events, []Event{recent}) {
 		t.Errorf("events = %+v, %v; want only %+v", events, err, recent)
+	}
+}
+
+// A database from before there were members gets the new column, and only once.
+func TestOldEventsAreKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL, ok INTEGER NOT NULL);
+		INSERT INTO events (ts, kind, message, ok) VALUES (1, 'action', 'old', 1)`)
+	if err := errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if events, err := s.Events(); err != nil || !reflect.DeepEqual(events, []Event{{ID: 1, TS: 1, Kind: Action, Message: "old", OK: true}}) {
+			t.Errorf("events = %+v, %v", events, err)
+		}
+		s.Close()
 	}
 }

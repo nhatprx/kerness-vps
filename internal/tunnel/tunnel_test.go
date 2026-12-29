@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"vps-control/internal/accounts"
 )
 
 func newState(t *testing.T, endpoint string) *State {
@@ -83,7 +86,7 @@ func TestTunnel(t *testing.T) {
 		t.Fatal(err)
 	}
 	go http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		agent, err := server.Authorize(r.RemoteAddr)
+		caller, err := server.Authorize(r.RemoteAddr)
 		if err != nil {
 			w.WriteHeader(403)
 			return
@@ -92,7 +95,7 @@ func TestTunnel(t *testing.T) {
 			json.NewEncoder(w).Encode(server.Addresses())
 			return
 		}
-		if agent {
+		if caller.Agent {
 			io.WriteString(w, "agent ")
 		}
 		list, _ := server.Devices(r.Context(), r.RemoteAddr)
@@ -106,7 +109,7 @@ func TestTunnel(t *testing.T) {
 	if got, err := get(t, mac, 10*time.Second); err != nil || got != "hello mac" {
 		t.Fatalf("first device: %q, %v", got, err)
 	}
-	ipad, err := server.AddDevice("ipad")
+	ipad, err := server.AddDevice("m-1", "ipad")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,6 +173,12 @@ func TestTunnel(t *testing.T) {
 
 func TestAddDevice(t *testing.T) {
 	s := newState(t, "vps.example.com")
+	if _, err := s.AddDeviceOf("", "x"); err == nil {
+		t.Error("a device without a person")
+	}
+	if _, err := s.AddDeviceOf("m-1", OwnersFirst); !errors.Is(err, ErrNameTaken) || s.HasDeviceOf("m-1") {
+		t.Errorf("a member took the name of the owner's first device: %v", err)
+	}
 	for _, name := range []string{"", "Mac", "a b", "-a", "../x", "a\nb", strings.Repeat("a", 32)} {
 		if _, err := s.AddDevice(name); !errors.Is(err, ErrBadName) {
 			t.Errorf("AddDevice(%q) = %v", name, err)
@@ -251,15 +260,16 @@ func TestDeviceFollowsTheVPS(t *testing.T) {
 	}
 }
 
-// SSH goes through the tunnel for devices, and not for the agent.
+// SSH goes through the tunnel for the owner's devices, and for nobody else's.
 func TestSSH(t *testing.T) {
 	port := freePort(t)
 	state := newState(t, (&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}).String())
 	mac, err1 := state.AddDevice("mac")
 	agent, err2 := state.AddAgent()
+	member, err5 := state.AddDeviceOf("m-1", "member")
 	server, err3 := Listen(state, port)
 	sshd, err4 := net.Listen("tcp", "127.0.0.1:0")
-	if err := errors.Join(err1, err2, err3, err4); err != nil {
+	if err := errors.Join(err1, err2, err3, err4, err5); err != nil {
 		t.Fatal(err)
 	}
 	defer server.Close()
@@ -280,7 +290,7 @@ func TestSSH(t *testing.T) {
 	go http.Serve(web, http.NotFoundHandler())
 	go server.ServeSSH(sshd.Addr().String())
 
-	for file, want := range map[string]string{mac: "hello", agent: ""} {
+	for file, want := range map[string]string{mac: "hello", agent: "", member: ""} {
 		client, err := ParseClient(file)
 		if err != nil {
 			t.Fatal(err)
@@ -302,5 +312,82 @@ func TestSSH(t *testing.T) {
 		}
 		ssh.Close()
 		conn.Close()
+	}
+}
+
+// The VPS is not a router: a device that asks for the whole network still reaches only the VPS itself.
+func TestDevicesCannotReachEachOther(t *testing.T) {
+	port := freePort(t)
+	state := newState(t, (&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}).String())
+	mac, err1 := state.AddDevice("mac")
+	member, err2 := state.AddDeviceOf("m-1", "member")
+	server, err3 := Listen(state, port)
+	if err := errors.Join(err1, err2, err3); err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	web, err := server.HTTP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	go http.Serve(web, http.NotFoundHandler())
+	connect := func(file string) (*Client, *Connection) {
+		client, err := ParseClient(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dev, stack, err := start(client.Address, fmt.Sprintf("private_key=%s\npublic_key=%s\nallowed_ip=0.0.0.0/0\nendpoint=127.0.0.1:%d\n", client.PrivateKey.hex(), client.ServerKey.hex(), port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(dev.Close)
+		conn := &Connection{net: stack}
+		if err := conn.Check(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return &client, conn
+	}
+	owner, theirs := connect(mac)
+	listener, err := theirs.net.ListenTCP(&net.TCPAddr{Port: 5000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	local, err := net.Listen("tcp", "127.0.0.1:0") // stands for Agent Pool and SSH on the VPS
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+	_, attacker := connect(member)
+	for _, target := range []netip.AddrPort{netip.AddrPortFrom(owner.Address, 5000), local.Addr().(*net.TCPAddr).AddrPort()} {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		if conn, err := attacker.net.DialContextTCPAddrPort(ctx, target); err == nil {
+			conn.Close()
+			t.Errorf("a member reached %s", target)
+		}
+		cancel()
+	}
+}
+
+// Devices from before there were members are the owner's.
+func TestOldDevicesAreTheOwners(t *testing.T) {
+	s := newState(t, "vps.example.com")
+	_, err1 := s.AddDevice("mac")
+	_, err2 := s.AddAgent()
+	_, err3 := s.AddDeviceOf("m-1", "member")
+	s.Peers[0].Person = "" // as it was saved then
+	if err := errors.Join(err1, err2, err3, s.Save()); err != nil {
+		t.Fatal(err)
+	}
+	old, err := LoadState(filepath.Dir(s.path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{state: old}
+	for i, want := range []Caller{{Device: "mac", Person: accounts.Owner}, {Device: AgentName, Agent: true}, {Device: "member", Person: "m-1"}} {
+		got, err := server.Authorize(netip.AddrPortFrom(old.Peers[i].IP, 1).String())
+		if err != nil || got != want || got.IsOwners() != (i == 0) {
+			t.Errorf("%+v, %v; want %+v", got, err, want)
+		}
 	}
 }

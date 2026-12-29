@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 
 	"vps-control/internal/project"
@@ -51,6 +53,67 @@ func TestAProjectThatFitsComesBack(t *testing.T) {
 		err := f.RestoreCopy(t.Context(), "shop", "a", "shop2")
 		if (err == nil) != c.fits || (len(f.projects.done) == 1) != c.fits || (warnings == 1) != (c.about != about) {
 			t.Errorf("%s with %d GB free: %v, did %v, %d warnings", c.about, c.free>>30, err, f.projects.done, warnings)
+		}
+	}
+}
+
+// Nothing is kept with a copy of Agent Pool, so nothing may be missed in it.
+func TestThePoolComesBackWithEverything(t *testing.T) {
+	f := connected(t)
+	p := newFakePool(t)
+	folder := p.Folder()
+	folder.InUse = func() bool { return p.isInUse(p.folder) }
+	folder.Restore = func(ctx context.Context, _ uint64, _ json.RawMessage, fill func(context.Context) error) error {
+		return p.restore(ctx, p.folder, func(ctx context.Context) error { return errors.Join(p.fill(t)(ctx), fill(ctx)) })
+	}
+	f.Folders = append(f.Folders, folder)
+	f.copyRound(t.Context())
+	if len(f.worker.jobs) != 1 {
+		t.Fatalf("Copied %v before Agent Pool was used", f.worker.jobs)
+	}
+	id := strings.Repeat("a", 64)
+	script := `#!/bin/sh
+case "$*" in
+*snapshots*) echo '[{"id":"` + id + `","time":"2026-12-01T00:00:00Z","tags":["folder:pool"],"paths":["` + PoolDir + `"]}]' ;;
+*dump*) echo "there is no description" >&2; exit 1 ;;
+esac
+`
+	if err := os.WriteFile(f.program, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.worker.jobs = nil
+	for range 2 { // the second time it is here
+		if err := f.RestoreEverything(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(f.worker.jobs) != 1 {
+		t.Fatalf("Jobs %+v", f.worker.jobs)
+	}
+	if j := f.worker.jobs[0]; j.Path != PoolDir || j.Restore != id || j.From != PoolDir || j.check() != nil {
+		t.Errorf("The job %+v", j)
+	}
+	state, err := f.State(t.Context())
+	if at := slices.IndexFunc(state.Items, func(i Item) bool { return i.Name == "pool" }); err != nil || at < 0 || !state.Items[at].Exists || state.Items[at].Copies != 1 {
+		t.Errorf("%+v, %v", state.Items, err)
+	}
+}
+
+func TestAProjectSaysThatItUsedThePool(t *testing.T) {
+	for about, want := range map[string]int{`{"image":"debian/13","pool":true}`: 1, `{"image":"debian/13"}`: 0} {
+		f := connected(t)
+		if err := os.WriteFile(f.program, []byte("#!/bin/sh\necho '"+about+"'\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		f.copies = []Copy{{ID: "a", subject: "project:shop", path: "/x"}}
+		told := 0
+		f.Event = func(message string, ok bool) {
+			if !ok && strings.Contains(message, "Agent Pool") {
+				told++
+			}
+		}
+		if err := f.RestoreCopy(t.Context(), "shop", "a", "shop"); err != nil || told != want {
+			t.Errorf("%s: %v, told %d times", about, err, told)
 		}
 	}
 }

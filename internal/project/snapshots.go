@@ -263,6 +263,7 @@ func (m *Manager) RestoreSnapshot(ctx context.Context, name, snapshot string) er
 			for _, key := range []string{"limits.cpu", "limits.memory"} {
 				s.Config[key] = now.Config[key]
 			}
+			s.Config[guestAPIKey] = "false" // an old snapshot brings the default back
 			s.Devices = now.Devices
 			return nil
 		})
@@ -307,7 +308,8 @@ func (m *Manager) CopySnapshot(ctx context.Context, name, snapshot, as string) e
 	}))
 }
 
-// extrasOff keeps Incus from taking over the domains and the Storage of the source. They belong to that project.
+// extrasOff keeps Incus from taking over the domains, the Storage and the Agent Pool of the source. They belong to that
+// project.
 func extrasOff(devices map[string]map[string]string) map[string]map[string]string {
 	off := map[string]map[string]string{}
 	for device := range devices {
@@ -343,6 +345,8 @@ type Saved struct {
 	Owners string `json:"owners"`
 	// Storage is whether it could reach Storage.
 	Storage bool `json:"storage"`
+	// Pool is whether it could reach Agent Pool.
+	Pool bool `json:"pool"`
 }
 
 const ownersKey = "volatile.last_state.idmap"
@@ -397,7 +401,10 @@ func (m *Manager) Read(ctx context.Context, name string, copy func(ctx context.C
 		m.mu.Unlock()
 		close(r.done)
 	}()
-	saved := Saved{Image: i.Config[imageKey], Limits: i.limits(), Architecture: runtime.GOARCH, Owners: state.Config[ownersKey], Storage: i.Devices[storageDevice] != nil}
+	saved := Saved{
+		Image: i.Config[imageKey], Limits: i.limits(), Architecture: runtime.GOARCH, Owners: state.Config[ownersKey],
+		Storage: i.Devices[storageDevice] != nil, Pool: i.Devices[poolDevice] != nil,
+	}
 	return copy(ctx, saved, parent+"/"+name+"@snapshot-"+snapshot)
 }
 

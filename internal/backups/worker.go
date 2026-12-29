@@ -68,7 +68,7 @@ var (
 )
 
 // restorable are the folders that Work may replace.
-var restorable = []string{storage.Dir}
+var restorable = []string{storage.Dir, PoolDir}
 
 // check does not trust the job blindly: this side is root.
 func (j job) check() error {
@@ -154,8 +154,11 @@ func (j job) work(ctx context.Context, progress func(done, total uint64)) error 
 			progress(p.Copied+p.Restored, p.Total)
 		}
 	}
-	if j.Path == storage.Dir {
+	switch j.Path {
+	case storage.Dir:
 		return j.workOnStorage(ctx, r, line)
+	case PoolDir:
+		return j.workOnPool(ctx, r, line)
 	}
 	source := j.Path
 	if j.Dataset != "" {

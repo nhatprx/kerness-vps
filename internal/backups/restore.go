@@ -39,9 +39,12 @@ func (m *Manager) copyProject(ctx context.Context, t target, name string) error 
 func (m *Manager) copyFolder(ctx context.Context, t target, f Folder) error {
 	progress := m.progress("Copying " + strings.ToLower(f.Label))
 	progress(0, 0)
-	about, err := f.Prepare(ctx)
-	if err != nil {
-		return err
+	var about any
+	if f.Prepare != nil {
+		var err error
+		if about, err = f.Prepare(ctx); err != nil {
+			return err
+		}
 	}
 	description, err := json.Marshal(about)
 	if err != nil {
@@ -134,6 +137,9 @@ func (m *Manager) restoreCopy(ctx context.Context, name, id, as string) error {
 			m.Event("The project "+name+" is back, but it cannot reach Storage. Turn that on again on the Storage page: "+err.Error(), false)
 		}
 	}
+	if saved.Pool { // not by itself: its key may be gone, and it may have members now, who must not get the accounts
+		m.Event("The project "+name+" is back, but it cannot reach Agent Pool. Turn that on again in the project, and give its programs the new key", false)
+	}
 	if err := m.Reconnect(ctx, name); err != nil {
 		m.Event("The project "+name+" is back, but its domains are not: "+err.Error(), false)
 	}
@@ -197,9 +203,11 @@ func (m *Manager) restoreFolder(ctx context.Context, f Folder, id string) error 
 		}
 		return m.reconnectAll(ctx)
 	}
-	description, err := m.describe(ctx, t, c)
-	if err != nil {
-		return err
+	var description json.RawMessage
+	if f.Prepare != nil {
+		if description, err = m.describe(ctx, t, c); err != nil {
+			return err
+		}
 	}
 	return f.Restore(ctx, c.Size, description, func(ctx context.Context) error {
 		return m.worker.run(ctx, job{ID: newID(), Subject: c.subject, Path: f.Path, Restore: c.ID, From: c.path, Repository: t.repository}, progress)

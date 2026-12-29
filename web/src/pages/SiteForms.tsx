@@ -119,7 +119,7 @@ export function DeployKeyModal({ site: { name, repository, key }, onReload, onCl
         <li>Leave <em>Allow write access</em> off, and press <em>Add key</em>.</li>
         <li>Come back here and press <em>Check and deploy</em>.</li>
       </ol>
-      <LabelledField label="Key" rows={3} readOnly value={key} onFocus={e => e.target.select()} className="font-mono" />
+      <LabelledField label="Key" rows={4} readOnly value={key} onFocus={e => e.target.select()} className="font-mono" />
       <div><Button onClick={copy}>Copy key</Button></div>
     </Modal>
   )

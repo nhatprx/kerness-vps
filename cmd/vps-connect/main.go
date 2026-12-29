@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log"
@@ -69,7 +70,7 @@ func run(screen *terminal.Screen, args []string) error {
 	case len(args) == 1 && args[0] == "install":
 		return update(ctx, screen)
 	case len(args) == 1 && args[0] == "uninstall":
-		return uninstall()
+		return uninstall(screen)
 	case len(args) == 1:
 		return connect(ctx, args[0], func() {
 			screen.Success("Connected", terminal.Row{Name: "Dashboard", Text: dashboard}, terminal.Row{Text: "Keep this window open. Ctrl+C ends the connection."})
@@ -170,7 +171,7 @@ func install(ctx context.Context, keyFile string) error {
 	return startBackground(installed, key, filepath.Join(dir, installedLog))
 }
 
-func uninstall() error {
+func uninstall(screen *terminal.Screen) error {
 	dir, err := programFiles()
 	if err != nil {
 		return err
@@ -178,7 +179,42 @@ func uninstall() error {
 	if err := errors.Join(stopBackground(), forgetBackground()); err != nil {
 		return err
 	}
-	return os.RemoveAll(dir)
+	left, err := removeFiles(dir)
+	if err != nil {
+		return err
+	}
+	var rows []terminal.Row
+	if left != "" {
+		rows = append(rows, terminal.Row{Text: "Windows does not delete a program while it runs. You can delete this file now. Your key is not in it: " + left})
+	}
+	screen.Success("VPS Connect is gone from this computer", rows...)
+	return nil
+}
+
+// removeFiles deletes the installed program, the key and the log. Windows does not delete a program that runs, but lets
+// it move. So when this is the installed copy, it goes to the temporary files, and left is its new place.
+func removeFiles(dir string) (left string, err error) {
+	if runtime.GOOS == "windows" {
+		left, err = moveOut(dir)
+	}
+	return left, errors.Join(err, os.RemoveAll(dir)) // the key has to go in any case
+}
+
+// moveOut does nothing when this program is not in dir.
+func moveOut(dir string) (string, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	here, err := os.Stat(filepath.Dir(self))
+	if err != nil {
+		return "", err
+	}
+	if there, err := os.Stat(dir); err != nil || !os.SameFile(here, there) {
+		return "", nil
+	}
+	path := filepath.Join(os.TempDir(), "vps-connect-"+rand.Text()+".old")
+	return path, os.Rename(self, path)
 }
 
 // answers waits until the dashboard can be used on this computer.

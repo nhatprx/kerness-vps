@@ -145,7 +145,8 @@ func (in installer) remove(ctx context.Context, p plan) error {
 		terminal.Row{Name: "Elsewhere", Text: "Remove the forwarded UDP port in your router, and VPS Connect on your other computers."})...)
 	if !isConnectHere {
 		in.screen.Say("VPS Connect may still be on this PC", "It belongs to the person who uses the dashboard here, and setup can only remove it for the person who runs setup. "+
-			"If that is somebody else, they still have the program and its key file. In their Windows account, run this in PowerShell:\n"+`  & "$env:APPDATA\VPS Control\vps-connect.exe" uninstall`)
+			"If that is somebody else, they still have the program and its key file. In their Windows account, run this in PowerShell:\n"+`  & "$env:APPDATA\VPS Control\vps-connect.exe" uninstall`+
+			"\nVersion 1611 and older cannot delete their own file. If that folder is still there afterwards, delete it.")
 	}
 	return nil
 }

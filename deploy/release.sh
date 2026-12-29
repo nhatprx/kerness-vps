@@ -1,27 +1,36 @@
 #!/bin/sh
-# Builds the installer for Windows into bin/release. With --publish it also puts it on GitHub: deploy/release.sh --publish
+# Builds a new version into bin/release: the installer for Windows, and the signed update for VPSs that are there already.
+# With --publish it also puts both on GitHub: deploy/release.sh --publish
+# deploy/notes.txt says what is new, in simple English, one change per line. The owner reads it before updating.
+# The key for signing is made once, see cmd/vps-release.
 set -eu
 cd "$(dirname "$0")/.."
 repo=nhatprx/vps-setup
 payload=cmd/vps-setup/payload
-version=$(date +%Y.%m.%d-%H%M)
-build() { go build -trimpath -ldflags='-s -w' "$@"; }
+version=$(date -u +%Y.%m.%d-%H%M) # in UTC, so that it never goes back
+build() { go build -trimpath -ldflags="-s -w -X vps-control/internal/update.Version=$version" "$@"; }
 
+go build -o bin/vps-release ./cmd/vps-release # now, since GOOS below stays set in some shells
+bin/vps-release check
 npm ci --silent
 npm run build
 find $payload -type f ! -name README -delete
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 build -o $payload/vps-control ./cmd/vps-control
-for program in vps-agent vps-connect; do GOOS=windows GOARCH=amd64 build -o $payload/$program.exe ./cmd/$program; done
 cp deploy/install.sh deploy/*.service $payload/
 rm -rf bin/release
 mkdir -p bin/release
+# Only plain files with plain names, and nothing about this computer.
+(cd $payload && COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 --uname '' --gname '' -czf - vps-control install.sh *.service) >bin/release/vps.tar.gz
+bin/vps-release sign "$version" amd64 bin/release/vps.tar.gz deploy/notes.txt bin/release/vps.json
+for program in vps-agent vps-connect; do GOOS=windows GOARCH=amd64 build -o $payload/$program.exe ./cmd/$program; done
 GOOS=windows GOARCH=amd64 build -o bin/release/vps-setup.exe ./cmd/vps-setup
 
 # The script knows the checksum, so a damaged or exchanged program never starts.
 sum=$(shasum -a 256 bin/release/vps-setup.exe | cut -d' ' -f1)
 sed -e "s/@VERSION@/$version/" -e "s/@SHA256@/$sum/" deploy/public/cai.ps1 >bin/release/cai.ps1
 cp deploy/public/README.md bin/release/
-echo "Đã tạo bin/release, phiên bản $version"
+echo "Đã tạo bin/release, phiên bản $version. Người dùng sẽ đọc thấy:"
+sed 's/^/  /' deploy/notes.txt
 [ "${1:-}" = --publish ] || exit 0
 
 out=$(mktemp -d)
@@ -39,4 +48,16 @@ cp bin/release/cai.ps1 bin/release/README.md "$out/"
 git -C "$out" add -A
 git -C "$out" commit --quiet -m "Release $version"
 git -C "$out" push --quiet origin HEAD:main
-echo "Dòng lệnh cài: irm https://raw.githubusercontent.com/$repo/main/cai.ps1 | iex"
+
+# A VPS gets its update with git, which a deploy key opens while the repository is private. Each file is alone in a
+# commit without a history, so a VPS only loads what it needs: all versions stay as tags, and the branch has the newest.
+alone() {
+  blob=$(git -C "$out" hash-object -w --no-filters "$PWD/bin/release/$1")
+  tree=$(printf '100644 blob %s\t%s\n' "$blob" "$1" | git -C "$out" mktree)
+  git -C "$out" commit-tree -m "$1 of $version" "$tree"
+}
+archive=$(alone vps.tar.gz)
+manifest=$(alone vps.json)
+git -C "$out" push --quiet --atomic origin "$archive:refs/tags/vps-$version" "+$manifest:refs/heads/vps-latest"
+echo "Đã phát hành $version. VPS thấy bản này trong vòng 6 giờ, hoặc khi bấm Check now ở trang Settings."
+echo "Cài VPS mới: tải vps-setup.exe ở https://github.com/$repo/releases, hoặc nếu kho công khai: irm https://raw.githubusercontent.com/$repo/main/cai.ps1 | iex"

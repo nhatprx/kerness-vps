@@ -32,6 +32,7 @@ import (
 	"vps-control/internal/store"
 	"vps-control/internal/system"
 	"vps-control/internal/tunnel"
+	"vps-control/internal/update"
 )
 
 const (
@@ -79,6 +80,11 @@ var routes = []struct{ method, path string }{
 	{"GET", "/api/settings"},
 	{"PUT", "/api/settings"},
 	{"POST", "/api/settings/telegram-test"},
+	{"GET", "/api/update"},
+	{"POST", "/api/update"},
+	{"POST", "/api/update/check"},
+	{"POST", "/api/update/key"},
+	{"DELETE", "/api/update/key"},
 	{"GET", "/ws/live"},
 	{"GET", "/ws/terminal"},
 	{"POST", "/api/logout"}, // last: it ends the session
@@ -130,6 +136,21 @@ func (f fakeDomains) RemoveProject(_ context.Context, name string) error {
 	return f.record("remove domains of", name)
 }
 func (f fakeDomains) Disconnect(context.Context) error { return f.record("disconnect") }
+
+type fakeUpdates struct{ *fakeMachine }
+
+func (fakeUpdates) State() (update.State, error) {
+	return update.State{Current: "2026.12.01-0000", DeployKey: "ssh-ed25519 public"}, nil
+}
+func (fakeUpdates) Check(context.Context) error { return errors.New("no network") }
+func (f fakeUpdates) Start(_ context.Context, version string) error {
+	if version != "2026.12.29-1030" {
+		return update.ErrNoOffer
+	}
+	return f.record("update", version)
+}
+func (fakeUpdates) CreateKey() error { return update.ErrHasKey }
+func (fakeUpdates) DeleteKey() error { return nil }
 
 // fakeMachine records actions instead of running them. Only OpenTerminal is real.
 type fakeMachine struct {
@@ -239,7 +260,7 @@ func newHandler(t *testing.T) *fixture {
 	f := &fixture{t: t, network: &fakeNetwork{host: "vps.test"}, machine: &fakeMachine{}, store: st, pool: fakePool{make(chan struct{})}}
 	ui := fstest.MapFS{"index.html": {Data: []byte("the page")}}
 	f.sites = New(ctx, Parts{
-		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine},
+		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, Updates: fakeUpdates{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), PasswordHash: passwordHash(), UI: ui,
 	})
 	f.handler = f.sites.Dashboard
@@ -793,5 +814,16 @@ func TestDomains(t *testing.T) {
 	}
 	if body := f.expect(200, "GET", "/api/events", "") + f.expect(200, "GET", "/api/domains", ""); strings.Contains(body, "a-secret-token") {
 		t.Errorf("an answer contains the token: %s", body)
+	}
+}
+
+func TestUpdate(t *testing.T) {
+	f := newLoggedInServer(t)
+	f.expect(400, "POST", "/api/update", `{"version":"2026.12.28-0000"}`)
+	f.expect(400, "POST", "/api/update/key", "")
+	f.expect(200, "POST", "/api/update/check", "") // a failed check is part of the state
+	f.expect(200, "POST", "/api/update", `{"version":"2026.12.29-1030"}`)
+	if got, want := f.machine.recorded(), []string{"update 2026.12.29-1030\n"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("ran %q, want %q", got, want)
 	}
 }

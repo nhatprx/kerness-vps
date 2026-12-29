@@ -1,0 +1,13 @@
+# The dashboard starts this with the version as the instance. Its rights in sudo go no further than starting a service,
+# so all checks are made here, as root. See internal/update.
+[Unit]
+Description=Update of VPS Control to %i
+Wants=network-online.target
+After=network-online.target
+OnFailure=vps-control-recover.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/vps-control update %i
+StateDirectory=vps-control-update
+TimeoutStartSec=30min

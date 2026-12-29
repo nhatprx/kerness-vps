@@ -1,12 +1,52 @@
 #!/bin/sh
 # Runs on the VPS as root: install.sh USER. Comes with the installer for a new VPS, and with deploy.sh for updates.
+# An update from the dashboard takes two steps, so that it can go back: "install.sh USER parts" and, while the dashboard
+# is stopped, "install.sh USER dashboard". What needs the new program goes into the second one. See internal/update,
+# which also has the list of files that it can put back: whatever is installed here has to be in that list.
 # The settings in /var/lib/vps-control exist by then.
 set -eu
 user=$1
+step=${2:-all}
 here=$(dirname "$0")
 [ "$(id -u)" = 0 ] || { echo "Cần chạy bằng sudo" >&2; exit 1; }
 [ "$user" != root ] || { echo "Hãy dùng một user thường, không dùng root" >&2; exit 1; }
 id "$user" >/dev/null
+
+# Puts a unit in place: unit NAME [CHANGED]. It restarts only when it is new, or when CHANGED says that its program is:
+# visitors of websites feel that. The old unit stops first, because only it knows what it has set up.
+unit() {
+  if [ -n "${2:-}" ] || ! cmp -s "$here/$1" "/etc/systemd/system/$1"; then
+    systemctl stop "$1" 2>/dev/null || true
+    install -m 644 "$here/$1" /etc/systemd/system/
+    systemctl daemon-reload
+  fi
+  systemctl enable -q "$1"
+  systemctl start "$1"
+}
+
+dashboard() {
+  sed "s/@USER@/$user/" "$here/vps-control.service" >/etc/systemd/system/vps-control.service
+  systemctl daemon-reload
+  install -m 755 "$here/vps-control" /usr/local/bin/vps-control.new
+  mv /usr/local/bin/vps-control.new /usr/local/bin/vps-control
+  install -d -m 700 -o "$user" -g "$(id -gn "$user")" /var/lib/vps-control
+  systemctl enable -q vps-control
+  sync # or a power cut in the next half minute leaves empty files behind
+}
+if [ "$step" = dashboard ]; then
+  dashboard
+  exit
+fi
+
+if [ "$step" = all ]; then
+  install -d -m 755 /var/lib/vps-control-update
+  exec 9>/var/lib/vps-control-update/lock
+  flock -n 9 || { echo "The dashboard is being updated. Try again in a few minutes" >&2; exit 1; }
+  rm -rf /var/lib/vps-control-update/previous # of an update that was cut off, and must not be put back over this
+fi
+install -m 644 "$here/vps-control-update@.service" "$here/vps-control-recover.service" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable -q vps-control-recover
 
 # Incus runs the projects, and ZFS gives each of them a disk with a size of its own.
 if ! command -v incus >/dev/null || ! command -v zpool >/dev/null; then
@@ -14,6 +54,13 @@ if ! command -v incus >/dev/null || ! command -v zpool >/dev/null; then
   export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
   apt-get update -qq
   apt-get -o DPkg::Lock::Timeout=300 install -y -qq incus zfsutils-linux iptables >/dev/null
+fi
+# These get new versions from GitHub. The rest of the VPS works without them.
+if ! command -v git >/dev/null || ! command -v ssh >/dev/null; then
+  echo "Installing git…"
+  export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
+  { apt-get update -qq && apt-get -o DPkg::Lock::Timeout=300 install -y -qq git openssh-client >/dev/null; } ||
+    echo "Could not install git, so the dashboard cannot update itself yet. Run this again later." >&2
 fi
 # By default ZFS caches in up to half of the memory, and then Windows never gets it back.
 cache=$((1024 * 1024 * 1024))
@@ -25,10 +72,7 @@ if ! incus storage show projects >/dev/null 2>&1; then
   size=$(df --output=avail -BG /var/lib | tail -1 | tr -dc 0-9)
   incus storage create projects zfs size=$((size * 3 / 4))GiB volume.zfs.use_refquota=true
 fi
-install -m 644 "$here/vps-control-firewall.service" /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable -q vps-control-firewall
-systemctl restart vps-control-firewall
+unit vps-control-firewall.service
 
 # cloudflared brings visitors to the projects that have a domain. The checksums are from Cloudflare's release notes:
 # https://github.com/cloudflare/cloudflared/releases
@@ -41,6 +85,7 @@ getent passwd vps-control-web >/dev/null || useradd --system --user-group --no-c
 install -d -m 750 -o root -g vps-control-web /var/lib/vps-control-web
 install -d -m 755 /usr/local/lib/vps-control
 program=/usr/local/lib/vps-control/cloudflared
+changed=
 if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
   echo "Downloading cloudflared…"
   # The rest of the VPS works without it, so a failure here does not end the installation.
@@ -48,15 +93,13 @@ if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
     echo "$sum  $program.new" | sha256sum -c --status; then
     chmod 755 "$program.new"
     mv "$program.new" "$program"
+    changed=yes
   else
     rm -f "$program.new"
     echo "Could not install cloudflared, so domains for projects do not work yet. Run this again later." >&2
   fi
 fi
-install -m 644 "$here/vps-control-web.service" /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable -q vps-control-web
-systemctl restart vps-control-web || true
+unit vps-control-web.service "$changed" || true
 
 if ufw status 2>/dev/null | grep -q "^Status: active"; then ufw allow 51820/udp >/dev/null; fi
 
@@ -76,11 +119,7 @@ RULE
 visudo -cqf "$rule" >/dev/null
 install -m 440 -o root -g root "$rule" /etc/sudoers.d/vps-control
 
-sed "s/@USER@/$user/" "$here/vps-control.service" >/etc/systemd/system/vps-control.service
-systemctl daemon-reload
-install -m 755 "$here/vps-control" /usr/local/bin/vps-control
-install -d -m 700 -o "$user" -g "$(id -gn "$user")" /var/lib/vps-control
-systemctl enable -q vps-control
-sync # or a power cut in the next half minute leaves empty files behind
+if [ "$step" = parts ]; then exit; fi
+dashboard
 # A little later, because this very session may come in through the dashboard's own tunnel. deploy.sh checks the result.
 systemd-run --quiet --collect --on-active=2 systemctl restart vps-control

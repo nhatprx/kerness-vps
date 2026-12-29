@@ -205,7 +205,8 @@ func writeDisk(image, disk string) error {
 
 func programsForVPS() (map[string][]byte, error) {
 	files := map[string][]byte{}
-	for _, name := range []string{"vps-control", "install.sh", "vps-control.service", "vps-control-firewall.service", "vps-control-web.service"} {
+	for _, name := range []string{"vps-control", "install.sh", "vps-control.service", "vps-control-firewall.service", "vps-control-web.service",
+		"vps-control-update@.service", "vps-control-recover.service"} {
 		raw, err := payload.ReadFile("payload/" + name)
 		if err != nil {
 			return nil, err

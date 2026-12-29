@@ -7,6 +7,7 @@ import { Loading } from '../ui/Notice.tsx'
 import { Panel } from '../ui/Panel.tsx'
 import { SettingRow } from '../ui/SettingRow.tsx'
 import { useAction } from '../ui/useAction.ts'
+import { UpdatePanel } from './UpdatePanel.tsx'
 
 const LIMITS = [
   { key: 'cpuPercent', label: 'CPU above', unit: '%', min: 10, max: 100 },
@@ -25,7 +26,9 @@ const settingsOf = (d: Draft): Settings => ({
   telegramChatId: d.telegramChatId.trim(), sites: d.sites.split('\n').map(site => site.trim()).filter(Boolean),
 })
 
-export function SettingsPage() {
+export const SettingsPage = () => <><UpdatePanel /><AlertSettings /></>
+
+function AlertSettings() {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [hasToken, setHasToken] = useState(false)
   const [token, setToken] = useState('')

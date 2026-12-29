@@ -19,6 +19,7 @@ import (
 	"vps-control/internal/store"
 	"vps-control/internal/system"
 	"vps-control/internal/tunnel"
+	"vps-control/internal/update"
 )
 
 // Network is the tunnel that every request comes through.
@@ -61,6 +62,7 @@ type Parts struct {
 	DynDNS       DynDNS
 	Pool         Pool
 	Domains      Domains
+	Updates      Updates
 	Store        *store.Store
 	Monitor      *monitor.Monitor
 	PasswordHash string
@@ -117,6 +119,11 @@ func New(ctx context.Context, parts Parts) Sites {
 	private.Handle("GET /api/settings", api(s.settings))
 	private.Handle("PUT /api/settings", api(s.saveSettings))
 	private.Handle("POST /api/settings/telegram-test", api(s.testTelegram))
+	private.Handle("GET /api/update", api(s.updateState))
+	private.Handle("POST /api/update", api(s.startUpdate))
+	private.Handle("POST /api/update/check", api(s.checkUpdate))
+	private.Handle("POST /api/update/key", api(s.createUpdateKey))
+	private.Handle("DELETE /api/update/key", api(s.deleteUpdateKey))
 	private.HandleFunc("GET /ws/live", s.live)
 	private.HandleFunc("GET /ws/terminal", s.terminal)
 
@@ -223,7 +230,8 @@ func fail(w http.ResponseWriter, err error) {
 	case errors.As(err, &input), errors.As(err, &refused), errors.Is(err, pool.ErrBadAddress), errors.Is(err, pool.ErrNoSignIn), errors.Is(err, pool.ErrOldAddress),
 		errors.Is(err, system.ErrBadName), errors.Is(err, store.ErrBadRange),
 		errors.Is(err, tunnel.ErrBadName), errors.Is(err, tunnel.ErrNameTaken), errors.Is(err, tunnel.ErrNoDevice), errors.Is(err, tunnel.ErrBadEndpoint),
-		errors.Is(err, cloudflare.ErrBadName), errors.Is(err, cloudflare.ErrBadToken):
+		errors.Is(err, cloudflare.ErrBadName), errors.Is(err, cloudflare.ErrBadToken),
+		errors.Is(err, update.ErrRunning), errors.Is(err, update.ErrNoOffer), errors.Is(err, update.ErrHasKey):
 		status = http.StatusBadRequest
 	}
 	reply(w, status, body)

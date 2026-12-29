@@ -22,6 +22,7 @@ import (
 
 	"vps-control/internal/agent"
 	"vps-control/internal/config"
+	"vps-control/internal/elevate"
 	"vps-control/internal/setup"
 )
 
@@ -59,6 +60,15 @@ func main() {
 	resume := flag.Bool("resume", false, "tiếp tục sau khi Windows khởi động lại")
 	remove := flag.Bool("remove", false, "xóa VPS có tên ở -name và mọi dữ liệu của nó")
 	flag.Parse()
+	if elevate.IsNeeded() { // started with a double click
+		err := elevate.Again()
+		if err == nil {
+			return // the other window goes on
+		}
+		fmt.Println("\nLỗi: cần quyền quản trị viên. Hãy mở lại chương trình và bấm Yes khi Windows hỏi:", err)
+		wait("Nhấn Enter để đóng.")
+		os.Exit(1)
+	}
 	if err := run(*name, *resume, *remove); err != nil {
 		fmt.Println("\nLỗi:", err)
 		wait("Nhấn Enter để đóng.")
@@ -82,9 +92,6 @@ func wait(message string) {
 }
 
 func run(name string, resume, remove bool) error {
-	if !windows.GetCurrentProcessToken().IsElevated() {
-		return errors.New("cần quyền quản trị viên. Hãy bấm chuột phải vào chương trình, chọn Run as administrator")
-	}
 	if !validName.MatchString(name) {
 		return errors.New("tên chỉ gồm chữ thường không dấu, số và dấu gạch ngang")
 	}

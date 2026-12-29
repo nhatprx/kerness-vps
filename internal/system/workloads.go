@@ -132,6 +132,15 @@ func (*Machine) ServiceAction(ctx context.Context, name string, verb Verb) error
 	return err
 }
 
+// Begin starts a service without waiting for it, for work that goes on while the dashboard itself restarts.
+func (*Machine) Begin(ctx context.Context, name string) error {
+	if !serviceName.MatchString(name) {
+		return ErrBadName
+	}
+	_, err := run(ctx, actionTimeout, "sudo", "-n", "/usr/bin/systemctl", "start", "--no-block", name)
+	return err
+}
+
 func (*Machine) ServiceLogs(ctx context.Context, name string) (string, error) {
 	if !serviceName.MatchString(name) {
 		return "", ErrBadName

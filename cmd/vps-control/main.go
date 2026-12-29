@@ -29,6 +29,7 @@ import (
 	"vps-control/internal/store"
 	"vps-control/internal/system"
 	"vps-control/internal/tunnel"
+	"vps-control/internal/update"
 	"vps-control/web"
 )
 
@@ -49,6 +50,17 @@ func main() {
 		err = setup(*dir)
 	case "serve":
 		err = serve(ctx, *dir)
+	// Units of systemd use these, see internal/update.
+	case "update":
+		stop() // systemd ends it at once, and has it undone by the next one
+		err = update.Apply(context.Background(), flag.Arg(1))
+	case "recover-update":
+		err = update.Recover(context.Background())
+	case "fetch-release":
+		if err := update.Fetch(ctx, *dir, flag.Arg(1), os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	default:
 		flag.Usage()
 		os.Exit(2)
@@ -172,15 +184,31 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	updates, err := update.New(dir, st, machine.Begin, notice)
+	if err != nil {
+		return err
+	}
 	mon = monitor.New(name, st, machine, windows)
 	sites := server.New(ctx, server.Parts{
-		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs,
+		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs, Updates: updates,
 		Pool: pool.New(pool.UIAddress, pool.APIAddress), Store: st, Monitor: mon, PasswordHash: cfg.PasswordHash, UI: ui,
 	})
 	monitoring := make(chan struct{})
 	go func() { defer close(monitoring); mon.Run(ctx) }()
 	go names.Run(ctx)
 	go webs.Run(ctx)
+	go updates.Run(ctx)
+	if dir := os.Getenv("RUNTIME_DIRECTORY"); dir != "" { // only as a service
+		go func() {
+			err := update.ServeHealth(ctx, dir, func(ctx context.Context) error {
+				_, err := mon.Snapshot()
+				return errors.Join(err, tun.Answers(ctx))
+			})
+			if ctx.Err() == nil {
+				log.Printf("Updates cannot check this dashboard: %v", err)
+			}
+		}()
+	}
 	go func() {
 		if err := tun.ServeSSH("127.0.0.1:22"); ctx.Err() == nil {
 			log.Printf("SSH qua WireGuard dừng: %v", err)

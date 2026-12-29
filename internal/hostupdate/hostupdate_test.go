@@ -196,7 +196,7 @@ func (c *computer) status() Status {
 // leftovers are what should not be there after an update.
 func (c *computer) leftovers() (names []string) {
 	for folder, wanted := range map[string][]string{
-		"work": {"lock", "tried"}, "programs": {"vps-agent", "script", "added", "vps-setup", "foreign", StatusFile},
+		"work": {"lock", "tried", "wentBack"}, "programs": {"vps-agent", "script", "added", "vps-setup", "foreign", StatusFile},
 	} {
 		entries, err := os.ReadDir(c.at(folder))
 		if err != nil {
@@ -439,6 +439,11 @@ func TestGoingBackThatGetsStuck(t *testing.T) {
 			t.Errorf("%+v", s)
 		}
 	}
+	// The VPS can ask again and again, but that does not restart the programs each time.
+	c.started = false
+	if err := c.Run(t.Context(), true); err == nil || !strings.Contains(err.Error(), "only a moment ago") || c.started {
+		t.Errorf("asked again: %v, started %v", err, c.started)
+	}
 	if err := os.Rename(away, copied); err != nil {
 		t.Fatal(err)
 	}
@@ -613,6 +618,87 @@ func TestOldProgramsThatDoNotStartBlockNothing(t *testing.T) {
 	}
 	if s := c.status(); s.Stage != Undone || !strings.HasSuffix(s.Error, "it is broken. The old programs could not be started: no such service") {
 		t.Errorf("%+v", s)
+	}
+}
+
+// The power goes after the reason was written, and the second time all works.
+func TestTheReasonOnlySaysWhatIsStillTrue(t *testing.T) {
+	(&github{release: releaseOf(newVersion, content), sent: content}).start(t)
+	c := newComputer(t)
+	c.broken = true
+	restart := c.Restart
+	c.Restart = func(context.Context) error { return errors.New("no such service") }
+	c.cut = func() {
+		if s, _ := ReadStatus(c.Folder); s != nil && s.Stage == Undone {
+			panic(powerCut{})
+		}
+	}
+	if _, ok := c.survives(func() error { return c.Run(t.Context(), true) }); ok {
+		t.Fatal("the power did not go")
+	}
+	if s := c.status(); !strings.HasSuffix(s.Error, "no such service") {
+		t.Errorf("%+v", s)
+	}
+	c.cut, c.Restart = nil, restart
+	if err := c.Run(t.Context(), false); err != nil {
+		t.Error(err)
+	}
+	if s := c.status(); s.Stage != Undone || !strings.HasSuffix(s.Error, "it is broken") {
+		t.Errorf("%+v", s)
+	}
+}
+
+func TestStoppedDuringTheDownload(t *testing.T) {
+	g := &github{release: releaseOf(newVersion, content), sent: content}
+	g.start(t)
+	c := newComputer(t)
+	ctx, stop := context.WithCancel(t.Context())
+	c.Latest = func(ctx context.Context) (release.Release, error) { stop(); return release.Latest(ctx) }
+	if err := c.Run(ctx, true); err != nil || c.state() != allOld {
+		t.Errorf("%v, %s", err, c.state())
+	}
+	if s := c.status(); s.Stage != Refused || s.Error != "The update was stopped" {
+		t.Errorf("%+v", s)
+	}
+}
+
+// A build for development has no version, like an update that was cut off before it knew one.
+func TestABuildForDevelopmentWasNotUpdated(t *testing.T) {
+	c := newComputer(t)
+	c.Installed = ""
+	if err := writeStatus(c.Folder, Status{Stage: Downloading}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Run(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if s := c.status(); s.Stage != Refused {
+		t.Errorf("%+v", s)
+	}
+}
+
+func TestOnlyOurLeftoversAreDeleted(t *testing.T) {
+	c := newComputer(t)
+	for _, name := range []string{"vps-setup-my-backup.old", "vps-setup-2026.old", "vps-setup-0123abcd.old", "vps-setup.new"} {
+		c.write(name, "")
+	}
+	if err := c.Run(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if left := c.leftovers(); len(left) != 2 {
+		t.Errorf("left %v", left)
+	}
+}
+
+// The status is written with all rights. A link in its place must not lead to another file.
+func TestTheStatusFollowsNoLink(t *testing.T) {
+	unixtest.Needs(t, "links")
+	c := newComputer(t)
+	if err := os.Symlink(c.at("programs", "foreign"), c.at("programs", StatusFile+".new")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeStatus(c.Folder, Status{Stage: Done}); err != nil || c.read("foreign") != "not ours" || c.status().Stage != Done {
+		t.Errorf("%v, %q", err, c.read("foreign"))
 	}
 }
 

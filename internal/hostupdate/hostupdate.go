@@ -52,7 +52,8 @@ type Host struct {
 	// ones are put back.
 	Install func(ctx context.Context, program string) error
 
-	// Restart starts the programs again after the old files were put back.
+	// Restart ends the programs that still run, which can be the new ones, and starts them again after the old files were
+	// put back.
 	Restart func(ctx context.Context) error
 
 	cut func() // is where tests cut the power
@@ -68,6 +69,11 @@ func (h Host) Run(ctx context.Context, now bool) error {
 	defer unlock()
 	if exists(h.work("previous")) {
 		// This may be the new program, which must not go on as if it were the installed one. So it ends here, also with now.
+		if now { // when that is stuck, the VPS could restart the programs all the time. The start of the computer always tries
+			if err := h.count("wentBack"); err != nil {
+				return err
+			}
+		}
 		log.Print("An update was cut off. Going back to the version before it")
 		return h.undo(ctx, "The update was interrupted")
 	}
@@ -75,7 +81,7 @@ func (h Host) Run(ctx context.Context, now bool) error {
 	if s, err := ReadStatus(h.Folder); err != nil {
 		log.Printf("The last status cannot be read: %v", err)
 	} else if s != nil && !s.ended() {
-		if s.Stage = Done; h.Installed != s.Version {
+		if s.Stage = Done; h.Installed != s.Version || s.Version == "" { // neither has one in a build for development
 			s.Stage, s.Error = Refused, "The update was interrupted"
 		}
 		if err := writeStatus(h.Folder, *s); err != nil {
@@ -91,6 +97,9 @@ func (h Host) Run(ctx context.Context, now bool) error {
 
 // TakeOver is for an installer that somebody opens by hand. It replaces everything anyway, so nothing is put back over it
 // later. Until done is called, no update starts.
+//
+// Call it after the last question, right before the first file changes: it throws the way back of an update away that was
+// cut off, and without an installation after that, half of the new programs would stay.
 func TakeOver(work string) (done func(), err error) {
 	unlock, err := lock(filepath.Join(work, "lock"))
 	if err != nil {
@@ -127,12 +136,15 @@ func (h Host) update(ctx context.Context) error {
 		return err
 	}
 	refuse := func(reason error) error {
+		if ctx.Err() != nil {
+			reason = errStopped
+		}
 		log.Print(reason)
 		s.Error = reason.Error()
 		return errors.Join(h.clean(), enter(Refused)) // in this order, see Run
 	}
 
-	if err := h.countTry(); err != nil {
+	if err := h.count("tried"); err != nil {
 		return refuse(err)
 	}
 	if err := enter(Downloading); err != nil {
@@ -166,9 +178,11 @@ func (h Host) update(ctx context.Context) error {
 	return errors.Join(h.clean(), enter(Done))
 }
 
-// countTry also counts tries that fail, or that find nothing new. A clock that was put back does not block anything.
-func (h Host) countTry() error {
-	path := h.work("tried")
+var errStopped = errors.New("The update was stopped")
+
+// count also counts tries that fail, or that find nothing new. A clock that was put back does not block anything.
+func (h Host) count(what string) error {
+	path := h.work(what)
 	if info, err := os.Stat(path); err == nil {
 		if since := time.Since(info.ModTime()); since >= 0 && since < betweenTries {
 			return fmt.Errorf("The last try was only a moment ago. Try again in %d min", (betweenTries-since+time.Minute-1)/time.Minute)
@@ -216,7 +230,7 @@ func (h Host) install(ctx context.Context, program string) error {
 	case err == nil:
 		return nil
 	case ctx.Err() != nil:
-		return errors.New("The update was stopped")
+		return errStopped
 	case limited.Err() != nil:
 		return fmt.Errorf("The installation was not finished after %d minutes", installWithin/time.Minute)
 	}
@@ -270,11 +284,11 @@ func (h Host) kept() (list kept, err error) {
 	return list, err
 }
 
-// flush is best effort: each file was written to the disk by itself already, but not the names, and not what the new
-// installer wrote.
 // flushAll is replaced by tests that would write to the disk thousands of times.
 var flushAll = flush
 
+// flush is best effort: each file was written to the disk by itself already, but not the names, and not what the new
+// installer wrote.
 func (h Host) flush() {
 	flushAll(append([]string{h.Work}, h.Keep...))
 }
@@ -304,7 +318,11 @@ func (h Host) clean() error {
 	return errors.Join(errs...)
 }
 
-const halfway = ". Going back did not work completely: "
+// What undo adds to the reason. It is only true for that time.
+const (
+	halfway    = ". Going back did not work completely: "
+	notStarted = ". The old programs could not be started: "
+)
 
 // undo puts everything in "previous" back. It goes on after an error, because half of it is better than nothing.
 func (h Host) undo(ctx context.Context, reason string) error {
@@ -316,6 +334,7 @@ func (h Host) undo(ctx context.Context, reason string) error {
 	// It can have been cut off while it went back, and then the reason is known.
 	if last, err := ReadStatus(h.Folder); err == nil && last != nil && last.Stage == Undone && last.Version == s.Version {
 		s.Error, _, _ = strings.Cut(last.Error, halfway)
+		s.Error, _, _ = strings.Cut(s.Error, notStarted)
 	}
 	errs := []error{err}
 	for i, file := range list.Files {
@@ -334,10 +353,10 @@ func (h Host) undo(ctx context.Context, reason string) error {
 	err = h.Restart(restart)
 	h.step()
 	if err != nil {
-		err = fmt.Errorf("The old programs could not be started: %w", err)
 		if filesErr == nil {
-			s.Error += ". " + err.Error()
+			s.Error += notStarted + err.Error()
 		}
+		err = fmt.Errorf("The old programs could not be started: %w", err)
 	}
 	err = errors.Join(filesErr, err)
 	notWritten := writeStatus(h.Folder, s)

@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -80,12 +81,14 @@ func remove(path string) error {
 	return err
 }
 
+var asideName = regexp.MustCompile(`^-[0-9a-f]{8}\.old$`) // what asideOf adds
+
 // removeLeftovers deletes what Replace and remove could not delete. A program that still runs stays until the next time.
 func removeLeftovers(path string) {
 	folder, name := filepath.Split(path)
 	entries, _ := os.ReadDir(folder)
 	for _, e := range entries {
-		if e.Name() == name+".new" || strings.HasPrefix(e.Name(), name+"-") && strings.HasSuffix(e.Name(), ".old") {
+		if rest, ok := strings.CutPrefix(e.Name(), name); ok && (rest == ".new" || asideName.MatchString(rest)) {
 			_ = os.Remove(filepath.Join(folder, e.Name()))
 		}
 	}
@@ -116,8 +119,12 @@ func copyFile(from, to string) error {
 	return errors.Join(err, out.Chmod(info.Mode().Perm()), out.Sync(), out.Close())
 }
 
+// writeFile makes a new file, so it does not write through a link that somebody else has put there.
 func writeFile(path string, content []byte, mode fs.FileMode) error {
-	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	if err := patiently(func() error { return os.Remove(path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
 	}

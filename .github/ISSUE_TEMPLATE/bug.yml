@@ -1,0 +1,52 @@
+name: Bug
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Everybody can read what you write here.** Do not paste keys, tokens, passwords or key files of devices, also not inside logs or screenshots. Replace your own addresses and domain names.
+
+        Is it a security problem? Do not write it here, but [report it in private](https://github.com/nhatprx/vps-controller/security/advisories/new).
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: In the dashboard under *Settings*, *This VPS has*. For a program on Windows, the version that `vps-setup.exe` shows.
+      placeholder: 2026.12.29-1611
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: The system of the computer where it happens, and the browser if it is about the dashboard.
+      placeholder: Windows 11 Pro host, dashboard in Firefox on macOS
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do?
+      description: The steps to see it happen.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The README says under *Operate the VPS* where the logs are. Read it through and remove secrets before you paste it.
+      render: text
+  - type: checkboxes
+    id: secrets
+    attributes:
+      label: Before you send it
+      options:
+        - label: There are no keys, tokens or passwords in this report.
+          required: true

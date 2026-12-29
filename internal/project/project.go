@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"runtime"
@@ -25,8 +26,10 @@ const (
 	pool = "projects"
 	acl  = "vps-control"
 	// imageKey marks an instance as ours and records what it was made from.
-	imageKey    = "user.vps-control.image"
-	imageServer = "https://images.linuxcontainers.org"
+	imageKey = "user.vps-control.image"
+	// unfinishedKey marks an instance whose data is still coming back from a backup.
+	unfinishedKey = "user.vps-control.unfinished"
+	imageServer   = "https://images.linuxcontainers.org"
 
 	gib         = 1 << 30
 	minDiskGB   = 5
@@ -85,7 +88,7 @@ const (
 	ErrBadName = InputError("A project name has lowercase letters, digits and hyphens, starts with a letter, and has at most 30 characters")
 	errTaken   = InputError("A project with this name already exists")
 	ErrMissing = InputError("This project does not exist")
-	errBusy    = InputError("The project is busy. Wait until it is done, then try again")
+	ErrBusy    = InputError("The project is busy. Wait until it is done, then try again")
 	errStopped = InputError("The project is stopped")
 )
 
@@ -100,6 +103,7 @@ type Manager struct {
 
 	mu      sync.Mutex
 	jobs    map[string]job
+	readers map[string]reader
 	samples map[string]sample
 }
 
@@ -117,7 +121,7 @@ type sample struct {
 }
 
 func New(socket string, memoryBytes func() uint64) *Manager {
-	return &Manager{incus: newIncus(socket), memoryBytes: memoryBytes, webGroup: webGroup, jobs: map[string]job{}, samples: map[string]sample{}}
+	return &Manager{incus: newIncus(socket), memoryBytes: memoryBytes, webGroup: webGroup, jobs: map[string]job{}, readers: map[string]reader{}, samples: map[string]sample{}}
 }
 
 // begin reserves a project for one action. The returned function ends it.
@@ -125,7 +129,7 @@ func (m *Manager) begin(name string, j job) (end func(), err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, busy := m.jobs[name]; busy {
-		return nil, errBusy
+		return nil, ErrBusy
 	}
 	m.jobs[name] = j
 	return func() {
@@ -141,6 +145,7 @@ type instance struct {
 	CreatedAt time.Time                    `json:"created_at"`
 	Config    map[string]string            `json:"config"`
 	Devices   map[string]map[string]string `json:"devices"`
+	Snapshots []moment                     `json:"snapshots"`
 	State     *struct {
 		CPU struct {
 			Usage int64 `json:"usage"`
@@ -161,6 +166,12 @@ type instance struct {
 	} `json:"state"`
 }
 
+func (i instance) limits() Limits {
+	return Limits{CPU: atoi(i.Config["limits.cpu"]), MemoryGB: atoi(i.Config["limits.memory"]), DiskGB: atoi(i.Devices["root"]["size"])}
+}
+
+func (i instance) isOurs() bool { return i.Config[imageKey] != "" && i.Config[unfinishedKey] == "" }
+
 func (m *Manager) List(ctx context.Context) (List, error) {
 	var found []instance
 	if err := m.incus.call(ctx, http.MethodGet, "/1.0/instances?recursion=2", nil, &found); err != nil {
@@ -175,8 +186,8 @@ func (m *Manager) List(ctx context.Context) (List, error) {
 	list := []Project{}
 	known := map[string]bool{}
 	for _, i := range found {
-		if i.Config[imageKey] == "" {
-			continue // not ours
+		if !i.isOurs() {
+			continue
 		}
 		known[i.Name] = true
 		p := m.describe(i, time.Now())
@@ -204,7 +215,7 @@ func (m *Manager) List(ctx context.Context) (List, error) {
 func (m *Manager) describe(i instance, now time.Time) Project {
 	p := Project{
 		Name: i.Name, State: "other", Image: imageLabel(i.Config[imageKey]), CreatedAt: i.CreatedAt.UnixMilli(),
-		Limits: Limits{CPU: atoi(i.Config["limits.cpu"]), MemoryGB: atoi(i.Config["limits.memory"]), DiskGB: atoi(i.Devices["root"]["size"])},
+		Limits: i.limits(),
 	}
 	switch i.Status {
 	case "Stopped":
@@ -244,22 +255,29 @@ func (m *Manager) cpuPercent(name string, used int64, cores int, now time.Time) 
 	return percent
 }
 
-func (m *Manager) capacity(ctx context.Context) (Capacity, error) {
+// Space is the disk that all projects share, in bytes.
+func (m *Manager) Space(ctx context.Context) (free, total uint64, err error) {
 	var disk struct {
 		Space struct {
 			Used  uint64 `json:"used"`
 			Total uint64 `json:"total"`
 		} `json:"space"`
 	}
-	if err := m.incus.call(ctx, http.MethodGet, "/1.0/storage-pools/"+pool+"/resources", nil, &disk); err != nil {
+	err = m.incus.call(ctx, http.MethodGet, "/1.0/storage-pools/"+pool+"/resources", nil, &disk)
+	return disk.Space.Total - min(disk.Space.Used, disk.Space.Total), disk.Space.Total, err
+}
+
+func (m *Manager) capacity(ctx context.Context) (Capacity, error) {
+	free, total, err := m.Space(ctx)
+	if err != nil {
 		return Capacity{}, err
 	}
 	return Capacity{
 		CPU: runtime.NumCPU(),
 		// Rounded, because Linux reports slightly less than the machine has.
 		MemoryGB:   int((m.memoryBytes() + gib/2) / gib),
-		DiskGB:     int(disk.Space.Total / gib),
-		DiskFreeGB: int((disk.Space.Total - min(disk.Space.Used, disk.Space.Total)) / gib),
+		DiskGB:     int(total / gib),
+		DiskFreeGB: int(free / gib),
 	}, nil
 }
 
@@ -306,7 +324,7 @@ func bridge(name string) string {
 }
 
 // Create makes and starts a project. It leaves nothing behind when it fails.
-func (m *Manager) Create(ctx context.Context, name, image string, limits Limits) (err error) {
+func (m *Manager) Create(ctx context.Context, name, image string, limits Limits) error {
 	if !validName.MatchString(name) {
 		return ErrBadName
 	}
@@ -323,7 +341,17 @@ func (m *Manager) Create(ctx context.Context, name, image string, limits Limits)
 	}
 	defer end()
 
-	err = m.incus.call(ctx, http.MethodGet, instancePath(name), nil, nil)
+	err = m.build(ctx, name, image, limits, object{"type": "image", "protocol": "simplestreams", "server": imageServer, "alias": image}, nil, nil)
+	if err != nil {
+		return err
+	}
+	return m.orRemove(ctx, name, m.setState(ctx, name, "start", false))
+}
+
+// build makes a stopped machine with a network of its own, and with what is in extra and devices on top of the usual.
+// It leaves nothing behind when it fails.
+func (m *Manager) build(ctx context.Context, name, image string, limits Limits, source object, extra map[string]string, devices map[string]map[string]string) error {
+	err := m.incus.call(ctx, http.MethodGet, instancePath(name), nil, nil)
 	if err == nil {
 		return errTaken
 	}
@@ -333,11 +361,6 @@ func (m *Manager) Create(ctx context.Context, name, image string, limits Limits)
 	if err := m.ensureACL(ctx); err != nil {
 		return err
 	}
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, m.remove(ctx, name))
-		}
-	}()
 	// Each project has its own network, so that projects cannot see each other.
 	err = m.incus.call(ctx, http.MethodPost, "/1.0/networks", object{
 		"name": bridge(name), "type": "bridge", "description": "Project " + name,
@@ -347,25 +370,30 @@ func (m *Manager) Create(ctx context.Context, name, image string, limits Limits)
 		},
 	}, nil)
 	if err != nil {
-		return err
+		return m.orRemove(ctx, name, err)
 	}
 	config := limits.config()
 	config[imageKey] = image
 	config["limits.processes"] = "8192"        // a runaway project must not use up the process numbers of the VPS
 	config["security.nesting"] = "true"        // Docker inside the project
 	config["security.idmap.isolated"] = "true" // no two projects share user numbers on the VPS
-	err = m.incus.call(ctx, http.MethodPost, "/1.0/instances", object{
-		"name": name, "type": "container", "profiles": []string{}, "config": config,
-		"source": object{"type": "image", "protocol": "simplestreams", "server": imageServer, "alias": image},
-		"devices": object{
-			"root": limits.root(),
-			"eth0": map[string]string{"type": "nic", "name": "eth0", "network": bridge(name)},
-		},
-	}, nil)
-	if err != nil {
-		return err
+	maps.Copy(config, extra)
+	all := map[string]map[string]string{
+		"root": limits.root(),
+		"eth0": {"type": "nic", "name": "eth0", "network": bridge(name)},
 	}
-	return m.setState(ctx, name, "start", false)
+	maps.Copy(all, devices)
+	return m.orRemove(ctx, name, m.incus.call(ctx, http.MethodPost, "/1.0/instances", object{
+		"name": name, "type": "container", "profiles": []string{}, "config": config, "source": source, "devices": all,
+	}, nil))
+}
+
+// orRemove clears up after a project that could not be made, if there is an error.
+func (m *Manager) orRemove(ctx context.Context, name string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.Join(err, m.remove(context.WithoutCancel(ctx), name))
 }
 
 // ensureACL keeps projects away from every private network: each other, the VPS, its containers and the owner's home.
@@ -392,7 +420,7 @@ func (m *Manager) own(ctx context.Context, name string) (instance, error) {
 		return i, ErrMissing
 	}
 	err := m.incus.call(ctx, http.MethodGet, instancePath(name)+"?recursion=1", nil, &i)
-	if isStatus(err, http.StatusNotFound) || (err == nil && i.Config[imageKey] == "") {
+	if isStatus(err, http.StatusNotFound) || (err == nil && !i.isOurs()) {
 		return i, ErrMissing
 	}
 	return i, err
@@ -439,7 +467,10 @@ func (m *Manager) Restart(ctx context.Context, name string) error {
 
 // Delete removes a project with all its data.
 func (m *Manager) Delete(ctx context.Context, name string) error {
-	return m.act(ctx, name, "Deleting", func() error { return m.remove(ctx, name) })
+	return m.act(ctx, name, "Deleting", func() error {
+		m.endRead(name)
+		return m.remove(ctx, name)
+	})
 }
 
 func (m *Manager) act(ctx context.Context, name, label string, work func() error) error {

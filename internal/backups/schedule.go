@@ -1,0 +1,408 @@
+package backups
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"vps-control/internal/project"
+)
+
+const (
+	lookEvery  = time.Minute
+	retryAfter = time.Hour
+	// lateAfter is how long after its time a backup may still be missing before that is a problem of its own.
+	lateAfter    = 12 * time.Hour
+	upkeepEvery  = 7 * 24 * time.Hour
+	placeRetry   = 10 * time.Minute
+	upkeepWithin = 12 * time.Hour
+	// checkedData is how much of the copies is downloaded and compared each time, chosen at random.
+	checkedData = "500M"
+	// lowSpace is the part of the projects' disk, in percent, that snapshots must leave free. When it is full, every
+	// project stops working.
+	lowSpace = 10
+)
+
+var errLowSpace = fmt.Errorf("Less than %d%% of the disk for projects is free, so no snapshot was taken", lowSpace)
+
+// Run makes backups at their time until ctx ends. What was missed while the VPS was off is done soon after a start.
+func (m *Manager) Run(ctx context.Context) {
+	m.worker.stop()
+	m.clean()
+	pause(ctx, m.wait)
+	names, err := m.Projects.RemoveUnfinished(ctx)
+	for _, name := range names {
+		m.Event("Restoring "+name+" was interrupted, and the incomplete project was removed. Start the restore again", false)
+	}
+	if err != nil && ctx.Err() == nil {
+		m.Event("Could not remove an incomplete project: "+err.Error(), false)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for ctx.Err() == nil {
+			m.copyRound(ctx)
+			pause(ctx, lookEvery)
+		}
+	}()
+	// Apart from the copies, which can take days the first time.
+	for ctx.Err() == nil {
+		m.snapshotRound(ctx)
+		pause(ctx, lookEvery)
+	}
+	<-done
+}
+
+func pause(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
+
+// RunNow makes everything due.
+func (m *Manager) RunNow() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.asked, m.retryAt = time.Now(), time.Time{}
+}
+
+// due is the moment since which there should be a new backup.
+func (m *Manager) due(now time.Time) time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	at := m.settings.scheduled(now)
+	if m.asked.After(at) {
+		at = m.asked
+	}
+	return at
+}
+
+func (r record) isDue(at, now time.Time) bool {
+	return r.OK < at.UnixMilli() && (r.Tried < at.UnixMilli() || now.Sub(time.UnixMilli(r.Tried)) >= retryAfter)
+}
+
+// note keeps how a backup went, and raises or ends the alert about it. what is a whole phrase, such as "The snapshot of shop".
+func (m *Manager) note(of func(*results) map[string]record, subject, what string, err error) {
+	now := time.Now().UnixMilli()
+	m.mu.Lock()
+	r := of(&m.results)[subject]
+	r.Tried, r.Error = now, ""
+	if err == nil {
+		r.OK = now
+	} else {
+		r.Error = err.Error()
+	}
+	of(&m.results)[subject] = r
+	saved := m.Store.SetBackupResults(m.results)
+	m.mu.Unlock()
+	if saved != nil {
+		err = errors.Join(err, saved)
+	}
+	message := what + " failed"
+	if err != nil {
+		message += ": " + err.Error()
+	}
+	m.Alert("backup:"+what, err != nil, message)
+}
+
+func ofSnapshots(r *results) map[string]record { return r.Snapshots }
+func ofCopies(r *results) map[string]record    { return r.Copies }
+
+// late raises an alert when a backup is missing without having failed, for example because a project is always busy.
+func (m *Manager) late(of func(*results) map[string]record, subject, what string, at, now time.Time) {
+	m.mu.Lock()
+	r := of(&m.results)[subject]
+	m.mu.Unlock()
+	if r.Error != "" {
+		return // has an alert already
+	}
+	since := at
+	if m.started.After(since) {
+		since = m.started
+	}
+	isLate := r.OK < at.UnixMilli() && now.Sub(since) > lateAfter
+	m.Alert("backup late:"+what, isLate, what+" is late. It was due on "+at.Format("2 Jan at 15:04 MST"))
+}
+
+func (m *Manager) snapshotRound(ctx context.Context) {
+	now := time.Now()
+	at := m.due(now)
+	free, total, err := m.Projects.Space(ctx)
+	var projects []project.Snapshots
+	if err == nil {
+		projects, err = m.Projects.Snapshots(ctx)
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	message := "Backups cannot reach the projects"
+	if err != nil {
+		message += ": " + err.Error()
+	}
+	m.Alert("backup:projects", err != nil, message)
+	isLow := err == nil && total > 0 && free < total/100*lowSpace
+	if err == nil {
+		m.Alert("backup:space", isLow, fmt.Sprintf("Less than %d%% of the disk for projects is free. When it is full, all projects stop working. The oldest automatic snapshots are deleted first", lowSpace))
+	}
+	days := m.current().SnapshotDays
+	for _, p := range projects {
+		subject, what := projectTag+p.Project, "The snapshot of "+p.Project
+		if !p.CreatedAt.After(at) {
+			if m.record(ofSnapshots, subject).isDue(at, now) {
+				taken := errLowSpace
+				if !isLow {
+					taken = m.Projects.TakeSnapshot(ctx, p.Project, true)
+				}
+				if !errors.Is(taken, project.ErrBusy) && !errors.Is(taken, project.ErrMissing) && ctx.Err() == nil {
+					m.note(ofSnapshots, subject, what, taken)
+				}
+			}
+			m.late(ofSnapshots, subject, what, at, now)
+		}
+		for _, s := range expired(p.List, now.AddDate(0, 0, -days)) {
+			_ = m.Projects.DeleteSnapshot(ctx, p.Project, s.Name) // tried again in a minute
+		}
+	}
+	if isLow {
+		m.makeSpace(ctx, projects)
+	}
+
+	subject := folderTag + dashboardFolder
+	if m.record(ofSnapshots, subject).isDue(at, now) {
+		m.note(ofSnapshots, subject, "The snapshot of the dashboard settings", m.takeOwnSnapshot())
+	}
+	for _, s := range expired(m.ownSnapshots(), now.AddDate(0, 0, -days)) {
+		_ = m.deleteOwnSnapshot(s.Name)
+	}
+	if projects != nil {
+		m.forgetMissing(projects)
+	}
+}
+
+func (m *Manager) record(of func(*results) map[string]record, subject string) record {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return of(&m.results)[subject]
+}
+
+// expired are the automatic snapshots from before a moment. The last one always stays: old is better than none.
+func expired(list []project.Snapshot, before time.Time) []project.Snapshot {
+	var old []project.Snapshot
+	var last *project.Snapshot
+	for _, s := range list {
+		if !s.Automatic {
+			continue
+		}
+		if last != nil && last.CreatedAt < before.UnixMilli() {
+			old = append(old, *last)
+		}
+		last = &s
+	}
+	return old
+}
+
+// makeSpace deletes the oldest automatic snapshot of all, but never the last one of a project. One at a time is
+// enough, because ZFS needs a moment to free the space.
+func (m *Manager) makeSpace(ctx context.Context, projects []project.Snapshots) {
+	name, oldest := "", project.Snapshot{}
+	for _, p := range projects {
+		if old := expired(p.List, time.Now()); len(old) > 0 && (name == "" || old[0].CreatedAt < oldest.CreatedAt) {
+			name, oldest = p.Project, old[0]
+		}
+	}
+	if name != "" && m.Projects.DeleteSnapshot(ctx, name, oldest.Name) == nil {
+		m.Event("Deleted the oldest automatic snapshot of "+name+", because the disk for projects is almost full", true)
+	}
+}
+
+// forgetMissing drops the results of deleted projects, so that a new project with the same name starts afresh.
+func (m *Manager) forgetMissing(projects []project.Snapshots) {
+	exists := map[string]bool{}
+	for _, f := range m.Folders {
+		exists[folderTag+f.Name] = true
+	}
+	for _, p := range projects {
+		exists[projectTag+p.Project] = true
+	}
+	m.mu.Lock()
+	gone := map[string]bool{}
+	for _, records := range []map[string]record{m.results.Snapshots, m.results.Copies} {
+		for subject := range records {
+			if !exists[subject] {
+				gone[subject] = true
+				delete(records, subject)
+			}
+		}
+	}
+	m.mu.Unlock()
+	for subject := range gone {
+		_, name, _ := strings.Cut(subject, ":")
+		for _, what := range []string{"The snapshot of " + name, "The outside copy of " + name} {
+			m.Alert("backup:"+what, false, "")
+			m.Alert("backup late:"+what, false, "")
+		}
+	}
+}
+
+// subject is one thing to copy to the place outside.
+type subject struct {
+	tag, what string
+	createdAt time.Time
+	copy      func(ctx context.Context, t target) error
+}
+
+func (m *Manager) subjects(ctx context.Context) ([]subject, error) {
+	projects, err := m.Projects.Snapshots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var all []subject
+	for i, f := range m.Folders {
+		what := "The outside copy of " + f.Name
+		if i == 0 {
+			what = "The outside copy of the dashboard settings"
+		}
+		all = append(all, subject{tag: folderTag + f.Name, what: what, copy: func(ctx context.Context, t target) error {
+			return m.copyFolder(ctx, t, f)
+		}})
+	}
+	for _, p := range projects {
+		all = append(all, subject{projectTag + p.Project, "The outside copy of " + p.Project, p.CreatedAt, func(ctx context.Context, t target) error {
+			return m.copyProject(ctx, t, p.Project)
+		}})
+	}
+	return all, nil
+}
+
+func (m *Manager) copyRound(ctx context.Context) {
+	t, err := m.place()
+	if err != nil {
+		return
+	}
+	m.mu.Lock()
+	isResting, isListed := time.Now().Before(m.retryAt), m.isListed
+	m.mu.Unlock()
+	if isResting {
+		return
+	}
+	now := time.Now()
+	at := m.due(now)
+	all, err := m.subjects(ctx)
+	if err != nil {
+		return // the snapshots have the alert about this
+	}
+	isUpkeepDue := m.upkeepRecord().OK < now.Add(-upkeepEvery).UnixMilli() && m.upkeepRecord().Tried < now.Add(-retryAfter).UnixMilli()
+	var due []subject
+	for _, s := range all {
+		if !s.createdAt.After(at) && m.record(ofCopies, s.tag).isDue(at, now) {
+			due = append(due, s)
+		}
+	}
+	if isListed && len(due) == 0 && !isUpkeepDue {
+		m.lateCopies(all, at, now)
+		return
+	}
+	// One look at the place first. If it cannot be reached, that is one alert and not one for each project.
+	err = m.turn.background(ctx, func(ctx context.Context) error { return m.refresh(ctx, false) })
+	if errors.Is(err, errInterrupted) || ctx.Err() != nil {
+		return
+	}
+	message := "The place for copies outside the VPS cannot be used"
+	if err != nil {
+		message += ": " + err.Error()
+		m.mu.Lock()
+		m.retryAt = time.Now().Add(placeRetry)
+		m.mu.Unlock()
+	}
+	m.Alert("backup:place", err != nil, message)
+	if err != nil {
+		return
+	}
+	for _, s := range due {
+		err := m.turn.background(ctx, func(ctx context.Context) error {
+			defer m.setWorking(nil)
+			return s.copy(ctx, t)
+		})
+		switch {
+		case errors.Is(err, errInterrupted) || ctx.Err() != nil:
+			return
+		case errors.Is(err, project.ErrBusy) || errors.Is(err, project.ErrMissing) || errors.Is(err, context.Canceled):
+			continue // being changed or deleted; it stays due
+		}
+		m.note(ofCopies, s.tag, s.what, err)
+		_ = m.turn.background(ctx, func(ctx context.Context) error { return m.refresh(ctx, false) })
+	}
+	if isUpkeepDue {
+		m.upkeep(ctx, t)
+	}
+	m.lateCopies(all, at, time.Now())
+}
+
+func (m *Manager) lateCopies(all []subject, at, now time.Time) {
+	for _, s := range all {
+		if !s.createdAt.After(at) {
+			m.late(ofCopies, s.tag, s.what, at, now)
+		}
+	}
+}
+
+func (m *Manager) upkeepRecord() record {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.results.Upkeep
+}
+
+// upkeep deletes old copies and checks the rest.
+func (m *Manager) upkeep(ctx context.Context, t target) {
+	err := m.turn.background(ctx, func(ctx context.Context) error {
+		defer m.setWorking(nil)
+		m.setWorking(&Working{What: "Checking the outside copies"})
+		ctx, cancel := context.WithTimeout(ctx, upkeepWithin)
+		defer cancel()
+		r := m.restic(t.repository)
+		// Takes away locks of programs that are gone, for example after a power cut.
+		if err := r.run(ctx, false, nil, "unlock"); err != nil {
+			return err
+		}
+		// Counted from the newest copy of each project, so the copies of a deleted project stay.
+		if err := r.run(ctx, false, nil, "forget", "--host", host, "--group-by", "host,tags",
+			"--keep-within", strconv.Itoa(m.current().CopyDays)+"d", "--keep-last", "1", "--prune"); err != nil {
+			return fmt.Errorf("Could not delete old copies: %w", err)
+		}
+		if err := r.run(ctx, false, nil, "check", "--read-data-subset", checkedData); err != nil {
+			return fmt.Errorf("The copies are damaged or could not be checked: %w", err)
+		}
+		var stats struct {
+			Size uint64 `json:"total_size"`
+		}
+		if err := r.output(ctx, false, &stats, "stats", "--mode", "raw-data"); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		m.results.Size = stats.Size
+		m.mu.Unlock()
+		return m.refresh(ctx, false)
+	})
+	if errors.Is(err, errInterrupted) || ctx.Err() != nil {
+		return
+	}
+	now := time.Now().UnixMilli()
+	m.mu.Lock()
+	m.results.Upkeep.Tried, m.results.Upkeep.Error = now, ""
+	if err == nil {
+		m.results.Upkeep.OK = now
+	} else {
+		m.results.Upkeep.Error = err.Error()
+	}
+	err = errors.Join(err, m.Store.SetBackupResults(m.results))
+	m.mu.Unlock()
+	message := "The weekly check of the outside copies failed"
+	if err != nil {
+		message += ": " + err.Error()
+	}
+	m.Alert("backup:upkeep", err != nil, message)
+}

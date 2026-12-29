@@ -185,7 +185,7 @@ func TestOneActionAtATime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Stop(t.Context(), "shop"); !errors.Is(err, errBusy) {
+	if err := m.Stop(t.Context(), "shop"); !errors.Is(err, ErrBusy) {
 		t.Errorf("a second action: %v", err)
 	}
 	if list, err := m.List(t.Context()); err != nil || list.Projects[0].Busy == nil {

@@ -1,0 +1,378 @@
+// Package backups protects the owner's data in two ways: snapshots on the VPS against mistakes, and encrypted copies
+// at a place outside the VPS against the loss of its disk.
+package backups
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	_ "time/tzdata" // the VPS may not have the time zones
+
+	"vps-control/internal/project"
+	"vps-control/internal/system"
+)
+
+type Projects interface {
+	Snapshots(ctx context.Context) ([]project.Snapshots, error)
+	TakeSnapshot(ctx context.Context, name string, isAutomatic bool) error
+	DeleteSnapshot(ctx context.Context, name, snapshot string) error
+	RestoreSnapshot(ctx context.Context, name, snapshot string) error
+	CopySnapshot(ctx context.Context, name, snapshot, as string) error
+	Space(ctx context.Context) (free, total uint64, err error)
+	Read(ctx context.Context, name string, copy func(ctx context.Context, saved project.Saved, snapshot string) error) error
+	Write(ctx context.Context, name string, saved project.Saved, start bool, fill func(ctx context.Context, dataset string) error) error
+	RemoveUnfinished(ctx context.Context) (names []string, err error)
+}
+
+type Store interface {
+	Backups(value any) error
+	SetBackups(value any) error
+	BackupResults(value any) error
+	SetBackupResults(value any) error
+	SaveCopy(path string) error
+	Import(path string) error
+}
+
+// Folder is data outside the projects. It has no snapshots, only copies outside the VPS. To back up one more, add it
+// to Parts.Folders.
+type Folder struct {
+	Name  string // lowercase letters, digits and hyphens. It marks the copies, so it must never change
+	Label string // for the owner
+	Path  string // the copy is made by root, so it does not matter whose files they are
+	// Prepare may bring the files into a state that can be copied. Without it they are copied as they are.
+	Prepare func(ctx context.Context) error
+	// Restore takes over the files of a copy from a directory that is deleted afterwards. The dashboard's user owns them.
+	Restore func(ctx context.Context, dir string) error
+}
+
+type Parts struct {
+	Store    Store
+	Projects Projects
+	Dir      string // of the dashboard's data
+	Folders  []Folder
+	// Alert reports a problem once, and once more when it is over.
+	Alert func(key string, isBad bool, message string)
+	// Event tells about something that happened while nobody was waiting for it.
+	Event func(message string, ok bool)
+	// Reload makes the dashboard use settings that were restored.
+	Reload func() error
+	// Reconnect leads the domains of a project to it again.
+	Reconnect func(ctx context.Context, project string) error
+	Act       func(ctx context.Context, service string, verb system.Verb) error
+}
+
+// Settings are what the owner chooses.
+type Settings struct {
+	Time         string `json:"time"` // HH:MM
+	Zone         string `json:"zone"` // such as Asia/Tokyo, or "" for the zone of the VPS
+	SnapshotDays int    `json:"snapshotDays"`
+	CopyDays     int    `json:"copyDays"`
+	UploadMbit   int    `json:"uploadMbit"` // 0 is no limit
+}
+
+type target struct {
+	repository
+	// Confirmed is true once the owner has shown that the password is kept elsewhere. Nothing is copied before.
+	Confirmed bool `json:"confirmed"`
+}
+
+type settings struct {
+	Settings
+	Target *target `json:"target"`
+}
+
+// record is how the last try went, in milliseconds since 1970.
+type record struct {
+	OK    int64  `json:"ok"` // the last one that worked
+	Tried int64  `json:"tried"`
+	Error string `json:"error"` // of the last one
+}
+
+type results struct {
+	Snapshots map[string]record `json:"snapshots"` // by subject
+	Copies    map[string]record `json:"copies"`
+	Upkeep    record            `json:"upkeep"`
+	Size      uint64            `json:"size"` // of everything at the place outside, in bytes
+}
+
+// Working is what is being copied right now.
+type Working struct {
+	What  string `json:"what"`
+	Done  uint64 `json:"done"` // bytes
+	Total uint64 `json:"total"`
+}
+
+type Manager struct {
+	Parts
+	program string // restic
+	worker  worker
+	wait    time.Duration // after a start, so that the VPS and its projects come first
+
+	// changing is held while the place outside is set up or left.
+	changing sync.Mutex
+
+	mu       sync.Mutex
+	settings settings
+	results  results
+	copies   []Copy    // at the place outside, oldest first
+	isListed bool      // copies is known
+	problem  string    // why the place cannot be used
+	retryAt  time.Time // when to try it again
+	asked    time.Time // when the owner last wanted a backup of everything at once
+	started  time.Time
+	working  *Working
+
+	turn turn
+}
+
+func New(parts Parts) (*Manager, error) {
+	m := &Manager{Parts: parts, program: Program, worker: &unitWorker{dir: parts.Dir}, wait: 2 * time.Minute, started: time.Now(), turn: newTurn()}
+	m.Folders = append([]Folder{m.dashboard()}, parts.Folders...)
+	m.settings.Settings = Settings{Time: "03:00", SnapshotDays: 7, CopyDays: 30}
+	if err := errors.Join(parts.Store.Backups(&m.settings), parts.Store.BackupResults(&m.results)); err != nil {
+		return nil, err
+	}
+	if m.results.Snapshots == nil {
+		m.results.Snapshots = map[string]record{}
+	}
+	if m.results.Copies == nil {
+		m.results.Copies = map[string]record{}
+	}
+	return m, nil
+}
+
+func refuse(format string, args ...any) error {
+	return project.InputError(fmt.Sprintf(format, args...))
+}
+
+func (m *Manager) current() settings {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.settings
+}
+
+func (m *Manager) save(change func(*settings)) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next := m.settings
+	change(&next)
+	if err := m.Store.SetBackups(next); err != nil {
+		return err
+	}
+	m.settings = next
+	return nil
+}
+
+func (m *Manager) SaveSettings(s Settings) error {
+	_, badTime := time.Parse("15:04", s.Time)
+	_, badZone := time.LoadLocation(s.Zone)
+	switch {
+	case badTime != nil || len(s.Time) != 5:
+		return refuse("The time must look like 03:00")
+	case badZone != nil || s.Zone == "Local":
+		return refuse("This time zone is not known")
+	case s.SnapshotDays < 1 || s.SnapshotDays > 90:
+		return refuse("Snapshots can be kept from 1 to 90 days")
+	case s.CopyDays < 1 || s.CopyDays > 3650:
+		return refuse("Copies can be kept from 1 to 3650 days")
+	case s.UploadMbit < 0 || s.UploadMbit > 10000:
+		return refuse("The upload limit must be from 0 to 10000 Mbit/s")
+	}
+	return m.save(func(now *settings) { now.Settings = s })
+}
+
+// scheduled is the last moment at which backups were due.
+func (s Settings) scheduled(now time.Time) time.Time {
+	zone := time.Local
+	if s.Zone != "" {
+		if found, err := time.LoadLocation(s.Zone); err == nil {
+			zone = found
+		}
+	}
+	at, _ := time.Parse("15:04", s.Time) // was checked when it was set
+	now = now.In(zone)
+	due := time.Date(now.Year(), now.Month(), now.Day(), at.Hour(), at.Minute(), 0, 0, zone)
+	if due.After(now) {
+		due = time.Date(now.Year(), now.Month(), now.Day()-1, at.Hour(), at.Minute(), 0, 0, zone)
+	}
+	return due
+}
+
+// Item is a project or folder in the list for the owner. Times are in milliseconds since 1970, and 0 is never.
+type Item struct {
+	Kind          string  `json:"kind"` // project or folder
+	Name          string  `json:"name"`
+	Label         string  `json:"label"`
+	Exists        bool    `json:"exists"` // false when only copies are left
+	Snapshots     int     `json:"snapshots"`
+	SnapshotSize  *uint64 `json:"snapshotSize"`
+	LastSnapshot  int64   `json:"lastSnapshot"`
+	SnapshotError string  `json:"snapshotError"`
+	Copies        int     `json:"copies"`
+	LastCopy      int64   `json:"lastCopy"`
+	CopySize      uint64  `json:"copySize"` // of the files in the last one
+	CopyError     string  `json:"copyError"`
+}
+
+// Place is the target as the owner sees it. It never contains a secret.
+type Place struct {
+	Endpoint  string `json:"endpoint"`
+	Region    string `json:"region"`
+	Bucket    string `json:"bucket"`
+	Folder    string `json:"folder"`
+	Confirmed bool   `json:"confirmed"`
+	Size      uint64 `json:"size"`
+	CheckedAt int64  `json:"checkedAt"`
+	Error     string `json:"error"`
+}
+
+type State struct {
+	Settings   Settings `json:"settings"`
+	NextRun    int64    `json:"nextRun"`
+	SpaceFree  uint64   `json:"spaceFree"`
+	SpaceTotal uint64   `json:"spaceTotal"`
+	Items      []Item   `json:"items"`
+	Place      *Place   `json:"place"`
+	Working    *Working `json:"working"`
+}
+
+func (m *Manager) State(ctx context.Context) (State, error) {
+	projects, err := m.Projects.Snapshots(ctx)
+	if err != nil {
+		return State{}, err
+	}
+	free, total, err := m.Projects.Space(ctx)
+	if err != nil {
+		return State{}, err
+	}
+	own := m.ownSnapshots()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := State{Settings: m.settings.Settings, SpaceFree: free, SpaceTotal: total, Items: []Item{}, Working: m.working}
+	s.Settings.Zone = cmp.Or(s.Settings.Zone, time.Local.String())
+	// Not simply a day later, because of summer time.
+	s.NextRun = m.settings.scheduled(m.settings.scheduled(time.Now()).Add(36 * time.Hour)).UnixMilli()
+
+	add := func(item Item, snapshots []project.Snapshot) {
+		subject := item.Kind + ":" + item.Name
+		item.SnapshotError, item.CopyError = m.results.Snapshots[subject].Error, m.results.Copies[subject].Error
+		if item.Snapshots = len(snapshots); item.Snapshots > 0 {
+			item.LastSnapshot = snapshots[len(snapshots)-1].CreatedAt
+		}
+		for _, c := range m.copies {
+			if c.subject == subject {
+				item.Copies++
+				item.LastCopy, item.CopySize = c.CreatedAt, c.Size
+			}
+		}
+		s.Items = append(s.Items, item)
+	}
+	known := map[string]bool{}
+	for _, p := range projects {
+		known[projectTag+p.Project] = true
+		add(Item{Kind: "project", Name: p.Project, Label: p.Project, Exists: true, SnapshotSize: p.Size}, p.List)
+	}
+	for _, c := range m.copies {
+		if name, ok := strings.CutPrefix(c.subject, projectTag); ok && !known[c.subject] {
+			known[c.subject] = true
+			add(Item{Kind: "project", Name: name, Label: name}, nil)
+		}
+	}
+	slices.SortFunc(s.Items, func(a, b Item) int { return cmp.Compare(a.Name, b.Name) })
+	for i, f := range m.Folders {
+		if i == 0 {
+			add(Item{Kind: "folder", Name: f.Name, Label: f.Label, Exists: true}, own)
+		} else {
+			add(Item{Kind: "folder", Name: f.Name, Label: f.Label, Exists: true}, nil)
+		}
+	}
+	if t := m.settings.Target; t != nil {
+		s.Place = &Place{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, Folder: t.Folder, Confirmed: t.Confirmed,
+			Size: m.results.Size, CheckedAt: m.results.Upkeep.OK, Error: cmp.Or(m.problem, m.results.Upkeep.Error)}
+	}
+	return s, nil
+}
+
+// Versions are the states that a project or folder can go back to, oldest first.
+type Versions struct {
+	Snapshots []project.Snapshot `json:"snapshots"`
+	Copies    []Copy             `json:"copies"`
+}
+
+func (m *Manager) Versions(ctx context.Context, kind, name string) (Versions, error) {
+	v := Versions{Snapshots: []project.Snapshot{}, Copies: []Copy{}}
+	if kind == "project" {
+		projects, err := m.Projects.Snapshots(ctx)
+		if err != nil {
+			return v, err
+		}
+		for _, p := range projects {
+			if p.Project == name {
+				v.Snapshots = p.List
+			}
+		}
+	} else if name == dashboardFolder {
+		v.Snapshots = m.ownSnapshots()
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, c := range m.copies {
+		if c.subject == kind+":"+name {
+			v.Copies = append(v.Copies, c)
+		}
+	}
+	return v, nil
+}
+
+// restic is the program with the place that is set up.
+func (m *Manager) restic(r repository) restic {
+	return restic{program: m.program, cache: filepath.Join(m.Dir, "restic-cache"), repository: r, uploadKBps: m.uploadKBps()}
+}
+
+func (m *Manager) uploadKBps() int { return m.current().UploadMbit * 1000 / 8 }
+
+// place returns the target, and refuses when it is not ready.
+func (m *Manager) place() (target, error) {
+	t := m.current().Target
+	if t == nil || !t.Confirmed {
+		return target{}, refuse("Copies outside the VPS are not set up yet")
+	}
+	return *t, nil
+}
+
+// refresh reads the list of copies.
+func (m *Manager) refresh(ctx context.Context, isUrgent bool) error {
+	t, err := m.place()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	copies, err := m.restic(t.repository).copies(ctx, isUrgent)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err != nil {
+		if ctx.Err() == nil || ctx.Err() == context.DeadlineExceeded {
+			m.problem = err.Error()
+		}
+		return err
+	}
+	m.copies, m.isListed, m.problem = copies, true, ""
+	return nil
+}
+
+func (m *Manager) setWorking(w *Working) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.working = w
+}
+
+func (m *Manager) progress(what string) func(done, total uint64) {
+	return func(done, total uint64) { m.setWorking(&Working{what, done, total}) }
+}

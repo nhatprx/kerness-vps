@@ -53,6 +53,8 @@ const (
 	keyHost          = "host"
 	keyDynDNS        = "dyndns"
 	keyDomains       = "domains"
+	keyBackups       = "backups"
+	keyBackupResults = "backupResults"
 )
 
 var ranges = map[string]struct{ span, bucket time.Duration }{
@@ -221,4 +223,42 @@ func (s *Store) save(key string, value any) error {
 		return err
 	}
 	return s.set(key, string(raw))
+}
+
+// Backups holds the schedule, and the place outside the VPS with its keys and password.
+func (s *Store) Backups(value any) error    { return s.load(keyBackups, value) }
+func (s *Store) SetBackups(value any) error { return s.save(keyBackups, value) }
+
+// BackupResults holds how the last backups went.
+func (s *Store) BackupResults(value any) error    { return s.load(keyBackupResults, value) }
+func (s *Store) SetBackupResults(value any) error { return s.save(keyBackupResults, value) }
+
+// restored are the values that a new VPS takes over from a backup of an old one. The rest belongs to one VPS only.
+var restored = []string{keySettings, keyTelegramToken, keyDynDNS, keyDomains}
+
+// SaveCopy writes a complete and consistent copy of the database to a new file, also while it is in use.
+func (s *Store) SaveCopy(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	f.Close()
+	_, err = s.db.Exec(`VACUUM INTO ?`, path) // accepts an empty file
+	return err
+}
+
+// Import takes over the settings from a file that SaveCopy made.
+func (s *Store) Import(path string) error {
+	if _, err := os.Stat(path); err != nil { // or ATTACH would make an empty one
+		return err
+	}
+	if _, err := s.db.Exec(`ATTACH ? AS old`, path); err != nil {
+		return err
+	}
+	keys, err := json.Marshal(restored)
+	if err == nil {
+		_, err = s.db.Exec(`INSERT OR REPLACE INTO main.kv SELECT key, value FROM old.kv WHERE key IN (SELECT value FROM json_each(?))`, string(keys))
+	}
+	_, detached := s.db.Exec(`DETACH old`)
+	return errors.Join(err, detached)
 }

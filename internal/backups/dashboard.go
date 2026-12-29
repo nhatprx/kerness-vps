@@ -1,0 +1,102 @@
+package backups
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"vps-control/internal/project"
+)
+
+// The dashboard's own data is what it takes to set up a VPS again: password hash, devices and the database.
+// It is not in a project, so its snapshots are plain copies in the data directory.
+
+const (
+	dashboardFolder = "dashboard"
+	databaseFile    = "dashboard.db"
+	stampFormat     = "auto-20060102-150405"
+)
+
+func (m *Manager) dashboard() Folder {
+	path := filepath.Join(m.Dir, "backup")
+	return Folder{
+		Name: dashboardFolder, Label: "Dashboard settings", Path: path,
+		Prepare: func(context.Context) error { return m.saveOwn(path) },
+		Restore: func(_ context.Context, dir string) error {
+			// Devices and the password stay as they are: with those of the old VPS, the device in use would be locked out.
+			if err := m.Store.Import(filepath.Join(dir, databaseFile)); err != nil {
+				return err
+			}
+			return m.Reload()
+		},
+	}
+}
+
+func (m *Manager) saveOwn(dir string) error {
+	if err := errors.Join(os.RemoveAll(dir), os.MkdirAll(dir, 0o700)); err != nil {
+		return err
+	}
+	for _, name := range []string{"config.json", "tunnel.json"} {
+		raw, err := os.ReadFile(filepath.Join(m.Dir, name))
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), raw, 0o600); err != nil {
+			return err
+		}
+	}
+	return m.Store.SaveCopy(filepath.Join(dir, databaseFile))
+}
+
+func (m *Manager) ownDir() string { return filepath.Join(m.Dir, "snapshots") }
+
+func (m *Manager) takeOwnSnapshot() error {
+	final := filepath.Join(m.ownDir(), time.Now().UTC().Format(stampFormat))
+	if err := m.saveOwn(final + ".new"); err != nil {
+		return err
+	}
+	return os.Rename(final+".new", final)
+}
+
+func (m *Manager) ownSnapshots() []project.Snapshot {
+	list := []project.Snapshot{}
+	entries, err := os.ReadDir(m.ownDir())
+	if err != nil {
+		return list
+	}
+	for _, e := range entries {
+		if at, err := time.Parse(stampFormat, e.Name()); err == nil {
+			list = append(list, project.Snapshot{Name: e.Name(), CreatedAt: at.UnixMilli(), Automatic: true})
+		}
+	}
+	slices.SortFunc(list, func(a, b project.Snapshot) int { return cmp.Compare(a.CreatedAt, b.CreatedAt) })
+	return list
+}
+
+func (m *Manager) deleteOwnSnapshot(name string) error {
+	if _, err := time.Parse(stampFormat, name); err != nil {
+		return refuse("This snapshot does not exist")
+	}
+	return os.RemoveAll(filepath.Join(m.ownDir(), name))
+}
+
+// clean removes what a power cut left in the data directory.
+func (m *Manager) clean() {
+	_ = os.RemoveAll(filepath.Join(m.Dir, "restore"))
+	_ = os.Remove(filepath.Join(m.Dir, jobFile))
+	entries, err := os.ReadDir(m.ownDir())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".new") {
+			_ = os.RemoveAll(filepath.Join(m.ownDir(), e.Name()))
+		}
+	}
+}

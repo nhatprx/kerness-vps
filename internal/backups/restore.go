@@ -1,0 +1,256 @@
+package backups
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"vps-control/internal/project"
+)
+
+func (m *Manager) copyProject(ctx context.Context, t target, name string) error {
+	return m.Projects.Read(ctx, name, func(ctx context.Context, saved project.Saved, snapshot string) error {
+		description, err := json.Marshal(saved)
+		if err != nil {
+			return err
+		}
+		progress := m.progress("Copying " + name)
+		progress(0, 0)
+		return m.worker.run(ctx, job{ID: newID(), Subject: projectTag + name, Dataset: snapshot, Description: description, Repository: t.repository, UploadKBps: m.uploadKBps()}, progress)
+	})
+}
+
+func (m *Manager) copyFolder(ctx context.Context, t target, f Folder) error {
+	if f.Prepare != nil {
+		if err := f.Prepare(ctx); err != nil {
+			return err
+		}
+	}
+	progress := m.progress("Copying " + strings.ToLower(f.Label))
+	progress(0, 0)
+	return m.worker.run(ctx, job{ID: newID(), Subject: folderTag + f.Name, Path: f.Path, Repository: t.repository, UploadKBps: m.uploadKBps()}, progress)
+}
+
+// TakeSnapshot is for the owner. The snapshot stays until the owner deletes it.
+func (m *Manager) TakeSnapshot(ctx context.Context, name string) error {
+	free, total, err := m.Projects.Space(ctx)
+	if err != nil {
+		return err
+	}
+	if free < total/100*lowSpace {
+		return refuse("%s", errLowSpace)
+	}
+	return m.Projects.TakeSnapshot(ctx, name, false)
+}
+
+func (m *Manager) DeleteSnapshot(ctx context.Context, name, snapshot string) error {
+	return m.Projects.DeleteSnapshot(ctx, name, snapshot)
+}
+
+// RestoreSnapshot puts a project back, or makes a new one when as is another name.
+func (m *Manager) RestoreSnapshot(ctx context.Context, name, snapshot, as string) error {
+	if as == name {
+		return m.Projects.RestoreSnapshot(ctx, name, snapshot)
+	}
+	return m.Projects.CopySnapshot(ctx, name, snapshot, as)
+}
+
+// find looks up a copy. An empty ID stands for the newest one.
+func (m *Manager) find(subject, id string) (Copy, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, c := range slices.Backward(m.copies) {
+		if c.subject == subject && (id == "" || c.ID == id) {
+			return c, nil
+		}
+	}
+	return Copy{}, refuse("This copy does not exist any more")
+}
+
+// RestoreCopy makes a project from a copy outside the VPS. A project that exists is never replaced. One that comes
+// back under its own name starts again and gets its domains back. Under another name it stays off.
+func (m *Manager) RestoreCopy(ctx context.Context, name, id, as string) error {
+	return m.turn.urgent(ctx, func() error { return m.restoreCopy(ctx, name, id, as) })
+}
+
+func (m *Manager) restoreCopy(ctx context.Context, name, id, as string) error {
+	t, err := m.place()
+	if err != nil {
+		return err
+	}
+	c, err := m.find(projectTag+name, id)
+	if err != nil {
+		return err
+	}
+	free, _, err := m.Projects.Space(ctx)
+	if err != nil {
+		return err
+	}
+	if c.Size > free {
+		return refuse("This copy has %d GB, and only %d GB of the disk for projects is free", c.Size>>30+1, free>>30)
+	}
+	defer m.setWorking(nil)
+	progress := m.progress("Restoring " + as)
+	progress(0, c.Size)
+	var raw bytes.Buffer
+	if err := m.restic(t.repository).run(ctx, true, func(line []byte) { raw.Write(line) }, "dump", c.ID, path.Join(c.path, descriptionFile)); err != nil {
+		return err
+	}
+	var saved project.Saved
+	if err := json.Unmarshal(raw.Bytes(), &saved); err != nil {
+		return errors.New("The description of the project in this copy is damaged")
+	}
+	isSame := as == name
+	err = m.Projects.Write(ctx, as, saved, isSame, func(ctx context.Context, dataset string) error {
+		return m.worker.run(ctx, job{ID: newID(), Subject: projectTag + name, Dataset: dataset, Restore: c.ID, From: path.Join(c.path, diskDir), Repository: t.repository}, progress)
+	})
+	if err != nil || !isSame {
+		return err
+	}
+	if err := m.Reconnect(ctx, name); err != nil {
+		m.Event("The project "+name+" is back, but its domains are not: "+err.Error(), false)
+	}
+	return nil
+}
+
+// RestoreFolder brings back the files of a folder. snapshot and id are alternatives, and only the dashboard has snapshots.
+func (m *Manager) RestoreFolder(ctx context.Context, name, snapshot, id string) error {
+	at := slices.IndexFunc(m.Folders, func(f Folder) bool { return f.Name == name })
+	if at < 0 || m.Folders[at].Restore == nil {
+		return refuse("This cannot be restored here")
+	}
+	f := m.Folders[at]
+	if snapshot != "" {
+		if at != 0 || !slices.ContainsFunc(m.ownSnapshots(), func(s project.Snapshot) bool { return s.Name == snapshot }) {
+			return refuse("This snapshot does not exist")
+		}
+		return m.restored(ctx, f, filepath.Join(m.ownDir(), snapshot))
+	}
+	return m.turn.urgent(ctx, func() error { return m.restoreFolder(ctx, f, id) })
+}
+
+func (m *Manager) restoreFolder(ctx context.Context, f Folder, id string) error {
+	t, err := m.place()
+	if err != nil {
+		return err
+	}
+	c, err := m.find(folderTag+f.Name, id)
+	if err != nil {
+		return err
+	}
+	defer m.setWorking(nil)
+	m.progress("Restoring "+strings.ToLower(f.Label))(0, c.Size)
+	dir := filepath.Join(m.Dir, "restore")
+	if err := errors.Join(os.RemoveAll(dir), os.Mkdir(dir, 0o700)); err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	if err := m.restic(t.repository).run(ctx, true, nil, "restore", c.ID+":"+c.path, "--target", dir); err != nil {
+		return err
+	}
+	return m.restored(ctx, f, dir)
+}
+
+func (m *Manager) restored(ctx context.Context, f Folder, dir string) error {
+	if err := f.Restore(ctx, dir); err != nil {
+		return err
+	}
+	if f.Name != dashboardFolder {
+		return nil
+	}
+	// The domains are known again, so the projects that are here get theirs back.
+	projects, err := m.Projects.Snapshots(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range projects {
+		if err := m.Reconnect(ctx, p.Project); err != nil {
+			m.Event("The domains of "+p.Project+" could not be set up again: "+err.Error(), false)
+		}
+	}
+	return nil
+}
+
+// RestoreEverything is for a new VPS: it brings back the dashboard settings, and every project that is not here.
+// One that fails does not keep the others from coming back.
+func (m *Manager) RestoreEverything(ctx context.Context) error {
+	return m.turn.urgent(ctx, func() error {
+		if err := m.refresh(ctx, true); err != nil {
+			return err
+		}
+		projects, err := m.Projects.Snapshots(ctx)
+		if err != nil {
+			return err
+		}
+		exists := map[string]bool{}
+		for _, p := range projects {
+			exists[projectTag+p.Project] = true
+		}
+		m.mu.Lock()
+		copies := slices.Clone(m.copies)
+		m.mu.Unlock()
+		var failed error
+		for _, f := range m.Folders {
+			if f.Restore != nil && slices.ContainsFunc(copies, func(c Copy) bool { return c.subject == folderTag+f.Name }) {
+				err := m.restoreFolder(ctx, f, "")
+				m.tell("Restore "+strings.ToLower(f.Label), err)
+				failed = errors.Join(failed, err)
+			}
+		}
+		for _, c := range copies {
+			name, isProject := strings.CutPrefix(c.subject, projectTag)
+			if !isProject || exists[c.subject] {
+				continue
+			}
+			exists[c.subject] = true
+			err := m.restoreCopy(ctx, name, "", name)
+			m.tell("Restore project "+name, err)
+			failed = errors.Join(failed, err)
+		}
+		return failed
+	})
+}
+
+func (m *Manager) tell(what string, err error) {
+	if err != nil {
+		what += ": " + err.Error()
+	}
+	m.Event(what, err == nil)
+}
+
+// DeleteCopies is for a project that is gone. Its copies would stay forever otherwise.
+func (m *Manager) DeleteCopies(ctx context.Context, name string) error {
+	t, err := m.place()
+	if err != nil {
+		return err
+	}
+	projects, err := m.Projects.Snapshots(ctx)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(projects, func(p project.Snapshots) bool { return p.Project == name }) {
+		return refuse("The project %s still exists. Its old copies are deleted after the number of days in the settings", name)
+	}
+	if _, err := m.find(projectTag+name, ""); err != nil {
+		return err
+	}
+	return m.turn.urgent(ctx, func() error {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
+		if err := m.restic(t.repository).run(ctx, true, nil, "forget", "--host", host, "--tag", projectTag+name, "--unsafe-allow-remove-all"); err != nil {
+			return fmt.Errorf("Could not delete the copies: %w", err)
+		}
+		m.mu.Lock()
+		m.results.Upkeep.OK = 0 // frees the space soon
+		m.mu.Unlock()
+		return m.refresh(ctx, true)
+	})
+}

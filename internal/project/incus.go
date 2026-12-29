@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -99,6 +100,33 @@ func (c *incus) send(ctx context.Context, method, path string, body any) (envelo
 		return answer, incusError{answer.ErrorCode, answer.Error}
 	}
 	return answer, nil
+}
+
+// settings is the part of an instance that can be changed.
+type settings struct {
+	Architecture string                       `json:"architecture"`
+	Config       map[string]string            `json:"config"`
+	Description  string                       `json:"description"`
+	Devices      map[string]map[string]string `json:"devices"`
+	Ephemeral    bool                         `json:"ephemeral"`
+	Profiles     []string                     `json:"profiles"`
+	Stateful     bool                         `json:"stateful"`
+}
+
+// edit changes an instance, if there is a change. PATCH cannot take anything away.
+func (m *Manager) edit(ctx context.Context, name string, change func(*settings) error) error {
+	var now settings
+	if err := m.incus.call(ctx, http.MethodGet, instancePath(name), nil, &now); err != nil {
+		return err
+	}
+	config, devices := maps.Clone(now.Config), maps.Clone(now.Devices)
+	if err := change(&now); err != nil {
+		return err
+	}
+	if maps.Equal(config, now.Config) && maps.EqualFunc(devices, now.Devices, maps.Equal) {
+		return nil
+	}
+	return m.incus.call(ctx, http.MethodPut, instancePath(name), now, nil)
 }
 
 func instancePath(name string) string { return "/1.0/instances/" + url.PathEscape(name) }

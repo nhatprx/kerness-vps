@@ -276,7 +276,7 @@ func (s settings) index(name string) int {
 
 func (s settings) ports(project string) (ports []int) {
 	for _, d := range s.Domains {
-		if d.Project != "" && d.Project == project && !slices.Contains(ports, d.Port) {
+		if d.Project == project && !slices.Contains(ports, d.Port) {
 			ports = append(ports, d.Port)
 		}
 	}

@@ -126,6 +126,10 @@ func (n *network) connect(card *channel.Endpoint) tcpip.Error {
 	sack, moderate := tcpip.TCPSACKEnabled(true), tcpip.TCPModerateReceiveBufferOption(true)
 	n.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &sack)
 	n.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &moderate)
+	// Not RACK, the usual way of gVisor to find out what was lost: with it, one in some thousand connections stopped for
+	// ever when many of them were busy at once. SACK alone is faster here as well.
+	noRACK := tcpip.TCPRecovery(0)
+	n.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &noRACK)
 	if err := n.stack.CreateNIC(nic, ethernet.NewWithNetworkMTU(card)); err != nil {
 		return err
 	}

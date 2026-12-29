@@ -170,6 +170,8 @@ func (n *network) lead() {
 	// throws away the others. Where that cannot be found out, the system chooses.
 	_ = ipv4.NewPacketConn(n.Outside).SetControlMessage(ipv4.FlagDst, true)
 	_ = ipv6.NewPacketConn(n.Outside).SetControlMessage(ipv6.FlagDst, true)
+	// Room for a burst. The system may give less.
+	_ = n.Outside.SetReadBuffer(4 << 20)
 	b, extra := make([]byte, 65536), make([]byte, 256)
 	for {
 		size, more, _, from, err := n.Outside.ReadMsgUDPAddrPort(b, extra)
@@ -185,6 +187,9 @@ func (n *network) lead() {
 		f := n.callers.get(from)
 		if f == nil {
 			if f, err = n.caller(from, same); err != nil {
+				if n.ctx.Err() != nil {
+					return
+				}
 				n.say("A device could not be led to the VPS: %s", err)
 				continue
 			}

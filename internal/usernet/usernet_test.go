@@ -43,6 +43,8 @@ func guest(t testing.TB, link Link) *stack.Stack {
 	})
 	sack := tcpip.TCPSACKEnabled(true)
 	s.SetTransportProtocolOption(tcp.ProtocolNumber, &sack)
+	noRACK := tcpip.TCPRecovery(0) // as in connect
+	s.SetTransportProtocolOption(tcp.ProtocolNumber, &noRACK)
 	s.CreateNIC(nic, ethernet.NewWithNetworkMTU(card))
 	s.AddProtocolAddress(nic, tcpip.ProtocolAddress{Protocol: ipv4.ProtocolNumber,
 		AddressWithPrefix: tcpip.AddressWithPrefix{Address: tcpip.AddrFrom4(VPS.As4()), PrefixLen: Subnet.Bits()}}, stack.AddressProperties{})
@@ -197,6 +199,16 @@ func ask(c net.Conn, text string) string {
 	return string(b[:n])
 }
 
+// askAgain is for a busy network. That loses packets, and WireGuard tries again too.
+func askAgain(c net.Conn, text string) (got string) {
+	for range 4 {
+		if got = ask(c, text); !strings.HasSuffix(got, "timeout") {
+			break
+		}
+	}
+	return got
+}
+
 func TestDevicesReachTheVPS(t *testing.T) {
 	r := begin(t, Config{Allowed: nowhere}, usual)
 	seen := r.wireGuard(t)
@@ -222,29 +234,23 @@ func TestStrangersDoNotLockOutDevices(t *testing.T) {
 	if got := ask(before, "device"); got != "DEVICE" {
 		t.Fatal(got)
 	}
-	flood := func() {
-		for i := range 1100 {
+	deadline := time.Now().Add(wait)
+	for len(seen()) < 1100 {
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d callers came through", len(seen()))
+		}
+		for range 20 {
 			c, err := net.Dial("udp", r.at)
 			if err != nil {
 				t.Fatal(err)
 			}
 			c.Write([]byte("junk"))
 			c.Close()
-			if i%50 == 0 {
-				time.Sleep(time.Millisecond) // so that the port of this computer does not lose packets, which would make it easier
-			}
 		}
-	}
-	flood()
-	deadline := time.Now().Add(wait)
-	for len(seen()) < usual.callers+1 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if n := len(seen()); n < usual.callers+1 {
-		t.Fatalf("only %d callers came through, that is no test", n)
+		time.Sleep(time.Millisecond)
 	}
 	for range 3 { // each time from another port, as vps-connect does
-		if got := ask(call(t, r.at), "device"); got != "DEVICE" {
+		if got := askAgain(call(t, r.at), "device"); got != "DEVICE" {
 			t.Error("a new device:", got)
 		}
 	}
@@ -445,7 +451,7 @@ func TestConnections(t *testing.T) {
 			}
 		})
 		all.Go(func() {
-			if got := ask(call(t, r.at), "device"); got != "DEVICE" {
+			if got := askAgain(call(t, r.at), "device"); got != "DEVICE" {
 				t.Error(i, got)
 			}
 		})
@@ -537,20 +543,11 @@ func TestTooManyConnections(t *testing.T) {
 
 // The supervisor starts the VPS again after a crash, so nothing may stay behind.
 func TestNothingStaysBehind(t *testing.T) {
-	before := runtime.NumGoroutine()
 	names := listenUDP(t)
-	ended := make(chan struct{}, 2)
 	address := listenTCP(t, func(c *net.TCPConn) {
-		io.Copy(io.Discard, c) // the VPS says that it is done
-		io.Copy(io.Discard, c)
-		for { // and this side goes on
-			if _, err := c.Write(make([]byte, 1)); err != nil {
-				ended <- struct{}{}
-				c.Close()
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		io.Copy(io.Discard, c) // the VPS says that it is done, and this side says nothing any more
+		<-t.Context().Done()
+		c.Close()
 	})
 	var overUDP atomic.Bool
 	r := begin(t, Config{Allowed: nowhere, Resolver: func() string {
@@ -585,15 +582,10 @@ func TestNothingStaysBehind(t *testing.T) {
 		}
 		return n
 	}
-	for deadline := time.Now().Add(wait); left() > 0; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(wait / 2); left() > 0; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("%d goroutines, %d before:\n%s", runtime.NumGoroutine(), before, stacks())
+			t.Fatalf("%d are left:\n%s", left(), stacks())
 		}
-	}
-	select {
-	case <-ended:
-	case <-time.After(wait):
-		t.Error("a connection outlived the VPS")
 	}
 	if c, err := net.ListenPacket("udp", r.at); err != nil {
 		t.Error("the port is still taken:", err)

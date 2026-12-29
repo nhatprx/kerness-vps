@@ -120,7 +120,7 @@ async function get(release, name, { base, cache, stalled }) {
   if (release.raw) await replace(path.join(cache, LIST), release.raw)
   for (const old of await fsp.readdir(cache)) {
     // Windows keeps a program that still runs. It goes the next time.
-    if (VERSION.test(old) && old !== release.version) await fsp.rm(path.join(cache, old), { recursive: true, force: true }).catch(() => {})
+    if (VERSION.test(old) && old !== release.version) await fsp.rm(path.join(cache, old), { recursive: true, force: true, maxRetries: 2, retryDelay: 100 }).catch(() => {})
   }
   return file
 }

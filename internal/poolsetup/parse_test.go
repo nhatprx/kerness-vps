@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"testing/fstest"
 )
@@ -97,7 +98,9 @@ func FuzzUnpack(f *testing.F) {
 				return infoErr
 			}
 			ours := name == "run.mjs" || name == trial
-			if !info.Mode().IsRegular() || info.Mode().Perm()&0o133 != 0 || !ours && !expected(filepath.ToSlash(name)) {
+			// Windows has no permission bits and reports every file as -rw-rw-rw-.
+			open := runtime.GOOS != "windows" && info.Mode().Perm()&0o133 != 0
+			if !info.Mode().IsRegular() || open || !ours && !expected(filepath.ToSlash(name)) {
 				t.Errorf("%s with mode %v", name, info.Mode())
 			}
 			return nil

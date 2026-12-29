@@ -46,7 +46,10 @@ jobs:
         run: |
           GOOS=windows go vet ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect ./cmd/vps-release
           GOOS=darwin go vet ./...
-      - run: go test -race ./...
+      - name: Go tests
+        run: |
+          go list ./... | grep -v '/internal/update$' | xargs go test -race
+          go test -race -exec sudo ./internal/update # installing and updating is the work of root, also in the tests
       - name: The program that signs may not use code of others
         run: |
           others=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./cmd/vps-release | grep -v '^vps-control/' || true)

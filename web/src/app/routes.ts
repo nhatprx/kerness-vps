@@ -1,4 +1,4 @@
-import { Boxes, Cog, Container, LayoutDashboard, MonitorSmartphone, ScrollText, Server, Settings, SquareTerminal, UsersRound } from 'lucide-react'
+import { Boxes, Cog, Container, Globe, LayoutDashboard, MonitorSmartphone, ScrollText, Server, Settings, SquareTerminal, UsersRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 /** The sidebar, from top to bottom. */
@@ -6,6 +6,7 @@ export const GROUPS = [
   { name: 'Resources', pages: [
     { id: 'overview', name: 'Overview', icon: LayoutDashboard },
     { id: 'projects', name: 'Projects', icon: Boxes },
+    { id: 'sites', name: 'Sites', icon: Globe },
     { id: 'host', name: 'Host', icon: Server },
   ] },
   { name: 'Inside the VPS', pages: [
@@ -23,15 +24,17 @@ export const GROUPS = [
 
 const PAGES = GROUPS.flatMap(({ pages }) => [...pages])
 export type Page = (typeof PAGES)[number]
-/** `project` is set for the terminal of a project, at `#terminal/NAME`. */
-export interface Route { page: Page; project: string | null }
+/** `project` is set for the terminal of a project, at `#terminal/NAME`, and `site` for one site, at `#sites/NAME`. */
+export interface Route { page: Page; project: string | null; site: string | null }
 
 function read(): Route {
-  const [id, project] = location.hash.slice(1).split('/')
+  const [id, part] = location.hash.slice(1).split('/')
   const page = PAGES.find(one => one.id === id) ?? PAGES[0]!
-  return { page, project: page.id === 'terminal' && project && PROJECT_NAME.test(project) ? project : null }
+  const name = part && PROJECT_NAME.test(part) ? part : null
+  return { page, project: page.id === 'terminal' ? name : null, site: page.id === 'sites' ? name : null }
 }
 
+/** Sites follow the same rule. */
 export const PROJECT_NAME = /^[a-z](?:[a-z0-9-]{0,28}[a-z0-9])?$/
 
 export function useRoute() {

@@ -1,0 +1,478 @@
+// Package sites publishes static websites from GitHub: each push is built in a container of its own and goes live
+// by itself.
+package sites
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"vps-control/internal/project"
+)
+
+const (
+	keptDeployments = 5  // with their files, so that one can go back
+	keptHistory     = 20 // with their logs
+	maxSites        = 50
+)
+
+type Store interface {
+	StaticSites(value any) error
+	SetStaticSites(value any) error
+}
+
+// Builder runs code that is not to be trusted.
+type Builder interface {
+	Build(ctx context.Context, b project.Build) error
+	CleanBuilds(ctx context.Context) error
+}
+
+// Config is what the owner decides.
+type Config struct {
+	Name       string `json:"name"`
+	Repository string `json:"repository"` // OWNER/NAME at GitHub
+	Branch     string `json:"branch"`
+	Private    bool   `json:"private"`
+	Command    string `json:"command"` // "" publishes the files as they are
+	Output     string `json:"output"`  // the folder to publish, "." for all
+	SinglePage bool   `json:"singlePage"`
+}
+
+type State string
+
+const (
+	Waiting  State = "waiting"
+	Building State = "building"
+	Ready    State = "ready"
+	Failed   State = "failed"
+)
+
+type Deployment struct {
+	Number     int    `json:"number"`
+	State      State  `json:"state"`
+	Commit     string `json:"commit"`
+	Message    string `json:"message"`
+	CreatedAt  int64  `json:"createdAt"`
+	StartedAt  int64  `json:"startedAt"`
+	FinishedAt int64  `json:"finishedAt"`
+	Error      string `json:"error"`
+	Kept       bool   `json:"kept"` // its files are still here
+	Restarted  bool   `json:"restarted"`
+}
+
+type site struct {
+	Config
+	Env         map[string]string `json:"env"`
+	Key         string            `json:"key"`  // the public half
+	Seen        string            `json:"seen"` // the newest commit that got a deployment, "" to deploy again
+	Live        int               `json:"live"`
+	Last        int               `json:"last"`
+	Deployments []Deployment      `json:"deployments"` // the newest first
+}
+
+func (s site) clone() site {
+	s.Env, s.Deployments = maps.Clone(s.Env), slices.Clone(s.Deployments)
+	return s
+}
+
+func (s *site) deployment(number int) *Deployment {
+	if i := slices.IndexFunc(s.Deployments, func(d Deployment) bool { return d.Number == number }); i >= 0 {
+		return &s.Deployments[i]
+	}
+	return nil
+}
+
+// View is a site without its secrets.
+type View struct {
+	Config
+	Env         []string     `json:"env"` // only the names
+	Key         string       `json:"key"`
+	Live        int          `json:"live"`
+	Error       string       `json:"error"` // why the VPS cannot look for new commits
+	Deployments []Deployment `json:"deployments"`
+}
+
+const (
+	errTaken   = project.InputError("A site with this name already exists")
+	ErrMissing = project.InputError("This site does not exist")
+)
+
+type Manager struct {
+	store   Store
+	builder Builder
+	dir     string // private: keys and logs
+	public  string // what the web server reads
+	notice  func(message string, ok bool)
+	// address is where git finds a site. Tests replace it.
+	address func(Config) string
+
+	busy sync.Mutex // one change by the owner at a time
+	work chan struct{}
+
+	mu     sync.Mutex
+	sites  []site
+	checks map[string]check
+	now    running
+}
+
+// check is how looking for new commits goes.
+type check struct {
+	next     time.Time
+	failures int
+	err      error
+}
+
+type running struct {
+	name string
+	stop context.CancelFunc
+	done chan struct{}
+}
+
+func New(store Store, builder Builder, dir, public string, notice func(message string, ok bool)) (*Manager, error) {
+	m := &Manager{store: store, builder: builder, dir: dir, public: public, notice: notice, address: address, work: make(chan struct{}, 1), checks: map[string]check{}}
+	if err := store.StaticSites(&m.sites); err != nil {
+		return nil, err
+	}
+	for i := range m.sites {
+		for j := range m.sites[i].Deployments {
+			d := &m.sites[i].Deployments[j]
+			if d.State != Building {
+				continue
+			}
+			// Once more, but not for ever: perhaps this very build brought the VPS down.
+			if d.State = Waiting; d.Restarted {
+				d.State, d.Error, d.FinishedAt = Failed, "The VPS or its dashboard restarted during the build", time.Now().UnixMilli()
+			}
+			d.Restarted = true
+		}
+	}
+	return m, nil
+}
+
+func (m *Manager) List() []View {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list := []View{}
+	for _, s := range m.sites {
+		v := View{Config: s.Config, Env: append([]string{}, slices.Sorted(maps.Keys(s.Env))...), Key: s.Key, Live: s.Live, Deployments: append([]Deployment{}, s.Deployments...)}
+		if err := m.checks[s.Name].err; err != nil {
+			v.Error = err.Error()
+		}
+		list = append(list, v)
+	}
+	slices.SortFunc(list, func(a, b View) int { return cmp.Compare(a.Name, b.Name) })
+	return list
+}
+
+func (m *Manager) get(name string) (site, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if i := m.index(name); i >= 0 {
+		return m.sites[i].clone(), nil
+	}
+	return site{}, ErrMissing
+}
+
+func (m *Manager) Exists(name string) bool {
+	_, err := m.get(name)
+	return err == nil
+}
+
+func (m *Manager) index(name string) int {
+	return slices.IndexFunc(m.sites, func(s site) bool { return s.Name == name })
+}
+
+// change saves what edit did to a site, or nothing if edit fails.
+func (m *Manager) change(name string, edit func(*site) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i := m.index(name)
+	if i < 0 {
+		return ErrMissing
+	}
+	s := m.sites[i].clone()
+	if err := edit(&s); err != nil {
+		return err
+	}
+	next := slices.Clone(m.sites)
+	next[i] = s
+	return m.save(next)
+}
+
+func (m *Manager) save(sites []site) error {
+	if err := m.store.SetStaticSites(sites); err != nil {
+		return err
+	}
+	m.sites = sites
+	return nil
+}
+
+var (
+	validName = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,28}[a-z0-9])?$`)
+	validRepo = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
+	// Narrower than git, but wide enough for real branches. It never looks like an option.
+	validBranch   = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/@#+=-]{0,199}$`)
+	validVariable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,99}$`)
+)
+
+func isPrintable(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
+func (c Config) check() error {
+	_, repo, _ := strings.Cut(c.Repository, "/")
+	switch {
+	case !validName.MatchString(c.Name):
+		return project.InputError("A site name has lowercase letters, digits and hyphens, starts with a letter, and has at most 30 characters")
+	case !validRepo.MatchString(c.Repository) || strings.Trim(repo, ".") == "" || strings.HasSuffix(repo, ".git"):
+		return project.InputError("The repository must look like owner/name, as in its address at GitHub")
+	case !validBranch.MatchString(c.Branch) || strings.Contains(c.Branch, "..") || strings.Contains(c.Branch, "//") || strings.HasSuffix(c.Branch, "/"):
+		return project.InputError("The branch name is not valid")
+	case len(c.Command) > 1000 || !isPrintable(c.Command):
+		return project.InputError("The build command must be one line with at most 1000 characters")
+	case c.Output == "" || len(c.Output) > 200 || !isPrintable(c.Output) || strings.ContainsAny(c.Output, `\:`) || path.Clean(c.Output) != c.Output || !filepath.IsLocal(c.Output):
+		return project.InputError(`The output folder must be a folder inside the repository, such as dist. Use "." for the whole repository`)
+	}
+	return nil
+}
+
+// merge returns the variables that are wanted. A nil value keeps the one that is stored.
+func merge(stored map[string]string, wanted map[string]*string) (map[string]string, error) {
+	if len(wanted) > 100 {
+		return nil, project.InputError("A site can have at most 100 variables")
+	}
+	merged := map[string]string{}
+	for name, value := range wanted {
+		old, isStored := stored[name]
+		switch {
+		case !validVariable.MatchString(name):
+			return nil, project.InputError("The name of a variable has letters, digits and underscores, and does not start with a digit")
+		case value != nil && strings.Contains(*value, "\x00"):
+			return nil, project.InputError("The value of " + name + " is not valid")
+		case value != nil:
+			merged[name] = *value
+		case isStored:
+			merged[name] = old
+		default:
+			return nil, project.InputError("The variable " + name + " needs a value")
+		}
+	}
+	return merged, nil
+}
+
+// Create adds a site. The first deployment of a private one starts when its key is known at GitHub.
+func (m *Manager) Create(ctx context.Context, c Config, env map[string]*string) error {
+	m.busy.Lock()
+	defer m.busy.Unlock()
+	if err := c.check(); err != nil {
+		return err
+	}
+	if m.Exists(c.Name) {
+		return errTaken
+	}
+	if len(m.List()) >= maxSites {
+		return project.InputError(fmt.Sprintf("There can be at most %d sites", maxSites))
+	}
+	s := site{Config: c}
+	var err error
+	if s.Env, err = merge(nil, env); err != nil {
+		return err
+	}
+	if !c.Private {
+		if _, err := m.head(ctx, c); err != nil {
+			return err
+		}
+	}
+	// Left over if the power went out during a deletion.
+	err = errors.Join(os.RemoveAll(m.private(c.Name)), os.RemoveAll(m.folder(c.Name)))
+	err = errors.Join(err, os.MkdirAll(m.private(c.Name), 0o700), os.MkdirAll(m.folder(c.Name), 0o750))
+	if err != nil {
+		return err
+	}
+	if c.Private {
+		if s.Key, err = newKey(m.keyFile(c.Name)); err != nil {
+			return err
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.save(append(slices.Clone(m.sites), s)) // Run finds it at once
+}
+
+// Update changes a site. When that can change the result, the site is deployed again.
+func (m *Manager) Update(ctx context.Context, c Config, env map[string]*string) error {
+	m.busy.Lock()
+	defer m.busy.Unlock()
+	before, err := m.get(c.Name)
+	if err != nil {
+		return err
+	}
+	if err := c.check(); err != nil {
+		return err
+	}
+	merged, err := merge(before.Env, env)
+	if err != nil {
+		return err
+	}
+	isMoved := c.Repository != before.Repository || c.Private != before.Private
+	if !c.Private && (isMoved || c.Branch != before.Branch) {
+		if _, err := m.head(ctx, c); err != nil {
+			return err
+		}
+	}
+	key := before.Key
+	if isMoved { // GitHub accepts a key for one repository only
+		key = ""
+		if err := os.RemoveAll(m.keyFile(c.Name)); err != nil {
+			return err
+		}
+		if c.Private {
+			if key, err = newKey(m.keyFile(c.Name)); err != nil {
+				return err
+			}
+		}
+	}
+	err = m.change(c.Name, func(s *site) error {
+		old := s.Config
+		old.SinglePage = c.SinglePage
+		if old != c || !maps.Equal(s.Env, merged) {
+			s.Seen = ""
+		}
+		s.Config, s.Env, s.Key = c, merged, key
+		if s.Live == 0 {
+			return nil
+		}
+		return m.point(*s)
+	})
+	m.checkSoon(c.Name)
+	return err
+}
+
+// Deploy builds the newest commit, whether it is new or not.
+func (m *Manager) Deploy(ctx context.Context, name string) error {
+	s, err := m.get(name)
+	if err != nil {
+		return err
+	}
+	commit, err := m.head(ctx, s.Config)
+	if err != nil {
+		return err
+	}
+	m.checkSoon(name)
+	return m.queue(name, commit, true)
+}
+
+// queue adds a deployment, or brings the one that is still waiting up to date.
+func (m *Manager) queue(name, commit string, isForced bool) error {
+	err := m.change(name, func(s *site) error {
+		if s.Seen == commit && !isForced {
+			return nil
+		}
+		s.Seen = commit
+		if len(s.Deployments) > 0 && s.Deployments[0].State == Waiting {
+			s.Deployments[0].Commit = commit
+			return nil
+		}
+		s.Last++
+		s.Deployments = slices.Insert(s.Deployments, 0, Deployment{Number: s.Last, State: Waiting, Commit: commit, CreatedAt: time.Now().UnixMilli()})
+		return nil
+	})
+	select {
+	case m.work <- struct{}{}:
+	default:
+	}
+	return err
+}
+
+// GoTo makes an earlier deployment live again. The next push replaces it as usual.
+func (m *Manager) GoTo(name string, number int) error {
+	return m.change(name, func(s *site) error {
+		if d := s.deployment(number); d == nil || !d.Kept {
+			return project.InputError("The files of this deployment are not stored any more")
+		}
+		s.Live = number
+		return m.point(*s)
+	})
+}
+
+// Delete takes a site off the VPS, with all its deployments.
+func (m *Manager) Delete(ctx context.Context, name string) error {
+	m.busy.Lock()
+	defer m.busy.Unlock()
+	m.mu.Lock()
+	i := m.index(name)
+	if i < 0 {
+		m.mu.Unlock()
+		return ErrMissing
+	}
+	err := m.save(slices.Delete(slices.Clone(m.sites), i, i+1))
+	delete(m.checks, name)
+	now := m.now
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if now.name == name {
+		now.stop()
+		<-now.done
+	}
+	return errors.Join(os.RemoveAll(m.folder(name)), os.RemoveAll(m.private(name)))
+}
+
+// Log returns the text of a build, also while it goes on.
+func (m *Manager) Log(name string, number int) (string, error) {
+	s, err := m.get(name)
+	if err != nil {
+		return "", err
+	}
+	if s.deployment(number) == nil {
+		return "", project.InputError("This deployment does not exist")
+	}
+	raw, err := os.ReadFile(m.logFile(name, number))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	return string(raw), err
+}
+
+func (m *Manager) private(name string) string { return filepath.Join(m.dir, name) }
+func (m *Manager) keyFile(name string) string { return filepath.Join(m.dir, name, "key") }
+func (m *Manager) logFile(name string, number int) string {
+	return filepath.Join(m.dir, name, strconv.Itoa(number)+".log")
+}
+func (m *Manager) folder(name string) string { return filepath.Join(m.public, name) }
+func (m *Manager) files(name string, number int) string {
+	return filepath.Join(m.public, name, strconv.Itoa(number))
+}
+
+// live tells the web server what to show.
+type live struct {
+	Deployment int  `json:"deployment"`
+	SinglePage bool `json:"singlePage"`
+}
+
+// point switches visitors over to s.Live, from one moment to the next.
+func (m *Manager) point(s site) error {
+	raw, err := json.Marshal(live{s.Live, s.SinglePage})
+	if err != nil {
+		return err
+	}
+	file := filepath.Join(m.folder(s.Name), liveFile)
+	if err := os.WriteFile(file+".new", raw, 0o640); err != nil {
+		return err
+	}
+	return os.Rename(file+".new", file)
+}

@@ -197,7 +197,7 @@ func setup(t *testing.T) *fixture {
 
 func (f *fixture) set(t *testing.T, name, project string, port int) {
 	t.Helper()
-	if err := f.Set(t.Context(), Domain{name, project, port}, token); err != nil {
+	if err := f.Set(t.Context(), Domain{Name: name, Project: project, Port: port}, token); err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
 }
@@ -225,7 +225,7 @@ func TestDomainFromStartToEnd(t *testing.T) {
 	}
 
 	// Another port for the same name, without typing the token again.
-	if err := f.Set(t.Context(), Domain{"shop.example.com", "shop", 4000}, ""); err != nil {
+	if err := f.Set(t.Context(), Domain{Name: "shop.example.com", Project: "shop", Port: 4000}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(f.projects.open["shop"], []int{4000, 3000}) || len(f.cloud.names()) != 3 {
@@ -263,20 +263,20 @@ func TestRefusals(t *testing.T) {
 		token string
 		says  string
 	}{
-		{Domain{"www.example.com", "shop", 80}, "", "already used"},
-		{Domain{"vps.example.com", "shop", 80}, "", "already used"},
-		{Domain{"other.example.com", "shop", 80}, "", "already used"}, // another VPS
-		{Domain{"shop.example.com", "blog", 80}, "", "project shop"},
-		{Domain{"a.b.example.com", "shop", 80}, "", "Free HTTPS"},
-		{Domain{"a.example.org", "shop", 80}, "", "another Cloudflare account"},
-		{Domain{"a.waiting.com", "shop", 80}, "", "not active"},
-		{Domain{"a.unknown.com", "shop", 80}, "", ""},
-		{Domain{"a.example.com", "shop", 0}, "", "port"},
-		{Domain{"a.example.com", "shop", 65536}, "", "port"},
-		{Domain{"a.example.com", "missing", 80}, "", ""},
-		{Domain{"*.example.com", "shop", 80}, "", ""},
-		{Domain{"a.example.com", "shop", 80}, token[1:] + "a", "did not accept"},
-		{Domain{"a.example.com", "shop", 80}, "a\r\nb", ""},
+		{Domain{Name: "www.example.com", Project: "shop", Port: 80}, "", "already used"},
+		{Domain{Name: "vps.example.com", Project: "shop", Port: 80}, "", "already used"},
+		{Domain{Name: "other.example.com", Project: "shop", Port: 80}, "", "already used"}, // another VPS
+		{Domain{Name: "shop.example.com", Project: "blog", Port: 80}, "", "project shop"},
+		{Domain{Name: "a.b.example.com", Project: "shop", Port: 80}, "", "Free HTTPS"},
+		{Domain{Name: "a.example.org", Project: "shop", Port: 80}, "", "another Cloudflare account"},
+		{Domain{Name: "a.waiting.com", Project: "shop", Port: 80}, "", "not active"},
+		{Domain{Name: "a.unknown.com", Project: "shop", Port: 80}, "", ""},
+		{Domain{Name: "a.example.com", Project: "shop", Port: 0}, "", "port"},
+		{Domain{Name: "a.example.com", Project: "shop", Port: 65536}, "", "port"},
+		{Domain{Name: "a.example.com", Project: "missing", Port: 80}, "", ""},
+		{Domain{Name: "*.example.com", Project: "shop", Port: 80}, "", ""},
+		{Domain{Name: "a.example.com", Project: "shop", Port: 80}, token[1:] + "a", "did not accept"},
+		{Domain{Name: "a.example.com", Project: "shop", Port: 80}, "a\r\nb", ""},
 	} {
 		if err := f.Set(t.Context(), c.d, c.token); err == nil || !strings.Contains(err.Error(), c.says) || strings.Contains(err.Error(), token[1:]) {
 			t.Errorf("%v: %v", c.d, err)
@@ -287,11 +287,36 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
+func TestSite(t *testing.T) {
+	f := setup(t)
+	f.set(t, "shop.example.com", "shop", 3000)
+	if err := f.Set(t.Context(), Domain{Name: "www2.example.com", Site: "shop"}, ""); err != nil { // the same name as a project
+		t.Fatal(err)
+	}
+	if got := f.cloud.ingress[1]; got != (rule{"www2.example.com", "unix:/var/lib/vps-control-web/sites/shop.sock"}) {
+		t.Errorf("rule %v", got)
+	}
+	if !slices.Equal(f.projects.open["shop"], []int{3000}) {
+		t.Errorf("ports %v", f.projects.open)
+	}
+	for _, d := range []Domain{{Name: "www2.example.com", Project: "shop", Port: 80}, {Name: "shop.example.com", Site: "shop"}} {
+		if err := f.Set(t.Context(), d, ""); err == nil || !strings.Contains(err.Error(), "already leads") {
+			t.Errorf("%v: %v", d, err)
+		}
+	}
+	if err := f.RemoveProject(t.Context(), "shop"); err != nil || !slices.Equal(f.cloud.names(), []string{"www2.example.com"}) {
+		t.Errorf("without the project: %v, %v", f.cloud.names(), err)
+	}
+	if err := f.RemoveSite(t.Context(), "shop"); err != nil || len(f.cloud.names()) != 0 || len(f.cloud.ingress) != 1 {
+		t.Errorf("without the site: %v, %v", f.cloud.names(), err)
+	}
+}
+
 func TestMissingRights(t *testing.T) {
 	for denied, right := range map[string]string{"/zones": zoneRight, "/cfd_tunnel": tunnelRight, "/dns_records": dnsRight} {
 		f := setup(t)
 		f.cloud.denied = denied
-		if err := f.Set(t.Context(), Domain{"shop.example.com", "shop", 80}, token); err == nil || !strings.Contains(err.Error(), right) {
+		if err := f.Set(t.Context(), Domain{Name: "shop.example.com", Project: "shop", Port: 80}, token); err == nil || !strings.Contains(err.Error(), right) {
 			t.Errorf("without %s: %v", right, err)
 		}
 		if f.State().HasToken {
@@ -304,12 +329,12 @@ func TestFailureIsUndone(t *testing.T) {
 	f := setup(t)
 	f.set(t, "shop.example.com", "shop", 3000)
 	f.connector.err = errors.New("no cloudflared")
-	for _, d := range []Domain{{"new.example.com", "blog", 80}, {"shop.example.com", "shop", 4000}} {
+	for _, d := range []Domain{{Name: "new.example.com", Project: "blog", Port: 80}, {Name: "shop.example.com", Project: "shop", Port: 4000}} {
 		if err := f.Set(t.Context(), d, ""); !errors.Is(err, f.connector.err) {
 			t.Errorf("%v: %v", d, err)
 		}
 	}
-	if s := f.State(); !reflect.DeepEqual(s.Domains, []Domain{{"shop.example.com", "shop", 3000}}) || len(f.cloud.ingress) != 2 ||
+	if s := f.State(); !reflect.DeepEqual(s.Domains, []Domain{{Name: "shop.example.com", Project: "shop", Port: 3000}}) || len(f.cloud.ingress) != 2 ||
 		!slices.Equal(f.cloud.names(), []string{"shop.example.com"}) || len(f.projects.open["blog"]) != 0 || !slices.Equal(f.projects.open["shop"], []int{3000}) {
 		t.Errorf("state %+v, rules %v, records %v, ports %v", s, f.cloud.ingress, f.cloud.names(), f.projects.open)
 	}

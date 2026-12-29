@@ -9,6 +9,8 @@ import { PoolPage } from '../pages/PoolPage.tsx'
 import { ProjectsPage } from '../pages/ProjectsPage.tsx'
 import { ServicesPage } from '../pages/ServicesPage.tsx'
 import { SettingsPage } from '../pages/SettingsPage.tsx'
+import { SitePage } from '../pages/SitePage.tsx'
+import { SitesPage } from '../pages/SitesPage.tsx'
 import { TerminalPage } from '../pages/TerminalPage.tsx'
 import type { Snapshot } from '../types.ts'
 import { IconButton } from '../ui/IconButton.tsx'
@@ -24,10 +26,11 @@ function statusOf(snap: Snapshot | null, isOnline: boolean): { tone: Tone; text:
   return snap.guest ? { tone: 'success', text: 'Running' } : { tone: 'warning', text: 'Loading figures' }
 }
 
-function pageOf({ page, project }: Route, snap: Snapshot): ReactNode {
+function pageOf({ page, project, site }: Route, snap: Snapshot): ReactNode {
   switch (page.id) {
     case 'overview': return <OverviewPage snap={snap} />
     case 'projects': return <ProjectsPage />
+    case 'sites': return site ? <SitePage key={site} name={site} /> : <SitesPage />
     case 'host': return <HostPage machine={snap.machine} />
     case 'terminal': return <TerminalPage key={project} project={project} />
     case 'docker': return <DockerPage />
@@ -44,10 +47,12 @@ export function Shell({ onSignOut }: { onSignOut: () => void }) {
   const route = useRoute()
   const { snap, isOnline } = useLive()
   const drawer = useRef<HTMLDialogElement>(null)
-  const { page, project } = route
+  const { page, project, site } = route
   const trail = project ? <><a href="#projects" className="hover:text-text">Projects</a><span aria-hidden className="mx-2 text-text-faint">/</span>{project}
-    <span aria-hidden className="mx-2 text-text-faint">/</span></> : null
-  useEffect(() => { document.title = `${project ? `${project}: ` : ''}${page.name} | VPS Control` }, [page, project])
+    <span aria-hidden className="mx-2 text-text-faint">/</span></>
+    : site ? <><a href="#sites" className="hover:text-text">Sites</a><span aria-hidden className="mx-2 text-text-faint">/</span></> : null
+  const part = project ?? site
+  useEffect(() => { document.title = `${part ? `${part}: ` : ''}${page.name} | VPS Control` }, [page, part])
 
   const sidebar = <Sidebar vpsName={snap?.vmName ?? 'VPS Control'} status={statusOf(snap, isOnline)} page={page} onSignOut={onSignOut} onNavigate={() => drawer.current?.close()} />
   return (
@@ -61,7 +66,7 @@ export function Shell({ onSignOut }: { onSignOut: () => void }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-4 lg:px-6">
           <IconButton label="Open menu" icon={Menu} onClick={() => drawer.current?.showModal()} className="-ml-1 lg:hidden" />
-          <h1 className="flex min-w-0 items-center text-small whitespace-nowrap text-text-muted">{trail}<span className="truncate text-text">{page.name}</span></h1>
+          <h1 className="flex min-w-0 items-center text-small whitespace-nowrap text-text-muted">{trail}<span className="truncate text-text">{site ?? page.name}</span></h1>
         </header>
         <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 lg:p-6">
           {!isOnline && <Notice tone="danger">Connection to the dashboard lost. Trying again. The figures below may be old.</Notice>}

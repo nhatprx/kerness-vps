@@ -9,7 +9,7 @@ import { Loading, Notice } from '../ui/Notice.tsx'
 import { Status } from '../ui/Status.tsx'
 import { Table, TwoLines } from '../ui/Table.tsx'
 import { useAction } from '../ui/useAction.ts'
-import { DomainLink, DomainsModal } from './ProjectDomains.tsx'
+import { DomainLink, DomainsModal } from './Domains.tsx'
 import { LimitsModal, NewProjectModal } from './ProjectForms.tsx'
 
 const STATES = {
@@ -56,7 +56,7 @@ export function ProjectsPage() {
       remove,
     ]
   }
-  const lost = web?.domains.filter(({ project }) => !data.projects.some(({ name }) => name === project)) ?? []
+  const lost = web?.domains.filter(({ project }) => project && !data.projects.some(({ name }) => name === project)) ?? []
   const create = <Button look="primary" onClick={() => setIsCreating(true)}>Create project</Button>
   return (
     <>
@@ -93,7 +93,7 @@ export function ProjectsPage() {
         ]} />
       {isCreating && <NewProjectModal list={data} onClose={() => setIsCreating(false)} onCreate={project => { setIsCreating(false); start('/projects', 'POST', project) }} />}
       {changing && <LimitsModal project={changing} capacity={data.capacity} onClose={() => setChanging(null)} onSaved={reload} />}
-      {publishing && web && <DomainsModal project={publishing} state={web} onChanged={reloadWeb} onClose={() => setPublishing(null)} />}
+      {publishing && web && <DomainsModal target={{ project: publishing }} state={web} onChanged={reloadWeb} onClose={() => setPublishing(null)} />}
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
     </>
   )

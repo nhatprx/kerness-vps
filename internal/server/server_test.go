@@ -63,6 +63,14 @@ var routes = []struct{ method, path string }{
 	{"PUT", "/api/domains/shop.example.com"},
 	{"DELETE", "/api/domains/shop.example.com"},
 	{"DELETE", "/api/domains"},
+	{"GET", "/api/sites"},
+	{"POST", "/api/sites"},
+	{"PUT", "/api/sites/blog"},
+	{"DELETE", "/api/sites/blog"},
+	{"POST", "/api/sites/blog/deploy"},
+	{"POST", "/api/sites/blog/live"},
+	{"GET", "/api/sites/blog/log"},
+	{"GET", "/api/sites/blog/open"},
 	{"GET", "/api/host"},
 	{"PUT", "/api/host"},
 	{"POST", "/api/host/agent"},
@@ -128,6 +136,9 @@ func (f fakeDomains) Remove(_ context.Context, name string) error {
 }
 func (f fakeDomains) RemoveProject(_ context.Context, name string) error {
 	return f.record("remove domains of", name)
+}
+func (f fakeDomains) RemoveSite(_ context.Context, name string) error {
+	return f.record("remove domains of site", name)
 }
 func (f fakeDomains) Disconnect(context.Context) error { return f.record("disconnect") }
 
@@ -239,7 +250,7 @@ func newHandler(t *testing.T) *fixture {
 	f := &fixture{t: t, network: &fakeNetwork{host: "vps.test"}, machine: &fakeMachine{}, store: st, pool: fakePool{make(chan struct{})}}
 	ui := fstest.MapFS{"index.html": {Data: []byte("the page")}}
 	f.sites = New(ctx, Parts{
-		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine},
+		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), PasswordHash: passwordHash(), UI: ui,
 	})
 	f.handler = f.sites.Dashboard
@@ -787,7 +798,7 @@ func TestDomains(t *testing.T) {
 	f.expect(200, "PUT", "/api/domains/shop.example.com", `{"project":"shop","port":3000,"token":"a-secret-token"}`)
 	f.expect(200, "DELETE", "/api/domains/shop.example.com", "")
 	f.expect(200, "DELETE", "/api/domains", "")
-	want := []string{"domain {shop.example.com shop 3000}\n", "remove domain shop.example.com\n", "disconnect\n"}
+	want := []string{"domain {shop.example.com shop 3000 }\n", "remove domain shop.example.com\n", "disconnect\n"}
 	if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
 		t.Errorf("did %q, want %q", got, want)
 	}

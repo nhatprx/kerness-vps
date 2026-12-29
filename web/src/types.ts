@@ -60,9 +60,44 @@ export interface ProjectList {
   images: { id: string; label: string }[]
 }
 
-/** A domain name that leads to a port of a project. */
-export interface Domain { name: string; project: string; port: number }
+/** A domain name that leads to a port of a project, or to a site. */
+export interface Domain { name: string; project?: string; port?: number; site?: string }
 export interface DomainState { domains: Domain[]; hasToken: boolean; connected: boolean; error: string | null }
+
+/** What the owner decides about a static site. An empty command publishes the files as they are. */
+export interface SiteConfig {
+  name: string
+  repository: string
+  branch: string
+  private: boolean
+  command: string
+  output: string
+  singlePage: boolean
+}
+export interface Site extends SiteConfig {
+  /** Only the names. The values never leave the VPS. */
+  env: string[]
+  /** The public half of the deploy key, for a private repository. */
+  key: string
+  /** The number of the deployment that visitors see, or 0. */
+  live: number
+  /** Why the VPS cannot look for new commits, or "". */
+  error: string
+  /** The newest first. */
+  deployments: Deployment[]
+}
+export interface Deployment {
+  number: number
+  state: 'waiting' | 'building' | 'ready' | 'failed'
+  commit: string
+  message: string
+  createdAt: number
+  startedAt: number
+  finishedAt: number
+  error: string
+  /** Its files are still on the VPS, so it can go live again. */
+  kept: boolean
+}
 
 /** temperature is in degrees Celsius, and null when Windows does not know it. memUsed includes what the VPS holds. */
 export interface Machine {

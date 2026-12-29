@@ -61,6 +61,7 @@ type Parts struct {
 	DynDNS       DynDNS
 	Pool         Pool
 	Domains      Domains
+	StaticSites  StaticSites
 	Store        *store.Store
 	Monitor      *monitor.Monitor
 	PasswordHash string
@@ -70,14 +71,15 @@ type Parts struct {
 type server struct {
 	Parts
 	sessions *sessions
+	previews previews
 }
 
 // Sites are the handlers of the tunnel's ports.
-type Sites struct{ Dashboard, PoolUI, PoolAPI http.Handler }
+type Sites struct{ Dashboard, PoolUI, PoolAPI, Previews http.Handler }
 
 // New builds the handlers. Sessions and open sockets end when ctx does.
 func New(ctx context.Context, parts Parts) Sites {
-	s := &server{parts, &sessions{base: ctx, passwordHash: parts.PasswordHash, live: map[string]session{}}}
+	s := &server{Parts: parts, sessions: &sessions{base: ctx, passwordHash: parts.PasswordHash, live: map[string]session{}}}
 
 	private := http.NewServeMux()
 	private.Handle("POST /api/logout", api(s.logout))
@@ -101,6 +103,14 @@ func New(ctx context.Context, parts Parts) Sites {
 	private.Handle("PUT /api/domains/{name}", api(s.setDomain))
 	private.Handle("DELETE /api/domains/{name}", api(s.removeDomain))
 	private.Handle("DELETE /api/domains", api(s.disconnectDomains))
+	private.Handle("GET /api/sites", api(s.listSites))
+	private.Handle("POST /api/sites", api(s.createSite))
+	private.Handle("PUT /api/sites/{name}", api(s.updateSite))
+	private.Handle("DELETE /api/sites/{name}", api(s.deleteSite))
+	private.Handle("POST /api/sites/{name}/deploy", api(s.deploySite))
+	private.Handle("POST /api/sites/{name}/live", api(s.goToDeployment))
+	private.Handle("GET /api/sites/{name}/log", api(s.siteLog))
+	private.HandleFunc("GET /api/sites/{name}/open", s.openSite)
 	private.Handle("GET /api/host", api(s.hostState))
 	private.Handle("PUT /api/host", api(s.configureHost))
 	private.Handle("POST /api/host/agent", api(s.replaceAgent))
@@ -132,6 +142,7 @@ func New(ctx context.Context, parts Parts) Sites {
 		Dashboard: s.guard(http.NewCrossOriginProtection().Handler(public)),
 		PoolUI:    s.poolUI(),
 		PoolAPI:   s.devicesOnly(s.Pool.API()),
+		Previews:  s.devicesOnly(http.HandlerFunc(s.preview)),
 	}
 }
 

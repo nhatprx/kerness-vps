@@ -11,18 +11,21 @@ function Get-VM {
   Use-Fake 'Get-VM'
   [IO.File]::ReadAllLines($env:FAKE_VMS, $text) | Where-Object { $_ } | ForEach-Object {
     $n, $m, $s, $p = $_ -split ' ', 4
-    [pscustomobject]@{ Name = $n; MacAddress = $m; State = $s; Path = $p }
+    [pscustomobject]@{ Id = "id-$m"; Name = $n; MacAddress = $m; State = $s; Path = $p; ProcessorCount = 4; MemoryAssigned = [int64]2GB }
   }
 }
 function Save-Vms($machines) { [IO.File]::WriteAllLines($env:FAKE_VMS, [string[]]@($machines | ForEach-Object { "$($_.Name) $($_.MacAddress) $($_.State) $($_.Path)" }), $text) }
 function Convert-VHD { param($Path, $DestinationPath, $VHDType) Note "convert $Path $VHDType"; Use-Fake 'Convert-VHD' }
 function Resize-VHD { param($Path, $SizeBytes) Note "resize $($SizeBytes / 1GB)"; Use-Fake 'Resize-VHD' }
-function Get-VMSwitch { param($Id) [pscustomobject]@{ Name = 'Standardswitch'; Notes = '' }; if (-not $Id) { [pscustomobject]@{ Name = 'LAN'; Notes = 'Made by VPS Control' }; [pscustomobject]@{ Name = 'Mine'; Notes = ''; SwitchType = $env:FAKE_SWITCH } } }
-function Remove-VMSwitch { param([Parameter(ValueFromPipeline)]$VMSwitch, [switch]$Force) process { Note "remove switch $($VMSwitch.Name)"; Use-Fake 'Remove-VMSwitch' } }
+function Get-VMSwitch { param($Id) [pscustomobject]@{ Name = 'Standardswitch'; Notes = '' }; if (-not $Id) { [pscustomobject]@{ Name = 'LAN'; Notes = 'Made by VPS Control' }; [pscustomobject]@{ Name = 'Mine'; Notes = ''; SwitchType = $env:FAKE_SWITCH }; if ($env:FAKE_OLD) { [pscustomobject]@{ Name = 'LAN'; Notes = ''; SwitchType = $env:FAKE_OLD } } } }
+function Remove-VMSwitch { param([Parameter(ValueFromPipeline)]$VMSwitch, [switch]$Force) process { Note "remove switch $($VMSwitch.Name)"; Use-Fake 'Remove-VMSwitch'; $script:offline = [int]$env:FAKE_OFFLINE } }
+# FAKE_SWITCH is the kind of the switch Mine, and FAKE_OLD that of a switch LAN without a note.
+$offline = 0 # how often there is no route after the switch has gone
+function Get-NetRoute { [CmdletBinding()] param($DestinationPrefix) if ($script:offline-- -gt 0) { Write-Error 'no route' } else { "route to $DestinationPrefix" } }
 function New-VM { param($Name, $Generation, $Path, $VHDPath, $MemoryStartupBytes, $SwitchName)
   Note "new $Name generation $Generation memory $($MemoryStartupBytes / 1GB) on $SwitchName"
   Use-Fake 'New-VM'
-  $vm = [pscustomobject]@{ Name = $Name; MacAddress = '000000000000'; State = 'Off'; Path = "$Path\$Name" }
+  $vm = [pscustomobject]@{ Id = 'id-000000000000'; Name = $Name; MacAddress = '000000000000'; State = 'Off'; Path = "$Path\$Name" }
   Save-Vms (@(Get-VM) + $vm)
   $vm
 }
@@ -35,18 +38,22 @@ function Set-VMNetworkAdapter { param($VMNetworkAdapter, $StaticMacAddress) Note
 function Add-VMDvdDrive { param($VM, $Path) Note "cd $Path"; Use-Fake 'Add-VMDvdDrive' }
 function Get-VMDvdDrive { param($VM) "the CD of $($VM.Name)" }
 function Remove-VMDvdDrive { param([Parameter(ValueFromPipeline)]$VMDvdDrive) process { Note "eject $VMDvdDrive"; Use-Fake 'Remove-VMDvdDrive' } }
-function Get-VMHardDiskDrive { param($VM) 'the-disk' }
+# FAKE_DISK gives one machine a disk somewhere: its name and the path.
+function Get-VMHardDiskDrive { param($VM)
+  $name, $path = "$env:FAKE_DISK" -split ' ', 2
+  if ($name -and $name -eq $VM.Name) { [pscustomobject]@{ Path = $path } } else { 'the-disk' }
+}
 function Set-VMComPort { param($VM, $Number, $Path) Note "com$Number $Path"; Use-Fake 'Set-VMComPort' }
 function Start-VM { param($VM) Note "start $($VM.Name)"; Use-Fake 'Start-VM' }
 function Stop-VM { param($VM, [switch]$TurnOff, [switch]$Force)
   if ($VM.State -in 'Off', 'Saved') { throw 'not in this state' }
-  Note "off $($VM.Name)"; Use-Fake 'Stop-VM'
+  Note "$(if ($TurnOff) { 'off' } else { 'stop' }) $($VM.Name)"; Use-Fake 'Stop-VM'
   $VM.State = 'Off'
 }
 function Remove-VM { param($VM, [switch]$Force)
   if ($VM.State -notin 'Off', 'Saved') { throw 'not in this state' }
   Note "remove $($VM.Name)"; Use-Fake 'Remove-VM'
-  Save-Vms (Get-VM | Where-Object { $_.Name -ne $VM.Name })
+  Save-Vms (Get-VM | Where-Object { $_.Id -ne $VM.Id })
 }
 function Start-Sleep { param($Seconds) Note "sleep $Seconds" }
 
@@ -77,11 +84,20 @@ function Enable-WindowsOptionalFeature { [CmdletBinding()] param([switch]$Online
   Note "enable $FeatureName all $All, without restart $NoRestart"; Use-Fake 'Enable-WindowsOptionalFeature'
   [pscustomobject]@{ Online = $true; RestartNeeded = $true }
 }
+function Disable-WindowsOptionalFeature { [CmdletBinding()] param([switch]$Online, $FeatureName, [switch]$NoRestart)
+  Note "disable $FeatureName, without restart $NoRestart"; Use-Fake 'Disable-WindowsOptionalFeature'
+  [pscustomobject]@{ Online = $true; RestartNeeded = $true }
+}
 function Get-Service { [CmdletBinding()] param($Name) if ((Get-Pc).service) { [pscustomobject]@{ Name = $Name } } else { Write-Error 'no such service' } }
 function Get-ItemProperty { param($Path) [pscustomobject]@{ EditionID = (Get-Pc).edition } }
 function Get-NetAdapter { param([switch]$Physical)
-  foreach ($line in 'Up 802.3', 'Disconnected 802.3', 'Up Native 802.11') { $status, $type = $line -split ' ', 2; [pscustomobject]@{ Status = $status; MediaType = $type } }
+  foreach ($line in 'Up 802.3', 'Disconnected 802.3', 'Up Native 802.11') { $status, $type = $line -split ' ', 2; [pscustomobject]@{ Name = "Cable $status"; Status = $status; MediaType = $type } }
 }
+
+# The rules of the firewall are in FAKE_RULES: one program for each, with ; between them.
+function Get-NetFirewallApplicationFilter { foreach ($program in 'Any', '', 'C:\Windows\System32\svchost.exe' + "$env:FAKE_RULES" -split ';') { [pscustomobject]@{ Program = $program } } }
+function Get-NetFirewallRule { param([Parameter(ValueFromPipeline)]$AssociatedNetFirewallApplicationFilter) process { [pscustomobject]@{ Rule = "for $($AssociatedNetFirewallApplicationFilter.Program)" } } }
+function Remove-NetFirewallRule { param([Parameter(ValueFromPipeline)]$InputObject) process { Note "remove rule $($InputObject.Rule)"; Use-Fake 'Remove-NetFirewallRule' } }
 
 function New-ScheduledTaskAction { param($Execute, $Argument) "$Execute $Argument" }
 function New-ScheduledTaskTrigger { param([switch]$AtLogOn, $User) "logon $AtLogOn of $User" }

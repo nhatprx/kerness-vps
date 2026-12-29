@@ -42,6 +42,11 @@ type Build struct {
 	Receive func(tar io.Reader) error // reads the result, which is not to be trusted
 }
 
+// runBuild gives the network a moment, because a container starts faster than it gets its address.
+const runBuild = `cd /build/code && script=$(cat) && exec </dev/null || exit
+tries=0; until getent hosts registry.npmjs.org >/dev/null || [ $tries = 30 ]; do tries=$((tries + 1)); sleep 1; done
+eval "$script"`
+
 // prepareBuilds makes the machine that every build starts from.
 //
 //go:embed build.sh
@@ -60,7 +65,7 @@ func (m *Manager) Build(ctx context.Context, b Build) error {
 			return fmt.Errorf("Could not copy the code into the build: %w", err)
 		}
 		// The script comes in through a pipe, because everybody on the VPS can read the arguments of a program.
-		err := m.exec(ctx, name, builder, strings.NewReader(b.Script), b.Log, "sh", "-c", `cd /build/code && script=$(cat) && exec </dev/null && eval "$script"`)
+		err := m.exec(ctx, name, builder, strings.NewReader(b.Script), b.Log, "sh", "-c", runBuild)
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			return fmt.Errorf("The build ended with exit code %d. See its log", exit.ExitCode())

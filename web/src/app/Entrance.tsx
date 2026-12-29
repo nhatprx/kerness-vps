@@ -6,6 +6,11 @@ import { Mark } from './Mark.tsx'
 
 interface Props { title: string; error: string; button: string; isDisabled: boolean; onSubmit: () => void; children: ReactNode }
 
+/** As long as the server does not say what to show, or refuses this device. The page asks again by itself. */
+export const NoAnswer = ({ error }: { error: string }) => (
+  <Entrance title="Cannot open the dashboard" error={error} button="Trying again…" isDisabled onSubmit={() => {}}>{null}</Entrance>
+)
+
 /** The frame of the pages before the dashboard: one form in the middle. */
 export function Entrance({ title, error, button, isDisabled, onSubmit, children }: Props) {
   return (

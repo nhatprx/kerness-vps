@@ -9,7 +9,7 @@ import { Modal } from '../ui/Modal.tsx'
 import { Loading, Notice } from '../ui/Notice.tsx'
 import { Status } from '../ui/Status.tsx'
 import { Table, TwoLines } from '../ui/Table.tsx'
-import { useAction } from '../ui/useAction.ts'
+import { useAction, useWhileShown } from '../ui/useAction.ts'
 import { AddDevice, DeviceKeyModal, type NewKey } from './DevicesPage.tsx'
 
 const RIGHTS = [{ value: '', name: 'No access' }, { value: 'view', name: 'View' }, { value: 'manage', name: 'Manage' }]
@@ -94,12 +94,13 @@ function AddPerson({ onAdded, onKey, onEnd, onClose }: AddProps) {
   const [name, setName] = useState('')
   const [rights, setRights] = useState<Record<string, Right>>({})
   const { isPending, run } = useAction()
+  const close = useWhileShown(onClose)
   const add = async () => {
     await run(async () => {
       const { id, password } = await api<{ id: string; password: string }>('/people', 'POST', { name })
       // From here on the person exists, so the password must be shown whatever happens next.
       onAdded({ name, password, isNew: true })
-      onClose()
+      close()
       try {
         if (Object.keys(rights).length > 0) await api(`/people/${id}/rights`, 'PUT', rights)
         const device = `${name.slice(0, 24)}-first`
@@ -119,10 +120,11 @@ function AddPerson({ onAdded, onKey, onEnd, onClose }: AddProps) {
 function Permissions({ person: { id, name, rights: before }, onSaved, onClose }: { person: Person; onSaved: () => Promise<void>; onClose: () => void }) {
   const [rights, setRights] = useState(before)
   const { isPending, run } = useAction()
+  const close = useWhileShown(onClose)
   const save = async () => {
     if (!await run(() => api(`/people/${id}/rights`, 'PUT', rights))) return
     await onSaved()
-    onClose()
+    close()
   }
   return (
     <Modal title={`Permissions of ${name}`} size="medium" submitLabel="Save" isPending={isPending} onSubmit={save} onClose={onClose}>

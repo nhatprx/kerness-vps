@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../lib.ts'
 import { LabelledField } from '../ui/LabelledField.tsx'
-import { Entrance } from './Entrance.tsx'
+import { Entrance, NoAnswer } from './Entrance.tsx'
 
 /** Asks for a name only on the devices of members. The VPS knows the devices of the owner. */
 export function Login({ onDone }: { onDone: () => void }) {
@@ -10,12 +10,19 @@ export function Login({ onDone }: { onDone: () => void }) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [isPending, setIsPending] = useState(false)
-  useEffect(() => { api<{ asksName: boolean }>('/login').then(form => setAsksName(form.asksName), (e: Error) => { setAsksName(false); setError(e.message) }) }, [])
+  useEffect(() => {
+    let retry: ReturnType<typeof setTimeout>, stop = false
+    // Without an answer nothing is guessed: a try without the name would count as a wrong password.
+    const ask = () => api<{ asksName: boolean }>('/login').then(form => { setAsksName(form.asksName); setError('') },
+      (e: Error) => { setError(e.message); if (!stop) retry = setTimeout(ask, 3000) })
+    void ask()
+    return () => { stop = true; clearTimeout(retry) }
+  }, [])
   const submit = async () => {
     setIsPending(true)
     try { await api('/login', 'POST', { name, password }); onDone() } catch (e) { setError((e as Error).message); setPassword('') } finally { setIsPending(false) }
   }
-  if (asksName === null) return null
+  if (asksName === null) return error ? <NoAnswer error={error} /> : null
   return (
     <Entrance title="Sign in" error={error} button={isPending ? 'Signing in…' : 'Sign in'} isDisabled={isPending || !password || (asksName && !name.trim())} onSubmit={submit}>
       {asksName

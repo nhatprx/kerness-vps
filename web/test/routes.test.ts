@@ -1,0 +1,45 @@
+import { act, renderHook } from '@testing-library/react'
+import { expect, test } from 'vitest'
+import { groupsFor, PROJECT_NAME, useRoute } from '../src/app/routes.ts'
+
+function routeAt(hash: string, isOwner = true) {
+  location.hash = hash
+  const { result, unmount } = renderHook(() => useRoute(isOwner))
+  const { page, project, site } = result.current
+  unmount()
+  return [page.id, project, site]
+}
+
+test('the owner gets every page, and a member only the projects', () => {
+  expect(groupsFor(true).flatMap(({ pages }) => pages.map(({ id }) => id))).toEqual(
+    ['overview', 'projects', 'sites', 'storage', 'backups', 'host', 'terminal', 'docker', 'services', 'pool', 'people', 'devices', 'events', 'settings'])
+  expect(groupsFor(false)).toMatchObject([{ name: 'Resources', pages: [{ id: 'projects' }] }])
+})
+
+test('addresses of the owner', () => {
+  expect(routeAt('')).toEqual(['overview', null, null])
+  expect(routeAt('#nothing')).toEqual(['overview', null, null])
+  expect(routeAt('#settings')).toEqual(['settings', null, null])
+  expect(routeAt('#terminal')).toEqual(['terminal', null, null])
+  expect(routeAt('#terminal/shop')).toEqual(['terminal', 'shop', null])
+  expect(routeAt('#sites/docs')).toEqual(['sites', null, 'docs'])
+  expect(routeAt('#projects/shop')).toEqual(['projects', null, null])
+})
+
+test('a member gets to the terminal of a project, and to nothing of the VPS', () => {
+  expect(routeAt('#terminal/shop', false)).toEqual(['terminal', 'shop', null])
+  for (const hash of ['', '#overview', '#terminal', '#terminal/..', '#settings', '#sites/docs', '#people']) expect(routeAt(hash, false), hash).toEqual(['projects', null, null])
+})
+
+test('names go into addresses of the server, so only good ones are taken', () => {
+  for (const name of ['a', 'shop', 'shop-2', 'a'.repeat(30)]) expect(PROJECT_NAME.test(name), name).toBe(true)
+  for (const name of ['', '2shop', '-shop', 'shop-', 'Shop', 'sh op', 'shop\n', '..', 'a%2fb', 'a'.repeat(31)]) expect(PROJECT_NAME.test(name), name).toBe(false)
+  expect(routeAt('#terminal/../../me')).toEqual(['terminal', null, null])
+  expect(routeAt('#sites/%2e%2e')).toEqual(['sites', null, null])
+})
+
+test('follows the address', () => {
+  const { result } = renderHook(() => useRoute(true))
+  act(() => { location.hash = 'sites/docs'; window.dispatchEvent(new Event('hashchange')) })
+  expect(result.current).toMatchObject({ page: { id: 'sites' }, site: 'docs' })
+})

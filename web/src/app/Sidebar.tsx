@@ -1,20 +1,26 @@
 import { KeyRound, LogOut } from 'lucide-react'
-import { useState } from 'react'
-import { api } from '../lib.ts'
+import { api, type ApiError } from '../lib.ts'
 import type { Me } from '../types.ts'
 import { DotStatus, type Tone } from '../ui/Status.tsx'
 import { ThemeSwitch } from '../ui/ThemeSwitch.tsx'
+import { useToast } from '../ui/toast.tsx'
 import { Mark } from './Mark.tsx'
-import { PasswordModal } from './Password.tsx'
 import { groupsFor, type Page } from './routes.ts'
 
-interface Props { me: Me; vpsName: string; status: { tone: Tone; text: string }; page: Page; onNavigate?: () => void; onSignOut: () => void }
+interface Props { me: Me; vpsName: string; status: { tone: Tone; text: string }; page: Page; onNavigate?: () => void; onChangePassword: () => void; onSignOut: () => void }
 
 const row = 'flex h-9 w-full items-center gap-2.5 rounded-control px-3 text-small transition-colors'
 const quiet = 'text-text-secondary hover:bg-hover hover:text-text'
 
-export function Sidebar({ me, vpsName, status, page, onNavigate, onSignOut }: Props) {
-  const [isChanging, setIsChanging] = useState(false)
+export function Sidebar({ me, vpsName, status, page, onNavigate, onChangePassword, onSignOut }: Props) {
+  const toast = useToast()
+  const signOut = () => {
+    void api('/logout', 'POST').then(onSignOut, ({ status, message }: ApiError) => {
+      // The session may still work, so the page must not look as if it had ended.
+      if (status === 401) onSignOut()
+      else toast(`Could not sign out. ${message}`, true)
+    })
+  }
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-5">
@@ -38,13 +44,12 @@ export function Sidebar({ me, vpsName, status, page, onNavigate, onSignOut }: Pr
       </nav>
       <div className="shrink-0 border-t border-line px-3 py-2">
         <div className="flex h-9 items-center justify-between pl-3 text-small text-text-secondary">Theme<ThemeSwitch /></div>
-        <button type="button" className={`${row} ${quiet}`} onClick={() => setIsChanging(true)}>
+        <button type="button" className={`${row} ${quiet}`} onClick={onChangePassword}>
           <KeyRound aria-hidden size={16} />Change password
         </button>
-        <button type="button" className={`${row} ${quiet}`} onClick={() => { void api('/logout', 'POST').catch(() => {}).then(onSignOut) }}>
+        <button type="button" className={`${row} ${quiet}`} onClick={signOut}>
           <LogOut aria-hidden size={16} /><span className="truncate">Sign out{me.isOwner ? '' : ` ${me.name}`}</span>
         </button>
-        {isChanging && <PasswordModal onClose={() => setIsChanging(false)} />}
       </div>
     </div>
   )

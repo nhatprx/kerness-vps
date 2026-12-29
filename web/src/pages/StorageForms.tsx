@@ -4,7 +4,7 @@ import type { Bucket, StorageKey, StorageRight, StorageRights } from '../types.t
 import { Button } from '../ui/Button.tsx'
 import { LabelledField, LabelledSelect } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
-import { useAction } from '../ui/useAction.ts'
+import { useAction, useCopy, useWhileShown } from '../ui/useAction.ts'
 import { hostOf, TokenField } from './ProjectDomains.tsx'
 
 interface BucketProps { bucket: Bucket | null; roomGB: number; onSaved: () => Promise<void>; onClose: () => void }
@@ -15,12 +15,13 @@ export function BucketModal({ bucket, roomGB, onSaved, onClose }: BucketProps) {
   const [limit, setLimit] = useState(String(bucket?.limitGB ?? Math.max(1, Math.min(10, roomGB))))
   const [origins, setOrigins] = useState(bucket?.origins.join('\n') ?? '')
   const { isPending, run } = useAction()
+  const close = useWhileShown(onClose)
   const save = async () => {
     const rest = { limitGB: Number(limit), origins: origins.split('\n').map(line => line.trim().toLowerCase().replace(/\/$/, '')).filter(Boolean) }
     const isDone = await run(() => bucket ? api(`/storage/buckets/${bucket.name}`, 'PUT', rest) : api('/storage/buckets', 'POST', { name, ...rest }))
     if (!isDone) return
     await onSaved()
-    onClose()
+    close()
   }
   return (
     <Modal title={bucket ? `Change ${bucket.name}` : 'Create bucket'} submitLabel={bucket ? 'Save' : 'Create'} isPending={isPending} onSubmit={save} onClose={onClose}>
@@ -43,6 +44,7 @@ export function KeyModal({ current, buckets, onSaved, onCreated, onClose }: KeyP
   const [name, setName] = useState('')
   const [rights, setRights] = useState<StorageRights>(current?.rights ?? {})
   const { isPending, run } = useAction()
+  const close = useWhileShown(onClose)
   const change = (bucket: string, right: string) => {
     const { [bucket]: _, ...others } = rights
     setRights(right ? { ...others, [bucket]: right as StorageRight } : others)
@@ -54,7 +56,7 @@ export function KeyModal({ current, buckets, onSaved, onCreated, onClose }: KeyP
       onCreated({ ...made, name: name.trim(), bucket: Object.keys(rights).sort()[0] ?? '' })
     }
     await onSaved()
-    if (current) onClose()
+    if (current) close()
   })
   return (
     <Modal title={current ? `Rights of ${current.name}` : 'Create key'} submitLabel={current ? 'Save' : 'Create'} isPending={isPending} onSubmit={save} onClose={onClose}>
@@ -69,7 +71,7 @@ const INSIDE = 'http://127.0.0.1:3900'
 
 /** What an app needs to know, with the key if it was just made. */
 export function AppSettingsModal({ created, region, addresses, onClose }: { created: NewKey | null; region: string; addresses: string[]; onClose: () => void }) {
-  const { run } = useAction()
+  const copy = useCopy()
   const text = [
     `AWS_ENDPOINT_URL=${INSIDE}`, `AWS_REGION=${region}`, `AWS_DEFAULT_REGION=${region}`, `AWS_ACCESS_KEY_ID=${created?.id ?? 'ID_OF_THE_KEY'}`, `AWS_SECRET_ACCESS_KEY=${created?.secret ?? 'SECRET_OF_THE_KEY'}`,
     `S3_BUCKET=${created?.bucket || 'NAME_OF_THE_BUCKET'}`, 'S3_FORCE_PATH_STYLE=true',
@@ -77,7 +79,7 @@ export function AppSettingsModal({ created, region, addresses, onClose }: { crea
   ].join('\n')
   return (
     <Modal title={created ? `Key for ${created.name}` : 'App settings'} size="medium" onClose={onClose}
-      footer={<Button look="primary" onClick={() => run(() => navigator.clipboard.writeText(text), 'Copied')}>Copy</Button>}>
+      footer={<Button look="primary" onClick={() => copy(text)}>Copy</Button>}>
       {created && <p className="text-text">The secret is shown only once. Copy it now.</p>}
       <pre tabIndex={0} aria-label="Settings to copy" className="overflow-auto rounded-control border border-line bg-page p-3 font-mono text-micro">{text}</pre>
       <p>Put these in the settings (.env) of your app. S3 libraries of Amazon read the names that start with AWS by themselves. Turn on path style in the library, often called forcePathStyle.</p>
@@ -91,11 +93,12 @@ export function AddressModal({ hasToken, onChanged, onClose }: { hasToken: boole
   const [name, setName] = useState('')
   const [token, setToken] = useState('')
   const { isPending, run } = useAction()
+  const close = useWhileShown(onClose)
   const add = async () => {
     const domain = hostOf(name)
     const isDone = await run(() => api(`/storage/domains/${encodeURIComponent(domain)}`, 'PUT', { token: token.trim() }), `${domain} is set up. It can take a minute before it works.`)
     await onChanged()
-    if (isDone) onClose()
+    if (isDone) close()
   }
   return (
     <Modal title="Add public address" size="medium" submitLabel="Add" isPending={isPending} onSubmit={add} onClose={onClose}>

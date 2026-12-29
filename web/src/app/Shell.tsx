@@ -1,5 +1,5 @@
 import { Menu, X } from 'lucide-react'
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { usePoll } from '../lib.ts'
 import { BackupsPage } from '../pages/BackupsPage.tsx'
 import { DevicesPage } from '../pages/DevicesPage.tsx'
@@ -20,6 +20,7 @@ import type { Me, Snapshot } from '../types.ts'
 import { IconButton } from '../ui/IconButton.tsx'
 import { Loading, Notice } from '../ui/Notice.tsx'
 import type { Tone } from '../ui/Status.tsx'
+import { PasswordModal } from './Password.tsx'
 import { useRoute, type Route } from './routes.ts'
 import { Sidebar } from './Sidebar.tsx'
 import { useLive } from './useLive.ts'
@@ -81,13 +82,22 @@ interface FrameProps extends ShellProps { route: Route; vpsName: string; status:
 /** The frame of every page after signing in. On a wide screen a page fits the window, and only frames scroll. */
 function Frame({ me, route: { page, project, site }, vpsName, status, isOnline, onSignOut, children }: FrameProps) {
   const drawer = useRef<HTMLDialogElement>(null)
+  const [isChanging, setIsChanging] = useState(false)
   const trail = project ? <><a href="#projects" className="hover:text-text">Projects</a><span aria-hidden className="mx-2 text-text-faint">/</span>{project}
     <span aria-hidden className="mx-2 text-text-faint">/</span></>
     : site ? <><a href="#sites" className="hover:text-text">Sites</a><span aria-hidden className="mx-2 text-text-faint">/</span></> : null
   const part = project ?? site
   useEffect(() => { document.title = `${part ? `${part}: ` : ''}${page.name} | VPS Control` }, [page, part])
 
-  const sidebar = <Sidebar me={me} vpsName={vpsName} status={status} page={page} onSignOut={onSignOut} onNavigate={() => drawer.current?.close()} />
+  // On a wide screen the menu is hidden, but as an open modal it would still block the page. The width is that of `lg:hidden`.
+  useEffect(() => {
+    const wide = matchMedia('(min-width: 64rem)')
+    const close = () => drawer.current?.close()
+    wide.addEventListener('change', close)
+    return () => wide.removeEventListener('change', close)
+  }, [])
+
+  const sidebar = <Sidebar me={me} vpsName={vpsName} status={status} page={page} onSignOut={onSignOut} onChangePassword={() => setIsChanging(true)} onNavigate={() => drawer.current?.close()} />
   return (
     <div className="flex h-dvh overflow-hidden">
       <aside className="w-60 shrink-0 border-r border-line bg-panel max-lg:hidden">{sidebar}</aside>
@@ -106,6 +116,8 @@ function Frame({ me, route: { page, project, site }, vpsName, status, isOnline, 
           {children}
         </main>
       </div>
+      {/* Not in the sidebar, which can get hidden when the window changes: an open modal in there would block the page unseen. */}
+      {isChanging && <PasswordModal onClose={() => setIsChanging(false)} />}
     </div>
   )
 }

@@ -261,7 +261,8 @@ gh repo clone nhatprx/nhatprx-vps
 cd nhatprx-vps
 npm ci
 npm run build     # first, because Go embeds web/dist
-npm run check     # TypeScript
+npm run check     # TypeScript, also of the tests
+npm test          # the dashboard, against a stand-in for the server (web/test)
 go vet ./...
 GOOS=windows go vet ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect
 go test ./...

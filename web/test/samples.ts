@@ -1,0 +1,149 @@
+import type {
+  BackupState, BackupVersions, Bucket, Container, Device, DomainState, DynDNS, EventRow, HistoryPoint, Host, Me, Person, PoolState, Process, Project, ProjectList, Service,
+  SettingsView, Site, Snapshot, StorageState, UpdateState,
+} from '../src/types.ts'
+import type { Answers } from './server.ts'
+
+const GB = 1024 ** 3
+export const NOW = new Date(2026, 11, 29, 14, 5).getTime()
+const HOUR = 3_600_000
+
+export const owner: Me = { name: 'admin', isOwner: true, mustChoosePassword: false, rights: {} }
+export const member: Me = { name: 'lan', isOwner: false, mustChoosePassword: false, rights: { shop: 'manage', blog: 'view' } }
+
+const events: EventRow[] = [
+  { id: 3, ts: NOW, kind: 'action', message: 'Restarted shop', ok: true, person: 'admin' },
+  { id: 2, ts: NOW - HOUR, kind: 'alert', message: 'The disk is 91% full', ok: false, person: '' },
+  { id: 1, ts: NOW - 2 * HOUR, kind: 'auth', message: 'Wrong password', ok: false, person: 'lan' },
+]
+
+export const snapshot: Snapshot = {
+  ts: NOW, vmName: 'home-vps', guestError: null,
+  guest: {
+    hostname: 'vps', os: 'Ubuntu 26.04 LTS', cpu: 12.5, cores: 4, load: [0.5, 0.4, 0.3], memTotal: 8 * GB, memUsed: 3 * GB, swapTotal: 0, swapUsed: 0,
+    diskTotal: 100 * GB, diskUsed: 40 * GB, rx: 2048, tx: 1024, uptimeSec: 90_000,
+  },
+  machine: { cpu: 20, memTotal: 32 * GB, memUsed: 16 * GB, temperature: null, disks: [{ name: 'C:', total: 500 * GB, used: 480 * GB }] },
+  sites: [
+    { url: 'https://shop.example.com', ok: true, status: 200, latencyMs: 35, error: null, checkedAt: NOW },
+    { url: 'https://blog.example.com', ok: false, status: 502, latencyMs: null, error: null, checkedAt: NOW },
+    { url: 'https://new.example.com', ok: null, status: null, latencyMs: null, error: null, checkedAt: null },
+  ],
+  activeAlerts: ['The disk is 91% full'], lastEvent: events[0]!,
+}
+
+const project = (name: string, more: Partial<Project>): Project => ({
+  name, state: 'running', busy: null, image: 'ubuntu/26.04', ip: '10.10.0.2', createdAt: NOW, limits: { cpu: 2, memoryGB: 2, diskGB: 20 },
+  usage: { cpu: 10, memory: GB, disk: null }, storage: false, ...more,
+})
+export const projects: ProjectList = {
+  projects: [
+    project('shop', { storage: true }),
+    project('blog', { state: 'stopped', ip: null, usage: null }),
+    project('new', { state: 'other', busy: 'Creating', ip: null, usage: null, image: 'gone/1' }),
+  ],
+  capacity: { cpu: 4, memoryGB: 8, diskGB: 50, diskFreeGB: 45 }, images: [{ id: 'ubuntu/26.04', label: 'Ubuntu 26.04' }, { id: 'debian/13', label: 'Debian 13' }],
+}
+const domains: DomainState = {
+  hasToken: true, connected: true, error: null,
+  domains: [
+    { name: 'shop.example.com', project: 'shop', port: 3000 }, { name: 'old.example.com', project: 'gone', port: 80 },
+    { name: 'docs.example.com', site: 'docs' }, { name: 'lost.example.com', site: 'gone' }, { name: 'files.example.com', storage: true },
+  ],
+}
+
+const deployment = { commit: '0123456789abcdef', message: 'Change the title', createdAt: NOW, startedAt: NOW, finishedAt: NOW + 65_000, error: '', kept: true }
+const sites: Site[] = [
+  {
+    name: 'docs', repository: 'someone/docs', branch: 'main', private: true, command: 'npm run build', output: 'dist', singlePage: false, env: ['VITE_API'], key: 'ssh-ed25519 AAAA docs', live: 2, error: '',
+    deployments: [{ ...deployment, number: 3, state: 'failed', error: 'npm ended with 1', kept: false }, { ...deployment, number: 2, state: 'ready' }, { ...deployment, number: 1, state: 'ready', message: '' }],
+  },
+  { name: 'plain', repository: 'someone/plain', branch: 'main', private: false, command: '', output: '.', singlePage: true, env: [], key: '', live: 0, error: 'GitHub did not answer', deployments: [] },
+]
+
+const bucket: Bucket = { name: 'photos', createdAt: NOW, bytes: 5 * GB, objects: 1200, limitGB: 10, origins: ['https://shop.example.com'] }
+const storage: StorageState = {
+  buckets: [bucket, { ...bucket, name: 'empty', bytes: 0, objects: 0, origins: [] }], roomGB: 30, paused: false, region: 'garage',
+  keys: [{ id: 'GK123', name: 'shop-key', createdAt: NOW, rights: { photos: 'write', empty: 'read' } }],
+}
+
+const item = { exists: true, snapshots: 7, snapshotSize: GB, lastSnapshot: NOW, snapshotError: '', copies: 3, lastCopy: NOW, copySize: 2 * GB, copyError: '' }
+const backups: BackupState = {
+  settings: { time: '03:00', zone: 'Asia/Tokyo', snapshotDays: 7, copyDays: 30, uploadMbit: 0 }, nextRun: NOW + HOUR, spaceFree: 60 * GB, spaceTotal: 100 * GB,
+  items: [
+    { ...item, kind: 'project', name: 'shop', label: 'shop' },
+    { ...item, kind: 'project', name: 'gone', label: 'gone', exists: false, snapshots: 0, lastSnapshot: 0 },
+    { ...item, kind: 'folder', name: 'dashboard', label: 'Dashboard', copyError: 'The bucket does not answer' },
+    { ...item, kind: 'folder', name: 'storage', label: 'Storage', snapshots: 0, snapshotSize: null, copies: 0 },
+  ],
+  place: { endpoint: 'https://s3.example.com', region: 'auto', bucket: 'copies', folder: 'vps', confirmed: true, size: 20 * GB, checkedAt: NOW, error: '', listed: true },
+  working: { what: 'Copying shop', done: GB, total: 4 * GB },
+}
+const versions: BackupVersions = {
+  snapshots: [{ name: 'auto-1', createdAt: NOW, automatic: true }, { name: 'mine', createdAt: NOW - HOUR, automatic: false }], copies: [{ id: 'abc', createdAt: NOW - 2 * HOUR, size: GB }],
+}
+
+const host: Host = {
+  connected: true,
+  status: { vmName: 'home-vps', cpu: 4, dynamicMemory: true, minGB: 2, maxGB: 8, memoryAssigned: 4 * GB, hostCPU: 16, hostMemory: 32 * GB, limitCPU: 12, limitMemoryGB: 24 },
+}
+export const pool: PoolState = {
+  condition: 'running', version: '1.2.0', newer: '1.3.0', hasData: true, step: '', error: '', repository: 'someone/agent-pool', isConnected: true, publicKey: 'ssh-ed25519 AAAA pool',
+}
+
+const people: Person[] = [
+  { id: 'owner', name: 'admin', isOwner: true, isDisabled: false, isTemporary: false, rights: {}, devices: ['laptop'] },
+  { id: 'p1', name: 'lan', isOwner: false, isDisabled: false, isTemporary: true, rights: { shop: 'manage', gone: 'view' }, devices: [] },
+  { id: 'p2', name: 'minh', isOwner: false, isDisabled: true, isTemporary: false, rights: {}, devices: ['phone'] },
+]
+const devices: Device[] = [
+  { name: 'laptop', person: 'admin', ip: '10.213.77.2', agent: false, current: true, online: true, lastSeen: NOW, createdAt: NOW },
+  { name: 'phone', person: 'minh', ip: '10.213.77.3', agent: false, current: false, online: false, lastSeen: null, createdAt: NOW },
+  { name: 'windows', person: '', ip: '10.213.77.4', agent: true, current: false, online: true, lastSeen: NOW, createdAt: NOW },
+]
+const containers: Container[] = [
+  { id: 'c1', name: 'cache', image: 'redis:8', state: 'running', status: 'Up 2 hours', ports: '6379/tcp', cpu: '0.5%', mem: '10MiB / 8GiB' },
+  { id: 'c2', name: 'job', image: 'job:1', state: 'exited', status: 'Exited (0)', ports: '', cpu: null, mem: null },
+]
+// More than one page of the table.
+const services: Service[] = [
+  { name: 'docker.service', active: 'active', sub: 'running', description: 'Docker' }, { name: 'broken.service', active: 'failed', sub: 'failed', description: 'Broken' },
+  ...Array.from({ length: 80 }, (_, i) => ({ name: `unit-${i}.service`, active: 'inactive', sub: 'dead', description: `Unit ${i}` })),
+]
+const processes: Process[] = [{ pid: 42, user: 'vps', cpu: 3.21, mem: 1, rss: 50_000_000, command: 'vps-control serve' }]
+
+export const settings: SettingsView = { cpuPercent: 90, memPercent: 85, diskPercent: 80, sustainMinutes: 5, telegramChatId: '123', sites: ['https://shop.example.com'], hasTelegramToken: true }
+export const update: UpdateState = {
+  current: '2026.12.29-1611', offer: { version: '2026.12.30-900', notes: 'Something new\nSomething better' }, checkedAt: NOW, error: null, deployKey: 'ssh-ed25519 AAAA update', isRunning: false,
+  run: { stage: 'done', version: '2026.12.29-1611', from: '2026.12.29-1553', at: NOW },
+}
+const dyndns: DynDNS = { name: 'vps.example.com', hasToken: true, ip: '203.0.113.5', error: null }
+// The second has a gap, as after a time that the VPS was off.
+const history: HistoryPoint[] = [
+  { ts: NOW - 120_000, cpu: 10, mem: 40, disk: 40, rx: 100, tx: 5000 }, { ts: NOW - 60_000, cpu: null, mem: null, disk: null, rx: null, tx: null }, { ts: NOW, cpu: 30, mem: 41, disk: 40, rx: 0, tx: 9000 },
+]
+const log = { text: 'The first line\nThe last line' }
+
+/** What a VPS in use answers. A page that asks for something new needs an example of it here. */
+export const answers: Answers = {
+  'GET /me': owner, 'GET /projects': projects, 'GET /domains': domains, 'GET /sites': sites, 'GET /storage': storage, 'GET /backups': backups, 'GET /host': host, 'GET /pool': pool,
+  'GET /people': people, 'GET /devices': devices, 'GET /containers': containers, 'GET /services': services, 'GET /processes': processes, 'GET /events/people': ['admin', 'minh'], 'GET /events': events,
+  'GET /settings': settings, 'GET /update': update, 'GET /endpoint': { endpoint: '203.0.113.5' }, 'GET /dyndns': dyndns,
+  'GET /history?range=1h': history, 'GET /history?range=24h': history, 'GET /history?range=7d': [],
+  'GET /projects/shop/backups': versions, 'GET /backups/folders/dashboard': versions,
+  'GET /services/logs?name=broken.service': log, 'GET /services/logs?name=agent-pool.service': log, 'GET /containers/logs?name=cache': log, 'GET /sites/docs/log?deployment=3': log,
+  'POST /backups/place/password': { password: 'seven-words' },
+}
+
+/** The same right after the installation, when there is nothing yet. */
+export const emptyAnswers: Answers = {
+  ...answers,
+  'GET /projects': { ...projects, projects: [] }, 'GET /domains': { domains: [], hasToken: false, connected: false, error: null } satisfies DomainState,
+  'GET /sites': [], 'GET /storage': { ...storage, buckets: [], keys: [] }, 'GET /backups': { ...backups, settings: { ...backups.settings, zone: '' }, items: [], place: null, working: null } satisfies BackupState,
+  // The first visit tells the VPS the time zone of its owner.
+  'PUT /backups': { ok: true },
+  'GET /host': { connected: false, status: null } satisfies Host, 'GET /pool': { ...pool, condition: 'missing', version: '', newer: '', hasData: false } satisfies PoolState,
+  'GET /people': [], 'GET /devices': [], 'GET /containers': [], 'GET /services': [], 'GET /processes': [], 'GET /events/people': ['admin', 'minh'], 'GET /events': [], 'GET /history?range=1h': [],
+  'GET /settings': { ...settings, sites: [], telegramChatId: '', hasTelegramToken: false }, 'GET /update': { current: '', offer: null, checkedAt: null, error: null, deployKey: '', run: null, isRunning: false } satisfies UpdateState,
+}
+export const emptySnapshot: Snapshot = { ts: NOW, vmName: 'home-vps', guest: null, guestError: null, machine: null, sites: [], activeAlerts: [], lastEvent: null }

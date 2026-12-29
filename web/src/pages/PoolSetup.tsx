@@ -7,13 +7,12 @@ import { Modal } from '../ui/Modal.tsx'
 import { Notice } from '../ui/Notice.tsx'
 import { Panel } from '../ui/Panel.tsx'
 import { useToast } from '../ui/toast.tsx'
-import { useAction } from '../ui/useAction.ts'
+import { useAction, useCopy, useWhileShown } from '../ui/useAction.ts'
 
 interface Props { pool: PoolState; onChanged: () => Promise<void> }
 
 /** In place of Agent Pool as long as it is not on the VPS. */
-export function InstallPool({ pool, onChanged }: Props) {
-  const [repository, setRepository] = useState(pool.repository)
+export function InstallPool({ pool, repository, onRepository, onChanged }: Props & { repository: string; onRepository: (name: string) => void }) {
   const [isDeleting, setIsDeleting] = useState(false)
   const { isPending, run } = useAction()
   const install = () => run(async () => { await api('/pool/install', 'POST', { repository: repository.trim() }); await onChanged() })
@@ -22,7 +21,7 @@ export function InstallPool({ pool, onChanged }: Props) {
       <Panel title="Install Agent Pool" className="max-w-180 shrink-0" footer={<Button look="primary" disabled={isPending} onClick={install}>Install</Button>}>
         <div className="flex flex-col gap-5 text-mini text-text-secondary">
           <p>Agent Pool lets all your computers share your Claude and Codex accounts. It is not on this VPS yet. The VPS downloads it from a private repository at GitHub, so GitHub has to know the VPS first.</p>
-          <Steps publicKey={pool.publicKey} repository={repository} onRepository={setRepository} last="Come back here and click Install. It takes a few minutes the first time." />
+          <Steps publicKey={pool.publicKey} repository={repository} onRepository={onRepository} last="Come back here and click Install. It takes a few minutes the first time." />
         </div>
       </Panel>
       {pool.hasData && <div className="flex max-w-180 shrink-0 flex-wrap items-center justify-between gap-3">
@@ -38,12 +37,13 @@ export function InstallPool({ pool, onChanged }: Props) {
 export function ConnectPool({ pool, onChanged, onClose }: Props & { onClose: () => void }) {
   const [repository, setRepository] = useState(pool.repository)
   const { isPending, run } = useAction()
+  const close = useWhileShown(onClose)
   const toast = useToast()
   const check = () => run(async () => {
     const { newer } = await api<PoolState>('/pool/check', 'POST', { repository: repository.trim() })
     toast(newer ? `Agent Pool ${newer} is out` : 'You have the newest version')
     await onChanged()
-    onClose()
+    close()
   })
   return (
     <Modal title="Connect to GitHub" size="medium" submitLabel="Check" isPending={isPending} onSubmit={check} onClose={onClose}>
@@ -56,7 +56,7 @@ export function ConnectPool({ pool, onChanged, onClose }: Props & { onClose: () 
 const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/
 
 function Steps({ publicKey, repository, onRepository, last }: { publicKey: string; repository: string; onRepository: (name: string) => void; last: string }) {
-  const { run } = useAction()
+  const copy = useCopy()
   const name = repository.trim()
   return (
     <ol className="flex flex-col gap-5">
@@ -68,7 +68,7 @@ function Steps({ publicKey, repository, onRepository, last }: { publicKey: strin
         <p>Copy the key of this VPS. It is not a secret: it only lets GitHub recognise the VPS.</p>
         <div className="mt-2 flex items-start gap-2">
           <code className="min-w-0 flex-1 rounded-control border border-line bg-page px-3 py-1.5 font-mono text-micro wrap-anywhere text-text">{publicKey}</code>
-          <Button onClick={() => run(() => navigator.clipboard.writeText(publicKey), 'Copied')}>Copy</Button>
+          <Button onClick={() => copy(publicKey)}>Copy</Button>
         </div>
       </Step>
       <Step number={3}>
@@ -91,9 +91,10 @@ export function RemovePool({ isOnlyAccounts = false, onChanged, onClose }: { isO
   const [accounts, setAccounts] = useState(isOnlyAccounts ? 'delete' : 'keep')
   const [typed, setTyped] = useState('')
   const { isPending, run } = useAction()
+  const close = useWhileShown(onClose)
   const deleteAccounts = accounts === 'delete'
   const remove = async () => {
-    if (await run(async () => { await api('/pool/remove', 'POST', { deleteAccounts }); await onChanged() })) onClose()
+    if (await run(async () => { await api('/pool/remove', 'POST', { deleteAccounts }); await onChanged() })) close()
   }
   return (
     <Modal title={isOnlyAccounts ? 'Delete the accounts?' : 'Remove Agent Pool?'} submitLabel={isOnlyAccounts ? 'Delete' : 'Remove'} isDanger

@@ -8,7 +8,7 @@ import { IconButton } from '../ui/IconButton.tsx'
 import { LabelledField, LabelledSelect } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
 import { useToast } from '../ui/toast.tsx'
-import { useAction } from '../ui/useAction.ts'
+import { useAction, useCopy, useWhileShown } from '../ui/useAction.ts'
 
 /** Where the tools put their result unless told otherwise. */
 const KINDS = [
@@ -41,6 +41,7 @@ export function SiteModal({ site, onSaved, onClose }: Props) {
   const [env, setEnv] = useState<Variable[]>(() => site?.env.map((name, id) => ({ id, name, value: null })) ?? [])
   const nextId = useRef(env.length)
   const { isPending, run } = useAction()
+  const close = useWhileShown(onClose)
   const toast = useToast()
   const set = (part: Partial<SiteConfig>) => setConfig(old => ({ ...old, ...part }))
   const setVariable = (id: number, part: Partial<Variable>) => setEnv(all => all.map(one => one.id === id ? { ...one, ...part } : one))
@@ -56,7 +57,9 @@ export function SiteModal({ site, onSaved, onClose }: Props) {
     if (new Set(names).size < names.length) return toast('Two variables have the same name.', true)
     const body = { ...wanted, env: Object.fromEntries(env.map(({ name, value }) => [name.trim(), value])) }
     const isDone = await run(() => site ? api(`/sites/${site.name}`, 'PUT', body) : api('/sites', 'POST', body), site ? `${site.name} is saved` : undefined)
-    if (isDone) await onSaved(wanted.name)
+    if (!isDone) return
+    await onSaved(wanted.name)
+    close()
   }
   return (
     <Modal title={site ? `Change ${site.name}` : 'Add site'} size="medium" submitLabel={site ? 'Save' : 'Add'} isPending={isPending} onSubmit={submit} onClose={onClose}>
@@ -103,12 +106,12 @@ const configOf = ({ name, repository, branch, private: isPrivate, command, outpu
 /** Shows the owner how to let the VPS read a private repository. */
 export function DeployKeyModal({ site: { name, repository, key }, onReload, onClose }: { site: Site; onReload: () => Promise<void>; onClose: () => void }) {
   const { isPending, run } = useAction()
-  const toast = useToast()
-  const copy = () => navigator.clipboard.writeText(key).then(() => toast('The key is copied'), () => toast('Could not copy. Select the text and copy it yourself.', true))
+  const close = useWhileShown(onClose)
+  const copy = useCopy()
   const check = async () => {
     const isDone = await run(() => api(`/sites/${name}/deploy`, 'POST'), 'GitHub accepts the key. The site is being built.')
     await onReload()
-    if (isDone) onClose()
+    if (isDone) close()
   }
   return (
     <Modal title={`Deploy key of ${name}`} size="medium" submitLabel="Check and deploy" isPending={isPending} onSubmit={check} onClose={onClose}>
@@ -120,7 +123,7 @@ export function DeployKeyModal({ site: { name, repository, key }, onReload, onCl
         <li>Come back here and press <em>Check and deploy</em>.</li>
       </ol>
       <LabelledField label="Key" rows={4} readOnly value={key} onFocus={e => e.target.select()} className="font-mono" />
-      <div><Button onClick={copy}>Copy key</Button></div>
+      <div><Button onClick={() => copy(key)}>Copy key</Button></div>
     </Modal>
   )
 }

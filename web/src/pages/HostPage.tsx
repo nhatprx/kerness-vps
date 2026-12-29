@@ -54,7 +54,7 @@ const draftOf = ({ cpu, minGB, maxGB, dynamicMemory }: HostStatus): Draft => ({
   cpu: String(cpu), minGB: String(dynamicMemory ? Math.ceil(minGB) : Math.min(2, maxGB)), maxGB: String(Math.ceil(maxGB)),
 })
 
-function ResourceForm({ status, isConnected, onSaved }: { status: HostStatus; isConnected: boolean; onSaved: () => void }) {
+function ResourceForm({ status, isConnected, onSaved }: { status: HostStatus; isConnected: boolean; onSaved: () => Promise<void> }) {
   // Null while nothing is typed, so the fields follow the VPS.
   const [typed, setTyped] = useState<Draft | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
@@ -66,7 +66,9 @@ function ResourceForm({ status, isConnected, onSaved }: { status: HostStatus; is
 
   const send = async (restart: boolean) => {
     await api('/host', 'PUT', { ...config, restart })
-    onSaved()
+    await onSaved()
+    // Unless something else was typed in the meantime.
+    setTyped(now => now === typed ? null : now)
   }
   const save = () => run(async () => {
     try { await send(false) } catch (e) {

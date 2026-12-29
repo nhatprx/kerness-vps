@@ -247,6 +247,7 @@ export interface BackupPlace {
   /** The owner has the password. Nothing is copied before that. */
   confirmed: boolean
   size: number
+  /** 0 when a new check is due, as after deleting copies. `size` is 0 until the first one. */
   checkedAt: number
   error: string
   /** The copies are known. That takes a moment after a start of the VPS. */

@@ -38,7 +38,7 @@ export function OutsidePlace({ place, days, isPending, onSetUp, onTest, onShowPa
           ['Service', endpoint],
           ['Bucket', `${bucket}, folder ${folder}`],
           ['Space used', size > 0 ? bytes(size) : 'Known after the first weekly check'],
-          ['Last check', size > 0 ? `${dateTime(checkedAt)}. Every week, old copies are deleted and a part of the data is read back.` : 'Not yet. Every week, old copies are deleted and a part of the data is read back.'],
+          ['Last check', `${size === 0 ? 'Not yet' : checkedAt === 0 ? 'A new check is due' : dateTime(checkedAt)}. Every week, old copies are deleted and a part of the data is read back.`],
         ]} />
       </Panel>
       {confirmed && <Panel title="After the loss of a VPS" className="shrink-0" footer={<Button disabled={isPending} onClick={onRestore}>Restore everything</Button>}>

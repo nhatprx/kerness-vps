@@ -1,0 +1,109 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { expect, test } from 'vitest'
+import { ProjectsPage } from '../src/pages/ProjectsPage.tsx'
+import { SettingsPage } from '../src/pages/SettingsPage.tsx'
+import { ToastProvider } from '../src/ui/toast.tsx'
+import { answers, member, owner, settings } from './samples.ts'
+import { refuse, serve } from './server.ts'
+
+// Only fields, because the bars in the table have a label too.
+const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label, { selector: 'input, select, textarea' }), { target: { value } })
+const value = (label: string) => screen.getByLabelText<HTMLInputElement>(label).value
+
+async function openSettings(more: object = {}) {
+  const requests = serve({ ...answers, ...more })
+  render(<ToastProvider><SettingsPage /></ToastProvider>)
+  await screen.findByLabelText('CPU above')
+  const saved = () => requests.filter(({ method }) => method === 'PUT').map(({ body }) => body)
+  return { saved, save: () => fireEvent.click(screen.getByRole('button', { name: 'Save' })) }
+}
+
+test('settings are sent as numbers and without empty lines, and a stored token is kept', async () => {
+  const { hasTelegramToken: _, ...stored } = settings
+  const { saved, save } = await openSettings({ 'PUT /settings': { ...settings, cpuPercent: 70 } })
+  expect([value('CPU above'), value('Chat ID'), value('Bot token'), value('One address per line')]).toEqual(['90', '123', '', 'https://shop.example.com'])
+  type('CPU above', '75')
+  type('Chat ID', ' 456 ')
+  type('One address per line', 'https://a.example.com\n\n  https://b.example.com \n')
+  save()
+  // What the server made of it is shown, not what was typed.
+  await waitFor(() => expect(value('CPU above')).toBe('70'))
+  expect(saved()).toEqual([{ ...stored, cpuPercent: 75, telegramChatId: '456', sites: ['https://a.example.com', 'https://b.example.com'] }])
+})
+
+test('a new token is sent once, and deleting it is something else than leaving it empty', async () => {
+  const { saved, save } = await openSettings({ 'PUT /settings': settings })
+  type('Bot token', ' 1:abc ')
+  save()
+  await waitFor(() => expect(value('Bot token')).toBe(''))
+  fireEvent.click(screen.getByRole('button', { name: 'Delete token' }))
+  await waitFor(() => expect(saved()).toHaveLength(2))
+  expect(saved()).toMatchObject([{ telegramToken: '1:abc' }, { telegramToken: null }])
+})
+
+test('settings that the server refuses stay as they were typed', async () => {
+  const { save } = await openSettings({ 'PUT /settings': refuse(400, 'That is not an address') })
+  type('One address per line', 'nonsense')
+  save()
+  expect((await screen.findByRole('alert')).textContent).toBe('That is not an address')
+  expect(value('One address per line')).toBe('nonsense')
+})
+
+test('settings out of range do not leave the browser', async () => {
+  const { saved, save } = await openSettings()
+  for (const wrong of ['', '5', '101']) {
+    type('CPU above', wrong)
+    save()
+  }
+  expect(saved()).toEqual([])
+})
+
+async function openProjects(me = owner) {
+  const requests = serve({ ...answers, 'POST /projects': { ok: true }, 'DELETE /projects/blog': { ok: true } })
+  render(<ToastProvider><ProjectsPage me={me} /></ToastProvider>)
+  await screen.findByRole('table', { name: 'Project' })
+  const row = (name: string) => within(screen.getAllByRole('row').find(one => one.textContent.startsWith(name))!)
+  return { sent: () => requests.filter(({ method }) => method !== 'GET'), row, actions: (name: string) => row(name).getAllByRole('button').slice(1).map(one => one.textContent) }
+}
+
+test('a project is created with a good and free name only', async () => {
+  const { sent } = await openProjects()
+  fireEvent.click(screen.getByRole('button', { name: 'Create project' }))
+  const create = () => fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+  type('Name', 'My shop')
+  create()
+  await screen.findByText(/^The name must start/)
+  type('Name', 'shop')
+  create()
+  await screen.findByText('A project named shop already exists.')
+  expect(sent()).toEqual([])
+  type('Name', 'shop-2')
+  type('Operating system', 'debian/13')
+  type('CPU', '3')
+  create()
+  await waitFor(() => expect(sent()).toEqual([{ method: 'POST', path: '/projects', body: { name: 'shop-2', image: 'debian/13', limits: { cpu: 3, memoryGB: 2, diskGB: 20 } } }]))
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('a project is deleted only after its name is typed', async () => {
+  const { sent, row } = await openProjects()
+  fireEvent.click(row('blog').getByRole('button', { name: 'Delete' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Delete project blog?' }))
+  fireEvent.change(dialog.getByLabelText('Type "blog" to confirm'), { target: { value: 'blog' } })
+  fireEvent.click(dialog.getByRole('button', { name: 'Delete' }))
+  await waitFor(() => expect(sent()).toEqual([{ method: 'DELETE', path: '/projects/blog', body: { confirm: 'blog' } }]))
+})
+
+test('members are offered what their right allows', async () => {
+  const { actions } = await openProjects(member)
+  expect(actions('shop')).toEqual(['Terminal', 'Restart', 'Stop'])
+  expect(actions('blog')).toEqual([])
+  expect(screen.queryByRole('button', { name: 'Create project' })).toBeNull()
+})
+
+test('the owner is offered everything, but nothing while a project is busy', async () => {
+  const { actions } = await openProjects()
+  expect(actions('shop')).toEqual(['Terminal', 'Change resources', 'Domains', 'Restart', 'Stop', 'Delete'])
+  expect(actions('blog')).toEqual(['Change resources', 'Domains', 'Start', 'Delete'])
+  expect(actions('new')).toEqual([])
+})

@@ -14,6 +14,9 @@ const STATES = {
   closed: { tone: 'neutral', text: 'Session closed' },
 } as const
 
+/** A long paste in parts, because the server takes at most 256 KB at once. No part ends inside a character. */
+const partsOf = (text: string) => text.match(/.{1,16000}/gsu) ?? []
+
 /** The terminal of the VPS, or of one project. */
 export function TerminalPage({ project }: { project: string | null }) {
   const box = useRef<HTMLDivElement>(null)
@@ -39,7 +42,7 @@ export function TerminalPage({ project }: { project: string | null }) {
     // The browser does not tell why a terminal was refused. The usual reason is the limit of the server.
     const ending = () => (wasOpen ? 'The terminal session is closed.' : 'The terminal did not open. Each person can have 10 open at a time.')
     ws.onclose = () => { if (isLive) { term.write(`\r\n\x1b[33m${ending()}\x1b[0m\r\n`); setState('closed') } }
-    term.onData(d => send({ t: 'data', d }))
+    term.onData(text => { for (const d of partsOf(text)) send({ t: 'data', d }) })
     term.onResize(size)
     const observer = new ResizeObserver(() => fit.fit())
     observer.observe(box.current!)

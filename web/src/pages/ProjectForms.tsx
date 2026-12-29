@@ -5,7 +5,7 @@ import type { Project, ProjectLimits, ProjectList } from '../types.ts'
 import { LabelledField, LabelledSelect } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
 import { useToast } from '../ui/toast.tsx'
-import { useAction } from '../ui/useAction.ts'
+import { useAction, useWhileShown } from '../ui/useAction.ts'
 
 type Capacity = ProjectList['capacity']
 /** As typed. */
@@ -51,10 +51,11 @@ interface LimitsProps { project: Project; capacity: Capacity; onSaved: () => voi
 export function LimitsModal({ project: { name, limits }, capacity, onSaved, onClose }: LimitsProps) {
   const [draft, setDraft] = useState(() => draftOf(limits))
   const { isPending, run } = useAction()
+  const close = useWhileShown(onClose)
   const save = async () => {
     if (!await run(() => api(`/projects/${name}`, 'PUT', limitsOf(draft)))) return
     onSaved()
-    onClose()
+    close()
   }
   return (
     <Modal title={`Resources of ${name}`} size="medium" submitLabel="Save" isPending={isPending} onSubmit={save} onClose={onClose}>

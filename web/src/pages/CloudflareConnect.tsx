@@ -116,7 +116,7 @@ const CLIENT_FACTS: [string, string][] = [
   ['Grant type', 'Authorization Code and Refresh Token'],
   ['Token authentication method', 'None (PKCE)'],
   ['Redirect URL', RETURN_TO],
-  ['Scopes', 'Zone Read, DNS Read, DNS Write, Cloudflare Tunnel Read, Cloudflare Tunnel Write'],
+  ['Scopes', 'Zone Read, DNS Read, DNS Write, Cloudflare Tunnel Read, Cloudflare Tunnel Write. The last two can be listed as Argo Tunnel'],
 ]
 
 function ClientModal({ current, onSaved, onClose }: { current: string; onSaved: () => Promise<void>; onClose: () => void }) {

@@ -126,7 +126,7 @@ const targetOf = ({ project, port, site, storage, pool }: Domain) =>
   site ? `Site ${site}` : storage ? 'Storage' : pool ? 'Agent Pool' : `Project ${project}, port ${port}`
 
 /** Makes links of the addresses at Cloudflare in a text of the server. */
-const WithLinks = ({ text }: { text: string }) => text.split(/(https:\/\/dash\.cloudflare\.com\/[^\s,]*[^\s,.])/).map((part, i) =>
+const WithLinks = ({ text }: { text: string }) => text.split(/(https:\/\/dash\.cloudflare\.com\/(?:[^\s,]*[^\s,.])?)/).map((part, i) =>
   i % 2 ? <a key={i} href={part} target="_blank" rel="noreferrer" className="underline underline-offset-2">{part}</a> : part)
 
 interface DisconnectProps { domains: Domain[]; address: string; onDone: (left: string) => Promise<void>; onClose: () => void }

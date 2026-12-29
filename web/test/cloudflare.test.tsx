@@ -225,7 +225,7 @@ test('disconnecting names what stops, and is confirmed by typing', async () => {
 
 test('what stays at Cloudflare is said on the page, with a link', async () => {
   let state = cloudflare
-  const left = 'These records stayed: shop.example.com. Remove them at https://dash.cloudflare.com/?to=/:account/dns. Not a link: https://evil.example/x'
+  const left = 'These records stayed: shop.example.com. Remove them at https://dash.cloudflare.com/?to=/:account/dns. Or https://dash.cloudflare.com/. Not a link: https://evil.example/x'
   const sent = start(cloudflare, { 'GET /cloudflare': () => state, 'GET /domains': { domains: [], connected: false, error: null },
     'POST /cloudflare/disconnect': () => { state = canSignIn; return { left } } })
   await facts()
@@ -236,7 +236,7 @@ test('what stays at Cloudflare is said on the page, with a link', async () => {
   click('Disconnect', await dialog('Disconnect Cloudflare?'))
   const notice = await screen.findByText(/^Cloudflare is disconnected\. These records stayed/)
   expect(notice.textContent).toBe(`Cloudflare is disconnected. ${left}`)
-  expect(within(notice).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['https://dash.cloudflare.com/?to=/:account/dns'])
+  expect(within(notice).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['https://dash.cloudflare.com/?to=/:account/dns', 'https://dash.cloudflare.com/'])
   expect(sent()).toEqual([['POST /cloudflare/disconnect', { removeDomains: false, removeAddress: false }]])
 })
 

@@ -56,8 +56,7 @@ async function serveConnected(page: Page) {
   await page.route('**/api/domains', route => route.fulfill({ json: { domains, connected: domains.length > 0, error: null } }))
   await page.route('**/api/dyndns', route => route.fulfill({ json: { name: 'vps.example.com', ip: '203.0.113.5', error: null } }))
   await page.route('**/api/cloudflare/disconnect', route => {
-    const old = state
-    state = { ...old, kind: '', since: 0, zones: [] }
+    state = { ...state, kind: '', since: 0, zones: [], error: null }
     domains = []
     return route.fulfill({ json: { left: 'These records stayed: shop.example.com. Remove them at https://dash.cloudflare.com/' } })
   })
@@ -96,6 +95,7 @@ for (const [name, look] of Object.entries({ light: {}, dark: { colorScheme: 'dar
     await check('disconnect')
     await ask.getByRole('button', { name: 'Disconnect' }).click()
     await expect(main).toContainText('These records stayed: shop.example.com')
+    await expect(main.getByRole('link', { name: 'https://dash.cloudflare.com/' })).toBeVisible()
     await check('left')
   })
 }

@@ -1,157 +1,127 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, usePoll } from '../lib.ts'
 import type { PoolState } from '../types.ts'
 import { ActionMenu } from '../ui/ActionMenu.tsx'
-import { Button, buttonClass } from '../ui/Button.tsx'
-import { LabelledField } from '../ui/LabelledField.tsx'
+import { Button } from '../ui/Button.tsx'
+import { ConfirmModal } from '../ui/ConfirmModal.tsx'
 import { LogModal } from '../ui/LogModal.tsx'
-import { Modal } from '../ui/Modal.tsx'
 import { Loading, Notice } from '../ui/Notice.tsx'
 import { Panel } from '../ui/Panel.tsx'
-import { Tabs } from '../ui/Tabs.tsx'
-import { useToast } from '../ui/toast.tsx'
-import { useAction, useCopy, useWhileShown } from '../ui/useAction.ts'
-import { ConnectPool, InstallPool, RemovePool } from './PoolSetup.tsx'
+import { useAction } from '../ui/useAction.ts'
+import { AddKey, ShareModal } from './PoolShare.tsx'
 
-/** The page of Agent Pool has a port of its own, on this computer and in the tunnel. */
-const PAGE = `http://${location.hostname}:8788/`
+const TERMS = 'https://code.claude.com/docs/en/legal-and-compliance'
+const SERVICE = 'vps-control-pool.service'
 
 export function PoolPage() {
   const { data, error, reload } = usePoll<PoolState>('/pool', 2_000)
-  // Kept here, because the form is away during an installation. The VPS remembers the name only when that has worked.
-  const [repository, setRepository] = useState<string | null>(null)
   if (!data) return <Loading error={error} />
-  const { condition, step } = data
   return (
     <>
       {error && <Notice tone="danger">{error}</Notice>}
-      {step && <Notice tone="info">{step}… You can leave this page. The VPS goes on by itself.</Notice>}
-      {data.error && <Notice tone="danger">{data.error}.</Notice>}
-      {condition === 'missing' ? !step && <InstallPool pool={data} repository={repository ?? data.repository} onRepository={setRepository} onChanged={reload} /> : <InstalledPool pool={data} onChanged={reload} />}
+      {data.condition === 'missing' ? <Notice tone="info">This version of VPS Control comes without Agent Pool.</Notice> : <Pool pool={data} onChanged={reload} />}
     </>
   )
 }
 
-const SERVICE = 'agent-pool.service'
+/** The page of Agent Pool has an address of its own. The dashboard gives out a new one each time, because it opens only once. */
+const openPool = async () => (await api<{ url: string }>('/pool/open', 'POST')).url
 
-function InstalledPool({ pool, onChanged }: { pool: PoolState; onChanged: () => Promise<void> }) {
-  const { condition, version, newer, step, repository, isConnected } = pool
-  const [open, setOpen] = useState<'key' | 'codex' | 'connect' | 'remove' | 'log' | null>(null)
+function Pool({ pool, onChanged }: { pool: PoolState; onChanged: () => Promise<void> }) {
+  const { condition, domain } = pool
+  const [open, setOpen] = useState<'share' | 'key' | 'erase' | 'log' | null>(null)
   const { isPending, run } = useAction()
-  const toast = useToast()
-  const isRunning = condition === 'running'
-  const act = (path: string, data: object) => run(async () => { await api(path, 'POST', data); await onChanged() })
-  const check = () => run(async () => {
-    const now = await api<PoolState>('/pool/check', 'POST', { repository })
-    await onChanged()
-    if (!now.newer) toast('You have the newest version')
-  })
+  const turn = (way: 'on' | 'off') => run(async () => { await api(`/pool/${way}`, 'POST'); await onChanged() })
+  const openTab = () => {
+    // Opened before the address is known: a browser blocks a window that does not follow at once on a click.
+    const tab = window.open('', '_blank')
+    void run(async () => {
+      if (!tab) throw new Error('The browser did not open a new tab')
+      tab.opener = null
+      try { tab.location.replace(await openPool()) } catch (e) { tab.close(); throw e }
+    })
+  }
   const close = () => setOpen(null)
+  const log = { name: 'View log', onSelect: () => setOpen('log') }
+  const turnOff = { name: 'Turn off', onSelect: () => { void turn('off') } }
+  const erase = { name: 'Delete everything', onSelect: () => setOpen('erase') }
+  const menu = <ActionMenu label="More for Agent Pool" actions={isPending ? [] : [...(condition === 'off' || condition === 'incomplete' ? [] : [log, turnOff]), erase]} />
   return (
     <>
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <p className="min-w-0 text-mini text-text-secondary">Agent Pool {version}. Your accounts stay on the VPS, and all your devices share them.{isRunning && ' If the frame below stays empty, update vps-connect on this computer.'}</p>
-        <div className="flex flex-wrap items-center gap-2">
-          {isRunning && <>
-            <a className={buttonClass()} href={PAGE} target="_blank" rel="noreferrer">Open in a new tab</a>
-            <Button onClick={() => setOpen('codex')}>Finish Codex sign-in</Button>
-            <Button look="primary" onClick={() => setOpen('key')}>Create key</Button>
-          </>}
-          <ActionMenu label="More for Agent Pool" actions={step || isPending ? [] : [
-            { name: 'Check for updates', onSelect: () => { if (isConnected) void check(); else setOpen('connect') } },
-            { name: 'View log', onSelect: () => setOpen('log') },
-            { name: 'Remove', onSelect: () => setOpen('remove') },
-          ]} />
+      {condition === 'running' && <>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
+          <p className="min-w-0 text-mini text-text-secondary">{describe(pool)}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button disabled={isPending} onClick={openTab}>Open in a new tab</Button>
+            <Button look="primary" onClick={() => setOpen('share')}>Share</Button>
+            {menu}
+          </div>
         </div>
-      </div>
-      {newer && !step && <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-frame border border-info-line bg-info-soft px-4 py-2 text-mini">
-        <p>Agent Pool {newer} is out. Your accounts stay as they are. Agent Pool is off for a few seconds during the update.</p>
-        <Button look="primary" disabled={isPending} onClick={() => act('/pool/install', { repository })}>Update</Button>
-      </div>}
-      {isRunning && <iframe key={version} title="Agent Pool" src={PAGE} allow="clipboard-write" className="min-h-120 w-full flex-1 rounded-frame border border-line" />}
-      {condition === 'starting' && !step && <Notice tone="info">Agent Pool is starting. This takes a few seconds.</Notice>}
-      {(condition === 'stopped' || condition === 'failing') && !step && (
-        <Panel title={condition === 'stopped' ? 'Agent Pool is stopped' : 'Agent Pool does not start'} footer={<>
-          <Button onClick={() => setOpen('log')}>View log</Button>
-          <Button look="primary" disabled={isPending} onClick={() => act('/services', { name: SERVICE, verb: condition === 'stopped' ? 'start' : 'restart' })}>{condition === 'stopped' ? 'Start' : 'Restart'}</Button>
+        <PoolFrame />
+      </>}
+      {condition === 'starting' && <div className="flex shrink-0 items-center gap-3"><div className="min-w-0 flex-1"><Notice tone="info">Agent Pool is starting. This takes a few seconds.</Notice></div>{menu}</div>}
+      {condition === 'failed' && (
+        <Panel title="Agent Pool does not start" actions={menu} className="max-w-180 shrink-0" footer={<>
+          <Button disabled={isPending} onClick={() => turn('off')}>Turn off</Button>
+          <Button look="primary" onClick={() => setOpen('log')}>View log</Button>
         </>}>
-          <p className="text-mini text-text-secondary">{condition === 'stopped'
-            ? 'It is installed, but somebody turned it off. Claude Code and Codex on your devices cannot use the shared accounts until you start it.'
-            : 'It is installed, but it stops again right after each start. The log says why. Your accounts are safe.'}</p>
+          <p className="text-mini text-text-secondary">It stops again right after each start. The VPS keeps trying, and the log says why it does not work. Your accounts are safe.</p>
         </Panel>
       )}
-      {open === 'key' && <AddKey onClose={close} />}
-      {open === 'codex' && <FinishCodex onClose={close} />}
-      {open === 'connect' && <ConnectPool pool={pool} onChanged={onChanged} onClose={close} />}
-      {open === 'remove' && <RemovePool onChanged={onChanged} onClose={close} />}
-      {open === 'log' && <LogModal name="agent-pool" path={`/services/logs?name=${SERVICE}`} onClose={close} />}
+      {condition === 'off' && (
+        <Panel title="Agent Pool is off" actions={menu} className="max-w-180 shrink-0" bodyClass="flex flex-col gap-3 p-4 text-mini text-text-secondary"
+          footer={<Button look="primary" disabled={isPending} onClick={() => turn('on')}>Turn on</Button>}>
+          <p>Agent Pool puts your Claude and Codex accounts behind one address, for all your computers and for programs on this VPS. It spreads the work over the accounts, and moves on when one runs out of quota.</p>
+          <p>Your accounts stay on the VPS. Each device gets a key of its own, which you can take back at any time. The rest of the dashboard works the same without Agent Pool.</p>
+          <Notice tone="warning">
+            Only for the accounts and devices of one person. The <a href={TERMS} target="_blank" rel="noreferrer" className="underline underline-offset-2">terms of Anthropic</a> and
+            those of OpenAI apply to every account. Sharing a personal subscription with other people breaks them, and a provider can end an account because of Agent Pool.
+          </Notice>
+        </Panel>
+      )}
+      {condition === 'incomplete' && (
+        <Panel title="Agent Pool is not complete" actions={menu} className="max-w-180 shrink-0">
+          <p className="text-mini text-text-secondary">It needs Node.js, and that could not be downloaded when the VPS was installed or updated. The next update tries again. Until then Agent Pool cannot run. Everything else works, and accounts from before are safe.</p>
+        </Panel>
+      )}
+      {domain && condition !== 'running' && condition !== 'starting' && (
+        <p className="max-w-180 shrink-0 text-mini text-text-secondary">
+          {domain} still leads to Agent Pool, so devices get an error there until it runs again.{' '}
+          <button type="button" className="underline underline-offset-2" disabled={isPending} onClick={() => run(async () => { await api(`/pool/domains/${domain}`, 'DELETE'); await onChanged() }, `${domain} is removed`)}>Remove this domain</button>
+        </p>
+      )}
+      {open === 'share' && <ShareModal pool={pool} onAddKey={() => setOpen('key')} onChanged={onChanged} onClose={close} />}
+      {open === 'key' && <AddKey domain={domain} onClose={close} />}
+      {open === 'log' && <LogModal name="Agent Pool" path={`/services/logs?name=${SERVICE}`} onClose={close} />}
+      {open === 'erase' && <ConfirmModal onClose={close} confirmation={{
+        title: 'Delete everything in Agent Pool?', button: 'Delete', isDanger: true, typeName: 'delete',
+        text: `All Claude and Codex sign-ins, device keys and settings of Agent Pool are deleted from this VPS${domain && `, and ${domain} no longer leads here`}. Devices and projects cannot use your accounts any more. Without a copy outside the VPS, this cannot be undone.\n\n`
+          // Deleting looks like the way out when somebody got hold of the VPS or a device, and it is not.
+          + 'Copies outside the VPS keep the sign-ins and device keys, and the last copy always stays. "Restore everything" on the Backups page brings them back. '
+          + 'If the sign-ins must stop working, also end them at Anthropic and OpenAI.',
+        action: async () => {
+          try {
+            if (condition !== 'off') await api('/pool/off', 'POST')
+            await api('/pool/erase', 'POST', { confirm: 'delete' })
+          } finally { await onChanged() } // it may be off, but not deleted
+        },
+      }} />}
     </>
   )
 }
 
-function AddKey({ onClose }: { onClose: () => void }) {
-  const [name, setName] = useState('')
-  const [key, setKey] = useState('')
-  const { isPending, run } = useAction()
-  const add = () => run(async () => setKey((await api<{ key: string }>('/pool/keys', 'POST', { name: name.trim() })).key))
-  if (key) return <NewKey name={name.trim()} value={key} onClose={onClose} />
-  return (
-    <Modal title="Create a key for a device" submitLabel="Create" isPending={isPending} onSubmit={add} onClose={onClose}>
-      <p>Each computer needs its own key, so that Claude Code or Codex there can use your accounts. vps-connect must be running on that computer.</p>
-      <LabelledField label="Device name" placeholder="MacBook" required maxLength={40} autoComplete="off" value={name} onChange={e => setName(e.target.value)} />
-    </Modal>
-  )
+function describe({ accounts, proxy }: PoolState) {
+  if (accounts === 0) return 'There is no account yet. Click Add account below.'
+  const count = `${accounts} account${accounts === 1 ? '' : 's'}`
+  return proxy ? `${count}, ready for your devices. Share says how they connect.` : `${count}, but the proxy is off, so no device can use ${accounts === 1 ? 'it' : 'them'}. Start it below.`
 }
 
-const API = 'http://localhost:8789'
-const TOOLS = {
-  claude: {
-    name: 'Claude Code', where: 'Add this to ~/.claude/settings.json. Choose Yes if Claude Code asks whether to use the API key.',
-    text: (key: string) => JSON.stringify({ env: { ANTHROPIC_BASE_URL: API, ANTHROPIC_API_KEY: key } }, null, 2),
-  },
-  vscode: {
-    name: 'VS Code', where: 'Add this to settings.json of VS Code or Cursor, then reload the window.',
-    text: (key: string) => `"claudeCode.environmentVariables": [
-  { "name": "ANTHROPIC_BASE_URL", "value": "${API}" },
-  { "name": "ANTHROPIC_API_KEY", "value": "${key}" }
-]`,
-  },
-  codex: {
-    name: 'Codex', where: 'Add this to ~/.codex/config.toml. The model_provider line goes at the top of the file.',
-    text: (key: string) => `model_provider = "agentpool"
-
-[model_providers.agentpool]
-name = "Agent Pool"
-base_url = "${API}/backend-api/codex"
-wire_api = "responses"
-http_headers = { "x-api-key" = "${key}" }`,
-  },
-}
-type Tool = keyof typeof TOOLS
-
-function NewKey({ name, value, onClose }: { name: string; value: string; onClose: () => void }) {
-  const [tool, setTool] = useState<Tool>('claude')
-  const copy = useCopy()
-  const { where, text } = TOOLS[tool]
-  return (
-    <Modal title={`Key for ${name}`} size="medium" onClose={onClose} footer={<Button look="primary" onClick={() => copy(text(value))}>Copy</Button>}>
-      <p>This key is shown only once. To remove it later, open Settings, then Connect, in Agent Pool.</p>
-      <Tabs<Tool> label="Tool" active={tool} onSelect={setTool} tabs={(Object.keys(TOOLS) as Tool[]).map(id => ({ id, name: TOOLS[id].name }))} />
-      <pre tabIndex={0} aria-label="Settings to copy" className="overflow-auto rounded-control border border-line bg-page p-3 font-mono text-micro">{text(value)}</pre>
-      <p>{where}</p>
-    </Modal>
-  )
-}
-
-function FinishCodex({ onClose }: { onClose: () => void }) {
-  const [address, setAddress] = useState('')
-  const { isPending, run } = useAction()
-  const close = useWhileShown(onClose)
-  const send = async () => { if (await run(() => api('/pool/codex', 'POST', { address }), 'Sent. See the result in Agent Pool')) close() }
-  return (
-    <Modal title="Finish Codex sign-in" submitLabel="Send" isPending={isPending} onSubmit={send} onClose={onClose}>
-      <p>In Agent Pool, click Add account, then Codex. Open the link and sign in. The browser ends on a localhost:1455 page that does not open. That is normal. Copy the address of that page and paste it here within 2 minutes.</p>
-      <LabelledField label="Address" placeholder="http://localhost:1455/auth/callback?code=…" required autoComplete="off" spellCheck={false} value={address} onChange={e => setAddress(e.target.value)} />
-    </Modal>
-  )
+function PoolFrame() {
+  const [url, setUrl] = useState('')
+  const [error, setError] = useState('')
+  const load = () => { setError(''); openPool().then(setUrl, (e: Error) => setError(e.message)) }
+  useEffect(load, [])
+  if (error) return <Notice tone="danger">{error}. <button type="button" className="underline underline-offset-2" onClick={load}>Try again</button></Notice>
+  if (!url) return <Loading error={null} />
+  return <iframe title="Agent Pool" src={url} allow="clipboard-write" className="min-h-120 w-full flex-1 rounded-frame border border-line" />
 }

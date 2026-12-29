@@ -36,6 +36,8 @@ export interface Snapshot {
   sites: SiteStatus[]
   activeAlerts: string[]
   lastEvent: EventRow | null
+  /** A version that the VPS can be updated to, or ''. */
+  newVersion: string
 }
 
 export interface HistoryPoint { ts: number; cpu: number | null; mem: number | null; disk: number | null; rx: number | null; tx: number | null }
@@ -58,6 +60,8 @@ export interface Project {
   usage: ProjectUsage | null
   /** Whether it can reach Storage. */
   storage: boolean
+  /** Whether it can use Agent Pool. Not there when the server cannot change it. */
+  pool?: boolean
 }
 export interface ProjectLimits { cpu: number; memoryGB: number; diskGB: number }
 /** cpu is a percentage of the project's own limit. memory and disk are bytes. disk is null until it is known. */
@@ -170,23 +174,14 @@ export interface HostStatus {
 }
 export interface HostConfig { cpu: number; minGB: number; maxGB: number }
 
-/** Agent Pool on the VPS. `failing` means that it starts again and again. */
+/** Agent Pool on the VPS. It is `missing` when this version comes without it, and `incomplete` when the program that runs it could not be downloaded. */
 export interface PoolState {
-  condition: 'missing' | 'stopped' | 'starting' | 'failing' | 'running'
-  /** '' while it is missing. */
-  version: string
-  /** A release to update to, or ''. */
-  newer: string
-  /** Accounts are on the VPS. They stay when only the program is removed. */
-  hasData: boolean
-  /** What the VPS is doing right now, or ''. */
-  step: string
-  /** Why the last work failed, or ''. */
-  error: string
-  repository: string
-  /** GitHub let the VPS read the repository before. */
-  isConnected: boolean
-  publicKey: string
+  condition: 'missing' | 'incomplete' | 'off' | 'starting' | 'running' | 'failed'
+  /** The part that answers the devices runs. It does so by itself when there is an account, unless the owner turned it off. */
+  proxy: boolean
+  accounts: number
+  /** The domain name for devices without vps-connect, or ''. */
+  domain: string
 }
 
 export interface Device { name: string; person: string; ip: string; agent: boolean; current: boolean; online: boolean; lastSeen: number | null; createdAt: number }
@@ -211,10 +206,18 @@ export interface UpdateState {
   offer: { version: string; notes: string } | null
   checkedAt: number | null
   error: string | null
-  /** The public half of the key that reads the repository, and "" without one. */
-  deployKey: string
   run: UpdateRun | null
   isRunning: boolean
+  /** The programs on the host computer, which look for their new version themselves. null while nothing is known about them. */
+  programs?: HostPrograms | null
+}
+export interface HostPrograms {
+  isConnected: boolean
+  /** '' for programs that are too old to say it, and for a build for development. */
+  version: string
+  /** They came with the part that can update them. */
+  canUpdate: boolean
+  run: UpdateRun | null
 }
 export interface UpdateRun {
   stage: 'starting' | 'downloading' | 'installing' | 'switching' | 'checking' | 'done' | 'refused' | 'undone'

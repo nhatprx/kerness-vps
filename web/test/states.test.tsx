@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { BackupsPage } from '../src/pages/BackupsPage.tsx'
@@ -6,13 +6,14 @@ import { DevicesPage } from '../src/pages/DevicesPage.tsx'
 import { DockerPage } from '../src/pages/DockerPage.tsx'
 import { HostPage } from '../src/pages/HostPage.tsx'
 import { PoolPage } from '../src/pages/PoolPage.tsx'
+import { ProjectsPage } from '../src/pages/ProjectsPage.tsx'
 import { ServicesPage } from '../src/pages/ServicesPage.tsx'
 import { SettingsPage } from '../src/pages/SettingsPage.tsx'
 import { SitesPage } from '../src/pages/SitesPage.tsx'
 import { TerminalPage } from '../src/pages/TerminalPage.tsx'
-import type { BackupState, BackupVersions, Host, PoolState, Site } from '../src/types.ts'
+import type { BackupState, BackupVersions, Host, Site } from '../src/types.ts'
 import { ToastProvider } from '../src/ui/toast.tsx'
-import { answers, NOW, pool, settings } from './samples.ts'
+import { answers, NOW, owner, pool, projects, settings } from './samples.ts'
 import { FakeSocket, refuse, serve, serveSockets, type Answers } from './server.ts'
 
 // What a page shows and sends when the VPS changes, or does not answer, while somebody is using it.
@@ -39,18 +40,62 @@ const figure = (name: string) => screen.getByText(name).parentElement!.textConte
 const backups = answers['GET /backups'] as BackupState
 const versions = answers['GET /projects/shop/backups'] as BackupVersions
 
-test('a repository that was typed stays after a failed installation', async () => {
-  const missing: PoolState = { ...pool, condition: 'missing', version: '', newer: '' }
-  const { server, sent } = await open(<PoolPage />, { 'GET /pool': missing, 'POST /pool/install': { ok: true } })
-  type('Repository of Agent Pool', 'me/my-pool')
-  server['GET /pool'] = { ...missing, step: 'Downloading' }
-  await click('Install')
-  expect(screen.queryByLabelText('Repository of Agent Pool')).toBeNull()
-  server['GET /pool'] = { ...missing, error: 'GitHub does not know the key' }
+test('Agent Pool that starts again gets a new address, and keeps the one it has while it runs', async () => {
+  let passes = 0
+  const { server } = await open(<PoolPage />, { 'POST /pool/open': () => ({ url: `http://localhost:8788/?pass=${++passes}` }) })
+  const address = () => screen.queryByTitle('Agent Pool')?.getAttribute('src')
+  expect(address()).toBe('http://localhost:8788/?pass=1')
+  server['GET /pool'] = { ...pool, accounts: 4 }
+  await pass(4000)
+  expect(address()).toBe('http://localhost:8788/?pass=1')
+  server['GET /pool'] = { ...pool, condition: 'starting' }
   await pass(2000)
-  expect(field('Repository of Agent Pool').value).toBe('me/my-pool')
-  await click('Install')
-  expect(sent().map(([, body]) => body)).toEqual([{ repository: 'me/my-pool' }, { repository: 'me/my-pool' }])
+  expect(address()).toBeUndefined()
+  server['GET /pool'] = pool
+  await pass(2000)
+  expect(address()).toBe('http://localhost:8788/?pass=2')
+})
+
+test('the key of a project is shown once, also when the question was closed before it came', async () => {
+  const answer = Promise.withResolvers<object>()
+  const { sent } = await open(<ProjectsPage me={owner} hasPool />, { 'PUT /projects/blog/pool': () => answer.promise })
+  expect(actions('shop')).toContain('Stop using Agent Pool')
+  await click('Use Agent Pool', row('blog'))
+  const question = screen.getByRole('dialog', { name: 'Use Agent Pool in blog?' })
+  await click('Use it', question)
+  expect(button('Use it', question).disabled).toBe(true)
+  await click('Close', question)
+  await act(async () => answer.resolve({ key: 'apd-secret' }))
+  await pass(0)
+  const text = within(screen.getByRole('dialog', { name: 'Key for blog' })).getByLabelText('Settings to copy').textContent
+  expect(JSON.parse(text)).toEqual({ env: { ANTHROPIC_BASE_URL: 'http://localhost:3466', ANTHROPIC_API_KEY: 'apd-secret' } })
+  await click('Close', screen.getByRole('dialog'))
+  expect(document.body.textContent).not.toContain('apd-secret')
+  expect(sent()).toEqual([['PUT /projects/blog/pool', { on: true }]])
+})
+
+test('a project stops using Agent Pool after a question, and a refusal is shown', async () => {
+  let isRefused = true
+  const { sent } = await open(<ProjectsPage me={owner} hasPool />, { 'PUT /projects/shop/pool': () => (isRefused ? refuse(502, 'The key could not be ended')() : { ok: true }) })
+  await click('Stop using Agent Pool', row('shop'))
+  await click('Stop using it')
+  expect(screen.getByRole('alert').textContent).toBe('The key could not be ended')
+  isRefused = false
+  await click('Stop using it')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(sent()).toEqual(Array(2).fill(['PUT /projects/shop/pool', { on: false }]))
+})
+
+test('projects do not offer Agent Pool when the VPS has none, or cannot change it', async () => {
+  const { server } = await open(<ProjectsPage me={owner} />)
+  const offers = () => screen.queryAllByRole('button', { name: /Agent Pool$/ })
+  expect(offers()).toEqual([])
+  cleanup()
+  server['GET /projects'] = { ...projects, projects: projects.projects.map(({ pool: _, ...rest }) => rest) }
+  render(<ToastProvider><ProjectsPage me={owner} hasPool /></ToastProvider>)
+  await pass(0)
+  expect(row('shop').textContent).not.toContain('Agent Pool')
+  expect(offers()).toEqual([])
 })
 
 test('a site that gets a new deploy key by a change shows it', async () => {

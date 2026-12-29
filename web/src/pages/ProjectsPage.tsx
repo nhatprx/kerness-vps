@@ -10,6 +10,7 @@ import { Status } from '../ui/Status.tsx'
 import { Table, TwoLines } from '../ui/Table.tsx'
 import { useAction } from '../ui/useAction.ts'
 import { DomainLink } from './DomainParts.tsx'
+import { ProjectKeyModal } from './PoolShare.tsx'
 import { DomainsModal } from './ProjectDomains.tsx'
 import { LimitsModal, NewProjectModal } from './ProjectForms.tsx'
 
@@ -20,7 +21,7 @@ const STATES = {
 } as const
 
 /** The server only sends the projects that `me` may see, and refuses all that is not offered here. */
-export function ProjectsPage({ me: { isOwner, rights } }: { me: Me }) {
+export function ProjectsPage({ me: { isOwner, rights }, hasPool = false }: { me: Me; hasPool?: boolean }) {
   const { data, error, reload } = usePoll<ProjectList>('/projects', 5000)
   const { data: web, error: webError, reload: reloadWeb } = usePoll<DomainState>('/domains', 5000)
   const { run } = useAction()
@@ -28,6 +29,8 @@ export function ProjectsPage({ me: { isOwner, rights } }: { me: Me }) {
   const [changing, setChanging] = useState<Project | null>(null)
   const [publishing, setPublishing] = useState<string | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
+  /** Of a project that just got Agent Pool. The server shows it only once. */
+  const [poolKey, setPoolKey] = useState<{ project: string; value: string } | null>(null)
   if (!data) return <Loading error={error} />
 
   /** Does not wait: the work can take minutes, and the list shows it as `busy`. */
@@ -39,19 +42,35 @@ export function ProjectsPage({ me: { isOwner, rights } }: { me: Me }) {
   const setState = (name: string, verb: Verb) => start(`/projects/${name}/state`, 'POST', { verb })
   const ask = (rest: Omit<Confirmation, 'action'>, action: () => void) => setConfirmation({ ...rest, action: async () => action() })
 
+  const askPool = ({ name, pool }: Project) => setConfirmation(pool ? {
+    title: `Stop using Agent Pool in ${name}?`, button: 'Stop using it',
+    text: 'Programs in the project can no longer use your accounts, and its key ends.',
+    action: async () => { await api(`/projects/${name}/pool`, 'PUT', { on: false }); await reload() },
+  } : {
+    title: `Use Agent Pool in ${name}?`, button: 'Use it',
+    text: 'Programs in the project can then use your Claude and Codex accounts, with a key made for it. Everybody who can open the project can read that key, so this only works for a project that you share with nobody.',
+    action: async () => {
+      const { key } = await api<{ key: string }>(`/projects/${name}/pool`, 'PUT', { on: true })
+      setPoolKey({ project: name, value: key })
+      await reload()
+    },
+  })
+
   const actionsOf = (project: Project): Action[] => {
     const { name, state, busy } = project
     if (busy || !(isOwner || rights[name] === 'manage')) return []
     const limits = { name: 'Change resources', onSelect: () => setChanging(project) }
     const domains = { name: 'Domains', onSelect: () => setPublishing(name) }
+    const changePool = { name: project.pool ? 'Stop using Agent Pool' : 'Use Agent Pool', onSelect: () => askPool(project) }
+    const settings = isOwner ? [limits, domains, ...(hasPool && project.pool !== undefined ? [changePool] : [])] : []
     const remove = { name: 'Delete', onSelect: () => ask({
       title: `Delete project ${name}?`, button: 'Delete', isDanger: true, typeName: name,
       text: 'This Linux machine and all data in it are deleted for good. This cannot be undone.',
     }, () => start(`/projects/${name}`, 'DELETE', { confirm: name })) }
-    if (state === 'stopped') return [...(isOwner ? [limits, domains] : []), { name: 'Start', onSelect: () => setState(name, 'start') }, ...(isOwner ? [remove] : [])]
+    if (state === 'stopped') return [...settings, { name: 'Start', onSelect: () => setState(name, 'start') }, ...(isOwner ? [remove] : [])]
     return [
       ...(state === 'running' ? [{ name: 'Terminal', onSelect: () => { location.hash = `terminal/${name}` } }] : []),
-      ...(isOwner ? [limits, domains] : []),
+      ...settings,
       { name: 'Restart', onSelect: () => ask({ title: `Restart ${name}?`, text: 'All apps in this project are interrupted for a moment.', button: 'Restart' }, () => setState(name, 'restart')) },
       { name: 'Stop', onSelect: () => ask({ title: `Stop ${name}?`, text: 'All apps in this project stop until you start it again. The data is kept.', button: 'Stop' }, () => setState(name, 'stop')) },
       ...(isOwner ? [remove] : []),
@@ -81,7 +100,7 @@ export function ProjectsPage({ me: { isOwner, rights } }: { me: Me }) {
           {create}
         </div>}
         columns={[
-          { name: 'Project', show: ({ name, image }) => <TwoLines main={name} sub={data.images.find(({ id }) => id === image)?.label ?? image} /> },
+          { name: 'Project', show: ({ name, image, pool }) => <TwoLines main={name} sub={`${data.images.find(({ id }) => id === image)?.label ?? image}${pool ? ', uses Agent Pool' : ''}`} /> },
           { name: 'State', width: 'w-36', show: ({ state, busy }) => <Status tone={busy ? 'info' : STATES[state].tone}>{busy ? `${busy}…` : STATES[state].text}</Status> },
           { name: 'Domains', width: 'w-40', show: ({ name }) => {
             const mine = web?.domains.filter(({ project }) => project === name) ?? []
@@ -95,6 +114,8 @@ export function ProjectsPage({ me: { isOwner, rights } }: { me: Me }) {
       {isCreating && <NewProjectModal list={data} onClose={() => setIsCreating(false)} onCreate={project => { setIsCreating(false); start('/projects', 'POST', project) }} />}
       {changing && <LimitsModal project={changing} capacity={data.capacity} onClose={() => setChanging(null)} onSaved={reload} />}
       {publishing && web && <DomainsModal target={{ project: publishing }} state={web} onChanged={reloadWeb} onClose={() => setPublishing(null)} />}
+      {/* The question before is still open when the key comes. */}
+      {poolKey && !confirmation && <ProjectKeyModal {...poolKey} onClose={() => setPoolKey(null)} />}
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
     </>
   )

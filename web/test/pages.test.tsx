@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, test } from 'vitest'
 import { groupsFor } from '../src/app/routes.ts'
 import { Shell } from '../src/app/Shell.tsx'
-import type { Snapshot } from '../src/types.ts'
+import type { PoolState, Snapshot } from '../src/types.ts'
 import { ToastProvider } from '../src/ui/toast.tsx'
 import { answers, emptyAnswers, emptySnapshot, member, owner, pool, snapshot } from './samples.ts'
 import { FakeSocket, refuse, serve, serveSockets, type Answers } from './server.ts'
@@ -55,9 +55,44 @@ describe('every page', () => {
 })
 
 describe('Agent Pool', () => {
-  test.for(['missing', 'stopped', 'starting', 'failing'] as const)('%s', async condition => {
+  const texts: Record<PoolState['condition'], RegExp> = {
+    missing: /^This version of VPS Control comes without Agent Pool/, incomplete: /^Agent Pool is not complete$/, off: /^Agent Pool is off$/, starting: /^Agent Pool is starting/,
+    running: /^3 accounts, ready for your devices/, failed: /^Agent Pool does not start$/,
+  }
+  test.for(Object.keys(texts) as PoolState['condition'][])('%s, and in the menu unless the VPS comes without it', async condition => {
     const main = await open('pool', { ...answers, 'GET /pool': { ...pool, condition } })
-    main.getByText({ missing: 'Install Agent Pool', stopped: 'Agent Pool is stopped', starting: /^Agent Pool is starting/, failing: 'Agent Pool does not start' }[condition])
+    main.getByText(texts[condition])
+    const links = menu().getAllByRole('link').map(({ textContent }) => textContent)
+    expect(links.includes('Agent Pool')).toBe(condition !== 'missing')
+    expect(links).toContain('Services')
+  })
+
+  test('stays in the menu while nobody knows', async () => {
+    await open('overview', { ...answers, 'GET /pool': refuse(502, 'Not there yet') })
+    menu().getByRole('link', { name: 'Agent Pool' })
+  })
+})
+
+describe('a new version', () => {
+  test('shows on the overview and in the menu, and leads to the settings', async () => {
+    const main = await open('overview')
+    expect(main.getByText(/^Version 1\.2\.0 is available/).textContent).toBe('Version 1.2.0 is available. See what is new')
+    expect(main.getByRole('link', { name: 'See what is new' }).getAttribute('href')).toBe('#settings')
+    within(menu().getByRole('link', { name: /^Settings/ })).getByRole('img', { name: 'Version 1.2.0 is available' })
+  })
+  test('is not there when there is none', async () => {
+    const main = await open('overview', answers, { ...snapshot, newVersion: '' })
+    expect(main.queryByText(/is available/)).toBeNull()
+    menu().getByRole('link', { name: 'Settings' })
+    expect(menu().queryByRole('img')).toBeNull()
+  })
+  test('is nothing for a member', async () => {
+    location.hash = 'projects'
+    serve({ ...answers, 'GET /me': member })
+    render(<ToastProvider><Shell me={member} onSignOut={() => {}} /></ToastProvider>)
+    await screen.findByRole('table', { name: 'Project' })
+    expect(menu().queryByRole('img')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Agent Pool$/ })).toBeNull()
   })
 })
 
@@ -88,10 +123,12 @@ const DIALOGS: [hash: string, button: string, row: string | null, title: string]
   ['docker', 'View log', 'cache', 'Log of cache'],
   ['services', 'View log', 'broken', 'Log of broken.service'],
   ['services', 'Stop', 'docker', 'Stop docker.service?'],
-  ['pool', 'Create key', null, 'Create a key for a device'],
-  ['pool', 'Finish Codex sign-in', null, 'Finish Codex sign-in'],
-  ['pool', 'View log', null, 'Log of agent-pool'],
-  ['pool', 'Remove', null, 'Remove Agent Pool?'],
+  ['projects', 'Use Agent Pool', 'blog', 'Use Agent Pool in blog?'],
+  ['projects', 'Stop using Agent Pool', 'shop', 'Stop using Agent Pool in shop?'],
+  ['backups', 'Restore', 'Agent Pool', 'Restore Agent Pool'],
+  ['pool', 'Share', null, 'Share Agent Pool with your devices'],
+  ['pool', 'View log', null, 'Log of Agent Pool'],
+  ['pool', 'Delete everything', null, 'Delete everything in Agent Pool?'],
   ['people', 'Add person', null, 'Add person'],
   ['people', 'Permissions', 'lan', 'Permissions of lan'],
   ['people', 'Add device', 'lan', 'Add device of lan'],
@@ -102,8 +139,7 @@ const DIALOGS: [hash: string, button: string, row: string | null, title: string]
   ['devices', 'Auto-update IP', null, 'Auto-update IP'],
   ['devices', 'Delete', 'phone', 'Delete phone?'],
   ['cloudflare', 'Disconnect', null, 'Disconnect Cloudflare?'],
-  ['settings', 'Update', null, 'Update to 2026.12.30-900?'],
-  ['settings', 'Delete key', null, 'Delete the deploy key?'],
+  ['settings', 'Update', null, 'Update to 1.2.0?'],
 ]
 const OUTSIDE: [button: string, title: string][] = [
   ['Change', 'Change the place'], ['Show password', 'Password of the backups'], ['Restore everything', 'Restore everything?'], ['Disconnect', 'Disconnect this place?'],

@@ -47,7 +47,7 @@ const OWNERS = [
 /** What the browser of a member gets when it asks for more than the pages offer. */
 async function expectOnlyMembersThings(page: Page) {
   await expect(page.getByRole('navigation').getByRole('link')).toHaveText(['Projects'])
-  for (const id of Object.keys(PAGES)) {
+  for (const id of [...Object.keys(PAGES), 'pool']) {
     await page.evaluate(id => { location.hash = id }, id)
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Projects')
   }

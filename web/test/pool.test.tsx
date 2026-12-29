@@ -3,17 +3,17 @@ import { expect, test, vi } from 'vitest'
 import { PoolPage } from '../src/pages/PoolPage.tsx'
 import type { PoolState } from '../src/types.ts'
 import { alerted, button, click, dialog, held, noDialog, open, type } from './owner.tsx'
-import { pool } from './samples.ts'
+import { cloudflare, noCloudflare, pool } from './samples.ts'
 import { refuse, type Answers } from './server.ts'
 
 /** `shown`: a text that says that the state has arrived. */
-async function poolPage(state: Partial<PoolState> = {}, more: Answers = {}, shown: RegExp = /^Agent Pool 1\.2\.0\./) {
+async function poolPage(state: Partial<PoolState> = {}, more: Answers = {}, shown: RegExp = /account.*ready for your devices/) {
   const sent = open(<PoolPage />, { 'GET /pool': { ...pool, ...state }, ...more })
   await screen.findByText(shown)
-  return sent
+  if (state.condition === undefined && !more['POST /pool/open']) await screen.findByTitle('Agent Pool')
+  // The page of Agent Pool needs an address each time, which is not what these tests are about.
+  return () => sent().filter(({ path }) => path !== '/pool/open')
 }
-const missing = { condition: 'missing', version: '', newer: '', hasData: false } as const
-const installPage = (more: Answers = {}, state: Partial<PoolState> = {}) => poolPage({ ...missing, ...state }, more, /^Agent Pool lets all your computers/)
 const status = async () => (await screen.findByRole('status')).textContent
 
 function clipboard() {
@@ -22,32 +22,89 @@ function clipboard() {
   return writeText
 }
 
-test('installing sends the repository without spaces, and is blocked meanwhile', async () => {
-  const install = held()
-  const sent = await installPage({ 'POST /pool/install': install.answer })
-  type('Repository of Agent Pool', ' other/pool ')
-  expect(screen.getByRole('link', { name: 'Open the page at GitHub' }).getAttribute('href')).toBe('https://github.com/other/pool/settings/keys/new')
-  click('Install')
-  expect(button('Install').disabled).toBe(true)
-  click('Install')
-  install.resolve(refuse(502, 'GitHub does not know this VPS')())
-  expect(await alerted()).toBe('GitHub does not know this VPS')
-  expect(button('Install').disabled).toBe(false)
-  expect(sent()).toEqual([{ method: 'POST', path: '/pool/install', body: { repository: 'other/pool' } }])
+test('says what Agent Pool is and that it is for one person, before it is turned on', async () => {
+  const on = held()
+  const sent = await poolPage({ condition: 'off', proxy: false, accounts: 0, domain: '' }, { 'POST /pool/on': on.answer }, /^Agent Pool is off$/)
+  screen.getByText(/^Only for the accounts and devices of one person/)
+  expect(screen.getByRole('link', { name: 'terms of Anthropic' }).getAttribute('href')).toBe('https://code.claude.com/docs/en/legal-and-compliance')
+  expect(screen.queryByTitle('Agent Pool')).toBeNull()
+  click('Turn on')
+  expect(button('Turn on').disabled).toBe(true)
+  click('Turn on')
+  on.resolve(refuse(409, 'Node.js is missing')())
+  expect(await alerted()).toBe('Node.js is missing')
+  expect(button('Turn on').disabled).toBe(false)
+  expect(sent()).toEqual([{ method: 'POST', path: '/pool/on', body: undefined }])
 })
 
-test('the key of the VPS can be copied', async () => {
-  const copied = clipboard()
-  await installPage()
-  click('Copy')
-  expect(await status()).toBe('Copied')
-  expect(copied.mock.calls).toEqual([[pool.publicKey]])
+test('without Node it cannot be turned on, and says when it is tried again', async () => {
+  await poolPage({ condition: 'incomplete' }, {}, /^Agent Pool is not complete$/)
+  screen.getByText(/The next update tries again/)
+  expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull()
 })
 
-test('old accounts are deleted only after "delete" is typed', async () => {
-  const sent = await installPage({ 'POST /pool/remove': { ok: true } }, { hasData: true })
-  click('Delete accounts')
-  const ask = await dialog('Delete the accounts?')
+test('a version without Agent Pool offers nothing', async () => {
+  await poolPage({ condition: 'missing' }, {}, /comes without Agent Pool/)
+  expect(screen.queryAllByRole('button')).toEqual([])
+})
+
+test('one that does not start shows its log, and can be turned off', async () => {
+  const sent = await poolPage({ condition: 'failed' }, { 'POST /pool/off': { ok: true } }, /^Agent Pool does not start$/)
+  const [first] = screen.getAllByRole('button', { name: 'View log' })
+  first!.click()
+  expect(within(await dialog('Log of Agent Pool')).getByLabelText('Log text')).toBeTruthy()
+  screen.getAllByRole('button', { name: 'Turn off' }).at(-1)!.click()
+  await waitFor(() => expect(sent()).toEqual([{ method: 'POST', path: '/pool/off', body: undefined }]))
+})
+
+test.for([
+  [{ accounts: 0 }, 'There is no account yet. Click Add account below.'],
+  [{ accounts: 1 }, '1 account, ready for your devices. Share says how they connect.'],
+  [{ accounts: 1, proxy: false }, '1 account, but the proxy is off, so no device can use it. Start it below.'],
+  [{ accounts: 2, proxy: false }, '2 accounts, but the proxy is off, so no device can use them. Start it below.'],
+] as const)('says how it is: %o', async ([state, text]) => {
+  await poolPage(state, {}, new RegExp(`^${text.replaceAll('.', '\\.')}$`))
+})
+
+test('its page is shown at the address that the dashboard gives out, and says why there is none', async () => {
+  let tries = 0
+  await poolPage({}, { 'POST /pool/open': () => (tries++ ? { url: 'http://localhost:8788/?pass=second' } : refuse(503, 'The update is not finished yet')()) })
+  await screen.findByText(/^The update is not finished yet\./)
+  click('Try again')
+  expect((await screen.findByTitle('Agent Pool')).getAttribute('src')).toBe('http://localhost:8788/?pass=second')
+})
+
+test('a tab of its own is opened at once, gets a new address, and is closed when there is none', async () => {
+  const tab = { opener: window as unknown, close: vi.fn(), location: { replace: vi.fn() } }
+  const opened = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window)
+  let passes = 0
+  await poolPage({}, { 'POST /pool/open': () => (++passes < 3 ? { url: `http://localhost:8788/?pass=${passes}` } : refuse(502, 'Agent Pool does not answer')()) })
+  await screen.findByTitle('Agent Pool')
+  click('Open in a new tab')
+  expect(opened.mock.calls).toEqual([['', '_blank']])
+  await waitFor(() => expect(tab.location.replace.mock.calls).toEqual([['http://localhost:8788/?pass=2']]))
+  // The other page must not reach back into the dashboard.
+  expect(tab.opener).toBeNull()
+  await waitFor(() => expect(button('Open in a new tab').disabled).toBe(false))
+  click('Open in a new tab')
+  expect(await alerted()).toBe('Agent Pool does not answer')
+  expect(tab.close).toHaveBeenCalledOnce()
+})
+
+test('says so when the browser opens no tab', async () => {
+  vi.spyOn(window, 'open').mockReturnValue(null)
+  await poolPage()
+  click('Open in a new tab')
+  expect(await alerted()).toBe('The browser did not open a new tab')
+})
+
+test('everything is deleted only after "delete" is typed, and it is turned off before', async () => {
+  const sent = await poolPage({}, { 'POST /pool/off': { ok: true }, 'POST /pool/erase': { ok: true } })
+  click('Delete everything')
+  const ask = await dialog('Delete everything in Agent Pool?')
+  within(ask).getByText(/deleted from this VPS, and agents\.example\.com no longer leads here/)
+  // The copies outside still have everything, so nobody may take this for the end of a stolen sign-in.
+  within(ask).getByText(/Copies outside the VPS keep the sign-ins and device keys, and the last copy always stays\..*also end them at Anthropic and OpenAI\./s)
   for (const wrong of ['', 'delet', 'Delete']) {
     type('Type "delete" to confirm', wrong)
     expect(button('Delete', ask).disabled, wrong).toBe(true)
@@ -57,132 +114,128 @@ test('old accounts are deleted only after "delete" is typed', async () => {
   type('Type "delete" to confirm', 'delete')
   click('Delete', ask)
   await waitFor(() => expect(noDialog()).toBeNull())
-  expect(sent()).toEqual([{ method: 'POST', path: '/pool/remove', body: { deleteAccounts: true } }])
+  expect(sent()).toEqual([{ method: 'POST', path: '/pool/off', body: undefined }, { method: 'POST', path: '/pool/erase', body: { confirm: 'delete' } }])
 })
 
-test('removing keeps the accounts unless that is chosen', async () => {
-  const remove = held()
-  const sent = await poolPage({}, { 'POST /pool/remove': remove.answer })
-  click('Remove')
-  const ask = await dialog('Remove Agent Pool?')
-  click('Remove', ask)
-  expect(button('Remove', ask).disabled).toBe(true)
-  remove.resolve(refuse(500, 'The VPS is busy')())
-  expect(await alerted()).toBe('The VPS is busy')
-  await dialog('Remove Agent Pool?')
-  expect(sent()).toEqual([{ method: 'POST', path: '/pool/remove', body: { deleteAccounts: false } }])
-})
-
-test('removing the accounts too needs "delete" typed', async () => {
-  const sent = await poolPage({}, { 'POST /pool/remove': { ok: true } })
-  click('Remove')
-  const ask = await dialog('Remove Agent Pool?')
-  type('Accounts and device keys', 'delete')
-  expect(button('Remove', ask).disabled).toBe(true)
-  click('Remove', ask)
-  expect(sent()).toEqual([])
+test('deleting from one that is off, and what went wrong with it', async () => {
+  const sent = await poolPage({ condition: 'off', domain: '' }, { 'POST /pool/erase': refuse(502, 'Cloudflare does not answer') }, /^Agent Pool is off$/)
+  click('Delete everything')
   type('Type "delete" to confirm', 'delete')
-  click('Remove', ask)
-  await waitFor(() => expect(noDialog()).toBeNull())
-  expect(sent().map(({ body }) => body)).toEqual([{ deleteAccounts: true }])
+  click('Delete', await dialog('Delete everything in Agent Pool?'))
+  expect(await alerted()).toBe('Cloudflare does not answer')
+  await dialog('Delete everything in Agent Pool?')
+  expect(sent().map(({ path }) => path)).toEqual(['/pool/erase'])
 })
 
-test('a key for a device is shown once, and gone after closing', async () => {
+const share = async () => { click('Share'); return dialog('Share Agent Pool with your devices') }
+
+test('says where devices find it, and copies that', async () => {
+  const copied = clipboard()
+  await poolPage()
+  const box = await share()
+  const rows = within(box).getAllByRole('listitem')
+  expect(rows.map(row => row.querySelector('code')!.textContent)).toEqual(['http://localhost:8789', 'http://127.0.0.1:3466', 'https://agents.example.com'])
+  click('Copy', rows[2])
+  expect(await status()).toBe('Copied')
+  expect(copied.mock.calls).toEqual([['https://agents.example.com']])
+  // One name at a time.
+  expect(screen.queryByLabelText('Domain')).toBeNull()
+})
+
+test('a name is set, and only one', async () => {
+  let domain = ''
+  const sent = await poolPage({}, {
+    'GET /pool': () => ({ ...pool, domain }), 'GET /cloudflare': cloudflare,
+    'PUT /pool/domains/pool.example.com': () => { domain = 'pool.example.com'; return { ok: true } },
+  })
+  const box = await share()
+  expect(within(box).getAllByRole('listitem')).toHaveLength(2)
+  type('Domain', ' https://Pool.Example.com/ ')
+  click('Set', box)
+  await within(box).findByText('https://pool.example.com')
+  expect(screen.queryByLabelText('Domain')).toBeNull()
+  expect(sent()).toEqual([{ method: 'PUT', path: '/pool/domains/pool.example.com', body: { takeOver: false } }])
+})
+
+test('a name of another VPS is taken only after a question', async () => {
+  const sent = await poolPage({ domain: '' }, {
+    'PUT /pool/domains/pool.example.com': (request: { body: unknown }) => (request.body as { takeOver: boolean }).takeOver ? { ok: true } : Response.json({ error: 'Of another VPS', otherVPS: true }, { status: 409 }),
+  })
+  await share()
+  type('Domain', 'pool.example.com')
+  click('Set')
+  click('Use it here', await dialog('Use pool.example.com here?'))
+  await dialog('Share Agent Pool with your devices')
+  expect(sent().map(({ body }) => body)).toEqual([{ takeOver: false }, { takeOver: true }])
+})
+
+test('without Cloudflare there is the way to it, and the other addresses still work', async () => {
+  await poolPage({ domain: '' }, { 'GET /cloudflare': noCloudflare })
+  const box = await share()
+  await within(box).findByRole('button', { name: 'Connect Cloudflare' })
+  expect(screen.queryByLabelText('Domain')).toBeNull()
+  expect(within(box).queryByRole('button', { name: 'Set' })).toBeNull()
+  expect(within(box).getAllByRole('listitem')).toHaveLength(2)
+  button('Add device', box)
+})
+
+test('a name is removed, and that says what stays', async () => {
+  const sent = await poolPage({}, { 'DELETE /pool/domains/agents.example.com': { ok: true } })
+  const box = await share()
+  within(box).getByText(/When you remove it, the keys stay/)
+  click('Remove', box)
+  expect(await status()).toBe('agents.example.com is removed')
+  expect(sent()).toEqual([{ method: 'DELETE', path: '/pool/domains/agents.example.com', body: undefined }])
+})
+
+test('one that is off still has its name, which can be removed', async () => {
+  const sent = await poolPage({ condition: 'off' }, { 'DELETE /pool/domains/agents.example.com': { ok: true } }, /^agents\.example\.com still leads to Agent Pool/)
+  click('Remove this domain')
+  await waitFor(() => expect(sent()).toEqual([{ method: 'DELETE', path: '/pool/domains/agents.example.com', body: undefined }]))
+})
+
+async function addDevice() { click('Add device', await share()); return dialog('Add device') }
+
+test('a key for a device is shown once, for the place and the tool that the owner picks, and gone after closing', async () => {
   const copied = clipboard()
   const create = held()
   const sent = await poolPage({}, { 'POST /pool/keys': create.answer })
-  click('Create key')
+  await addDevice()
   type('Device name', ' MacBook ')
-  click('Create')
-  expect(button('Create').disabled).toBe(true)
-  click('Create')
-  create.resolve({ key: 'sk-pool-secret' })
+  click('Add')
+  expect(button('Add').disabled).toBe(true)
+  click('Add')
+  create.resolve({ key: 'apd-secret' })
   const key = await dialog('Key for MacBook')
-  expect(sent()).toEqual([{ method: 'POST', path: '/pool/keys', body: { name: 'MacBook' } }])
+  expect(sent()).toEqual([{ method: 'POST', path: '/pool/keys', body: { name: 'MacBook', weeklyUsd: null } }])
   const text = () => within(key).getByLabelText('Settings to copy').textContent
-  expect(JSON.parse(text())).toEqual({ env: { ANTHROPIC_BASE_URL: 'http://localhost:8789', ANTHROPIC_API_KEY: 'sk-pool-secret' } })
+  expect(JSON.parse(text())).toEqual({ env: { ANTHROPIC_BASE_URL: 'http://localhost:8789', ANTHROPIC_API_KEY: 'apd-secret' } })
   click('Codex', key)
-  expect(text()).toContain('"x-api-key" = "sk-pool-secret"')
+  expect(text()).toContain('"x-api-key" = "apd-secret"')
+  type('Where the device is', 'https://agents.example.com')
+  expect(text()).toContain('base_url = "https://agents.example.com/backend-api/codex"')
+  type('Where the device is', 'http://127.0.0.1:3466')
+  click('VS Code', key)
+  expect(JSON.parse(`{${text()}}`)).toEqual({ 'claudeCode.environmentVariables': [{ name: 'ANTHROPIC_BASE_URL', value: 'http://127.0.0.1:3466' }, { name: 'ANTHROPIC_API_KEY', value: 'apd-secret' }] })
   click('Copy', key)
   expect(await status()).toBe('Copied')
-  expect(copied.mock.calls).toEqual([[text()]])
+  click('Copy only the key', key)
+  await waitFor(() => expect(copied.mock.calls).toEqual([[text()], ['apd-secret']]))
   click('Close', key)
   await waitFor(() => expect(noDialog()).toBeNull())
-  expect(document.body.textContent).not.toContain('sk-pool-secret')
-  click('Create key')
+  expect(document.body.textContent).not.toContain('apd-secret')
+  await addDevice()
   expect(screen.getByLabelText<HTMLInputElement>('Device name').value).toBe('')
 })
 
-test('a key that the server refuses leaves the form as it was', async () => {
-  await poolPage({}, { 'POST /pool/keys': refuse(409, 'That device has a key already') })
-  click('Create key')
+test('a key can have a limit, and one that is refused leaves the form as it was', async () => {
+  const sent = await poolPage({}, { 'POST /pool/keys': refuse(409, 'That device has a key already') })
+  await addDevice()
   type('Device name', 'MacBook')
-  click('Create')
+  type('Limit per week, USD', '12.5')
+  click('Add')
   expect(await alerted()).toBe('That device has a key already')
-  await dialog('Create a key for a device')
+  await dialog('Add device')
   expect(screen.getByLabelText<HTMLInputElement>('Device name').value).toBe('MacBook')
+  expect(sent().map(({ body }) => body)).toEqual([{ name: 'MacBook', weeklyUsd: 12.5 }])
 })
-
-test('the address of the Codex sign-in is sent, and stays when it fails', async () => {
-  const address = 'http://localhost:1455/auth/callback?code=abc&state=def'
-  let tries = 0
-  const send = held()
-  const sent = await poolPage({}, { 'POST /pool/codex': () => (tries++ ? { ok: true } : send.answer()) })
-  click('Finish Codex sign-in')
-  click('Send')
-  expect(sent()).toEqual([])
-  type('Address', address)
-  click('Send')
-  expect(button('Send').disabled).toBe(true)
-  send.resolve(refuse(400, 'The sign-in took too long')())
-  expect(await alerted()).toBe('The sign-in took too long')
-  expect(screen.getByLabelText<HTMLInputElement>('Address').value).toBe(address)
-  click('Send')
-  await waitFor(() => expect(noDialog()).toBeNull())
-  expect(sent()).toEqual(Array(2).fill({ method: 'POST', path: '/pool/codex', body: { address } }))
-})
-
-test('an update is asked for once', async () => {
-  const install = held()
-  const sent = await poolPage({}, { 'POST /pool/install': install.answer })
-  click('Update')
-  expect(button('Update').disabled).toBe(true)
-  click('Update')
-  install.resolve(refuse(500, 'No room on the disk')())
-  expect(await alerted()).toBe('No room on the disk')
-  expect(sent()).toEqual([{ method: 'POST', path: '/pool/install', body: { repository: 'someone/agent-pool' } }])
-})
-
-test('checking for updates says when there is none', async () => {
-  const sent = await poolPage({ newer: '' }, { 'POST /pool/check': { ...pool, newer: '' } })
-  click('Check for updates')
-  expect(await status()).toBe('You have the newest version')
-  expect(sent()).toEqual([{ method: 'POST', path: '/pool/check', body: { repository: 'someone/agent-pool' } }])
-})
-
-test('the first check for updates connects GitHub first', async () => {
-  const check = held()
-  const sent = await poolPage({ isConnected: false, newer: '' }, { 'POST /pool/check': check.answer })
-  click('Check for updates')
-  await dialog('Connect to GitHub')
-  expect(sent()).toEqual([])
-  type('Repository of Agent Pool', ' other/pool ')
-  click('Check')
-  expect(button('Check').disabled).toBe(true)
-  check.resolve({ ...pool, newer: '2.0.0' })
-  await waitFor(() => expect(noDialog()).toBeNull())
-  expect(await status()).toBe('Agent Pool 2.0.0 is out')
-  expect(sent()).toEqual([{ method: 'POST', path: '/pool/check', body: { repository: 'other/pool' } }])
-})
-
-test.for([['stopped', 'Agent Pool is stopped', 'Start', 'start'], ['failing', 'Agent Pool does not start', 'Restart', 'restart']] as const)(
-  'a %s Agent Pool can be started', async ([condition, title, name, verb]) => {
-    const start = held()
-    const sent = await poolPage({ condition }, { 'POST /services': start.answer }, new RegExp(`^${title}$`))
-    click(name)
-    expect(button(name).disabled).toBe(true)
-    click(name)
-    start.resolve(refuse(500, 'systemd said no')())
-    expect(await alerted()).toBe('systemd said no')
-    expect(sent()).toEqual([{ method: 'POST', path: '/services', body: { name: 'agent-pool.service', verb } }])
-  })

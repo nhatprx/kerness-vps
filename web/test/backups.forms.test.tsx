@@ -172,6 +172,7 @@ test('restoring everything needs a confirmation', async () => {
   click('Outside the VPS')
   click('Restore everything')
   expect(sent()).toEqual([])
+  dialog('Restore everything?').getByText(/Agent Pool with its sign-ins and device keys/)
   click('Restore', dialog('Restore everything?'))
   await screen.findByText(/^Everything is back/)
   expect(sent()).toEqual([{ method: 'POST', path: '/backups/restore', body: undefined }])

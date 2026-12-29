@@ -28,7 +28,7 @@ export function ScheduleModal({ current, onSaved, onClose }: ScheduleProps) {
     <Modal title="Schedule" size="medium" submitLabel="Save" isPending={isPending} onSubmit={save} onClose={onClose}>
       <SettingRow label="Every day at" hint={`In your time zone, ${zone}. Choose a quiet hour in which the PC is on.`} type="time" required value={time} onChange={setTime} />
       <SettingRow label="Keep snapshots for" hint="More days need more space on the VPS. A snapshot only takes the space of what has changed since." unit="days" type="number" required min={1} max={90} value={snapshotDays} onChange={setSnapshotDays} />
-      <SettingRow label="Keep outside copies for" hint="The last copy of each project always stays, also after the project is deleted." unit="days" type="number" required min={1} max={3650} value={copyDays} onChange={setCopyDays} />
+      <SettingRow label="Keep outside copies for" hint="The last copy of each project and of Agent Pool always stays, also after you delete them." unit="days" type="number" required min={1} max={3650} value={copyDays} onChange={setCopyDays} />
       <SettingRow label="Limit the upload to" hint="In Mbit/s, so that the internet at home does not get slow. 0 is no limit." type="number" required min={0} max={10000} value={uploadMbit} onChange={setUploadMbit} />
     </Modal>
   )
@@ -169,6 +169,10 @@ export function RestoreModal({ item: { kind, name, label, exists }, onStart, onD
       {isProject && source === 'copy' && exists && <p>An outside copy comes back as a new project. To replace {name}, delete it first and restore the copy under its name.</p>}
       {name === 'dashboard' && !isProject && <p>Alerts, the dynamic domain name, domains, missing people and missing sites come back. People and sites that exist stay as they are. Your password and devices do not change.</p>}
       {name === 'storage' && !isProject && <p>All buckets, files and keys come back. This only works while Storage has no buckets, so that no files are lost.</p>}
+      {name === 'pool' && !isProject && <>
+        <p>Settings, device keys, API keys and 1-year tokens come back. This only works while Agent Pool has no accounts, so that none are lost.</p>
+        <p>Ordinary sign-ins are renewed all the time, so some may be too old and ask you to sign in again. Do not restore them here while another VPS still uses them: that can end the sign-ins there.</p>
+      </>}
     </Modal>
   )
 }

@@ -29,16 +29,16 @@ export const snapshot: Snapshot = {
     { url: 'https://blog.example.com', ok: false, status: 502, latencyMs: null, error: null, checkedAt: NOW },
     { url: 'https://new.example.com', ok: null, status: null, latencyMs: null, error: null, checkedAt: null },
   ],
-  activeAlerts: ['The disk is 91% full'], lastEvent: events[0]!,
+  activeAlerts: ['The disk is 91% full'], lastEvent: events[0]!, newVersion: '1.2.0',
 }
 
 const project = (name: string, more: Partial<Project>): Project => ({
   name, state: 'running', busy: null, image: 'ubuntu/26.04', ip: '10.10.0.2', createdAt: NOW, limits: { cpu: 2, memoryGB: 2, diskGB: 20 },
-  usage: { cpu: 10, memory: GB, disk: null }, storage: false, ...more,
+  usage: { cpu: 10, memory: GB, disk: null }, storage: false, pool: false, ...more,
 })
 export const projects: ProjectList = {
   projects: [
-    project('shop', { storage: true }),
+    project('shop', { storage: true, pool: true }),
     project('blog', { state: 'stopped', ip: null, usage: null }),
     project('new', { state: 'other', busy: 'Creating', ip: null, usage: null, image: 'gone/1' }),
   ],
@@ -82,6 +82,7 @@ const backups: BackupState = {
     { ...item, kind: 'project', name: 'gone', label: 'gone', exists: false, snapshots: 0, lastSnapshot: 0 },
     { ...item, kind: 'folder', name: 'dashboard', label: 'Dashboard', copyError: 'The bucket does not answer' },
     { ...item, kind: 'folder', name: 'storage', label: 'Storage', snapshots: 0, snapshotSize: null, copies: 0 },
+    { ...item, kind: 'folder', name: 'pool', label: 'Agent Pool', snapshots: 0, snapshotSize: null },
   ],
   place: { endpoint: 'https://s3.example.com', region: 'auto', bucket: 'copies', folder: 'vps', confirmed: true, size: 20 * GB, checkedAt: NOW, error: '', listed: true },
   working: { what: 'Copying shop', done: GB, total: 4 * GB },
@@ -94,9 +95,7 @@ const host: Host = {
   connected: true,
   status: { vmName: 'home-vps', cpu: 4, dynamicMemory: true, minGB: 2, maxGB: 8, memoryAssigned: 4 * GB, hostCPU: 16, hostMemory: 32 * GB, limitCPU: 12, limitMemoryGB: 24 },
 }
-export const pool: PoolState = {
-  condition: 'running', version: '1.2.0', newer: '1.3.0', hasData: true, step: '', error: '', repository: 'someone/agent-pool', isConnected: true, publicKey: 'ssh-ed25519 AAAA pool',
-}
+export const pool: PoolState = { condition: 'running', proxy: true, accounts: 3, domain: 'agents.example.com' }
 
 const people: Person[] = [
   { id: 'owner', name: 'admin', isOwner: true, isDisabled: false, isTemporary: false, rights: {}, devices: ['laptop'] },
@@ -121,8 +120,8 @@ const processes: Process[] = [{ pid: 42, user: 'vps', cpu: 3.21, mem: 1, rss: 50
 
 export const settings: SettingsView = { cpuPercent: 90, memPercent: 85, diskPercent: 80, sustainMinutes: 5, telegramChatId: '123', sites: ['https://shop.example.com'], hasTelegramToken: true }
 export const update: UpdateState = {
-  current: '2026.12.29-1611', offer: { version: '2026.12.30-900', notes: 'Something new\nSomething better' }, checkedAt: NOW, error: null, deployKey: 'ssh-ed25519 AAAA update', isRunning: false,
-  run: { stage: 'done', version: '2026.12.29-1611', from: '2026.12.29-1553', at: NOW },
+  current: '1.1.0', offer: { version: '1.2.0', notes: 'Something new\nSomething better' }, checkedAt: NOW, error: null, isRunning: false,
+  run: { stage: 'done', version: '1.1.0', from: '1.0.0', at: NOW }, programs: { isConnected: true, version: '1.0.0', canUpdate: true, run: null },
 }
 const dyndns: DynDNS = { name: 'vps.example.com', ip: '203.0.113.5', error: null }
 // The second has a gap, as after a time that the VPS was off.
@@ -137,9 +136,9 @@ export const answers: Answers = {
   'GET /people': people, 'GET /devices': devices, 'GET /containers': containers, 'GET /services': services, 'GET /processes': processes, 'GET /events/people': ['admin', 'minh'], 'GET /events': events,
   'GET /settings': settings, 'GET /update': update, 'GET /endpoint': { endpoint: '203.0.113.5' }, 'GET /dyndns': dyndns, 'GET /cloudflare': cloudflare,
   'GET /history?range=1h': history, 'GET /history?range=24h': history, 'GET /history?range=7d': [],
-  'GET /projects/shop/backups': versions, 'GET /backups/folders/dashboard': versions,
-  'GET /services/logs?name=broken.service': log, 'GET /services/logs?name=agent-pool.service': log, 'GET /containers/logs?name=cache': log, 'GET /sites/docs/log?deployment=3': log,
-  'POST /backups/place/password': { password: 'seven-words' },
+  'GET /projects/shop/backups': versions, 'GET /backups/folders/dashboard': versions, 'GET /backups/folders/pool': { ...versions, snapshots: [] } satisfies BackupVersions,
+  'GET /services/logs?name=broken.service': log, 'GET /services/logs?name=vps-control-pool.service': log, 'GET /containers/logs?name=cache': log, 'GET /sites/docs/log?deployment=3': log,
+  'POST /backups/place/password': { password: 'seven-words' }, 'POST /pool/open': { url: 'http://localhost:8788/?pass=once' },
 }
 
 /** The same right after the installation, when there is nothing yet. */
@@ -150,8 +149,8 @@ export const emptyAnswers: Answers = {
   'GET /sites': [], 'GET /storage': { ...storage, buckets: [], keys: [] }, 'GET /backups': { ...backups, settings: { ...backups.settings, zone: '' }, items: [], place: null, working: null } satisfies BackupState,
   // The first visit tells the VPS the time zone of its owner.
   'PUT /backups': { ok: true },
-  'GET /host': { connected: false, status: null } satisfies Host, 'GET /pool': { ...pool, condition: 'missing', version: '', newer: '', hasData: false } satisfies PoolState,
+  'GET /host': { connected: false, status: null } satisfies Host, 'GET /pool': { condition: 'off', proxy: false, accounts: 0, domain: '' } satisfies PoolState,
   'GET /people': [], 'GET /devices': [], 'GET /containers': [], 'GET /services': [], 'GET /processes': [], 'GET /events/people': ['admin', 'minh'], 'GET /events': [], 'GET /history?range=1h': [],
-  'GET /settings': { ...settings, sites: [], telegramChatId: '', hasTelegramToken: false }, 'GET /update': { current: '', offer: null, checkedAt: null, error: null, deployKey: '', run: null, isRunning: false } satisfies UpdateState,
+  'GET /settings': { ...settings, sites: [], telegramChatId: '', hasTelegramToken: false }, 'GET /update': { current: '', offer: null, checkedAt: null, error: null, run: null, isRunning: false, programs: null } satisfies UpdateState,
 }
-export const emptySnapshot: Snapshot = { ts: NOW, vmName: 'home-vps', guest: null, guestError: null, machine: null, sites: [], activeAlerts: [], lastEvent: null }
+export const emptySnapshot: Snapshot = { ts: NOW, vmName: 'home-vps', guest: null, guestError: null, machine: null, sites: [], activeAlerts: [], lastEvent: null, newVersion: '' }

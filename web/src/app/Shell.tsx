@@ -17,7 +17,7 @@ import { SitePage } from '../pages/SitePage.tsx'
 import { SitesPage } from '../pages/SitesPage.tsx'
 import { StoragePage } from '../pages/StoragePage.tsx'
 import { TerminalPage } from '../pages/TerminalPage.tsx'
-import type { Me, Snapshot } from '../types.ts'
+import type { Me, PoolState, Snapshot } from '../types.ts'
 import { IconButton } from '../ui/IconButton.tsx'
 import { Loading, Notice } from '../ui/Notice.tsx'
 import type { Tone } from '../ui/Status.tsx'
@@ -32,10 +32,10 @@ function statusOf(snap: Snapshot | null, isOnline: boolean): { tone: Tone; text:
   return snap.guest ? { tone: 'success', text: 'Running' } : { tone: 'warning', text: 'Loading figures' }
 }
 
-function pageOf({ page, project, site }: Route, snap: Snapshot, me: Me): ReactNode {
+function pageOf({ page, project, site }: Route, snap: Snapshot, me: Me, hasPool: boolean): ReactNode {
   switch (page.id) {
     case 'overview': return <OverviewPage snap={snap} />
-    case 'projects': return <ProjectsPage me={me} />
+    case 'projects': return <ProjectsPage me={me} hasPool={hasPool} />
     case 'sites': return site ? <SitePage key={site} name={site} /> : <SitesPage />
     case 'storage': return <StoragePage />
     case 'backups': return <BackupsPage />
@@ -60,9 +60,12 @@ export const Shell = ({ me, onSignOut }: ShellProps) => (me.isOwner ? <OwnersShe
 function OwnersShell({ me, onSignOut }: ShellProps) {
   const route = useRoute(true)
   const { snap, isOnline } = useLive()
+  // Only an update can change that, and it loads the page again. Asked more than once, because the first answer can get lost.
+  const { data: pool } = usePoll<PoolState>('/pool', 60_000)
+  const hasPool = pool?.condition !== 'missing'
   return (
-    <Frame me={me} route={route} vpsName={snap?.vmName ?? 'VPS Control'} status={statusOf(snap, isOnline)} isOnline={isOnline} onSignOut={onSignOut}>
-      {snap ? pageOf(route, snap, me) : <Loading error={null} />}
+    <Frame me={me} route={route} vpsName={snap?.vmName ?? 'VPS Control'} status={statusOf(snap, isOnline)} isOnline={isOnline} hasPool={hasPool} newVersion={snap?.newVersion} onSignOut={onSignOut}>
+      {snap ? pageOf(route, snap, me, hasPool) : <Loading error={null} />}
     </Frame>
   )
 }
@@ -79,10 +82,10 @@ function MembersShell({ me: before, onSignOut }: ShellProps) {
   )
 }
 
-interface FrameProps extends ShellProps { route: Route; vpsName: string; status: { tone: Tone; text: string }; isOnline: boolean; children: ReactNode }
+interface FrameProps extends ShellProps { route: Route; vpsName: string; status: { tone: Tone; text: string }; isOnline: boolean; hasPool?: boolean; newVersion?: string; children: ReactNode }
 
 /** The frame of every page after signing in. On a wide screen a page fits the window, and only frames scroll. */
-function Frame({ me, route: { page, project, site }, vpsName, status, isOnline, onSignOut, children }: FrameProps) {
+function Frame({ me, route: { page, project, site }, vpsName, status, isOnline, hasPool, newVersion, onSignOut, children }: FrameProps) {
   const drawer = useRef<HTMLDialogElement>(null)
   const [isChanging, setIsChanging] = useState(false)
   const trail = project ? <><a href="#projects" className="hover:text-text">Projects</a><span aria-hidden className="mx-2 text-text-faint">/</span>{project}
@@ -99,7 +102,7 @@ function Frame({ me, route: { page, project, site }, vpsName, status, isOnline, 
     return () => wide.removeEventListener('change', close)
   }, [])
 
-  const sidebar = <Sidebar me={me} vpsName={vpsName} status={status} page={page} onSignOut={onSignOut} onChangePassword={() => setIsChanging(true)} onNavigate={() => drawer.current?.close()} />
+  const sidebar = <Sidebar me={me} vpsName={vpsName} status={status} page={page} hasPool={hasPool} newVersion={newVersion} onSignOut={onSignOut} onChangePassword={() => setIsChanging(true)} onNavigate={() => drawer.current?.close()} />
   return (
     <div className="flex h-dvh overflow-hidden">
       <aside className="w-60 shrink-0 border-r border-line bg-panel max-lg:hidden">{sidebar}</aside>

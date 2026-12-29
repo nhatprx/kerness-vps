@@ -12,7 +12,7 @@ import { Tabs } from '../ui/Tabs.tsx'
 import { usage } from '../ui/usage.ts'
 import { MachineFigures } from './MachineFigures.tsx'
 
-export function OverviewPage({ snap: { vmName, guest, guestError, machine, activeAlerts, sites } }: { snap: Snapshot }) {
+export function OverviewPage({ snap: { vmName, guest, guestError, machine, activeAlerts, sites, newVersion } }: { snap: Snapshot }) {
   return (
     <>
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
@@ -21,6 +21,7 @@ export function OverviewPage({ snap: { vmName, guest, guestError, machine, activ
         </p>
         <PowerButtons vpsName={vmName} />
       </div>
+      {newVersion && <Notice tone="info">Version {newVersion} is available. <a href="#settings" className="underline underline-offset-2">See what is new</a></Notice>}
       {guestError && <Notice tone="warning">Could not get figures from inside the VPS. {guestError}</Notice>}
       {activeAlerts.map(alert => <Notice key={alert} tone="danger">{alert}</Notice>)}
       <Usage guest={guest} />

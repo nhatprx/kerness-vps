@@ -569,6 +569,12 @@ func TestTelegramToken(t *testing.T) {
 	}
 }
 
+func TestDashboardDoesNotStopItself(t *testing.T) {
+	f := newLoggedInServer(t)
+	f.expect(400, "POST", "/api/services", `{"name":"vps-control.service","verb":"stop"}`)
+	f.expect(200, "POST", "/api/services", `{"name":"vps-control.service","verb":"restart"}`)
+}
+
 func TestInvalidSettingsAreRefused(t *testing.T) {
 	f := newLoggedInServer(t)
 	before, err := f.store.Settings()

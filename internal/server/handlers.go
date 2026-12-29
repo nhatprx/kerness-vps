@@ -220,10 +220,15 @@ func (s *server) containerAction(_ http.ResponseWriter, r *http.Request) (any, e
 	return nil, err
 }
 
+const ownService = "vps-control.service"
+
 func (s *server) serviceAction(_ http.ResponseWriter, r *http.Request) (any, error) {
 	t, err := decodeTarget(r)
 	if err != nil {
 		return nil, err
+	}
+	if t.Name == ownService && t.Verb == "stop" {
+		return nil, badRequest("This is the dashboard itself. Without it nobody could get into the VPS to start it again")
 	}
 	return nil, s.logged(r, verbLabel[t.Verb]+" service "+t.Name, func(ctx context.Context) error {
 		return s.Machine.ServiceAction(ctx, t.Name, t.Verb)

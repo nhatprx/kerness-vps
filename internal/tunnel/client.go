@@ -104,11 +104,16 @@ func ParseClient(file string) (Client, error) {
 	return c, nil
 }
 
-// KeyFile is a Client on disk. It keeps the addresses of the VPS up to date.
+// KeyFile is a Client on disk. The addresses that the VPS has now go into a file next to it. The key file itself is
+// never written again: a power cut at that moment would destroy the only copy of the key.
 type KeyFile struct {
-	path   string
-	client Client
+	path    string
+	client  Client
+	learned []string
 }
+
+// AddressesFile is where the current addresses for a key file are kept.
+func AddressesFile(keyFile string) string { return keyFile + ".addresses" }
 
 func OpenKeyFile(path string) (*KeyFile, error) {
 	raw, err := os.ReadFile(path)
@@ -116,7 +121,22 @@ func OpenKeyFile(path string) (*KeyFile, error) {
 		return nil, err
 	}
 	client, err := ParseClient(string(raw))
-	return &KeyFile{path, client}, err
+	f := &KeyFile{path: path, client: client}
+	if raw, err := os.ReadFile(AddressesFile(path)); err == nil {
+		f.learned, _ = parseEndpoints(strings.TrimSpace(string(raw))) // the key file has addresses as well
+	}
+	return f, err
+}
+
+// endpoints are all known addresses, the newest first.
+func (f *KeyFile) endpoints() []string {
+	list := slices.Clone(f.learned)
+	for _, endpoint := range f.client.Endpoints {
+		if !slices.Contains(list, endpoint) {
+			list = append(list, endpoint)
+		}
+	}
+	return list
 }
 
 // Connection is an open client tunnel.
@@ -129,7 +149,7 @@ type Connection struct {
 // Connect uses the first address that answers. It then learns the current addresses for the next time,
 // so that devices follow when the VPS moves.
 func (f *KeyFile) Connect(ctx context.Context) (*Connection, error) {
-	for _, endpoint := range f.client.Endpoints {
+	for _, endpoint := range f.endpoints() {
 		conn, err := f.client.try(ctx, endpoint)
 		if err != nil {
 			continue
@@ -198,11 +218,11 @@ func (f *KeyFile) learn(ctx context.Context, conn *Connection) {
 	if !slices.Contains(endpoints, conn.Endpoint) {
 		endpoints = append(endpoints, conn.Endpoint)
 	}
-	if slices.Equal(endpoints, f.client.Endpoints) {
+	if slices.Equal(endpoints, f.learned) {
 		return
 	}
-	f.client.Endpoints = endpoints
-	_ = os.WriteFile(f.path, []byte(f.client.String()), 0o600)
+	f.learned = endpoints
+	_ = os.WriteFile(AddressesFile(f.path), []byte(strings.Join(endpoints, ", ")+"\n"), 0o600)
 }
 
 // Dial opens a connection to the dashboard, whatever address is asked for.

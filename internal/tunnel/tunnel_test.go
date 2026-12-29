@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -191,6 +192,25 @@ func TestAddDevice(t *testing.T) {
 	}
 }
 
+// The VPS adds its own address to those of the owner, and the key file has to stay valid then.
+func TestManyAddresses(t *testing.T) {
+	list := make([]string, maxEndpoints)
+	for i := range list {
+		list[i] = fmt.Sprintf("vps%d.example.com", i)
+	}
+	state := newState(t, strings.Join(list, ","))
+	file, err := state.AddDevice("mac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseClient(file); err != nil {
+		t.Error(err)
+	}
+	if state.SetEndpoint(strings.Join(append(list, "one.more"), ",")) == nil {
+		t.Error("too many addresses were accepted")
+	}
+}
+
 func TestSetEndpoint(t *testing.T) {
 	for in, want := range map[string]string{
 		"203.0.113.5": "203.0.113.5:51820", "vps.example.com:443": "vps.example.com:443",
@@ -246,8 +266,18 @@ func TestDeviceFollowsTheVPS(t *testing.T) {
 		t.Errorf("connected to %s", conn.Endpoint)
 	}
 	saved, err := OpenKeyFile(path)
-	if want := []string{"vps.example.com:51820", works}; err != nil || !slices.Equal(saved.client.Endpoints, want) || saved.client.PrivateKey != client.PrivateKey {
-		t.Errorf("saved %v, %v; want %v", saved.client.Endpoints, err, want)
+	if want := []string{"vps.example.com:51820", works}; err != nil || !slices.Equal(saved.learned, want) {
+		t.Errorf("saved %v, %v; want %v", saved.learned, err, want)
+	}
+	if now, err := os.ReadFile(path); err != nil || string(now) != client.String() {
+		t.Error("the key file was written again")
+	}
+	// A power cut can leave anything in the file with addresses.
+	if err := os.WriteFile(AddressesFile(path), []byte("\x00\x00"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err = OpenKeyFile(path); err != nil || !slices.Equal(saved.endpoints(), client.Endpoints) {
+		t.Errorf("after damage: %v, %v", saved.endpoints(), err)
 	}
 }
 
@@ -285,7 +315,7 @@ func TestSSH(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		conn, err := (&KeyFile{filepath.Join(t.TempDir(), "k"), client}).Connect(t.Context())
+		conn, err := (&KeyFile{path: filepath.Join(t.TempDir(), "k"), client: client}).Connect(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}

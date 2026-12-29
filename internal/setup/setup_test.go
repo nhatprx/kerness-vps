@@ -68,7 +68,7 @@ func TestWriteVHD(t *testing.T) {
 
 func TestSeed(t *testing.T) {
 	big := bytes.Repeat([]byte("x"), 3*sector+5)
-	seed, err := NewSeed("a hash", map[string][]byte{"vps-control-firewall.service": []byte("unit"), "vps-control": big})
+	seed, err := NewSeed(t.TempDir(), "a hash", map[string][]byte{"vps-control-firewall.service": []byte("unit"), "vps-control": big})
 	if err != nil {
 		t.Fatal(err)
 	}

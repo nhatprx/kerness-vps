@@ -61,6 +61,8 @@ const (
 	connectWithin = 20 * time.Second
 	writeWithin   = 10 * time.Second
 	readEvery     = 4 * time.Second
+	// Every request starts PowerShell, so a VPS that was taken over could overload Windows with them.
+	maxRequests = 4
 )
 
 // Run keeps the agent connected until ctx ends, then waits for a change in progress.
@@ -131,12 +133,22 @@ func (a *Agent) Serve(ctx context.Context, conn *websocket.Conn) error {
 	reading := make(chan struct{})
 	go func() { defer close(reading); a.report(ctx, conn) }()
 	defer func() { cancel(); <-reading }() // the sensors are for one goroutine at a time
+	places := make(chan struct{}, maxRequests)
 	for {
 		var r host.Request
 		if err := wsjson.Read(ctx, conn, &r); err != nil {
 			return err
 		}
+		select {
+		case places <- struct{}{}:
+		default:
+			if err := write(ctx, conn, host.Reply{ID: r.ID, Error: "Too many requests at the same time. Try again in a moment"}); err != nil {
+				return err
+			}
+			continue
+		}
 		go func() {
+			defer func() { <-places }()
 			answer := a.answer(ctx, r)
 			answer.ID = r.ID
 			_ = write(ctx, conn, answer) // a dead connection also ends the loop above

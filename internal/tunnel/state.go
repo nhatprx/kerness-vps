@@ -120,6 +120,9 @@ func (s *State) Save() error { return config.WriteJSON(s.path, s) }
 // SetEndpoint accepts one or more addresses with commas in between, each with or without a port.
 func (s *State) SetEndpoint(addresses string) error {
 	list, err := parseEndpoints(addresses)
+	if len(list) > maxEndpoints {
+		err = ErrBadEndpoint
+	}
 	if err == nil {
 		s.Endpoint = strings.Join(list, ", ")
 	}
@@ -144,9 +147,6 @@ func parseEndpoints(addresses string) ([]string, error) {
 		if endpoint := net.JoinHostPort(host, port); !slices.Contains(list, endpoint) {
 			list = append(list, endpoint)
 		}
-	}
-	if len(list) > maxEndpoints {
-		return nil, ErrBadEndpoint
 	}
 	return list, nil
 }

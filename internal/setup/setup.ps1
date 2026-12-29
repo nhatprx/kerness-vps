@@ -3,6 +3,8 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $WarningPreference = 'SilentlyContinue' # warnings would end up in the answer
+# Only Windows' own modules, because others can write to the user's folder of modules.
+if ($PSVersionTable.PSEdition -eq 'Desktop') { $env:PSModulePath = "$PSHOME\Modules" }
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 $feature = 'Microsoft-Hyper-V-All'

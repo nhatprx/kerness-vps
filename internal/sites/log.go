@@ -5,6 +5,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 )
 
@@ -19,8 +20,10 @@ const (
 type buildLog struct {
 	file    *os.File
 	secrets *strings.Replacer
-	line    []byte
-	size    int
+
+	mu   sync.Mutex // a build and the reading of its result write at the same time
+	line []byte
+	size int
 }
 
 func newBuildLog(path string, env map[string]string) (*buildLog, error) {
@@ -41,6 +44,8 @@ func newBuildLog(path string, env map[string]string) (*buildLog, error) {
 
 // Write never fails, because a full log is no reason to stop a build.
 func (l *buildLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	for rest := p; len(rest) > 0; {
 		part, after, isWhole := bytes.Cut(rest, []byte("\n"))
 		l.line = append(l.line, part[:min(len(part), maxLine-len(l.line))]...)
@@ -77,6 +82,8 @@ func (l *buildLog) flush() {
 }
 
 func (l *buildLog) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if len(l.line) > 0 {
 		l.flush()
 	}

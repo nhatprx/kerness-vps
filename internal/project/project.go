@@ -106,6 +106,7 @@ type Manager struct {
 	// memoryBytes is the most memory that the VPS can have.
 	memoryBytes func() uint64
 	webGroup    func() (id string, err error)
+	zfs         func(ctx context.Context, args ...string) ([]byte, error)
 
 	mu      sync.Mutex
 	jobs    map[string]job
@@ -127,7 +128,7 @@ type sample struct {
 }
 
 func New(socket string, memoryBytes func() uint64) *Manager {
-	return &Manager{incus: newIncus(socket), program: "incus", memoryBytes: memoryBytes, webGroup: webGroup, jobs: map[string]job{}, readers: map[string]reader{}, samples: map[string]sample{}}
+	return &Manager{incus: newIncus(socket), program: "incus", memoryBytes: memoryBytes, webGroup: webGroup, zfs: runZFS, jobs: map[string]job{}, readers: map[string]reader{}, samples: map[string]sample{}}
 }
 
 // begin reserves a project for one action. The returned function ends it.
@@ -225,6 +226,7 @@ func (m *Manager) List(ctx context.Context) (List, error) {
 	return List{Projects: list, Capacity: capacity, Images: images}, nil
 }
 
+// describe needs the lock.
 func (m *Manager) describe(i instance, now time.Time) Project {
 	p := Project{
 		Name: i.Name, State: "other", Image: imageLabel(i.Config[imageKey]), CreatedAt: i.CreatedAt.UnixMilli(),
@@ -376,7 +378,14 @@ func (m *Manager) build(ctx context.Context, name, image string, limits Limits, 
 		return err
 	}
 	// Each project has its own network, so that projects cannot see each other.
-	if err := m.createNetwork(ctx, name, "Project "+name); err != nil {
+	err = m.createNetwork(ctx, name, "Project "+name)
+	if isStatus(err, http.StatusConflict) {
+		// There is no project with this name, so a power cut left the network behind.
+		if err = m.incus.call(ctx, http.MethodDelete, networkPath(bridge(name)), nil, nil); err == nil {
+			err = m.createNetwork(ctx, name, "Project "+name)
+		}
+	}
+	if err != nil {
 		return m.orRemove(ctx, name, err)
 	}
 	config := limits.config()

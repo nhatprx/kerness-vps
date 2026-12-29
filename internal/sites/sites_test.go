@@ -335,6 +335,28 @@ func TestLogIsLimited(t *testing.T) {
 	}
 }
 
+func TestLogKeepsLinesOfTwoWritersApart(t *testing.T) {
+	log, err := newBuildLog(filepath.Join(t.TempDir(), "log"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := strings.Repeat("a", 40)+"\n", strings.Repeat("b", 40)+"\n"
+	var both sync.WaitGroup
+	for _, line := range []string{a, b} {
+		both.Go(func() {
+			for range 100 {
+				_, _ = io.WriteString(log, strings.Repeat(line, 100))
+			}
+		})
+	}
+	both.Wait()
+	log.Close()
+	raw, _ := os.ReadFile(log.file.Name())
+	if text := string(raw); strings.Count(text, a) != 10000 || strings.Count(text, b) != 10000 || len(text) != 20000*len(a) {
+		t.Errorf("%d and %d whole lines in %d bytes", strings.Count(text, a), strings.Count(text, b), len(text))
+	}
+}
+
 func TestPrivateRepositoryHasItsOwnKey(t *testing.T) {
 	f := setup(t)
 	c := blog

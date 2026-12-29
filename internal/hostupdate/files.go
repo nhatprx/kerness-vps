@@ -37,9 +37,18 @@ func exists(path string) bool { _, err := os.Lstat(path); return err == nil }
 // not for files with rights of their own, such as keys.
 func Replace(from, to string) error {
 	temporary := to + ".new"
-	if err := errors.Join(remove(temporary), copyFile(from, temporary)); err != nil {
-		return err
+	err := errors.Join(remove(temporary), copyFile(from, temporary))
+	if err == nil {
+		err = rename(temporary, to)
 	}
+	if err != nil {
+		_ = os.Remove(temporary) // half a copy on a full disk would leave no room for anything else
+	}
+	return err
+}
+
+// rename also replaces a program that runs on Windows.
+func rename(temporary, to string) error {
 	return patiently(func() error {
 		err := os.Rename(temporary, to)
 		if err == nil || !isWindows || !exists(to) {
@@ -82,6 +91,9 @@ func removeLeftovers(path string) {
 	}
 }
 
+// write is replaced by tests, with a disk that is full.
+var write = io.Copy
+
 // copyFile makes a new file, and has it on the disk before it returns.
 func copyFile(from, to string) error {
 	info, err := os.Lstat(from)
@@ -100,7 +112,7 @@ func copyFile(from, to string) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(out, in)
+	_, err = write(out, in)
 	return errors.Join(err, out.Chmod(info.Mode().Perm()), out.Sync(), out.Close())
 }
 
@@ -109,7 +121,7 @@ func writeFile(path string, content []byte, mode fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	_, err = out.Write(content)
+	_, err = write(out, bytes.NewReader(content))
 	return errors.Join(err, out.Chmod(mode), out.Sync(), out.Close())
 }
 

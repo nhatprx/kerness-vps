@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -446,6 +447,159 @@ func TestGoingBackThatGetsStuck(t *testing.T) {
 	}
 	if s := c.status(); s.Stage != Undone || s.Version != newVersion || strings.Contains(s.Error, halfway) {
 		t.Errorf("%+v", s)
+	}
+}
+
+// used is how much space all the files of the computer take.
+func (c *computer) used() (size int64) {
+	err := filepath.WalkDir(c.top, func(_ string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
+		info, err := e.Info()
+		if err == nil {
+			size += info.Size()
+		}
+		return err
+	})
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return size
+}
+
+// fill makes a disk for the computer that has room for so many bytes in all.
+func (c *computer) fill(size int64) {
+	write = func(to io.Writer, from io.Reader) (int64, error) {
+		n, err := io.Copy(to, io.LimitReader(from, max(size-c.used(), 0)))
+		if rest, _ := io.Copy(io.Discard, from); err == nil && rest > 0 {
+			err = errors.New("the disk is full")
+		}
+		return n, err
+	}
+	c.t.Cleanup(func() { write = io.Copy })
+}
+
+// The disk gets a bit bigger each time, so it is full at every point once.
+func TestDiskFull(t *testing.T) {
+	const kB = 1000
+	pad := func(text string, size int) string { return text + strings.Repeat(" ", size-len(text)) }
+	download := pad(content, 100*kB)
+	(&github{release: releaseOf(newVersion, download), sent: download}).start(t)
+	flushAll = func([]string) {}
+	t.Cleanup(func() { flushAll = flush })
+
+	stages, sizes := map[Stage]int{}, []int64{}
+	for size := int64(230 * kB); size < 600*kB; size += 5*kB + 1 {
+		sizes = append(sizes, size)
+	}
+	for size := int64(400 * kB); size < 402*kB; size += 60 { // the old programs just fit, but maybe not the small files
+		sizes = append(sizes, size)
+	}
+	for _, size := range sizes {
+		c := newComputer(t)
+		c.write("vps-agent", pad("old agent", 60*kB))
+		c.write("vps-setup", pad(oldVersion, 90*kB))
+		before := c.state()
+		var installFailed bool
+		c.Install = func(_ context.Context, program string) error {
+			c.installs++
+			for _, path := range c.Keep {
+				to, err := os.Create(path)
+				if err != nil {
+					return err
+				}
+				_, err = write(to, strings.NewReader(pad("new", 80*kB)))
+				if err = errors.Join(err, to.Close()); err != nil {
+					installFailed = true
+					return err
+				}
+			}
+			return nil
+		}
+		c.fill(size)
+		if err := c.Run(t.Context(), true); err != nil {
+			t.Fatalf("%d bytes: %v", size, err)
+		}
+		s := c.status()
+		stages[s.Stage]++
+		if left := c.leftovers(); left != nil {
+			t.Errorf("%d bytes: left behind %v", size, left)
+		}
+		if (s.Stage == Done) != (c.state() != before) {
+			t.Errorf("%d bytes: %+v, but the programs do not fit to that", size, s)
+		}
+		if s.Stage != Done && !strings.Contains(s.Error, "the disk is full") || strings.Contains(s.Error, halfway) {
+			t.Errorf("%d bytes: %+v", size, s)
+		}
+		if installFailed && s.Stage != Undone || c.installs > 0 && s.Stage == Refused {
+			t.Errorf("%d bytes: %+v, installed %d times", size, s, c.installs)
+		}
+	}
+	if stages[Refused] == 0 || stages[Undone] == 0 || stages[Done] == 0 {
+		t.Errorf("not everything was tried: %v", stages)
+	}
+}
+
+// The power went while the copies of the old programs filled the disk.
+func TestStartWithLeftoversThatFillTheDisk(t *testing.T) {
+	c := newComputer(t)
+	if err := writeStatus(c.Folder, Status{Stage: Downloading, Version: newVersion, From: oldVersion}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(c.at("work", "previous.new"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(c.at("work", "previous.new", "0"), make([]byte, 5000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.fill(5000)
+	if err := c.Run(t.Context(), false); err != nil || c.leftovers() != nil {
+		t.Errorf("%v, left %v", err, c.leftovers())
+	}
+	if s := c.status(); s.Stage != Refused || s.Error != "The update was interrupted" {
+		t.Errorf("%+v", s)
+	}
+}
+
+// The VPS is on the same disk, and can take the last space at any moment.
+func TestSomebodyElseFillsTheDisk(t *testing.T) {
+	(&github{release: releaseOf(newVersion, content), sent: content}).start(t)
+	for _, broken := range []bool{false, true} {
+		c := newComputer(t)
+		c.broken = broken
+		const size = 10000
+		c.fill(size)
+		takeTheRest := func() error { return os.WriteFile(c.at("vps"), make([]byte, size-c.used()), 0o600) }
+		install, stage := c.Install, Done
+		if broken {
+			c.Restart, stage = func(context.Context) error { return takeTheRest() }, Undone
+		} else {
+			c.Install = func(ctx context.Context, program string) error {
+				return errors.Join(install(ctx, program), takeTheRest())
+			}
+		}
+		if err := c.Run(t.Context(), true); err != nil || c.leftovers() != nil {
+			t.Errorf("broken %v: %v, left %v", broken, err, c.leftovers())
+		}
+		if s := c.status(); s.Stage != stage {
+			t.Errorf("broken %v: %+v", broken, s)
+		}
+	}
+}
+
+func TestHalfFilesDoNotStay(t *testing.T) {
+	c := newComputer(t)
+	c.write("foreign", strings.Repeat("a long text", 100))
+	c.fill(c.used() + 20)
+	if err := Replace(c.at("programs", "foreign"), c.at("programs", "script")); err == nil || c.leftovers() != nil {
+		t.Errorf("a program: %v, left %v", err, c.leftovers())
+	}
+	if err := writeStatus(c.Folder, Status{Stage: Done}); err == nil || c.leftovers() != nil {
+		t.Errorf("the status: %v, left %v", err, c.leftovers())
+	}
+	if got := c.read("script"); got != "old script" {
+		t.Errorf("the script is %q", got)
 	}
 }
 

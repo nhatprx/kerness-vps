@@ -71,6 +71,7 @@ func (h Host) Run(ctx context.Context, now bool) error {
 		log.Print("An update was cut off. Going back to the version before it")
 		return h.undo(ctx, "The update was interrupted")
 	}
+	cleaned := h.clean() // first, because what was left behind can fill the disk, and then no status can be written
 	if s, err := ReadStatus(h.Folder); err != nil {
 		log.Printf("The last status cannot be read: %v", err)
 	} else if s != nil && !s.ended() {
@@ -82,8 +83,8 @@ func (h Host) Run(ctx context.Context, now bool) error {
 		}
 	}
 	h.step()
-	if err := h.clean(); err != nil || !now {
-		return err
+	if cleaned != nil || !now {
+		return cleaned
 	}
 	return h.update(ctx)
 }
@@ -128,7 +129,7 @@ func (h Host) update(ctx context.Context) error {
 	refuse := func(reason error) error {
 		log.Print(reason)
 		s.Error = reason.Error()
-		return errors.Join(enter(Refused), h.clean())
+		return errors.Join(h.clean(), enter(Refused)) // in this order, see Run
 	}
 
 	if err := h.countTry(); err != nil {
@@ -138,11 +139,11 @@ func (h Host) update(ctx context.Context) error {
 		return err
 	}
 	r, err := h.latest(ctx)
-	if s.Version = r.Version; err != nil {
-		return refuse(err)
+	if s.Version = r.Version; err == nil {
+		err = enter(Downloading) // now with the version
 	}
-	if err := enter(Downloading); err != nil { // now with the version
-		return err
+	if err != nil {
+		return refuse(err)
 	}
 	program, err := h.download(ctx, r)
 	if err == nil {
@@ -162,7 +163,7 @@ func (h Host) update(ctx context.Context) error {
 		log.Printf("Going back to %s: %v", h.Installed, err)
 		return h.undo(ctx, err.Error())
 	}
-	return errors.Join(enter(Done), h.clean())
+	return errors.Join(h.clean(), enter(Done))
 }
 
 // countTry also counts tries that fail, or that find nothing new. A clock that was put back does not block anything.
@@ -307,6 +308,9 @@ const halfway = ". Going back did not work completely: "
 
 // undo puts everything in "previous" back. It goes on after an error, because half of it is better than nothing.
 func (h Host) undo(ctx context.Context, reason string) error {
+	// A full disk is a likely reason to be here. Without the download there is room for the old files. If this does not work,
+	// the same call at the end says so.
+	_ = h.clean()
 	list, err := h.kept()
 	s := Status{Stage: Undone, Version: list.Version, From: list.From, Error: reason}
 	// It can have been cut off while it went back, and then the reason is known.
@@ -335,13 +339,17 @@ func (h Host) undo(ctx context.Context, reason string) error {
 			s.Error += ". " + err.Error()
 		}
 	}
-	err = errors.Join(filesErr, err, writeStatus(h.Folder, s))
+	err = errors.Join(filesErr, err)
+	notWritten := writeStatus(h.Folder, s)
 	h.step()
 	if filesErr == nil {
 		// Even if they did not start. Trying that again would not help, and would block every update from now on.
 		err = errors.Join(err, h.finish(), h.clean())
+		if notWritten != nil { // there may be room for it now
+			notWritten = writeStatus(h.Folder, s)
+		}
 	}
-	return err
+	return errors.Join(err, notWritten)
 }
 
 func (h Host) putBack(file keptFile, copied string) error {

@@ -58,8 +58,11 @@ func writeStatus(folder string, s Status) error {
 		return err
 	}
 	path := filepath.Join(folder, StatusFile)
-	if err := writeFile(path+".new", raw, 0o644); err != nil {
-		return err
+	if err = writeFile(path+".new", raw, 0o644); err == nil {
+		err = patiently(func() error { return os.Rename(path+".new", path) })
 	}
-	return patiently(func() error { return os.Rename(path+".new", path) })
+	if err != nil {
+		_ = os.Remove(path + ".new")
+	}
+	return err
 }

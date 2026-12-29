@@ -155,6 +155,7 @@ func TestExplain(t *testing.T) {
 }
 
 func TestARepositoryThatIsTooLarge(t *testing.T) {
+	unixtest.Needs(t, "a limit for the size of files")
 	random := make([]byte, 3<<20)
 	rand.Read(random)
 	for name, content := range map[string][]byte{"while it is fetched": random, "only when it is unpacked": make([]byte, 3<<20)} {

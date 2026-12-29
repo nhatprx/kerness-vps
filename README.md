@@ -2,6 +2,8 @@
 
 VPS Control turns a Windows PC into the home of your own Linux server, and gives that server a dashboard. Each of your projects gets a small Linux machine of its own, with its own CPU, memory, disk and network. The dashboard is reachable only through an encrypted tunnel that is part of the program: there is no account to create and no company in the middle.
 
+> **There is no release yet.** Version 1.0.0 is being prepared. Until then nothing can be downloaded and installed, the npm package is not published, and updates do not come by themselves. You can [build it from source](#install) and try it. Not everything has been tried on real systems yet: [Known problems and ideas](#known-problems-and-ideas) says what.
+
 - [How it works](#how-it-works)
 - [Install](#install)
 - [Connect a device](#connect-a-device)
@@ -9,7 +11,7 @@ VPS Control turns a Windows PC into the home of your own Linux server, and gives
 - [Operate the VPS](#operate-the-vps)
 - [Security](#security)
 - [Develop](#develop)
-- [Handover: where the project stands](#handover-where-the-project-stands)
+- [Known problems and ideas](#known-problems-and-ideas)
 
 ## How it works
 
@@ -25,7 +27,7 @@ Windows host:    vps-agent ──── WireGuard ──────────
 | `vps-connect` | Windows, macOS, Linux | Opens the dashboard at `http://localhost:8787` with the key file of a device |
 | `vps-setup` | The Windows host | Installs, updates and removes everything |
 | `vps-agent` | The Windows host | A Windows service. Reports CPU, memory, disk and temperature, and changes the resources of the VPS through Hyper-V |
-| `vps-release` | Your development machine | Signs new versions |
+| `vps-release` | Where a release is made | Signs new versions |
 
 The VPS is an Ubuntu 26.04 virtual machine in Hyper-V. Inside it, [Incus](https://linuxcontainers.org/incus/) runs the projects on ZFS, [Garage](https://garagehq.deuxfleurs.fr) stores files, [restic](https://restic.net) makes backups, and `cloudflared` brings visitors to public websites.
 
@@ -34,7 +36,8 @@ The VPS is an Ubuntu 26.04 virtual machine in Hyper-V. Inside it, [Incus](https:
 | Part | Service |
 |---|---|
 | Public domain names, Auto-update IP | Cloudflare |
-| Updates, Sites, installing Agent Pool | GitHub |
+| Sites, and updates once there are releases | GitHub |
+| Agent Pool | Anthropic and OpenAI |
 | Backups outside the VPS | Any S3-compatible storage |
 | Alerts | Telegram |
 
@@ -42,23 +45,25 @@ The VPS is an Ubuntu 26.04 virtual machine in Hyper-V. Inside it, [Incus](https:
 
 **You need:** Windows 10 or 11 Pro (64-bit), virtualization turned on in the BIOS, 8 GB of memory, a built-in drive with 60 GB of free space, and a network cable.
 
-1. Sign in to GitHub and download `vps-setup.exe` from the [releases](https://github.com/nhatprx/vps-setup/releases). The repository is private, so the link shows an error to everybody else. Take the release marked *Latest*.
-2. Double-click it, and press **Yes** when Windows asks. If Windows warns about an unknown program, choose *More info*, *Run anyway*.
+1. Build the installer from source, as long as there is no release. Do this in WSL or on Linux, with the tools from [Develop](#develop):
+
+   ```sh
+   git clone https://github.com/nhatprx/vps-controller
+   cd vps-controller
+   deploy/build.sh     # makes bin/release/vps-setup.exe
+   ```
+
+   Copy `vps-setup.exe` to a folder of Windows, such as *Downloads*.
+2. Double-click it, and press **Yes** when Windows asks. If Windows warns about an unknown program, choose *More info*, *Run anyway*: the program has no signature.
 3. Answer the questions: the name of the server, the drive, a password for the dashboard, and a password for root.
 4. Windows restarts once to turn on Hyper-V. Sign in again, and setup goes on by itself. It opens the dashboard when it is done.
 
 The password of root is for the window of the VPS in Hyper-V Manager, in case the dashboard ever fails. SSH only accepts keys.
 
-If the `vps-setup` repository is ever made public, this line in PowerShell does the same:
-
-```powershell
-irm https://raw.githubusercontent.com/nhatprx/vps-setup/main/cai.ps1 | iex
-```
-
 | To | Do this |
 |---|---|
-| Update the programs on Windows | Open a newer `vps-setup.exe` and choose *Update* |
-| Update the VPS | In the dashboard: *Settings*, *Update*. See [Updates](#updates) |
+| Update the programs on Windows | Build a newer `vps-setup.exe`, open it and choose *Update* |
+| Update the VPS | For now with `deploy/deploy.sh`, see [Try a change on the VPS](#try-a-change-on-the-vps) |
 | Try setup next to an existing VPS | In PowerShell as administrator: `.\vps-setup.exe -name vps-test` |
 | Remove that trial VPS | `.\vps-setup.exe -remove -name vps-test` |
 | Remove everything | Windows *Settings*, *Apps*, *VPS Control*, *Uninstall*. Or open `vps-setup.exe` and choose *Remove* |
@@ -69,15 +74,19 @@ irm https://raw.githubusercontent.com/nhatprx/vps-setup/main/cai.ps1 | iex
 
 Every device needs a key file of its own. In the dashboard, open *Devices*, choose *Add device*, and download the file. It is shown only once. Move it to the device, for example with a USB stick, then delete the copy. Treat it like the key to your house: never send it in a chat, and never put it in git.
 
-**Windows, macOS, Linux:** use `vps-connect`. The Windows host has it already. For another computer, build it from this repository (see [Develop](#develop)):
+**Windows, macOS, Linux:** use `vps-connect`. The Windows host has it already. For another computer, build it from this repository (see [Develop](#develop)). For example, with `GOOS=darwin GOARCH=arm64` in front, the first line builds it for a Mac with Apple silicon.
 
 ```sh
 go build -o bin/vps-connect ./cmd/vps-connect
-bin/vps-connect install DEVICE.conf    # Windows and macOS: runs in the background, always
-bin/vps-connect DEVICE.conf            # Linux, or only until you close the window
+bin/vps-connect connect DEVICE.conf             # runs in the background, always
+bin/vps-connect connect DEVICE.conf --window    # only until you close the window
 ```
 
-Then open http://localhost:8787. Remove it with `vps-connect uninstall`.
+Then open http://localhost:8787.
+
+- `vps-connect connect` without a file updates the installed copy with this program, and keeps the key. `vps-connect disconnect` removes everything.
+- The key of another VPS never takes the place of an older one. The last one connected is in use.
+- On Linux it is a service of your user in systemd, and runs while you are signed in. On a server, `loginctl enable-linger` keeps it running. Its log is in `journalctl --user -u vps-connect`. Without systemd only `--window` works.
 
 **Phones and tablets:** install the official [WireGuard](https://www.wireguard.com/install/) app, import the key file, turn the connection on, and open `http://10.213.77.1`. The app is open source and needs no account.
 
@@ -85,7 +94,7 @@ Then open http://localhost:8787. Remove it with `vps-connect uninstall`.
 
 1. Your internet provider has to give you a public IP. An address between `100.64.x.x` and `100.127.x.x` on your router is a shared one: ask the provider to change it.
 2. On the router, reserve the IP of the VPS and forward **UDP 51820** to it. The VPS always uses the MAC address `00:15:5D:01:04:01`, so this survives a new installation.
-3. On the page *Devices*, turn on *Auto-update IP* with a domain at Cloudflare, or enter your IP under *VPS address*.
+3. Connect your Cloudflare account on the page [*Cloudflare*](#cloudflare), and turn on *Auto-update IP* on the page *Devices*. Or enter your IP there under *VPS address*.
 
 Do this before you create key files, because the address is written into them. `vps-connect` and the agent learn new addresses by themselves. In the WireGuard app you have to change the line `Endpoint` by hand.
 
@@ -107,6 +116,16 @@ Host vps
 
 They are on the page *Host*. The VPS gives memory back to Windows when it needs little, and takes more up to the maximum when it needs it. A wider range of memory works at once. Another number of vCPUs, or a smaller range, needs a restart of the VPS, and the dashboard asks first.
 
+### Cloudflare
+
+Domain names and *Auto-update IP* use your Cloudflare account. You connect it once, on the page *Cloudflare*. It asks for three rights: `Zone, Zone, Read`, `Zone, DNS, Edit` and `Account, Cloudflare Tunnel, Edit`.
+
+- **With an API token:** the page opens the right form at Cloudflare. Check that all three rights are there, create the token, and paste it.
+- **With one click:** make an OAuth client of your own at Cloudflare. *Use your own OAuth client* shows the values and takes its ID. Afterwards, *Connect with Cloudflare* is enough. This works best on a computer with `vps-connect`. On a phone you copy an address at the end.
+- *Repair* puts the tunnel and the records back as the VPS needs them. It never changes a record that VPS Control did not make.
+- *Disconnect* deletes the tunnel and the records, and ends the permission. It shows which names stop working, and names what it could not delete. For *Auto-update IP* you choose whether its record stays.
+- When Cloudflare ends the connection, you get an alert. Websites keep working. New domains and *Auto-update IP* wait until you connect again.
+
 ### Projects
 
 - CPU, memory and disk can change while a project runs. The disk cannot get smaller than what is in use.
@@ -117,8 +136,8 @@ They are on the page *Host*. The VPS gives memory back to Windows when it needs 
 **Domain names:** *Projects*, menu *Domains*. Enter a name and the port of your app, for example `shop.example.com` and `3000`. Visitors use HTTPS, and your router needs no open port.
 
 - The domain has to use Cloudflare. Free HTTPS covers `example.com` and one level below it, such as `shop.example.com`.
-- The first time, it asks for a Cloudflare API token with three permissions: `Account, Cloudflare Tunnel, Edit`, `Zone, Zone, Read` and `Zone, DNS, Edit`. Limit it to the account and domain that you use.
-- A name that is in use for something else is refused, never overwritten.
+- The first time, it leads you to the page *Cloudflare*. Afterwards you are back at your projects.
+- A name that is in use for something else is refused, never overwritten. A name that VPS Control on another VPS made is only taken over after a question.
 - The app may listen on `127.0.0.1` or `0.0.0.0`. The address of the visitor is in the header `CF-Connecting-IP`.
 
 ### Sites
@@ -160,23 +179,20 @@ Snapshots need no setup: 03:00 every night, kept for 7 days. Open the page *Back
 2. On the tab *Outside the VPS*, choose *Set up* and enter them.
 3. The dashboard shows the **encryption password**. Keep it somewhere else than on this PC. **Nobody can restore the copies without it.** Copies only start after you have typed it in again.
 
-**After the loss of the whole PC:** install a new VPS, open *Backups*, *Set up*, enter the same bucket and folder and the password that you kept, and choose *Restore everything*. Projects, files, settings, domains, people and sites come back. The new VPS makes no copies of its own until that worked, or until you choose *Start new backups here*. By hand, you create new key files for your devices and sign in to Agent Pool again. Only do this when the old VPS is gone for good.
+**After the loss of the whole PC:** install a new VPS, open *Backups*, *Set up*, enter the same bucket and folder and the password that you kept, and choose *Restore everything*. Projects, files, settings, domains, people and sites come back. The new VPS makes no copies of its own until that worked, or until you choose *Start new backups here*. By hand, you create new key files for your devices, connect Cloudflare again and sign in to Agent Pool again. The domains then come back by themselves. Only do this when the old VPS is gone for good.
 
+- Restoring the settings of the dashboard also takes domain names off the internet that the backup does not have.
 - A running database is saved as if the power had gone out. PostgreSQL, MySQL and SQLite recover from that.
-- Not in the backups: Agent Pool, built files of sites, Docker containers directly on the VPS, and the history of the charts.
+- Not in the backups: the connection to Cloudflare, Agent Pool, built files of sites, Docker containers directly on the VPS, and the history of the charts.
 - Somebody who takes over the VPS also has the key of the bucket. To protect the copies from deletion, add *lock rules* at R2 for `vps/data/`, `vps/snapshots/` and `vps/keys/` (`vps` is the folder), or use a key without `deleteFiles` at Backblaze B2. Do not lock the whole bucket: restic has to delete files in `vps/locks/` and `vps/index/`.
 
 ### Agent Pool
 
-[Agent Pool](https://github.com/Rokotix/agent-pool) shares your Claude and Codex accounts between your computers. It runs on the VPS as a service of its own.
+Agent Pool puts your Claude and Codex accounts behind one address, spreads the work over them, and moves on when one runs out of quota. It is a part of this repository, in the folder [agent-pool](agent-pool/README.md).
 
-1. Open the page *Agent Pool* and copy the key of the VPS.
-2. Add it to the deploy keys of the Agent Pool repository at GitHub, without write access.
-3. Choose *Install*. The first time takes a few minutes.
-4. *Add account*, and sign in to Claude or Codex as the page describes.
-5. *Create key* for each computer, and copy the settings into Claude Code, VS Code or Codex there. Computers reach it at `http://localhost:8789` through `vps-connect`.
+**It is for the accounts and devices of one person.** The [terms of Anthropic](https://code.claude.com/docs/en/legal-and-compliance) and those of OpenAI apply to every account in it. Sharing a personal subscription with other people breaks them, and a provider can end an account. So people of the dashboard never get access to it.
 
-Sign in on the VPS instead of copying the data of another Agent Pool: two places with the same sign-in lock each other out. Updates and removal are on the same page.
+**It cannot be turned on from the dashboard yet.** Version 1.0.0 will install and update it together with the VPS, and turn it on when you ask for it. Until then, the page *Agent Pool* still asks for a repository of its own, which is not public: leave it as it is. The dashboard works fully without Agent Pool. [agent-pool/README.md](agent-pool/README.md) says how to try and test it by itself.
 
 ### People
 
@@ -215,13 +231,13 @@ Data is in `/var/lib/vps-control` (settings, keys, tokens, history) and `/var/li
 
 ### Updates
 
-The VPS looks for a new version every 6 hours and tells you in *Events*. It never installs one by itself. When you press *Update*:
+There is no release yet, so the VPS finds no new version. *Settings* may show an error about that, and a part *Access to new versions* that is of no use any more: do not create a key there. For now, update the VPS with `deploy/deploy.sh`, see [Try a change on the VPS](#try-a-change-on-the-vps).
+
+From version 1.0.0 on, the VPS looks for a new version every 6 hours and tells you in *Events*. It never installs one by itself. When you press *Update*:
 
 - The dashboard is away for a moment, usually less than a minute, and you sign in again. Projects keep running.
 - The VPS tries the new version for about 10 seconds. If it does not work, or the power goes out, the old version and its data come back.
 - You have to wait while a project, site, backup or Agent Pool is being worked on.
-
-While `vps-setup` is private, the VPS needs a key to read it. Do this once: *Settings*, *Create deploy key*, add it at GitHub to the repository `vps-setup` (*Settings*, *Deploy keys*, without write access), then *Check now*.
 
 ### Limits
 
@@ -232,15 +248,15 @@ While `vps-setup` is private, the VPS needs a key to read it. Do this once: *Set
 ## Security
 
 - **Two checks:** the key file of a device, then the password of the person it belongs to. Five wrong passwords in a minute lock the device for a minute, and so do 20 sign-ins. Each person can have 20 sessions and 10 terminals at a time.
-- **One open UDP port.** WireGuard does not answer without a valid key. The dashboard listens on no port of the VPS, so apps and containers there cannot reach it either. SSH comes through the tunnel too. A VPS from version 1611 or older still has TCP 22 open to your home network. Close it there with `sudo ufw delete allow 22/tcp`.
+- **One open UDP port.** WireGuard does not answer without a valid key. The dashboard listens on no port of the VPS, so apps and containers there cannot reach it either. SSH comes through the tunnel too. A VPS that was installed before 30 December 2026 still has TCP 22 open to your home network. Close it there with `sudo ufw delete allow 22/tcp`.
 - **Other programs at `localhost`.** Browsers send the sign-in of the dashboard to every port of `localhost`, not only to 8787. So a program that answers at `http://localhost:3000`, for example out of a Docker container, can read it there and use the dashboard as you, with a terminal, for as long as you are signed in. It has to reach port 8787 of your computer for that, as containers of Docker Desktop can. You do not have to open the program yourself: any website can send your browser to `localhost:3000`. Opening it at `http://127.0.0.1:3000` does not help either, because it can send the browser on to `localhost`. Two things help. Use the dashboard in a browser profile of its own, and open nothing else in that profile. Or sign out of the dashboard before you start a program that you do not trust, and sign in again after it has ended.
-- **Shared computers.** `vps-connect` takes both addresses that `localhost` stands for, or none. But while it has no connection to the VPS, another person on the same computer could take the port and show a false sign-in page. Installing then fails with a message. Later, only `vps-connect.log` says so. Do not install it on a computer that you share with people you do not trust.
+- **Shared computers.** `vps-connect` takes both addresses that `localhost` stands for, or none. But while it has no connection to the VPS, another person on the same computer could take the port and show a false sign-in page. Installing then fails with a message. Later, only its log says so. Do not install it on a computer that you share with people you do not trust.
 - **Phones use plain HTTP inside the tunnel.** While WireGuard is on, nobody can listen in. While it is off, `http://10.213.77.1` goes to the Wi-Fi that the phone is in. Whoever controls that Wi-Fi can show a false sign-in page, and the browser may keep it and show it again when WireGuard is on. That page could then do all that you can do. Turn on *On-Demand Activation* or *Always-on VPN*, see [Connect a device](#connect-a-device), and never sign in while WireGuard is off. If you did, delete the data of the browser for this address, sign in again and change the password. Computers with `vps-connect` do not have this problem. Only HTTPS inside the tunnel will end it for phones, and that is not there yet.
 - **The owner's account is as strong as root.** The user `vps` has `sudo` without a password, and is in the groups `docker` and `incus-admin`. Use a strong password.
 - **The agent opens no port on Windows.** Its key does not open the dashboard. It changes one virtual machine, within limits that are set on Windows, even if the VPS is taken over.
-- **Updates need your signature.** The VPS refuses a version that is not signed with the release key or that is older than its own. Somebody who takes over the release repository can hide a version, but not install one. `vps-setup.exe` itself has no signature: only take it from your own repository.
+- **Updates need a signature.** The VPS refuses a version that is not signed with the release key or that is older than its own. Somebody who takes over the place of the releases can hide a version, but not install one. `vps-setup.exe` itself has no signature: only take it from this repository, or build it yourself.
 - **Projects share the Linux kernel with the VPS.** That is a weaker wall than a virtual machine. Do not let strangers run code in a project.
-- **Public websites go through Cloudflare Tunnel.** `cloudflared` runs as a user without rights, and cannot reach the VPS or your home network. Somebody who takes over your Cloudflare account can change what visitors see.
+- **Public websites go through Cloudflare Tunnel.** `cloudflared` runs as a user without rights, and cannot reach the VPS or your home network. Somebody who takes over your Cloudflare account can change what visitors see. The connection to your account is in `/var/lib/vps-control/cloudflare.json`, which only the dashboard can read, and in no backup.
 - **Sites are built in containers** that are deleted afterwards, and that cannot see the VPS, your network, projects or keys.
 
 ## Develop
@@ -253,12 +269,11 @@ Use **WSL 2 with Ubuntu**. The dashboard is a Linux program: on Windows it compi
 wsl --install -d Ubuntu
 ```
 
-Then, inside Ubuntu, install Git, the [GitHub CLI](https://cli.github.com), Go 1.27.5 or newer and Node.js 24 or newer, and get the code. Keep it in the Linux home folder: `/mnt/c` is slow.
+Then, inside Ubuntu, install Git, Go 1.27.5 or newer and Node.js 24 or newer, and get the code. Keep it in the Linux home folder: `/mnt/c` is slow.
 
 ```sh
-gh auth login
-gh repo clone nhatprx/nhatprx-vps
-cd nhatprx-vps
+git clone https://github.com/nhatprx/vps-controller
+cd vps-controller
 npm ci
 npm run build     # first, because Go embeds web/dist
 npm run check     # TypeScript, also of the tests
@@ -266,6 +281,7 @@ npm test          # the dashboard, against a stand-in for the server (web/test)
 go vet ./...
 GOOS=windows go vet ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect
 go test ./...
+(cd npm && npm test)
 ```
 
 Tests of the Hyper-V scripts run real PowerShell against a fake Hyper-V. On Linux they are skipped without `pwsh`: install [PowerShell for Linux](https://learn.microsoft.com/powershell/scripting/install/install-ubuntu) to include them. Also run them on Windows, with the PowerShell 5.1 that the programs use: `go test ./internal/agent ./internal/setup`. They take a few minutes, need no administrator rights, and cannot reach a real VPS, because `internal/fakewindows` stops a script that has any command without a fake.
@@ -276,12 +292,14 @@ To see the dashboard without a VPS (numbers and projects then show errors):
 go build -o bin/vps-control ./cmd/vps-control
 bin/vps-control -data bin/data setup                  # address: 127.0.0.1
 bin/vps-control -data bin/data serve
-go run ./cmd/vps-connect bin/data/first-device.conf   # in another window
+go run ./cmd/vps-connect connect bin/data/first-device.conf --window   # in another one
 ```
 
 `vps-connect` always uses port 8787. If the one on Windows is running, WSL may not be able to use that port: stop one of them.
 
-To test the real programs with a real browser, run `e2e/run.sh`. It needs Docker, takes about two minutes, and leaves screenshots of every page in `e2e/out/shots`. It has no VPS: Incus is a stand-in, and pages about systemd, Docker and Storage only show that these are missing.
+To test the real programs with a real browser, run `e2e/run.sh`. It needs Docker, takes about two minutes, and leaves screenshots of every page in `e2e/out/shots`. It has no VPS and no internet: Incus and Cloudflare are stand-ins, and pages about systemd, Docker and Storage only show that these are missing.
+
+The tests of Agent Pool need Linux and Node.js 24, see [agent-pool/README.md](agent-pool/README.md#test-it).
 
 ### Try a change on the VPS
 
@@ -293,11 +311,13 @@ There is no automatic way back here, unlike with the *Update* button.
 
 ### Release a version
 
-1. Describe the changes in `deploy/notes.txt`, in simple English, one per line. The owner reads them before updating.
-2. Commit, and run the checks above.
-3. `deploy/release.sh` only builds into `bin/release`. `deploy/release.sh --publish` also uploads the installer and the signed update to `nhatprx/vps-setup`.
+Nothing releases a version yet. `deploy/build.sh` only builds the installer, without a signature. The parts for it are there:
 
-Every release is signed with `~/.vps-control/release.key`. **Bring this file from the old development machine by USB stick, and keep a second copy in a safe place.** It must be readable by you alone (`chmod 600`). Whoever has it can install anything on your VPS. If it is lost or leaked: delete it, run `go run ./cmd/vps-release key`, commit `internal/update/release.pub`, and install that version once with `deploy/deploy.sh`.
+- `internal/release` says what a version consists of: files, and one signed list of them. Versions look like `1.0.0`.
+- `vps-release` signs that list and checks it. It takes the secret key from `VPS_RELEASE_KEY`, from `-key FILE`, or from `~/.vps-control/release.key`, one key per line. `go run ./cmd/vps-release check` says which of them this version trusts.
+- `npm/` is the launcher `npx @nhatprx/vps-controller`, which will get, check and start the newest programs.
+
+**Whoever has the secret key can install anything on every VPS.** Keep it readable by you alone (`chmod 600`), and a second copy in a safe place. For a new key, run `go run ./cmd/vps-release -key NEW_FILE key` and commit both copies of `release.pub`. Sign with the old and the new key from then on, because computers with an older version only know the old one. If the old key is lost, they need a new installation.
 
 ### Code map
 
@@ -308,21 +328,26 @@ Every release is signed with `~/.vps-control/release.key`. **Bring this file fro
 | `internal/accounts` | People, passwords and access per project |
 | `internal/tunnel` | WireGuard and the list of devices |
 | `internal/project` | Projects and snapshots, through the API of Incus |
-| `internal/domains`, `internal/cloudflare`, `internal/dyndns` | Domain names, the Cloudflare API, Auto-update IP |
+| `internal/cloudflare` | The connection to the Cloudflare account, and the API. `cloudflaretest` in it is a small Cloudflare for tests |
+| `internal/domains`, `internal/dyndns` | Domain names, Auto-update IP |
 | `internal/sites` | Static sites: watching, building, serving |
 | `internal/storage` | S3 storage, through Garage |
 | `internal/backups` | Schedule, and copies outside the VPS with restic |
 | `internal/pool`, `internal/poolsetup` | The way to Agent Pool, and its installation |
 | `internal/deploykey` | Reads repositories at GitHub |
 | `internal/update` | Updates the VPS, and goes back when they fail |
+| `internal/release` | What a version consists of, its signed list, and how to get it from GitHub |
 | `internal/setup` | The parts of the installer that do not need Windows: disk image, first start, `setup.ps1` |
-| `internal/fakewindows` | Lets tests run the PowerShell scripts without touching Windows |
-| `internal/terminal` | The look of the programs in a terminal window |
+| `internal/fakewindows`, `internal/unixtest` | Let tests run the PowerShell scripts without touching Windows, and tests of the programs on the VPS run on Windows too |
+| `internal/terminal`, `internal/elevate` | The look of the programs in a terminal window, and administrator rights for them |
 | `internal/agent`, `internal/host` | Both ends of the conversation with the Windows host |
-| `internal/system`, `internal/disk`, `internal/monitor`, `internal/store` | Reading and controlling Linux, its disk, alerts, SQLite |
+| `internal/system`, `internal/disk`, `internal/monitor` | Reading and controlling Linux, its disk, alerts |
+| `internal/store`, `internal/config` | History, events and settings in SQLite, and the few values that must be there before |
+| `agent-pool/` | Agent Pool, with a README of its own. Nothing else needs this folder |
 | `web/` | The dashboard in React, Vite and Tailwind |
 | `e2e/` | The test with a real browser |
-| `deploy/` | `install.sh` and the systemd units for the VPS, and the release scripts. `deploy/public` is what the repository `vps-setup` shows |
+| `npm/` | The package at npm: gets, checks and starts the newest programs. Not published yet |
+| `deploy/` | `install.sh` and the systemd units for the VPS, and the scripts that build the installer and update a VPS |
 
 ### Rules worth knowing
 
@@ -330,45 +355,22 @@ Every release is signed with `~/.vps-control/release.key`. **Bring this file fro
 - `install.sh` runs on new and on existing VPSs. It has to work when it runs twice.
 - The health check in `internal/update/health.go` is a contract between versions: older dashboards ask newer ones.
 - `cloudflared`, Garage and restic are pinned by version and SHA-256 in `install.sh`. For Go: `go get -u ./... && go mod tidy`.
+- `internal/release` and `cmd/vps-release` use only the standard library, so that no code of others runs next to the key.
+- `npm/release.pub` is a copy of `internal/release/release.pub`, and `npm/LICENSE` one of `LICENSE`.
+- `10.213.76.0/24` is the network between a Linux or macOS computer and its VPS. It must never get into a key file. The port in `tunnel.json` is the one outside; inside the VPS it is always UDP 51820.
 - PowerShell scripts stay ASCII-only, and get their request as data, never as part of a command.
 - To back up another folder, add a `Folder` in `cmd/vps-control/main.go`.
 - `.gitattributes` keeps Unix line endings. Scripts with Windows line endings break the VPS.
 
-## Handover: where the project stands
-
-*As of 29 December 2026, version 2026.12.29-1611.*
-
-**Repositories**, both private:
-
-| Repository | Content |
-|---|---|
-| `nhatprx/nhatprx-vps` | The code, all of it on `main` |
-| `nhatprx/vps-setup` | Releases: the installer, and the signed updates that VPSs fetch. Keep it private until the project is ready for others |
-
-**Tested:**
-
-- Unit tests of all packages.
-- Installing in an emulated PC, including a power cut, with version 1553. That covers all pages, a project, a site from GitHub and a storage bucket.
-- The *Update* button from an older version to 1535, with a stand-in for GitHub.
-- Backups, including the loss of the whole VPS, against a local S3 server.
-- An early version of the installer on a real Windows PC.
+## Known problems and ideas
 
 **Not tested on real systems yet.** Look here first when something fails:
 
-- Version 1611 on Windows: the new look, the choice of the drive, the password of root, and *Remove*.
-- An update from the real GitHub repository with a deploy key.
-- Cloudflare Tunnel with a real token, and copies to R2 or B2.
-- Signing in to Claude and Codex in Agent Pool on the VPS.
-
-**To do after the installation:**
-
-1. *Settings*: create the deploy key for updates.
-2. *Devices*: turn on *Auto-update IP* for `vps.example.com` with a new Cloudflare token, then add the other devices.
-3. Router: check that UDP 51820 goes to the IP of the VPS.
-4. *Backups*: open the page once, then set up copies outside the VPS.
-5. *Agent Pool*: install it and sign in.
-6. Test the connection from a phone without Wi-Fi.
-7. Copy the release key to the new development machine.
+- Setup on Windows with the choice of the drive and the password of root, and *Remove*. Only an early version was installed on a real PC.
+- A real Cloudflare account: signing in, its rights and renewal, the tunnel, and *Disconnect*.
+- Copies to Cloudflare R2 or Backblaze B2. They were tested with a local S3 server.
+- An update from a real release.
+- Signing in to Claude and Codex in Agent Pool on a VPS.
 
 **Known problems:**
 
@@ -384,4 +386,4 @@ Every release is signed with `~/.vps-control/release.key`. **Bring this file fro
 
 ## Licence
 
-[MIT](LICENSE). Programs and libraries of others that VPS Control uses keep their own licences.
+[MIT](LICENSE). Programs and libraries of others that VPS Control uses keep their own licences, also the proxy in [agent-pool/engine](agent-pool/engine/LICENSE). WireGuard is a registered trademark of Jason A. Donenfeld.

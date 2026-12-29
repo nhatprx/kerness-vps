@@ -26,7 +26,7 @@ import (
 	"vps-control/internal/deploykey"
 )
 
-// Version of this program, which deploy/release.sh and deploy/deploy.sh set. It is empty in a build for development.
+// Version of this program, which deploy/build.sh and deploy/deploy.sh set. It is empty in a build for development.
 var Version string
 
 // publicKey belongs to the owner's private key, see cmd/vps-release. While it is empty there are no updates.
@@ -37,7 +37,7 @@ var publicKey string
 const (
 	repository = "nhatprx/vps-setup"
 	// ManifestFile is alone in the newest commit of the branch vps-latest, and ArchiveFile in that of the tag
-	// vps-VERSION. See deploy/release.sh.
+	// vps-VERSION.
 	ManifestFile = "vps.json"
 	ArchiveFile  = "vps.tar.gz"
 	// keyFile is in the data directory. It opens the repository while that is private.

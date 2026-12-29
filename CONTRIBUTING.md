@@ -15,13 +15,14 @@ npm ci
 npm run build     # first, because Go embeds web/dist
 npm run check     # TypeScript, also of the tests
 npm test          # the dashboard, against a stand-in for the server
-gofmt -l cmd internal web     # must print nothing
+gofmt -l cmd e2e internal web     # must print nothing
 go vet ./...
 GOOS=windows go vet ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect
 go test ./...
+(cd npm && npm test)     # the npm package
 ```
 
-Some tests are skipped when a tool is missing. Those of the Hyper-V scripts need [PowerShell for Linux](https://learn.microsoft.com/powershell/scripting/install/install-ubuntu). When you change one of these scripts, also run `go test ./internal/agent ./internal/setup` on Windows. When you change the dashboard or how it is reached, also run `e2e/run.sh`, which needs Docker.
+Some tests are skipped when a tool is missing. Those of the Hyper-V scripts need [PowerShell for Linux](https://learn.microsoft.com/powershell/scripting/install/install-ubuntu). When you change one of these scripts, also run `go test ./internal/agent ./internal/setup` on Windows. When you change the dashboard or how it is reached, also run `e2e/run.sh`, which needs Docker. When you change `agent-pool/`, run its tests as [its README](agent-pool/README.md#test-it) says. They need Linux.
 
 Unit tests do not show how a change behaves on a real system. If you can, try it on a VPS of your own with `deploy/deploy.sh`, see [Try a change on the VPS](README.md#try-a-change-on-the-vps). There is no automatic way back from that. Say in the pull request what you tried, and what you did not.
 

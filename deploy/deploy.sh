@@ -1,6 +1,6 @@
 #!/bin/sh
 # Updates the dashboard on the VPS, and vps-connect for this computer: deploy/deploy.sh vps, see README.md
-# A new VPS comes from the installer for Windows instead; see release.sh.
+# A new VPS comes from the installer for Windows instead; see build.sh.
 set -eu
 target=${1:?Usage: deploy/deploy.sh user@vps}
 cd "$(dirname "$0")/.."
@@ -14,7 +14,7 @@ npm ci --silent
 npm run build
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-# Counts as newer than every release until now, so that the dashboard does not offer one of those. In UTC, as in release.sh.
+# Counts as newer than every release until now, so that the dashboard does not offer one of those. In UTC, so that it never goes back.
 version=$(date -u +%Y.%m.%d-%H%M)
 CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags="-s -w -X vps-control/internal/update.Version=$version" -o "$out/vps-control" ./cmd/vps-control
 go build -trimpath -ldflags='-s -w' -o bin/vps-connect ./cmd/vps-connect

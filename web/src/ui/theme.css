@@ -1,4 +1,4 @@
-/* Design tokens, the same as those of the app `ops`. Components use only these. */
+/* Design tokens. Components use only these. */
 
 @theme {
   /* Drop Tailwind defaults so only the tokens below can be used. */

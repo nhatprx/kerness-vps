@@ -1,1 +1,1 @@
-deploy/release.sh puts here what the installer carries: the programs and the files for the VPS.
+deploy/build.sh puts here what the installer carries: the programs and the files for the VPS.

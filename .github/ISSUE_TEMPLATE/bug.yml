@@ -13,7 +13,7 @@ body:
     attributes:
       label: Version
       description: In the dashboard under *Settings*, *This VPS has*. For a program on Windows, the version that `vps-setup.exe` shows.
-      placeholder: 2026.12.29-1611
+      placeholder: 1.0.0
     validations:
       required: true
   - type: input

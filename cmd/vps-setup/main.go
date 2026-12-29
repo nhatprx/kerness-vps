@@ -36,7 +36,7 @@ const (
 	leastMemory = 8 // GB
 )
 
-// version is set by deploy/release.sh.
+// version is set by deploy/build.sh.
 var version string
 
 //go:embed payload

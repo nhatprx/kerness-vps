@@ -6,3 +6,6 @@ bin/
 .DS_Store
 cmd/vps-setup/payload/*
 !cmd/vps-setup/payload/README
+# Keys. None belongs into git, wherever it lies.
+*.key
+*.conf

@@ -1,5 +1,3 @@
-//go:build windows
-
 package main
 
 import (
@@ -7,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io/fs"
 	"os"
@@ -22,9 +21,79 @@ import (
 
 	"vps-control/internal/agent"
 	"vps-control/internal/elevate"
+	"vps-control/internal/release"
 	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
 )
+
+const product = "VPS Agent"
+
+type options struct {
+	vm                string
+	cpu, memoryGB     int // 0 leaves the choice to chooseSettings
+	uninstall, noWait bool
+}
+
+func readOptions(args []string) (options, error) {
+	var o options
+	flags := flag.NewFlagSet("vps-agent", flag.ContinueOnError)
+	flags.StringVar(&o.vm, "vm", "", "name of the virtual machine, only needed when Hyper-V has several")
+	flags.IntVar(&o.cpu, "max-cpu", 0, "most vCPUs that the dashboard may set")
+	flags.IntVar(&o.memoryGB, "max-memory", 0, "most GB of memory that the dashboard may set")
+	flags.BoolVar(&o.uninstall, "uninstall", false, "remove the agent from this PC")
+	flags.BoolVar(&o.noWait, "no-wait", false, "close at the end, for the installer")
+	if err := flags.Parse(args); err != nil {
+		return o, err // it has said why
+	}
+	if flags.NArg() > 0 { // uninstall without a hyphen would install
+		err := fmt.Errorf("%q is not an option", flags.Arg(0))
+		fmt.Fprintln(flags.Output(), err)
+		return o, err
+	}
+	return o, nil
+}
+
+// installPrograms puts this program in its place and registers the service, or removes both.
+func installPrograms(args []string) (code int) {
+	o, err := readOptions(args)
+	if errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	if err != nil {
+		return 2
+	}
+	noWait = o.noWait
+
+	if elevate.IsNeeded() {
+		if err := elevate.Again(); err != nil {
+			return finish(terminal.Open(product), fmt.Errorf("This needs administrator rights. Open it again, and press Yes when Windows asks (%w)", err))
+		}
+		return 0
+	}
+	screen := terminal.Open(product)
+	if o.uninstall {
+		return finish(screen, uninstall(screen))
+	}
+	if !noWait {
+		screen.Card(product, release.Version, terminal.Row{Text: "Lets the dashboard show this PC, and change the CPU and memory of the VPS."})
+	}
+	return finish(screen, install(screen, o))
+}
+
+var noWait bool
+
+// finish keeps the window open: it belongs to a double click, and would close before anyone can read it.
+func finish(screen *terminal.Screen, err error) (code int) {
+	if err != nil {
+		screen.Fail("VPS Agent stopped", err)
+		code = 1
+	}
+	if !noWait {
+		screen.Wait("Press Enter to close.")
+	}
+	screen.Close()
+	return code
+}
 
 func programDir() (string, error) {
 	files, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)

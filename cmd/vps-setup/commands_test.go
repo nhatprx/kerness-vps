@@ -112,6 +112,7 @@ type computerOf struct {
 	isNew    bool
 	isHalf   bool // an installation did not get to its end
 	work     []trace
+	problem  error // of the questions about settings
 }
 
 var errLies = errors.New("a removal that says it worked")
@@ -125,8 +126,8 @@ func (guestless) installPrograms(context.Context) error         { return nil }
 func (guestless) console(context.Context, vps) error            { return nil }
 func (guestless) open(string) error                             { return nil }
 func (guestless) connect(context.Context, string) (bool, error) { return false, nil }
-func (guestless) reach(context.Context, vps) (connection, func(), error) {
-	return connection{}, nil, errNoKey
+func (guestless) reach(context.Context, vps, func(func())) (connection, error) {
+	return connection{}, errNoKey
 }
 func (guestless) mayUninstall() error { return nil }
 func (guestless) warning() string     { return "All of it goes." }
@@ -162,7 +163,7 @@ func (c *computerOf) questions(_ context.Context, isQuiet bool) ([]trace, []term
 	if isQuiet {
 		return nil, []terminal.Row{{Name: "Sleep", Text: "stays off"}}, nil
 	}
-	return c.work, nil, nil
+	return c.work, nil, c.problem
 }
 
 func (c *computerOf) trace(name string) trace {

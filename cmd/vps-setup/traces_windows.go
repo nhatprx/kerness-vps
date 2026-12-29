@@ -71,7 +71,7 @@ func (in installer) tracesOf(v vps) [][]trace {
 					break
 				}
 			}
-			if in.isForeign(in.dir) {
+			if v.hasTwin || in.isForeign(in.dir) {
 				return list, err
 			}
 			name := filepath.Base(v.Folder)
@@ -314,7 +314,11 @@ func (in installer) list(ctx context.Context) ([]vps, error) {
 		}
 	}
 	for i := range all {
-		all[i].IsMain = strings.EqualFold(filepath.Base(all[i].Folder), usualName)
+		name := filepath.Base(all[i].Folder)
+		isTwin := func(v vps) bool { return v.Folder != all[i].Folder && strings.EqualFold(filepath.Base(v.Folder), name) }
+		// Somebody can rename a machine and make another VPS on another drive. The file with the drive is about the new one.
+		all[i].hasTwin = slices.ContainsFunc(all, isTwin) && !strings.EqualFold(all[i].Folder, in.folder(plan{Name: name}))
+		all[i].IsMain = strings.EqualFold(name, usualName) && !all[i].hasTwin
 	}
 	return all, err
 }
@@ -481,11 +485,18 @@ func (in installer) removeVPS(ctx context.Context, v vps, step *terminal.Step) e
 	if !isInHome {
 		return nil // the machine was right in one of the homes, and other things are there too
 	}
-	if err := errors.Join(deleteFolder(), in.deleteOurs(filepath.Join(in.dir, keysFolder+name))); err != nil {
+	err := deleteFolder()
+	if !v.hasTwin {
+		err = errors.Join(err, in.deleteOurs(filepath.Join(in.dir, keysFolder+name)))
+	}
+	if err != nil {
 		return err
 	}
 	if home != in.dir {
 		_ = os.Remove(home) // when it is empty now
+	}
+	if v.hasTwin {
+		return nil
 	}
 	if strings.EqualFold(name, usualName) && !exists(in.planFile()) {
 		if err := in.markFinished(); err != nil { // there is nothing to go on with any more

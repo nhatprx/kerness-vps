@@ -176,6 +176,34 @@ func TestResumeWithoutAPlan(t *testing.T) {
 	}
 }
 
+// Somebody deletes the machine in Hyper-V Manager, or a removal is cut off right after it. The keys are still there then.
+func TestContinueWithoutTheMachine(t *testing.T) {
+	quick(t)
+	noUbuntu(t)
+	for _, wasReady := range []bool{false, true} {
+		w, _ := newWorldToInstall(t)
+		w.state.Feature = "Enabled"
+		w.save()
+		if err := errors.Join(w.register(), w.markUnfinished()); err != nil {
+			t.Fatal(err)
+		}
+		write(t, w.key(plan{Name: usualName}, windowsKey), keyOf("this"))
+		if wasReady {
+			write(t, w.key(plan{Name: usualName}, addressFile), "192.0.2.7")
+		}
+		code, err, shown := w.run("add", append([]exchange{{askedToGoOn, "1\n"}, {"give it its old name back", ""}}, newAnswers...)...)
+		wantError(t, err, "download is damaged")
+		if code != exitFailed || exists(w.key(plan{Name: usualName}, windowsKey)) || !exists(w.planFile()) {
+			t.Errorf("ready %v: %d\n%s", wasReady, code, shown)
+		}
+		code, err, shown = w.run("add", exchange{askedToGoOn, "1\n"}) // and now it goes on with the answers
+		wantError(t, err, "download is damaged")
+		if code != exitFailed || strings.Contains(shown, "Password") {
+			t.Errorf("ready %v, again: %d\n%s", wasReady, code, shown)
+		}
+	}
+}
+
 // A damaged plan is no reason to be stuck.
 func TestADamagedPlanAsksAgain(t *testing.T) {
 	w, _ := newWorldToInstall(t)

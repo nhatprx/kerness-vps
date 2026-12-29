@@ -28,6 +28,7 @@ type app struct {
 	askPassword  func() (string, error)
 	slash        string // commands begin with it in the prompt
 	wasElsewhere bool   // another window has shown the end
+	undo         undo   // for when a removal stops before it begins
 }
 
 type options struct {

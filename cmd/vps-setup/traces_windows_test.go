@@ -138,7 +138,7 @@ func installerIn(t *testing.T, dir string) installer {
 	t.Cleanup(func() { deleteKey(path) })
 	drives := filepath.Join(dir, "drives")
 	p := pc{
-		self: filepath.Join(dir, "download.exe"), programFiles: filepath.Join(drives, "C", "Program Files"), temp: t.TempDir(), profiles: filepath.Join(drives, "C", "Windows", "ServiceProfiles"),
+		self: filepath.Join(dir, "download.exe"), sid: mySID, programFiles: filepath.Join(drives, "C", "Program Files"), temp: t.TempDir(), profiles: filepath.Join(drives, "C", "Windows", "ServiceProfiles"),
 		machine: hive{registry.CURRENT_USER, path + `\machine\`}, users: hive{registry.CURRENT_USER, path + `\users\`},
 		isElevated: func() bool { return true },
 		root:       func(letter string) string { return filepath.Join(drives, letter) },
@@ -695,7 +695,8 @@ func TestDeleteOneVPS(t *testing.T) {
 	w.machine("V", usualName)
 	w.machine("V", "vps-test")
 	w.service = "running"
-	w.put(filepath.Join(w.dir, "keys-vps", windowsKey), filepath.Join(w.dir, "keys-vps-test", windowsKey), filepath.Join(w.dir, "ubuntu.img"))
+	w.put(filepath.Join(w.dir, "keys-vps-test", windowsKey), filepath.Join(w.dir, "ubuntu.img"))
+	write(t, filepath.Join(w.dir, "keys-vps", windowsKey), keyOf("this"))
 	write(t, filepath.Join(w.agentDir(), agentKey), keyOf("this"))
 	write(t, filepath.Join(w.person(mySID).roaming, "device.conf"), keyOf("this"))
 	w.state.HasSwitch = true
@@ -726,8 +727,12 @@ func TestDeleteOneVPS(t *testing.T) {
 
 // keyOf is a key file for the VPS with this name.
 func keyOf(server string) string {
+	return ownKeyOf("private", server)
+}
+
+func ownKeyOf(private, server string) string {
 	text := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf("%-32s", s))) }
-	return "[Interface]\nPrivateKey = " + text("private") + "\nAddress = 10.213.77.2/32\n[Peer]\nPublicKey = " + text(server) + "\nEndpoint = 192.0.2.1:51820\n"
+	return "[Interface]\nPrivateKey = " + text(private) + "\nAddress = 10.213.77.2/32\n[Peer]\nPublicKey = " + text(server) + "\nEndpoint = 192.0.2.1:51820\n"
 }
 
 // VPS Connect can have keys for VPSs on other computers, and a file may be the only copy.

@@ -9,7 +9,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/term"
@@ -52,8 +54,52 @@ func connectTo(ctx context.Context, keyFile string) (connection, error) {
 	return connection{&http.Transport{DialContext: conn.Dial}, conn.Close}, nil
 }
 
+// undo puts back what was changed for a removal that has not begun yet. Ctrl+C can come at any moment, so each thing is
+// added before it is done.
+type undo struct {
+	lock sync.Mutex
+	list []func()
+}
+
+func (u *undo) add(one func()) {
+	u.lock.Lock()
+	defer u.lock.Unlock()
+	u.list = append(u.list, one)
+}
+
+func (u *undo) run() {
+	defer u.lock.Unlock()
+	u.stop()
+}
+
+// stop is run for the end of the program. It keeps the lock, so that no removal begins any more.
+func (u *undo) stop() {
+	u.lock.Lock()
+	for _, one := range slices.Backward(u.list) {
+		one()
+	}
+	u.list = nil
+}
+
+// forget is for the moment when the removal begins.
+func (u *undo) forget() {
+	u.lock.Lock()
+	defer u.lock.Unlock()
+	u.list = nil
+}
+
 // leaveCloudflare asks all of these VPSs. rows are for the last box, and an error means that nothing shall be deleted.
 func (a *app) leaveCloudflare(ctx context.Context, isQuiet bool, vpss ...vps) (rows []terminal.Row, err error) {
+	var gone []string
+	defer func() {
+		if err == nil {
+			return
+		}
+		a.undo.run()
+		if len(gone) > 0 {
+			a.screen.Warn("At Cloudflare, the domains and the tunnel of " + strings.Join(gone, " and ") + " are gone already")
+		}
+	}()
 	for _, v := range vpss {
 		if v.ID == "" { // only files are left
 			continue
@@ -63,9 +109,10 @@ func (a *app) leaveCloudflare(ctx context.Context, isQuiet bool, vpss ...vps) (r
 			rows = append(rows, stays)
 			continue
 		}
-		left, goBack, err := a.askToLeave(ctx, v)
+		left, err := a.askToLeave(ctx, v)
 		switch {
 		case err == nil && left == "":
+			gone = append(gone, v.Name)
 			rows = append(rows, terminal.Row{Name: "Cloudflare", Text: "The domains, the tunnel and the connection of " + v.Name + " are gone there."})
 			continue
 		case err == nil:
@@ -74,16 +121,17 @@ func (a *app) leaveCloudflare(ctx context.Context, isQuiet bool, vpss ...vps) (r
 		case errors.Is(err, errSkipped), errors.Is(err, errNoKey):
 			rows = append(rows, stays)
 			continue
+		case errors.Is(err, terminal.ErrStopped):
+			return nil, err
 		}
 		a.screen.Say("This VPS did not take back what it has at Cloudflare", err.Error()+"\nIf "+v.Name+" uses no domains, no Auto-update IP and no Cloudflare, go on. "+
 			"Otherwise stop here, and disconnect it on the page Cloudflare of the dashboard first. After the deletion, you can only do it at https://dash.cloudflare.com.")
 		chosen, err := a.screen.Choose([]terminal.Option{{Name: "Stop", Detail: "delete nothing"}, {Name: "Go on", Detail: "delete it, and leave Cloudflare as it is"}})
-		if err != nil || chosen == 0 {
-			goBack()
-			if err == nil {
-				err = errNothingDeleted
-			}
+		if err != nil {
 			return nil, err
+		}
+		if chosen == 0 {
+			return nil, errNothingDeleted
 		}
 		rows = append(rows, stays)
 	}
@@ -92,27 +140,24 @@ func (a *app) leaveCloudflare(ctx context.Context, isQuiet bool, vpss ...vps) (r
 
 var errSkipped = errors.New("Skipped")
 
-// askToLeave returns what the VPS could not take back. goBack is for when it is not deleted after all.
-func (a *app) askToLeave(ctx context.Context, v vps) (left string, goBack func(), err error) {
+// askToLeave returns what the VPS could not take back.
+func (a *app) askToLeave(ctx context.Context, v vps) (left string, err error) {
 	const connecting = "Connect to the VPS"
 	var conn connection
 	steps := a.screen.Steps(connecting)
 	err = steps.Run(connecting, func(*terminal.Step) (err error) {
-		conn, goBack, err = a.machine.reach(ctx, v)
+		conn, err = a.machine.reach(ctx, v, a.undo.add)
 		if errors.Is(err, errNoKey) {
 			return nil
 		}
 		return err
 	})
 	steps.End()
-	if goBack == nil {
-		goBack = func() {}
-	}
 	if err != nil {
-		return "", goBack, fmt.Errorf("%s does not answer. Perhaps it is off (%w)", v.Name, err)
+		return "", fmt.Errorf("%s does not answer. Perhaps it is off (%w)", v.Name, err)
 	}
 	if conn.RoundTripper == nil {
-		return "", goBack, errNoKey
+		return "", errNoKey
 	}
 	defer conn.close()
 	d := dashboard{conn: conn}
@@ -121,17 +166,17 @@ func (a *app) askToLeave(ctx context.Context, v vps) (left string, goBack func()
 	for try := 1; ; try++ {
 		password, err := a.askPassword()
 		if err != nil {
-			return "", goBack, err
+			return "", err
 		}
 		if password == "" {
-			return "", goBack, errSkipped
+			return "", errSkipped
 		}
 		err = d.signIn(ctx, password)
 		if err == nil {
 			break
 		}
 		if !errors.Is(err, errRefused) || try == passwordTries {
-			return "", goBack, err
+			return "", err
 		}
 		a.screen.Warn(err.Error())
 	}
@@ -139,7 +184,7 @@ func (a *app) askToLeave(ctx context.Context, v vps) (left string, goBack func()
 	steps = a.screen.Steps(leaving)
 	defer steps.End()
 	err = steps.Run(leaving, func(*terminal.Step) (err error) { left, err = d.leaveCloudflare(ctx); return err })
-	return left, goBack, err
+	return left, err
 }
 
 // dashboard is a session at a VPS, like that of a browser.
@@ -230,5 +275,8 @@ func askPassword() (string, error) {
 	fmt.Print("\n  Password of the dashboard  ")
 	password, err := term.ReadPassword(int(os.Stdin.Fd()))
 	fmt.Println()
+	if errors.Is(err, io.EOF) { // on Windows also Ctrl+C, while the program ends
+		err = terminal.ErrStopped
+	}
 	return strings.TrimRight(string(password), "\r\n"), err
 }

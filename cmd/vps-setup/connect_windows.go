@@ -77,20 +77,25 @@ func (in installer) keysFor(v vps) func(person) (connect, error) {
 	return func(p person) (connect, error) { return p.connectFor(ofVPS) }
 }
 
+// clientsOf returns nothing when it is not certain that a key is for v: with the wrong one, another VPS would be asked to
+// take back its domains.
 func (in installer) clientsOf(v vps) (ofVPS []tunnel.Client) {
-	var files []string
-	if v.IsMain { // the agent is only for this one
-		files = append(files, filepath.Join(in.agentDir(), agentKey))
+	if v.hasTwin {
+		return nil
 	}
-	if !in.isForeign(in.dir) {
-		p := plan{Name: filepath.Base(v.Folder)}
-		files = append(files, in.key(p, agentKey), in.key(p, windowsKey))
-	}
-	for _, file := range files {
-		raw, _ := os.ReadFile(file)
-		if client, err := tunnel.ParseClient(string(raw)); err == nil {
-			ofVPS = append(ofVPS, client)
+	read := func(files ...string) {
+		for _, file := range files {
+			raw, _ := os.ReadFile(file)
+			if client, err := tunnel.ParseClient(string(raw)); err == nil {
+				ofVPS = append(ofVPS, client)
+			}
 		}
+	}
+	// While these are there, the installation is not complete, and the agent can still be for the VPS before this one.
+	if p := (plan{Name: filepath.Base(v.Folder)}); exists(in.key(p, "")) && !in.isForeign(in.dir) {
+		read(in.key(p, agentKey), in.key(p, windowsKey))
+	} else if v.IsMain { // the agent is only for this one
+		read(filepath.Join(in.agentDir(), agentKey))
 	}
 	return ofVPS
 }
@@ -100,6 +105,15 @@ const (
 	currentKey = "current"     // a file with the name of the key that is in use
 	firstKey   = "device.conf" // in use when there is no such file
 )
+
+// currentIn is the name of the key file that VPS Connect in this folder uses.
+func currentIn(root *os.Root, folder string) string {
+	raw, err := root.ReadFile(filepath.Join(folder, currentKey))
+	if err != nil {
+		return firstKey
+	}
+	return filepath.Base(strings.TrimSpace(string(raw)))
+}
 
 func (p person) connectFor(ofVPS []tunnel.Client) (c connect, err error) {
 	info, err := os.Lstat(p.roaming)
@@ -138,10 +152,7 @@ func (p person) connectFor(ofVPS []tunnel.Client) (c connect, err error) {
 	if len(stays) == 0 {
 		return connect{goes: []string{p.roaming}}, nil
 	}
-	current := firstKey
-	if raw, err := root.ReadFile(filepath.Join(rel, currentKey)); err == nil {
-		current = filepath.Base(strings.TrimSpace(string(raw)))
-	}
+	current := currentIn(root, rel)
 	contains := func(list []string, name string) bool {
 		return slices.ContainsFunc(list, func(one string) bool { return strings.EqualFold(one, name) })
 	}

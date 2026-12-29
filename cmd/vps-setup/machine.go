@@ -20,6 +20,8 @@ type vps struct {
 	MemoryGB    float64
 	DiskGB      float64
 	IsMain      bool
+	// hasTwin says that another VPS has a folder with this name, and what setup keeps under that name is for that one.
+	hasTwin bool
 }
 
 // machine is what one operating system knows about its VPSs. The commands and their texts are the same everywhere.
@@ -41,9 +43,9 @@ type machine interface {
 	// connect installs VPS Connect without the rights that this program has. When it does not need to, isDone is false.
 	connect(ctx context.Context, keyFile string) (isDone bool, err error)
 
-	// reach connects to the dashboard of a VPS, or returns errNoKey. goBack undoes what it changed for that. It can be nil,
-	// and is also there with an error.
-	reach(ctx context.Context, v vps) (conn connection, goBack func(), err error)
+	// reach connects to the dashboard of a VPS, or returns errNoKey. It tells atStop how to put back what it changes for
+	// that, before it does.
+	reach(ctx context.Context, v vps, atStop func(putBack func())) (connection, error)
 
 	// obstacles stop a removal before anything is deleted. Without a folder it is about everything.
 	obstacles(ctx context.Context, folder string) error

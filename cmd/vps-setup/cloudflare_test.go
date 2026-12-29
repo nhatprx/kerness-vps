@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
 )
 
@@ -95,8 +97,9 @@ type reachable struct {
 	wentOn  bool // VPS Connect was started again
 }
 
-func (r *reachable) reach(context.Context, vps) (connection, func(), error) {
-	return r.conn, func() { r.wentOn = true }, r.problem
+func (r *reachable) reach(_ context.Context, _ vps, atStop func(func())) (connection, error) {
+	atStop(func() { r.wentOn = true })
+	return r.conn, r.problem
 }
 
 func TestLeaveCloudflare(t *testing.T) {
@@ -185,6 +188,74 @@ func TestLeaveCloudflare(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Somebody can stop at every question. Then all of it is as before, also at Cloudflare and with the connection.
+func TestStopBeforeARemoval(t *testing.T) {
+	for _, command := range []string{"uninstall", "delete"} {
+		s := &standIn{}
+		c := &reachable{computerOf: &computerOf{there: []string{"vps", "Apps"}, vpss: []vps{{Name: "vps", ID: "1"}}}, conn: connectionTo(t, s)}
+		window, _ := talk(t, exchange{agree, "delete\n"})
+		a := appOn(c, window)
+		a.askPassword = func() (string, error) { return "", terminal.ErrStopped }
+		if code, err := a.run(t.Context(), []string{command}); code != exitInterrupted || err != nil || !c.wentOn || len(c.there) != 2 || len(s.did) > 0 {
+			t.Errorf("%s: %d, %v, left %q, did %q, VPS Connect goes on: %v", command, code, err, c.there, s.did, c.wentOn)
+		}
+	}
+	s := &standIn{}
+	c := &reachable{computerOf: &computerOf{there: []string{"vps", "Apps"}, vpss: []vps{{Name: "vps", ID: "1"}}, problem: terminal.ErrStopped}, conn: connectionTo(t, s)}
+	window, _ := talk(t, exchange{agree, "delete\n"})
+	a := appOn(c, window)
+	a.askPassword = func() (string, error) { return rightPassword, nil }
+	if code, err := a.run(t.Context(), []string{"uninstall"}); code != exitInterrupted || err != nil || len(c.there) != 2 || len(s.did) > 0 {
+		t.Errorf("at a question about settings: %d, %v, left %q, did %q", code, err, c.there, s.did)
+	}
+}
+
+// Ctrl+C comes at any moment, in another goroutine.
+func TestUndo(t *testing.T) {
+	var u undo
+	var did string
+	put := func(name string) func() { return func() { did += name } }
+	u.add(put("a"))
+	u.forget()
+	u.add(put("b"))
+	u.add(put("c"))
+	u.run()
+	u.run()
+	u.add(put("d"))
+	u.stop()
+	if did != "cbd" {
+		t.Errorf("did %q", did)
+	}
+	began := make(chan struct{})
+	go func() { u.forget(); close(began) }()
+	select {
+	case <-began:
+		t.Error("a removal begins while the program ends")
+	case <-time.After(50 * time.Millisecond):
+	}
+	u.lock.Unlock()
+	<-began
+}
+
+// The first one has taken back its domains already when somebody stops at the second one.
+func TestStopAtTheSecondVPS(t *testing.T) {
+	c := &reachable{computerOf: &computerOf{}, conn: connectionTo(t, &standIn{})}
+	s, shown := talk(t)
+	a := appOn(c, s)
+	passwords := []string{rightPassword}
+	a.askPassword = func() (string, error) {
+		if len(passwords) == 0 {
+			return "", terminal.ErrStopped
+		}
+		passwords = nil
+		return rightPassword, nil
+	}
+	_, err := a.leaveCloudflare(t.Context(), false, vps{Name: "one", ID: "1"}, vps{Name: "two", ID: "2"})
+	if !errors.Is(err, terminal.ErrStopped) || !c.wentOn || !strings.Contains(shown(), "the domains and the tunnel of one are gone already") {
+		t.Errorf("%v, VPS Connect goes on: %v\n%s", err, c.wentOn, shown())
 	}
 }
 

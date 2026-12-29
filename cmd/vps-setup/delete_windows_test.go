@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"vps-control/internal/tunnel"
 )
 
 // link makes a junction, for which nobody needs administrator rights.
@@ -215,6 +218,76 @@ func TestDeleteAgain(t *testing.T) {
 		if code, err, _ = w.delete("vps"); code != exitFailed || !errors.As(err, new(notHere)) {
 			t.Errorf("a third time: %d, %v", code, err)
 		}
+	}
+}
+
+// Somebody has renamed the machine, and made another VPS on another drive. Both have a folder with the usual name.
+func TestDeleteOneOfTwins(t *testing.T) {
+	quick(t)
+	for _, isReady := range []bool{true, false} { // the new one
+		w := newWorld(t)
+		w.machine("W", usualName)
+		w.state.Machines[0].Name = "old"
+		w.machine("V", usualName) // from now on, the file with the drive is about this one
+		w.service, w.state.HasSwitch = "running", true
+		key := w.key(plan{Name: usualName}, windowsKey)
+		if isReady {
+			write(t, filepath.Join(w.agentDir(), agentKey), keyOf("new"))
+			write(t, filepath.Join(w.person(mySID).roaming, "device.conf"), keyOf("new"))
+		} else {
+			write(t, filepath.Join(w.agentDir(), agentKey), keyOf("old"))
+			write(t, filepath.Join(w.person(mySID).roaming, "device.conf"), keyOf("old"))
+			write(t, key, keyOf("new"))
+			setValue(t, w.pc.machine, appsKey, unfinished, "1")
+		}
+		w.save()
+		asked := 0
+		w.pc.connectTo = func(context.Context, string) (connection, error) {
+			asked++
+			return connection{noDashboard{}, func() {}}, nil
+		}
+		list, err := w.list(t.Context())
+		if err != nil || len(list) != 2 || list[0].IsMain || !list[1].IsMain {
+			t.Fatalf("%+v, %v", list, err)
+		}
+		if !isReady { // the agent is for the old one, and must not lead there from the new one
+			want, _ := tunnel.ParseClient(keyOf("new"))
+			if ofVPS := w.clientsOf(list[1]); len(ofVPS) != 1 || ofVPS[0].ServerKey != want.ServerKey {
+				t.Errorf("keys of the new one: %+v", ofVPS)
+			}
+		}
+		code, err, shown := w.delete("old")
+		if code != exitDone || err != nil || asked > 0 || exists(w.drive("W", usualName)) || !strings.Contains(shown, "If old had domains there, they stay") {
+			t.Errorf("%d, %v, asked %d VPSs\n%s", code, err, asked, shown)
+		}
+		s := w.saved()
+		if len(s.Machines) != 1 || s.Machines[0].Name != usualName || !s.HasSwitch || w.service == "" || !exists(w.drive("V", usualName, "disk.vhdx")) || !exists(filepath.Join(w.dir, driveFile+usualName)) ||
+			!exists(filepath.Join(w.person(mySID).roaming, "device.conf")) || exists(key) == isReady || w.isUnfinished() == isReady {
+			t.Error("a part of the new one is gone")
+		}
+		if code, err, shown = w.uninstall("--yes"); code != exitGone || err != nil || exists(key) {
+			t.Errorf("%d, %v\n%s", code, err, shown)
+		}
+	}
+}
+
+// Nothing says which of the two the files are for. Everything together still goes.
+func TestTwinsWithoutADrive(t *testing.T) {
+	quick(t)
+	w := newWorld(t)
+	w.machine("W", usualName)
+	w.machine("V", usualName)
+	if err := os.Remove(filepath.Join(w.dir, driveFile+usualName)); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(w.agentDir(), agentKey), keyOf("this"))
+	w.save()
+	list, err := w.list(t.Context())
+	if err != nil || len(list) != 2 || list[0].IsMain || list[1].IsMain || len(w.clientsOf(list[0]))+len(w.clientsOf(list[1])) > 0 {
+		t.Errorf("%+v, %v", list, err)
+	}
+	if code, err, shown := w.uninstall("--yes"); code != exitGone || err != nil {
+		t.Errorf("%d, %v\n%s", code, err, shown)
 	}
 }
 

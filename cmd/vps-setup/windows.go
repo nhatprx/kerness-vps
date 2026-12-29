@@ -175,7 +175,9 @@ func (in installer) run(ctx context.Context, resume bool) error {
 		_ = os.Remove(in.planFile())
 		return in.goOn(ctx, p)
 	}
-	if resume && !hasPlan { // somebody has removed it, and the task was still there
+	if resume && !hasPlan && exists(in.key(p, windowsKey)) { // the machine was deleted by hand, or a removal was cut off
+		screen.Say("The virtual machine of the last try is gone", "So the installation begins again. If you gave the machine another name in Hyper-V Manager, close this window and give it its old name back.")
+	} else if resume && !hasPlan { // somebody has removed it, and the task was still there
 		return cmp.Or(errors.Join(in.forget(ctx), in.markFinished()), errors.New("There is no installation to go on with. The command add makes a VPS"))
 	}
 	if err := facts.fits(); err != nil {

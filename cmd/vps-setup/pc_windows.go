@@ -21,6 +21,7 @@ import (
 // pc is what exists only once on a computer, so tests put something else in its place.
 type pc struct {
 	self          string // this program
+	sid           string // of the person who runs this
 	programFiles  string
 	temp          string // of the person who runs this
 	profiles      string // the folder that Windows has for the accounts of services
@@ -141,10 +142,13 @@ func newPC() (pc, error) {
 	}
 	me := windows.GetCurrentProcessToken()
 	user, err4 := me.GetTokenUser()
+	if err4 == nil {
+		p.sid = user.User.Sid.String()
+	}
 	p.people = func() ([]person, error) {
 		people, err := peopleIn(p.machine)
 		for i := range people { // somebody may have moved these folders, but only the person himself can see that
-			if roaming, e := os.UserConfigDir(); e == nil && people[i].sid == user.User.Sid.String() {
+			if roaming, e := os.UserConfigDir(); e == nil && people[i].sid == p.sid {
 				people[i].roaming, people[i].temp = filepath.Join(roaming, product), p.temp
 			}
 		}

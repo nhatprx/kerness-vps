@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync/atomic"
+	"syscall"
 
 	"golang.org/x/term"
 
@@ -48,13 +49,14 @@ func main() {
 	before, noKeyboard := term.GetState(keyboard)
 	go func() {
 		interrupts := make(chan os.Signal, 1)
-		signal.Notify(interrupts, os.Interrupt)
-		for range interrupts {
-			if !isChildRunning.Load() { // it got Ctrl+C as well, and ends by itself
+		signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM) // Go calls it SIGTERM when somebody closes the window
+		for why := range interrupts {
+			if why != os.Interrupt || !isChildRunning.Load() { // it got Ctrl+C as well, and ends by itself
 				screen.Close()
 				if noKeyboard == nil { // it shows nothing while somebody types a password
 					_ = term.Restore(keyboard, before)
 				}
+				a.undo.stop()
 				os.Exit(exitInterrupted)
 			}
 		}

@@ -1,92 +1,151 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"vps-control/internal/tunnel"
 )
 
-// reach connects to the dashboard of v with a key that VPS Connect has for it. VPS Connect has to end for that: the VPS
-// answers only one of two programs with the same key. goBack starts it again.
-func (in installer) reach(ctx context.Context, v vps) (conn connection, goBack func(), err error) {
-	owner, name, ofVPS, err := in.keyOf(v)
-	if err != nil {
-		return conn, nil, err
-	}
-	root, err := owner.open(owner.roaming)
-	if err != nil {
-		return conn, nil, err
-	}
-	defer root.Close()
-	rel, err := filepath.Rel(root.Name(), owner.roaming)
-	if err != nil {
-		return conn, nil, err
-	}
-	key, err := root.ReadFile(filepath.Join(rel, name))
-	if err != nil {
-		return conn, nil, inRoot(err, owner.roaming)
-	}
-	if c, err := owner.connectFor(ofVPS); err != nil {
-		return conn, nil, err
-	} else if !c.isInUse { // otherwise it runs with the key of another VPS
-		folder, err := realFolder(root, owner.roaming)
-		if err == nil {
-			err = endProgramsIn(folder)
-		}
-		if err != nil {
-			return conn, nil, inRoot(err, owner.roaming)
-		}
-		goBack = in.startConnect
-	}
-	// A copy, since the tunnel writes next to its key file, and the folder belongs to a person who has fewer rights.
-	dir, err := in.pc.newFolder()
-	if err != nil {
-		return conn, goBack, err
-	}
-	defer os.RemoveAll(dir)
-	file := filepath.Join(dir, firstKey)
-	if err := os.WriteFile(file, key, 0o600); err != nil {
-		return conn, goBack, err
-	}
-	if learned, err := root.ReadFile(tunnel.AddressesFile(filepath.Join(rel, name))); err == nil {
-		if err := os.WriteFile(tunnel.AddressesFile(file), learned, 0o600); err != nil {
-			return conn, goBack, err
-		}
-	}
-	conn, err = in.pc.connectTo(ctx, file)
-	return conn, goBack, err
+// keyFile is a key that VPS Connect of one person has.
+type keyFile struct {
+	owner        person
+	name         string
+	key, learned []byte
+	isInUse      bool
 }
 
-// keyOf finds a key for v at VPS Connect. The one of the agent does not open the dashboard.
-func (in installer) keyOf(v vps) (owner person, name string, ofVPS []tunnel.Client, err error) {
-	ofVPS = in.clientsOf(v)
+// reach connects to the dashboard of v with a key that VPS Connect has for it. A key can be revoked, or not be what it
+// looks like, so it tries one after the other.
+func (in installer) reach(ctx context.Context, v vps, atStop func(putBack func())) (conn connection, err error) {
+	keys, err := in.keysOf(v)
+	if err != nil {
+		return conn, err
+	}
+	if len(keys) == 0 {
+		return conn, errNoKey
+	}
+	// Copies, since the tunnel writes next to its key file, and the folder belongs to a person who has fewer rights. Everybody
+	// can read what is in Program Files, so newFolder is not good enough for them.
+	dir := filepath.Join(in.pc.programFiles, temporary+strings.ToLower(rand.Text()))
+	clean := func() { _ = os.RemoveAll(dir) }
+	atStop(clean)
+	defer clean()
+	if err := in.pc.privateDir(dir, ""); err != nil {
+		return conn, err
+	}
+	for i, k := range keys {
+		conn, e := in.reachWith(ctx, k, filepath.Join(dir, fmt.Sprint(i, ".conf")), atStop)
+		if e == nil {
+			return conn, nil
+		}
+		err = cmp.Or(err, e) // the first key is the best one, so its error says most
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return conn, err
+}
+
+// reachWith writes the key into file. VPS Connect has to end when it uses the same key: the VPS answers only one of two
+// programs with it.
+func (in installer) reachWith(ctx context.Context, k keyFile, file string, atStop func(putBack func())) (connection, error) {
+	if k.isInUse {
+		if k.owner.sid == in.pc.sid { // nobody can start a program for another person
+			atStop(in.startConnect)
+		}
+		if err := k.owner.endConnect(); err != nil {
+			return connection{}, err
+		}
+	}
+	if err := os.WriteFile(file, k.key, 0o600); err != nil {
+		return connection{}, err
+	}
+	if k.learned != nil {
+		if err := os.WriteFile(tunnel.AddressesFile(file), k.learned, 0o600); err != nil {
+			return connection{}, err
+		}
+	}
+	return in.pc.connectTo(ctx, file)
+}
+
+func (p person) endConnect() error {
+	root, err := p.open(p.roaming)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	folder, err := realFolder(root, p.roaming)
+	if err == nil {
+		err = endProgramsIn(folder)
+	}
+	return inRoot(err, p.roaming)
+}
+
+// keysOf finds the keys for v at VPS Connect, the most likely one first. The one of the agent does not open the dashboard.
+func (in installer) keysOf(v vps) (keys []keyFile, err error) {
+	ofVPS := in.clientsOf(v)
+	if len(ofVPS) == 0 {
+		return nil, nil
+	}
 	people, err := in.pc.people()
 	if err != nil {
-		return owner, "", nil, err
+		return nil, err
 	}
+	first := func(is bool) int { // for sorting
+		if is {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(people, func(a, b person) int { return first(a.sid == in.pc.sid) - first(b.sid == in.pc.sid) })
 	for _, p := range people {
-		root, err := p.open(p.roaming)
-		if err != nil {
+		ofPerson := p.keysOf(ofVPS)
+		slices.SortStableFunc(ofPerson, func(a, b keyFile) int { return first(a.isInUse) - first(b.isInUse) })
+		keys = append(keys, ofPerson[:min(len(ofPerson), mostKeys)]...)
+	}
+	return keys, nil
+}
+
+// mostKeys is per person. Each one that does not answer takes time, and everybody can put files into his own folder.
+const mostKeys = 4
+
+// keysOf leaves out what it cannot read.
+func (p person) keysOf(ofVPS []tunnel.Client) (keys []keyFile) {
+	root, err := p.open(p.roaming)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	folder, err := filepath.Rel(root.Name(), p.roaming)
+	if err != nil {
+		return nil
+	}
+	entries, _ := fs.ReadDir(root.FS(), filepath.ToSlash(folder))
+	current := currentIn(root, folder)
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.EqualFold(filepath.Ext(name), ".conf") {
 			continue
 		}
-		rel, _ := filepath.Rel(root.Name(), p.roaming)
-		files, _ := filepath.Glob(filepath.Join(literal(p.roaming), "*.conf"))
-		for _, file := range files {
-			raw, _ := root.ReadFile(filepath.Join(rel, filepath.Base(file)))
-			key, err := tunnel.ParseClient(string(raw))
-			if err == nil && slices.ContainsFunc(ofVPS, func(one tunnel.Client) bool { return one.ServerKey == key.ServerKey }) {
-				root.Close()
-				return p, filepath.Base(file), ofVPS, nil
-			}
+		raw, _ := root.ReadFile(filepath.Join(folder, name))
+		key, err := tunnel.ParseClient(string(raw))
+		if err != nil || !slices.ContainsFunc(ofVPS, func(one tunnel.Client) bool { return one.ServerKey == key.ServerKey }) {
+			continue
 		}
-		root.Close()
+		learned, _ := root.ReadFile(tunnel.AddressesFile(filepath.Join(folder, name)))
+		keys = append(keys, keyFile{p, name, raw, learned, strings.EqualFold(name, current)})
 	}
-	return owner, "", nil, errNoKey
+	return keys
 }
 
 // startConnect opens VPS Connect like a double click does: without administrator rights, and it goes on with its key.

@@ -48,8 +48,8 @@ func (g guest) console(context.Context, vps) error      { return errNone }
 func (g guest) tracesOf(vps) [][]trace                  { return nil }
 func (g guest) former(name string) vps                  { return vps{Name: name} }
 func (g guest) obstacles(context.Context, string) error { return nil }
-func (g guest) reach(context.Context, vps) (connection, func(), error) {
-	return connection{}, nil, errNoKey
+func (g guest) reach(context.Context, vps, func(func())) (connection, error) {
+	return connection{}, errNoKey
 }
 func (g guest) connect(context.Context, string) (bool, error) { return false, nil }
 

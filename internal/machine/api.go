@@ -58,7 +58,12 @@ func (v *supervisor) routes() http.Handler {
 	routes := http.NewServeMux()
 	routes.HandleFunc("GET /status", func(w http.ResponseWriter, _ *http.Request) { reply(w, http.StatusOK, v.status()) })
 	routes.HandleFunc("POST /start", func(w http.ResponseWriter, _ *http.Request) { v.do(w, v.startVPS) })
-	routes.HandleFunc("POST /stop", func(w http.ResponseWriter, _ *http.Request) { v.do(w, v.stopVPS) })
+	routes.HandleFunc("POST /stop", func(w http.ResponseWriter, _ *http.Request) {
+		// It waits for its turn. A VPS that was taken over could otherwise ask for one change after the other, and the
+		// owner could never stop it.
+		v.busy.Lock()
+		v.doNow(w, v.stopVPS)
+	})
 	routes.HandleFunc("PUT /share", func(w http.ResponseWriter, r *http.Request) {
 		var want Share
 		in := json.NewDecoder(http.MaxBytesReader(w, r.Body, longestRequest))
@@ -87,6 +92,11 @@ func (v *supervisor) do(w http.ResponseWriter, what func(context.Context) error)
 		refuse(w, http.StatusConflict, errors.New("Another change is in progress. Wait until it is done, then try again"))
 		return
 	}
+	v.doNow(w, what)
+}
+
+// doNow is for whoever has locked busy, and unlocks it.
+func (v *supervisor) doNow(w http.ResponseWriter, what func(context.Context) error) {
 	defer v.busy.Unlock()
 	a := ask{do: what, done: make(chan error, 1)}
 	select {

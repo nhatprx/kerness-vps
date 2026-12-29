@@ -16,11 +16,22 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"vps-control/internal/tunnel"
+	"vps-control/internal/usernet"
 )
 
-// Network passes frames between the card and the outside until ctx ends or the card breaks. Then it closes both and
-// returns. It is Run of the package usernet. hasDatagrams tells the way of the frames: Datagrams or Stream.
-type Network func(ctx context.Context, card *net.UnixConn, hasDatagrams bool, outside *net.UDPConn) error
+// network passes frames between the card and the outside until ctx ends or the card breaks. Then it closes both and
+// returns. hasDatagrams tells the way of the frames. Tests have a simpler one than userNetwork.
+type network func(ctx context.Context, card *net.UnixConn, hasDatagrams bool, outside *net.UDPConn) error
+
+func userNetwork(ctx context.Context, card *net.UnixConn, hasDatagrams bool, outside *net.UDPConn) error {
+	link := usernet.Stream(card)
+	if hasDatagrams {
+		link = usernet.Datagrams(card)
+	}
+	return usernet.Run(ctx, link, usernet.Config{Outside: outside, Inside: tunnel.Port})
+}
 
 // times are the ones that the supervisor waits. Tests are shorter.
 type times struct {
@@ -54,7 +65,7 @@ type supervisor struct {
 	Settings
 	times
 	h       hypervisor
-	network Network
+	network network
 	run     string // the folder for sockets
 	console *console
 
@@ -80,13 +91,13 @@ type ask struct {
 }
 
 // Run runs the VPS until ctx ends, and shuts it down then. It returns early only when this computer is not ready for it.
-func Run(ctx context.Context, s Settings, network Network) error {
-	return newSupervisor(s, system, network, Sockets(s.Name), usual()).serve(ctx)
+func Run(ctx context.Context, s Settings) error {
+	return newSupervisor(s, system, userNetwork, Sockets(s.Name), usual()).serve(ctx)
 }
 
-func newSupervisor(s Settings, h hypervisor, network Network, run string, t times) *supervisor {
+func newSupervisor(s Settings, h hypervisor, n network, run string, t times) *supervisor {
 	return &supervisor{
-		Settings: s, times: t, h: h, network: network, run: run, console: newConsole(),
+		Settings: s, times: t, h: h, network: n, run: run, console: newConsole(),
 		wait: t.first, asks: make(chan ask), over: make(chan struct{}),
 		now: Status{State: Starting, Port: s.Port, LimitCPU: s.LimitCPU, LimitMemoryGB: s.LimitMemoryGB},
 	}

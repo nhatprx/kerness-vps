@@ -52,7 +52,7 @@ func (c Client) Status(ctx context.Context) (host.Status, bool, error) {
 	}
 	return host.Status{
 		VMName: filepath.Base(filepath.Dir(c.Socket)), CPU: now.CPU,
-		MinGB: float64(now.MemoryGB), MaxGB: float64(now.MemoryGB), MemoryAssigned: now.MemoryUsed,
+		FixedMemory: true, MinGB: float64(now.MemoryGB), MaxGB: float64(now.MemoryGB), MemoryAssigned: now.MemoryUsed,
 		HostCPU: runtime.NumCPU(), HostMemory: memory,
 	}, now.State != Stopped, nil
 }

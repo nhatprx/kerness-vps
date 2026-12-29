@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -26,6 +27,7 @@ import (
 
 	"vps-control/internal/agent"
 	"vps-control/internal/host"
+	"vps-control/internal/usernet"
 )
 
 var _ agent.VM = Client{}
@@ -370,7 +372,11 @@ func TestRunsAndShutsDownCleanly(t *testing.T) {
 		t.Errorf("%+v", now)
 	}
 	r.mustPing()
-	for name, want := range map[string]os.FileMode{controlSocket: 0o600, consoleSocket: 0o600, "qmp.sock": 0o600, "tty.sock": 0o600} {
+	control := os.FileMode(0o600)
+	if _, err := user.LookupGroup(agentGroup); err == nil { // a computer that runs a VPS
+		control = 0o660
+	}
+	for name, want := range map[string]os.FileMode{controlSocket: control, consoleSocket: 0o600, "qmp.sock": 0o600, "tty.sock": 0o600} {
 		if info, err := os.Stat(filepath.Join(r.run, name)); err != nil || info.Mode().Perm()&^0o100 != want {
 			t.Error(name, info, err)
 		}
@@ -433,7 +439,7 @@ func TestStopAndStart(t *testing.T) {
 		t.Error("Ubuntu was not shut down")
 	}
 	time.Sleep(3 * r.most)
-	if status, isRunning, err := r.Client.Status(ctx); isRunning || err != nil || status.CPU != 2 {
+	if status, isRunning, err := r.Client.Status(ctx); isRunning || err != nil || status.CPU != 2 || !status.FixedMemory || status.MinGB != status.MaxGB {
 		t.Error("it started by itself", status, err)
 	}
 	// A change while it is off does not start it.
@@ -776,6 +782,67 @@ func TestOldOnesOfOurUser(t *testing.T) {
 	}
 	vm.Process.Kill()
 	vm.Wait()
+}
+
+// A VPS that was taken over can ask for one change after the other.
+func TestTheOwnerCanStopDuringAChange(t *testing.T) {
+	r := begin(t, settings(t), nil)
+	r.untilRunning()
+	go func() { _ = r.Configure(context.Background(), host.Config{CPU: 3, MinGB: 5, MaxGB: 5}, true) }()
+	r.until("changing", func(s Status) bool { return s.State != Running })
+	if err := r.Client.Stop(context.Background()); err != nil {
+		t.Error(err)
+	}
+	r.until("off", func(s Status) bool { return s.State == Stopped })
+}
+
+// Both ways of the cable lead to the network that a VPS really gets: its gateway answers at the other end.
+func TestTheNetworkOfAVPS(t *testing.T) {
+	question := slices.Concat( // who has the address of the gateway?
+		bytes.Repeat([]byte{0xff}, 6), []byte{2, 0, 0, 0, 0, 9}, []byte{8, 6},
+		[]byte{0, 1, 8, 0, 6, 4, 0, 1}, []byte{2, 0, 0, 0, 0, 9}, usernet.VPS.AsSlice(), make([]byte, 6), usernet.Gateway.AsSlice())
+	for _, hasDatagrams := range []bool{false, true} {
+		ours, theirs, err := card(hasDatagrams)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vps, err := net.FileConn(theirs)
+		theirs.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer vps.Close()
+		outside, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		ended := make(chan error, 1)
+		go func() { ended <- userNetwork(ctx, ours, hasDatagrams, outside) }()
+
+		link := usernet.Stream(vps)
+		if hasDatagrams {
+			link = usernet.Datagrams(vps.(*net.UnixConn))
+		}
+		if err := errors.Join(vps.SetDeadline(time.Now().Add(10*time.Second)), link.Write(question)); err != nil {
+			t.Fatal(err)
+		}
+		answer := make([]byte, 4096)
+		for {
+			n, err := link.Read(answer)
+			if err != nil {
+				t.Fatalf("datagrams %v: no answer: %v", hasDatagrams, err)
+			}
+			if n >= 42 && answer[12] == 8 && answer[13] == 6 && answer[21] == 2 && bytes.Equal(answer[28:32], usernet.Gateway.AsSlice()) {
+				break
+			}
+		}
+		stop()
+		<-ended
+		if _, err := outside.WriteTo([]byte{0}, outside.LocalAddr()); err == nil {
+			t.Error("the port of the computer stays taken")
+		}
+	}
 }
 
 // Only card can do this for the end of vfkit.

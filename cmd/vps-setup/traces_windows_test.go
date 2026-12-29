@@ -684,7 +684,7 @@ func TestDeleteOneVPS(t *testing.T) {
 	if w.service == "" || !w.saved().HasSwitch || !exists(w.drive("V", usualName, "disk.vhdx")) || !exists(filepath.Join(w.dir, "keys-vps", windowsKey)) || len(w.saved().Machines) != 1 {
 		t.Error("a part of the main VPS is gone")
 	}
-	del(usualName, exchange{"last VPS", "2\n"})
+	del(usualName, exchange{"last VPS", "1\n"})
 	if w.service != "" || w.saved().HasSwitch || exists(w.drive("V")) || exists(w.person(mySID).roaming) || len(w.saved().Machines) > 0 {
 		t.Error("something of the main VPS is still there")
 	}

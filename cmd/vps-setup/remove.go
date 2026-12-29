@@ -255,8 +255,9 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 		return failed(err)
 	}
 	a.screen.Say("That was the last VPS here", "Do you want to remove the programs and settings as well?")
-	chosen, err := a.screen.Choose([]terminal.Option{{Name: "Yes", Detail: "remove VPS Control from this computer"}, {Name: "No", Detail: "I will make another VPS"}})
-	if err != nil || chosen == 1 {
+	// No comes first: a second Enter that somebody sent together with the answer above must not remove anything.
+	chosen, err := a.screen.Choose([]terminal.Option{{Name: "No", Detail: "I will make another VPS"}, {Name: "Yes", Detail: "remove VPS Control from this computer"}})
+	if err != nil || chosen == 0 {
 		return failed(err)
 	}
 	if err := a.machine.obstacles(ctx, ""); err != nil { // until now it was only about the one VPS

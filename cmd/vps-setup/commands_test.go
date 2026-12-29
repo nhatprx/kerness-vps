@@ -317,8 +317,9 @@ func TestDelete(t *testing.T) {
 		{name: "by the name of its folder", args: "vps", vpss: []vps{main, web}, types: []exchange{{agree, "delete\n"}}, did: "obstacles " + main.Folder + "|renamed|Service"},
 		{name: "it fails", args: "vps", vpss: []vps{main, web}, types: []exchange{{agree, "delete\n"}}, locked: "renamed", code: exitFailed, err: "in use", did: "obstacles " + main.Folder + "|renamed"},
 		{name: "not agreed", vpss: []vps{web}, types: []exchange{{agree, "no\n"}}, code: exitFailed, err: "Nothing was deleted", did: "obstacles " + web.Folder},
-		{name: "the last one, and only that", vpss: []vps{web}, types: []exchange{{agree, "delete\n"}, {"last VPS", "2\n"}}, did: "obstacles " + web.Folder + "|web"},
-		{name: "the last one, and everything", vpss: []vps{web}, types: []exchange{{agree, "delete\n"}, {"last VPS", "\n"}}, code: exitGone, did: "obstacles " + web.Folder + "|web|obstacles |Task|Apps"},
+		{name: "the last one, and only that", vpss: []vps{web}, types: []exchange{{agree, "delete\n"}, {"last VPS", "\n"}}, did: "obstacles " + web.Folder + "|web"},
+		{name: "the last one, and everything", vpss: []vps{web}, types: []exchange{{agree, "delete\n"}, {"last VPS", "2\n"}}, code: exitGone, did: "obstacles " + web.Folder + "|web|obstacles |Task|Apps"},
+		{name: "a second Enter came with the first one", vpss: []vps{web}, types: []exchange{{agree, "delete\n\n"}}, did: "obstacles " + web.Folder + "|web"},
 		{name: "what an earlier try has left", args: "VPS", vpss: []vps{web}, there: "Service", types: []exchange{{agree, "delete\n"}}, did: "obstacles " + filepath.Join("x", "vps") + "|vps|Service"},
 		{name: "that fails again", args: "vps", there: "Service", types: []exchange{{agree, "delete\n"}}, locked: "Service", code: exitFailed, err: "Run delete vps again", did: "obstacles " + filepath.Join("x", "vps") + "|vps|Service"},
 	} {

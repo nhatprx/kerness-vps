@@ -188,7 +188,7 @@ func TestDeleteAgain(t *testing.T) {
 		if hasOther {
 			w.machine("V", "vps-test")
 		} else {
-			more = []exchange{{"last VPS", "2\n"}}
+			more = []exchange{{"last VPS", "1\n"}}
 		}
 		w.service, w.state.HasSwitch = "running", true
 		w.put(filepath.Join(w.person(mySID).roaming, "device.conf"))
@@ -256,7 +256,7 @@ func TestDeleteThenEverythingWithoutADrive(t *testing.T) {
 	marker := filepath.Join(w.dir, "drive-vps-test")
 	write(t, marker, "X")
 	w.save()
-	code, err, shown := w.delete("vps", exchange{"last VPS", "1\n"})
+	code, err, shown := w.delete("vps", exchange{"last VPS", "2\n"})
 	wantError(t, err, "The programs and settings stay. The drive X:")
 	if code != exitFailed || !exists(marker) || exists(w.drive("V")) {
 		t.Errorf("%d\n%s", code, shown)

@@ -34,7 +34,7 @@ Whole folders are copied, and what a server has no use for is switched off with 
 | `src/ui/js/settings/{settings-page,remote-view,device-key,early-windows,telegram-page,telegram-view}.mjs`, `js/overview/proxy-power.mjs` | The addresses of the VPS for a device, and texts that hold there |
 | `src/ui/js/base/toast.mjs` | Copying also works on `http://`, where a browser has no clipboard to give |
 | `test/{shutdown,telegram-tabs,ui-theme,api-run}.test.mjs` | Without the cases that read a file that is left out, and the words above |
-| `test/{open-chats,telegram-wrapper}.test.mjs` | They wait for what they look at. The original's fail now and then without that |
+| `test/{open-chats,telegram-wrapper,telegram-tabs}.test.mjs` | They wait long enough for what they look at, also on a busy computer |
 | `test/hosted-*.test.mjs`, `test/support/{hosted-world,five-minutes}.mjs` (new) | How it behaves with `AP_HOSTED=1` |
 
 ## Bring changes over

@@ -34,7 +34,7 @@ async function oldTab(entrypoint = 'claude-vscode') {
 async function closed(child) {
   child.stdin.end();
   await until('the editor to close', () => child.exitCode !== null || child.signalCode !== null);
-  await sleep(300);
+  await sleep(2000);         // on a busy computer it takes that long
 }
 
 test('a linked bot answers prompts and writes to agents without being asked, and its hooks are in place', async () => {

@@ -93,9 +93,7 @@ func (m *Manager) snapshotSizes(ctx context.Context) map[string]uint64 {
 	if err != nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "zfs", "list", "-Hp", "-d", "1", "-o", "name,usedbysnapshots", parent).Output()
+	out, err := m.zfs(ctx, "list", "-Hp", "-d", "1", "-o", "name,usedbysnapshots", parent)
 	if err != nil {
 		return nil
 	}
@@ -108,6 +106,50 @@ func (m *Manager) snapshotSizes(ctx context.Context) map[string]uint64 {
 		}
 	}
 	return sizes
+}
+
+func runZFS(ctx context.Context, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "zfs", args...).Output()
+}
+
+// restorable refuses a snapshot that ZFS could not bring back: one that holds more than the disk may have and, if the
+// project itself has to go back to it, one that is followed by data that something else needs.
+func (m *Manager) restorable(ctx context.Context, name, snapshot string, diskGB int, inPlace bool) error {
+	parent, err := m.datasets(ctx)
+	if err != nil {
+		return err
+	}
+	out, err := m.zfs(ctx, "list", "-Hp", "-t", "snapshot", "-d", "1", "-s", "createtxg", "-o", "name,referenced,clones", parent+"/"+name)
+	if err != nil {
+		return fmt.Errorf("Could not read the snapshots from ZFS: %w", err)
+	}
+	found := false
+	for line := range strings.Lines(string(out)) {
+		f := append(strings.Split(strings.TrimRight(line, "\n"), "\t"), "", "")
+		_, at, _ := strings.Cut(f[0], "@")
+		if at == "snapshot-"+snapshot {
+			found = true
+			size, err := strconv.ParseUint(f[1], 10, 64)
+			if err != nil {
+				return fmt.Errorf("Could not read the size of the snapshot: %w", err)
+			}
+			if size > uint64(diskGB)*gib {
+				return InputError(fmt.Sprintf("The snapshot holds %.1f GB, but the disk of %s has only %d GB. Set the disk to at least %d GB first", float64(size)/gib, name, diskGB, (size+gib-1)/gib))
+			}
+			continue
+		}
+		// Incus gives a snapshot another name instead of deleting it while a copy needs it, also a copy of a copy.
+		isNeeded := !strings.HasPrefix(at, "snapshot-") || strings.Trim(f[2], "-") != ""
+		if found && inPlace && isNeeded {
+			return InputError("Another project was made from newer data of this one and still needs it. Restore the snapshot as a new project instead")
+		}
+	}
+	if !found {
+		return errNoSnapshot
+	}
+	return nil
 }
 
 // datasets is the ZFS dataset that has one dataset for each project.
@@ -173,7 +215,7 @@ func (m *Manager) moment(ctx context.Context, name, snapshot string) (found mome
 // RestoreSnapshot puts a project back to an earlier state. What came after it is lost, and that includes newer
 // snapshots: ZFS can only go back to the last one.
 func (m *Manager) RestoreSnapshot(ctx context.Context, name, snapshot string) error {
-	return m.act(ctx, name, "Restoring", func() error {
+	return m.act(ctx, name, "Restoring", func() (err error) {
 		target, err := m.moment(ctx, name, snapshot)
 		if err != nil {
 			return err
@@ -194,11 +236,16 @@ func (m *Manager) RestoreSnapshot(ctx context.Context, name, snapshot string) er
 				return InputError(fmt.Sprintf("The project %s was made from a newer snapshot and still needs it. Restore this one as a new project instead, or delete %s first", other.Name, other.Name))
 			}
 		}
+		if err := m.restorable(ctx, name, snapshot, now.limits().DiskGB, true); err != nil {
+			return err
+		}
 		m.endRead(name)
 		if now.Status != "Stopped" {
 			if err := m.shutDown(ctx, name); err != nil {
 				return err
 			}
+			// Also when the rest fails, because the project was in use.
+			defer func() { err = errors.Join(err, m.setState(context.WithoutCancel(ctx), name, "start", false)) }()
 		}
 		slices.SortFunc(now.Snapshots, func(a, b moment) int { return b.CreatedAt.Compare(a.CreatedAt) })
 		for _, s := range now.Snapshots {
@@ -212,17 +259,13 @@ func (m *Manager) RestoreSnapshot(ctx context.Context, name, snapshot string) er
 			return err
 		}
 		// Only the data goes back. Resources and domains stay as they are now.
-		err = m.edit(ctx, name, func(s *settings) error {
+		return m.edit(ctx, name, func(s *settings) error {
 			for _, key := range []string{"limits.cpu", "limits.memory"} {
 				s.Config[key] = now.Config[key]
 			}
 			s.Devices = now.Devices
 			return nil
 		})
-		if now.Status != "Stopped" {
-			err = errors.Join(err, m.setState(ctx, name, "start", false))
-		}
-		return err
 	})
 }
 
@@ -239,8 +282,11 @@ func (m *Manager) CopySnapshot(ctx context.Context, name, snapshot, as string) e
 	if !validName.MatchString(as) {
 		return ErrBadName
 	}
-	p := m.describe(from, time.Now())
-	end, err := m.begin(as, job{"Restoring", &Project{Name: as, State: "other", Image: p.Image, CreatedAt: time.Now().UnixMilli(), Limits: p.Limits}})
+	limits := from.limits()
+	if err := m.restorable(ctx, name, snapshot, limits.DiskGB, false); err != nil {
+		return err
+	}
+	end, err := m.begin(as, job{"Restoring", &Project{Name: as, State: "other", Image: imageLabel(from.Config[imageKey]), CreatedAt: time.Now().UnixMilli(), Limits: limits}})
 	if err != nil {
 		return err
 	}
@@ -250,7 +296,7 @@ func (m *Manager) CopySnapshot(ctx context.Context, name, snapshot, as string) e
 		return err
 	}
 	defer endSource()
-	err = m.build(ctx, as, from.Config[imageKey], p.Limits, object{"type": "copy", "source": name + "/" + snapshot},
+	err = m.build(ctx, as, from.Config[imageKey], limits, object{"type": "copy", "source": name + "/" + snapshot},
 		map[string]string{originKey: fmt.Sprintf("%s %d", name, source.CreatedAt.UnixMilli())}, extrasOff(source.Devices))
 	if err != nil {
 		return err

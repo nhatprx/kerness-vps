@@ -22,7 +22,8 @@ type fakeIncus struct {
 	requests  []string
 	body      []byte // of the last change
 	instances map[string]map[string]any
-	fail      string // the request, as "METHOD path", that ends in a failed operation
+	networks  map[string]bool // the ones that exist already
+	fail      string          // the request, as "METHOD path", that ends in a failed operation
 }
 
 func (f *fakeIncus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +46,7 @@ func (f *fakeIncus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	case strings.HasPrefix(r.URL.Path, "/1.0/storage-pools/"):
-		reply("sync", map[string]any{"space": map[string]any{"used": 10 << 30, "total": 100 << 30}})
+		reply("sync", map[string]any{"driver": "zfs", "space": map[string]any{"used": 10 << 30, "total": 100 << 30}})
 		return
 	case request == "GET /1.0/instances":
 		reply("sync", slices.Collect(func(yield func(map[string]any) bool) {
@@ -66,12 +67,19 @@ func (f *fakeIncus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	f.requests = append(f.requests, request)
 	f.body, _ = io.ReadAll(r.Body)
+	var sent struct{ Name string }
+	_ = json.Unmarshal(f.body, &sent)
 	switch {
 	case request == f.fail:
 		_ = json.NewEncoder(w).Encode(map[string]any{"type": "async", "operation": "/1.0/operations/failing"})
 	case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/1.0/instances/") && f.instances[name] == nil:
 		notFound()
+	case request == "POST /1.0/networks" && f.networks[sent.Name]:
+		_ = json.NewEncoder(w).Encode(map[string]any{"type": "error", "error_code": 409, "error": "The network already exists"})
 	default:
+		if r.Method == "DELETE" {
+			delete(f.networks, strings.TrimPrefix(r.URL.Path, "/1.0/networks/"))
+		}
 		reply("async", nil)
 	}
 }
@@ -150,6 +158,17 @@ func TestCreate(t *testing.T) {
 	}
 	if !slices.Contains(fake.requests, "DELETE "+network) {
 		t.Errorf("the network was left behind: %q", fake.requests)
+	}
+}
+
+func TestCreateAfterPowerCut(t *testing.T) {
+	m, fake := newManager(t)
+	fake.networks = map[string]bool{bridge("new"): true, bridge("shop"): true}
+	if err := m.Create(t.Context(), "new", "debian/13", Limits{1, 1, 10}); err != nil {
+		t.Errorf("the network that was left behind is in the way: %v", err)
+	}
+	if err := m.Create(t.Context(), "shop", "debian/13", Limits{1, 1, 10}); !errors.Is(err, errTaken) || !fake.networks[bridge("shop")] {
+		t.Errorf("%v, networks %v", err, fake.networks)
 	}
 }
 

@@ -1,0 +1,129 @@
+//go:build unix
+
+package usernet
+
+import (
+	"net"
+	"net/netip"
+	"os"
+	"runtime"
+	"strings"
+	"syscall"
+	"testing"
+
+	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+)
+
+func init() {
+	datagramPair = func(t testing.TB) (Link, Link) {
+		pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_DGRAM, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var links [2]Link
+		for i, fd := range pair {
+			file := os.NewFile(uintptr(fd), "card")
+			conn, err := net.FileConn(file)
+			file.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			links[i] = Datagrams(conn.(*net.UnixConn))
+		}
+		return links[0], links[1]
+	}
+}
+
+func TestDatagrams(t *testing.T) {
+	ours, theirs := datagramPair(t)
+	r := startOn(t, ours, theirs, Config{Allowed: nowhere}, usual)
+	r.wireGuard(t)
+	big := strings.Repeat("x", 60000)
+	if got := ask(call(t, r.at), big); got != strings.ToUpper(big) {
+		t.Errorf("%.40q", got)
+	}
+}
+
+// Linux knows all of 127.0.0.0/8 as its own, so it can play a computer with several addresses.
+func TestAnswersComeFromTheAddressThatWasAsked(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("needs 127.0.0.2")
+	}
+	for _, network := range []string{"udp", "udp4"} {
+		c, err := net.ListenUDP(network, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := begin(t, Config{Allowed: nowhere, Outside: c}, usual)
+		r.wireGuard(t)
+		_, port, _ := net.SplitHostPort(r.at)
+		for _, address := range []string{"127.0.0.1", "127.0.0.2", "::1"} {
+			if network == "udp4" && address == "::1" {
+				continue
+			}
+			// This socket drops what comes from another address, like a router.
+			if got := ask(call(t, net.JoinHostPort(address, port)), "device"); got != "DEVICE" {
+				t.Error(network, address, got)
+			}
+		}
+	}
+}
+
+// A connection to an address that is allowed, all the way. It needs a port at every address, so not on Windows.
+func TestAllowedAddress(t *testing.T) {
+	own := source(internet)
+	if !own.IsValid() {
+		t.Skip("needs a network")
+	}
+	l, err := net.Listen("tcp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			c.Write([]byte("hello"))
+			c.Close()
+		}
+	}()
+	echo, err := net.ListenPacket("udp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer echo.Close()
+	go func() {
+		b := make([]byte, 99)
+		for {
+			n, from, err := echo.ReadFrom(b)
+			if err != nil {
+				return
+			}
+			echo.WriteTo(b[:n], from)
+		}
+	}()
+	web := netip.AddrPortFrom(own, uint16(l.Addr().(*net.TCPAddr).Port)).String()
+	open := begin(t, Config{Allowed: func(to netip.Addr) bool { return to == own }}, usual)
+	c, err := open.dial(t, web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := make([]byte, 99)
+	if n, _ := c.Read(b); string(b[:n]) != "hello" {
+		t.Errorf("%q", b[:n])
+	}
+	u, err := gonet.DialUDP(open.Stack, nil, at(netip.AddrPortFrom(own, uint16(echo.LocalAddr().(*net.UDPAddr).Port)).String()), ipv4.ProtocolNumber)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(u, "over UDP"); got != "over UDP" {
+		t.Error(got)
+	}
+	if _, err := begin(t, Config{}, usual).dial(t, web); err == nil {
+		t.Error("without a word about it, the VPS reaches this computer")
+	}
+}

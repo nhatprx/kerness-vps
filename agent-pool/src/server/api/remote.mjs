@@ -1,5 +1,6 @@
 // API: remote access (Cloudflare Tunnel) and the devices allowed through it.
 
+import { HOSTED } from '../environment.mjs';
 import { readBody, send } from '../http-io.mjs';
 
 const EARLY_MS = 200;
@@ -26,7 +27,7 @@ export function remoteRoutes({ remote }) {
     signout: async () => void await remote.signOut(),
     enable: async () => void await remote.enable(true),
     disable: async () => void await remote.enable(false),
-    address: async body => void await remote.setAddress(body.hostname),      // VPS Control
+    ...(HOSTED && { address: async body => void await remote.setAddress(body.hostname) }),      // VPS Control
     'device-add': body => remote.addDevice(body),
     'device-remove': async body => void await remote.removeDevice(body.name),
   };

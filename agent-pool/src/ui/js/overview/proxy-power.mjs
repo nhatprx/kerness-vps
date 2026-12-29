@@ -2,6 +2,7 @@
 
 import { $ } from '../base/dom.mjs';
 import { appendTerm, jobState, showOutput, termClear, termCmd, termExit } from '../base/command-output.mjs';
+import { HOSTED } from '../base/hosted.mjs';
 import { loadOverview, state } from '../base/pool-state.mjs';
 import { uiConfirm } from '../base/question-dialog.mjs';
 import { api, proxyStream } from '../base/server-api.mjs';
@@ -43,7 +44,8 @@ async function startProxy() {
 }
 const STOP = {
   title: 'Stop the proxy?',
-  message: 'Claude Code and Codex sessions using Agent Pool will lose their connection.',
+  message: 'Claude Code and Codex sessions using Agent Pool will lose their connection.'
+    + (HOSTED ? ' It stays off, also after a restart, until you start it again.' : ''),
   ok: 'Stop proxy',
   danger: true,
 };

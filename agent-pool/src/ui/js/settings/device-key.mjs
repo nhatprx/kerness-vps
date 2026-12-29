@@ -1,9 +1,19 @@
 // The key of a device that was just added: shown once, with the settings to paste on that device.
 
 import { $, esc } from '../base/dom.mjs';
+import { HOSTED } from '../base/hosted.mjs';
 import { copy } from '../base/toast.mjs';
 
 let device = null, tab = 'vscode', url = '';   // { name, key }; the kind of settings; the address of the pool
+
+// VPS Control: where the device is decides how it reaches the pool. A name of its own is only there once it was given one.
+const WAYS = {
+  connect: { label: 'Computer with vps-connect', url: () => 'http://localhost:8789' },
+  vps: { label: 'Terminal of the VPS', url: () => 'http://127.0.0.1:3466' },
+  project: { label: 'Project that uses Agent Pool', url: () => 'http://localhost:3466' },
+  name: { label: 'Any other device', url: hostname => hostname && `https://${hostname}` },
+};
+let way = 'connect', ways = {};      // the one chosen; the address of each that can be used
 
 const VSCODE = key => `"claudeCode.environmentVariables": [
   { "name": "ANTHROPIC_BASE_URL", "value": "${url}" },
@@ -34,17 +44,24 @@ export function dropNewKey(name) {
 }
 export function drawNewKey(hostname) {
   url = hostname ? `https://${hostname}` : 'https://<your address>';
+  if (HOSTED) {
+    ways = Object.fromEntries(Object.entries(WAYS).map(([id, w]) => [id, w.url(hostname)]).filter(([, address]) => address));
+    if (!ways[way]) way = 'connect';
+  }
   draw();
 }
 
 const tabButton = ([id, kind]) => `<button data-rm-tab="${id}" class="${id === tab ? 'on' : ''}">${kind.label}</button>`;
+const wayButton = id => `<button data-rm-way="${id}" class="${id === way ? 'on' : ''}">${WAYS[id].label}</button>`;
 function draw() {
+  if (HOSTED) url = ways[way];
   const box = $('#rmNewKey');
   box.hidden = !device;
   box.innerHTML = '';
   if (!device) return;
   box.innerHTML = `<div class="rm-key">
     <b>${esc(device.name)}</b> added. Copy this now, it is shown only once.
+    ${HOSTED ? `<div class="seg ways" role="tablist">${Object.keys(ways).map(wayButton).join('')}</div>` : ''}
     <div class="seg" role="tablist">${Object.entries(KINDS).map(tabButton).join('')}</div>
     <pre>${esc(KINDS[tab].text(device.key))}</pre>
     <small>${esc(KINDS[tab].where)}</small>
@@ -55,10 +72,11 @@ function draw() {
 }
 
 $('#rmNewKey').addEventListener('click', e => {
-  const pick = e.target.closest('[data-rm-tab]');
+  const pick = e.target.closest('[data-rm-tab]'), where = e.target.closest('[data-rm-way]');
   if (e.target.closest('[data-copy-snip]')) copy(KINDS[tab].text(device.key));
   if (e.target.closest('[data-rm-done]')) device = null;
   else if (pick) tab = pick.dataset.rmTab;
+  else if (where) way = where.dataset.rmWay;
   else return;
   draw();
 });

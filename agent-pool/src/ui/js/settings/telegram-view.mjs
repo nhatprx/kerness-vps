@@ -2,6 +2,7 @@
 // `t` is the answer of /api/telegram.
 
 import { esc } from '../base/dom.mjs';
+import { HOSTED } from '../base/hosted.mjs';
 import { state } from '../base/pool-state.mjs';
 import { fmtAgo } from '../base/text-format.mjs';
 
@@ -18,6 +19,11 @@ const beforeLinking = t => `Once linked, you can also answer the prompts of agen
   hooks to ~/.claude/settings.json${t.setsEditors ? EDITOR_SETTING : ''}. Copies are kept, and all of it is removed when you
   disconnect. <b>Whoever controls your Telegram account can do the same</b>, so turn on two-step verification there.`;
 
+// VPS Control: agents run on other devices, and only their requests come by here.
+const ON_SERVER = `From Telegram you can also see and change the pool: accounts, quota, the proxy and its settings.
+  Writing to agents and answering their prompts is not possible here, because they run on your other devices.
+  <b>Whoever controls your Telegram account can change the pool too</b>, so turn on two-step verification there.`;
+
 const frame = (rows, title = '') => `<section class="csect">${title && `<h4 class="shead">${title}</h4>`}${rows}</section>`;
 
 const tokenView = t => `${frame(`<ol class="tgsteps">
@@ -27,8 +33,8 @@ const tokenView = t => `${frame(`<ol class="tgsteps">
   <div class="tgrow"><input id="tgToken" type="password" placeholder="123456789:AAE…" autocomplete="off" aria-label="Bot token">
     <button class="primary" data-tg="connect">Connect</button></div>`)}
   ${hint(`Once linked, the answers of all chats in the pool are sent to your own bot; you can choose which, or turn it off.
-    They leave this computer and pass through Telegram's servers, code included.`)}
-  ${hint(beforeLinking(t))}`;
+    They leave ${HOSTED ? 'the VPS' : 'this computer'} and pass through Telegram's servers, code included.`)}
+  ${hint(HOSTED ? ON_SERVER : beforeLinking(t))}`;
 
 const waitingView = t => `${frame(`<div class="rm-status"><span class="spin"></span>
     <span>Waiting for you to open <b>@${esc(t.bot)}</b> with this link and press Start</span></div>
@@ -87,7 +93,8 @@ const setupProblem = t => (t.setupProblem ? `<div class="callout warn" style="ma
 
 const linkedView = t => frame(statusRow(t) + setupProblem(t) + editorProblem(t) + sendRow(t))
   + frame(allRow(t) + chatRows(t), 'Chats in the pool')
-  + frame(optionRow(t, 'alerts', 'Quota alerts', 'Nearly out, out and reset, with the account name'), 'Also send');
+  + frame(optionRow(t, 'alerts', 'Quota alerts', 'Nearly out, out and reset, with the account name'), 'Also send')
+  + (HOSTED ? hint(ON_SERVER) : '');
 
 export function telegramHtml(t) {
   if (t.linked || t.demo) return errorBox(t) + linkedView(t);

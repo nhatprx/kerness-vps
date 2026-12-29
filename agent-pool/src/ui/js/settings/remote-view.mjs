@@ -1,6 +1,7 @@
 // The markup of remote access: the three steps, the state, the devices. `r` is the answer of /api/remote.
 
 import { $, esc } from '../base/dom.mjs';
+import { HOSTED } from '../base/hosted.mjs';
 import { fmtAgo, fmtNum } from '../base/text-format.mjs';
 
 const button = (action, label, off, look = 'primary', more = '') =>
@@ -8,7 +9,8 @@ const button = (action, label, off, look = 'primary', more = '') =>
 const step = (n, done, title, note, actions) => `<div class="rm-n ${done ? 'done' : ''}">${done ? '✓' : n}</div>
   <div><b>${title}</b><small>${note}</small></div><div class="acts">${actions}</div>`;
 const isBusy = r => !!r.busy || !!r.demo;
-const isReady = r => !!(r.installed && r.signedIn && r.tunnel && r.hostname);
+// VPS Control: there the tunnel belongs to the dashboard, which says only what the address is.
+const isReady = r => (HOSTED ? !!r.hostname : !!(r.installed && r.signedIn && r.tunnel && r.hostname));
 
 function drawInstall(r) {
   const title = 'title="Downloads the client from Cloudflare\'s GitHub releases into the app\'s data folder"';
@@ -67,7 +69,7 @@ function deviceNote(d) {
 }
 function drawDevices(r, hasNewKey) {
   // Devices only make sense once the tunnel is set up.
-  $('#rmDevSect').hidden = !isReady(r) && !r.devices.length && !hasNewKey;
+  $('#rmDevSect').hidden = !HOSTED && !isReady(r) && !r.devices.length && !hasNewKey;
   $('#rmDevAdd').disabled = !!r.demo;
   const row = d => `<div class="rm-dev"><div><b>${esc(d.name)}</b><small>${esc(deviceNote(d))}</small></div>
     <div><button class="danger" data-rm-revoke="${esc(d.name)}" ${r.demo ? 'disabled' : ''}>Revoke</button></div></div>`;

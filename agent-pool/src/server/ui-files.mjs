@@ -4,6 +4,7 @@
 import { lstatSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { extname, join, sep } from 'node:path';
+import { HOSTED } from './environment.mjs';
 
 const SCRIPT = 'text/javascript; charset=utf-8';
 const TYPES = { '.css': 'text/css; charset=utf-8', '.js': SCRIPT, '.mjs': SCRIPT };
@@ -56,7 +57,9 @@ export function createUiFiles({ root, token }) {
   async function page(res) {
     const html = await assemble(join(uiDir, 'index.html'));
     const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
-    reply(res, 200, fresh('text/html; charset=utf-8'), html.replace('__UI_TOKEN__', token).replace('__APP_VERSION__', version));
+    const whole = html.replace('__UI_TOKEN__', token).replace('__APP_VERSION__', version);
+    // VPS Control: css/hosted.css and js/base/hosted.mjs go by this.
+    reply(res, 200, fresh('text/html; charset=utf-8'), HOSTED ? whole.replace('<html ', '<html data-hosted ') : whole);
   }
   async function logo(res, tint) {
     const svg = await readFile(join(root, 'assets', 'logo.svg'), 'utf8').catch(() => null);

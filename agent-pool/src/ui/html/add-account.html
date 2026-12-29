@@ -15,9 +15,9 @@
         <button class="kind" data-k="oauth"><b>Claude</b><span>Sign in to Pro / Max / Team in the browser</span></button>
         <button class="kind" data-k="codex"><b>Codex</b><span>Sign in to ChatGPT Plus / Pro in the browser</span></button>
         <button class="kind" data-k="api"><b>API key</b><span>Paste an Anthropic Console key</span></button>
-        <button class="kind" data-k="token"><b>Claude (paste code)</b><span>When the browser cannot redirect back</span></button>
+        <button class="kind" data-k="token" data-local><b>Claude (paste code)</b><span>When the browser cannot redirect back</span></button>
         <button class="kind" data-k="longlived"><b>1-year token</b><span>Inference only, never refreshed</span></button>
-        <button class="kind" data-k="import"><b>Import</b><span>Take the token Claude Code is using</span></button>
+        <button class="kind" data-k="import" data-local><b>Import</b><span>Take the token Claude Code is using</span></button>
       </div>
     </div>
     <!-- step 2: required input / confirm -->
@@ -43,7 +43,8 @@
         <button id="wzCopyLink">Copy link</button>
       </div>
       <div id="wzPasteBox" hidden>
-        <label for="wzPaste">Paste the code the sign-in page shows</label>
+        <p class="callout warn" id="wzPasteNote" hidden></p>
+        <label for="wzPaste" id="wzPasteLabel">Paste the code the sign-in page shows</label>
         <div class="linkbox">
           <input id="wzPaste" autocomplete="off" style="flex:1">
           <button class="primary" id="wzPasteSend">Send</button>

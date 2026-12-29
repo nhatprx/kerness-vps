@@ -1,6 +1,7 @@
 // What the switches and buttons on the page of one account do.
 
 import { $ } from '../base/dom.mjs';
+import { HOSTED } from '../base/hosted.mjs';
 import { state } from '../base/pool-state.mjs';
 import { uiConfirm, uiPrompt } from '../base/question-dialog.mjs';
 import { run } from '../base/run-command.mjs';
@@ -76,7 +77,8 @@ const ACTIONS = {
   switch: a => tell('switch', a),
   relogin: a => {
     closeDetails();
-    run(['login', a.provider === 'codex' ? '--codex' : '--oauth', '--name', a.name]);
+    const claude = HOSTED ? '--token' : '--oauth';       // VPS Control: the browser is on another computer
+    run(['login', a.provider === 'codex' ? '--codex' : claude, '--name', a.name]);
   },
   release,
   remove,

@@ -2,6 +2,7 @@
 // one that is started before it is needed resets sooner. The engine calls this keep-warm.
 
 import { $, esc } from '../base/dom.mjs';
+import { HOSTED } from '../base/hosted.mjs';
 import { state } from '../base/pool-state.mjs';
 import { uiConfirm } from '../base/question-dialog.mjs';
 import { fmtIn, hhmm } from '../base/text-format.mjs';
@@ -37,7 +38,7 @@ function wordsFor(a, warm) {
   if (warm?.status === 'running') return { text: 'Starting now' };
   if (warm?.restsUntil) return { text: 'Started' };       // it does not say when it resets
   if (warm?.status !== 'error') return { text: 'Not started yet' };
-  if (/ENOENT/.test(warm.error || '')) return { bad: true, text: 'Claude Code was not found on this computer' };
+  if (/ENOENT/.test(warm.error || '')) return { bad: true, text: `Claude Code was not found on ${HOSTED ? 'the VPS' : 'this computer'}` };
   const code = warm.error?.match(/^claude exited (\d+)$/)?.[1];
   return { bad: true, text: `Not started yet, another try follows: ${code ? `Claude Code ended with error ${code}` : warm.error}` };
 }

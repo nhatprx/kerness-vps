@@ -2,6 +2,7 @@
 
 import { $, $$ } from '../base/dom.mjs';
 import { jobState, showOutput, termClear } from '../base/command-output.mjs';
+import { HOSTED } from '../base/hosted.mjs';
 import { loadOverview } from '../base/pool-state.mjs';
 import { execWait } from '../base/run-command.mjs';
 import { toast } from '../base/toast.mjs';
@@ -23,8 +24,10 @@ export const closeSettings = () => $('#settingsModal').classList.remove('on');
 const ON_SHOW = {
   connect() {
     drawProxyWarning();   // the first overview may not have arrived yet
-    openIdes();
-    openClaudeApp();
+    if (!HOSTED) {               // VPS Control: those are on other computers
+      openIdes();
+      openClaudeApp();
+    }
     loadRemote();
   },
   telegram: openTelegram,

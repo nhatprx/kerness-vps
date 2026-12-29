@@ -1,6 +1,7 @@
 // Settings, Telegram: keeps the page up to date and does what its buttons and switches say.
 
 import { $, esc } from '../base/dom.mjs';
+import { HOSTED } from '../base/hosted.mjs';
 import { state } from '../base/pool-state.mjs';
 import { uiConfirm } from '../base/question-dialog.mjs';
 import { api } from '../base/server-api.mjs';
@@ -63,7 +64,8 @@ async function connect(button) {
 }
 const DISCONNECT = {
   title: 'Disconnect Telegram?',
-  message: 'Answers stop arriving, and the bot token and what Agent Pool added for it to the settings of Claude Code and '
+  message: HOSTED ? 'Answers stop arriving, and the bot token is removed from the VPS. The bot itself stays; delete it with @BotFather.'
+    : 'Answers stop arriving, and the bot token and what Agent Pool added for it to the settings of Claude Code and '
     + 'your editors are removed from this computer. '
     + 'The bot itself stays; delete it with @BotFather.',
   ok: 'Disconnect',

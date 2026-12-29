@@ -2,6 +2,7 @@
 
 import { $, $$ } from '../base/dom.mjs';
 import { appendTerm } from '../base/command-output.mjs';
+import { HOSTED } from '../base/hosted.mjs';
 import { loadOverview } from '../base/pool-state.mjs';
 import { answerJob, jobStream, killJob, startJob } from '../base/server-api.mjs';
 import { copy, toast } from '../base/toast.mjs';
@@ -9,7 +10,8 @@ import { KINDS } from './sign-in-kinds.mjs';
 
 const STEPS = { choose: 0, form: 1, run: 1, done: 2 };   // which of the three bars is reached
 // `job` is the one the wizard follows; `opening` counts the closings, to tell a start that answers too late.
-const wizard = { step: 'choose', kind: null, job: null, opening: 0, out: '', keySent: false, failed: false };
+// `pasted` is how much of `out` was there when something was pasted, or null.
+const wizard = { step: 'choose', kind: null, job: null, opening: 0, out: '', keySent: false, failed: false, pasted: null };
 
 function showStep(step) {
   wizard.step = step;
@@ -58,6 +60,10 @@ async function start() {
   const kind = KINDS[wizard.kind], args = kind.args();
   wizard.out = '';
   wizard.keySent = false;
+  wizard.pasted = null;
+  $('#wzPasteNote').hidden = true;
+  $('#wzPasteLabel').textContent = kind.paste || 'Paste the code the sign-in page shows';
+  $('#wzPaste').placeholder = kind.example || '';
   $('#wzWaitText').textContent = kind.wait;
   $('#wzLinkBox').hidden = true;
   $('#wzPasteBox').hidden = true;
@@ -103,18 +109,29 @@ function readOutput(text) {
   if (/paste/i.test(text) && /code|callback|address/i.test(wizard.out)) {
     $('#wzPasteBox').hidden = false;
     $('#wzPaste').focus();
+    tellRefusal();
   }
   if (wizard.kind !== 'api' || wizard.keySent || !/API key:/i.test(wizard.out)) return;
   wizard.keySent = true;
   send($('#wzKey').value.trim());
   $('#wzKey').value = '';
 }
+// VPS Control: what was pasted for Codex was not taken when the command asks again. The line before its question says why.
+function tellRefusal() {
+  const why = wizard.pasted === null ? null : wizard.out.slice(wizard.pasted).match(/^\s*(\S[^\n]*)\nPaste [^\n]*$/);
+  if (!why) return;
+  wizard.pasted = null;
+  $('#wzPasteNote').textContent = why[1];
+  $('#wzPasteNote').hidden = false;
+  $('#wzWaitText').textContent = KINDS[wizard.kind].wait;
+}
 function finish(ok, error) {
   wizard.failed = !ok;
   const added = (wizard.out.match(/(?:Added|Updated|Imported|Saved)[^\n]*/i) || [])[0] || '';
   $('#wzIco').textContent = ok ? '✓' : '✕';
   $('#wzIco').className = ok ? 'big-ico' : 'big-ico bad';
-  $('#wzTitle').textContent = ok ? 'Account added' : 'Could not add the account';
+  const badCode = HOSTED && wizard.pasted !== null;
+  $('#wzTitle').textContent = ok ? 'Account added' : badCode ? 'That code did not work' : 'Could not add the account';
   $('#wzMsg').textContent = ok ? added : (error || 'See the details below.');
   $('#wzLog2').hidden = ok;
   $('#wzLog2').textContent = '';
@@ -144,6 +161,8 @@ $('#wzCopyLink').onclick = () => copy($('#wzLink').href);
 $('#wzPasteSend').onclick = async () => {
   const v = $('#wzPaste').value.trim();
   if (!v || !wizard.job) return;
+  wizard.pasted = wizard.out.length;
+  $('#wzPasteNote').hidden = true;
   await send(v);
   $('#wzPaste').value = '';
   $('#wzWaitText').textContent = 'Checking the code…';

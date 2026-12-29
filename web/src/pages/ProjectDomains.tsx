@@ -8,9 +8,9 @@ import { useAction } from '../ui/useAction.ts'
 
 /** What the domains lead to. */
 type Target = { project: string; site?: never } | { site: string; project?: never }
-interface Props { isOwner: boolean; target: Target; state: DomainState; onChanged: () => Promise<void>; onClose: () => void }
+interface Props { target: Target; state: DomainState; onChanged: () => Promise<void>; onClose: () => void }
 
-export function DomainsModal({ isOwner, target: { project, site }, state: { domains, hasToken, connected }, onChanged, onClose }: Props) {
+export function DomainsModal({ target: { project, site }, state: { domains, hasToken, connected }, onChanged, onClose }: Props) {
   const [name, setName] = useState('')
   const [port, setPort] = useState('')
   const [token, setToken] = useState('')
@@ -45,9 +45,8 @@ export function DomainsModal({ isOwner, target: { project, site }, state: { doma
           autoComplete="off" autoCapitalize="none" spellCheck={false} value={name} onChange={e => setName(e.target.value)} />
         {project && <LabelledField label="Port" hint="Where your app listens in the project." placeholder="3000" type="number" required min={1} max={65535} step={1} value={port} onChange={e => setPort(e.target.value)} />}
       </div>
-      {!isOwner && !hasToken && <p>The owner of the VPS has to connect Cloudflare first.</p>}
-      {isOwner && <TokenField hasToken={hasToken} value={token} onChange={setToken} />}
-      {isOwner && hasToken && domains.length === 0 && <div>
+      <TokenField hasToken={hasToken} value={token} onChange={setToken} />
+      {hasToken && domains.length === 0 && <div>
         <Button disabled={isPending} onClick={disconnect}>Disconnect Cloudflare</Button>
         <p className="mt-1.5 text-micro text-text-muted">Deletes the saved token here and the tunnel at Cloudflare.</p>
       </div>}

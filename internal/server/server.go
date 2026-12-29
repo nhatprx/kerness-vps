@@ -137,8 +137,8 @@ func (s *server) routes() *router {
 	private.handle("POST /api/projects/{project}/state", onProject(accounts.Manage), api(s.setProjectState))
 	private.handle("DELETE /api/projects/{project}", ownerOnly, api(s.deleteProject))
 	private.handle("GET /api/domains", anyMember, api(s.domains))
-	private.handle("PUT /api/projects/{project}/domains/{domain}", onProject(accounts.Manage), api(s.setDomain))
-	private.handle("DELETE /api/projects/{project}/domains/{domain}", onProject(accounts.Manage), api(s.removeDomain))
+	private.handle("PUT /api/projects/{project}/domains/{domain}", ownerOnly, api(s.setDomain)) // a name of the owner's in wrong hands could host a fake page
+	private.handle("DELETE /api/projects/{project}/domains/{domain}", ownerOnly, api(s.removeDomain))
 	private.handle("DELETE /api/domains", ownerOnly, api(s.disconnectDomains))
 	private.handle("GET /api/sites", ownerOnly, api(s.listSites))
 	private.handle("POST /api/sites", ownerOnly, api(s.createSite))

@@ -107,7 +107,7 @@ Trang *People*, nút *Add person*. Đặt tên, rồi chọn quyền trên từn
 |---|---|
 | *No access* | Không thấy project đó |
 | *View* | Xem trạng thái, mức dùng và tên miền |
-| *Manage* | Thêm: bật, tắt, khởi động lại, đổi tên miền, mở terminal có toàn quyền bên trong project đó |
+| *Manage* | Thêm: bật, tắt, khởi động lại, mở terminal có toàn quyền bên trong project đó. Chỉ chủ VPS gắn được tên miền |
 
 Mọi thứ khác chỉ dành cho bạn: tạo và xóa project, đổi tài nguyên, trang *Host*, *Docker*, *Services*, *Agent Pool*, terminal của VPS, SSH, thiết bị, nhật ký, cài đặt.
 

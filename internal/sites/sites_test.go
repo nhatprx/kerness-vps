@@ -43,7 +43,7 @@ func (m *memory) SetStaticSites(v any) (err error) {
 	return err
 }
 
-// fakeBuilder returns the code as the result, in the folder that is asked for. Real builds are in incus_test.go.
+// fakeBuilder returns the code as the result, in the folder that is asked for.
 type fakeBuilder struct {
 	mu     sync.Mutex
 	err    error

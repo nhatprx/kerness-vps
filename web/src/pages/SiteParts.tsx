@@ -49,7 +49,7 @@ export function useSiteActions({ web, reload, reloadWeb, onDeleted }: Props) {
   const modals = (
     <>
       {open?.kind === 'change' && <SiteModal site={open.site} onClose={close} onSaved={async () => { await reload(); close() }} />}
-      {open?.kind === 'domains' && web && <DomainsModal isOwner target={{ site: open.site.name }} state={web} onChanged={reloadWeb} onClose={close} />}
+      {open?.kind === 'domains' && web && <DomainsModal target={{ site: open.site.name }} state={web} onChanged={reloadWeb} onClose={close} />}
       {open?.kind === 'key' && <DeployKeyModal site={open.site} onReload={reload} onClose={close} />}
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
     </>

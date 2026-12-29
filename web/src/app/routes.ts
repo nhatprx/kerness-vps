@@ -3,21 +3,21 @@ import { useEffect, useState } from 'react'
 
 /** The sidebar, from top to bottom. */
 export const GROUPS = [
-  { name: 'Tài nguyên', pages: [
-    { id: 'overview', name: 'Tổng quan', icon: LayoutDashboard },
-    { id: 'projects', name: 'Project', icon: Boxes },
-    { id: 'host', name: 'Máy chủ', icon: Server },
+  { name: 'Resources', pages: [
+    { id: 'overview', name: 'Overview', icon: LayoutDashboard },
+    { id: 'projects', name: 'Projects', icon: Boxes },
+    { id: 'host', name: 'Host', icon: Server },
   ] },
-  { name: 'Bên trong VPS', pages: [
+  { name: 'Inside the VPS', pages: [
     { id: 'terminal', name: 'Terminal', icon: SquareTerminal },
     { id: 'docker', name: 'Docker', icon: Container },
-    { id: 'services', name: 'Dịch vụ', icon: Cog },
+    { id: 'services', name: 'Services', icon: Cog },
     { id: 'pool', name: 'Agent Pool', icon: UsersRound },
   ] },
-  { name: 'Quản lý', pages: [
-    { id: 'devices', name: 'Thiết bị', icon: MonitorSmartphone },
-    { id: 'events', name: 'Nhật ký', icon: ScrollText },
-    { id: 'settings', name: 'Cài đặt', icon: Settings },
+  { name: 'Manage', pages: [
+    { id: 'devices', name: 'Devices', icon: MonitorSmartphone },
+    { id: 'events', name: 'Events', icon: ScrollText },
+    { id: 'settings', name: 'Settings', icon: Settings },
   ] },
 ] as const
 

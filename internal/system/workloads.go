@@ -48,7 +48,7 @@ var (
 	containerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$`)
 	serviceName   = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9@._:\\-]{0,240}\.service$`)
 
-	ErrBadName = errors.New("tên không hợp lệ")
+	ErrBadName = errors.New("This name is not valid")
 )
 
 func (*Machine) Containers(ctx context.Context, withStats bool) ([]Container, error) {

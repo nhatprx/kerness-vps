@@ -22,12 +22,12 @@ export function Login({ onDone }: { onDone: () => void }) {
       </header>
       <main className="flex flex-1 items-center justify-center p-6 pb-22">
         <form onSubmit={e => { e.preventDefault(); void submit() }} className="flex w-100 max-w-full flex-col gap-4 rounded-modal border border-line bg-page p-8 dark:bg-panel">
-          <h1 className="mb-2 text-display">Đăng nhập</h1>
+          <h1 className="mb-2 text-display">Sign in</h1>
           {/* Lets password managers keep the password under a name. */}
           <input type="text" name="username" autoComplete="username" value="admin" readOnly hidden />
-          <LabelledField label="Mật khẩu" className="[&_input]:h-10" type="password" autoFocus autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} />
+          <LabelledField label="Password" className="[&_input]:h-10" type="password" autoFocus autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} />
           {error && <p role="alert" className="flex gap-2 text-mini text-danger"><CircleAlert aria-hidden size={16} className="mt-0.5 shrink-0" />{error}</p>}
-          <Button type="submit" look="primary" className="h-10 w-full" disabled={isPending || !password}>{isPending ? 'Đang đăng nhập…' : 'Đăng nhập'}</Button>
+          <Button type="submit" look="primary" className="h-10 w-full" disabled={isPending || !password}>{isPending ? 'Signing in…' : 'Sign in'}</Button>
         </form>
       </main>
     </div>

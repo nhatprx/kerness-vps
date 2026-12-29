@@ -140,13 +140,13 @@ func (s *server) guard(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy", policy)
 		if r.Host != s.Network.Host() && r.Host != tunnel.LocalHost { // blocks DNS rebinding
-			fail(w, failure{http.StatusForbidden, "Host không được phép"})
+			fail(w, failure{http.StatusForbidden, "This address is not allowed"})
 			return
 		}
 		agent, err := s.Network.Authorize(r.RemoteAddr)
 		if err != nil {
-			log.Printf("từ chối %s: %v", r.RemoteAddr, err)
-			fail(w, failure{http.StatusForbidden, "Thiết bị không được phép"})
+			log.Printf("Refused %s: %v", r.RemoteAddr, err)
+			fail(w, failure{http.StatusForbidden, "This device is not allowed"})
 			return
 		}
 		if r.URL.Path == tunnel.AddressesPath && r.Method == http.MethodGet { // for programs, which have no session
@@ -168,7 +168,7 @@ func (s *server) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		found, ok := s.sessions.find(r)
 		if !ok {
-			fail(w, failure{http.StatusUnauthorized, "Chưa đăng nhập"})
+			fail(w, failure{http.StatusUnauthorized, "You are not signed in"})
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), sessionKey{}, found)))
@@ -234,7 +234,7 @@ func decode(r *http.Request, into any) error {
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	if err := d.Decode(into); err != nil {
-		return badRequest("Dữ liệu không hợp lệ")
+		return badRequest("The data sent is not valid")
 	}
 	return nil
 }

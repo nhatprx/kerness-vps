@@ -20,4 +20,4 @@ export function Notice({ tone, children }: { tone: keyof typeof looks; children:
 
 /** In place of a page that has nothing to show yet. */
 export const Loading = ({ error }: { error: string | null }) =>
-  error ? <Notice tone="danger">{error}</Notice> : <p className="text-mini text-text-muted">Đang tải…</p>
+  error ? <Notice tone="danger">{error}</Notice> : <p className="text-mini text-text-muted">Loading…</p>

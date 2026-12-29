@@ -38,11 +38,11 @@ var (
 
 	deviceName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
 
-	ErrBadName     = errors.New("tên thiết bị chỉ gồm chữ thường không dấu, số và dấu gạch ngang, tối đa 31 ký tự")
-	ErrNameTaken   = errors.New("đã có thiết bị trùng tên")
-	ErrNoDevice    = errors.New("không tìm thấy thiết bị")
-	ErrBadEndpoint = errors.New("địa chỉ phải là IP hoặc tên miền, có thể kèm cổng, cách nhau bằng dấu phẩy, ví dụ 203.0.113.5, vps.example.com:51820")
-	errFull        = errors.New("đã hết địa chỉ cho thiết bị mới")
+	ErrBadName     = errors.New("A device name can only have lowercase letters a to z, numbers and hyphens. It starts with a letter or number and has at most 31 characters")
+	ErrNameTaken   = errors.New("There is already a device with this name")
+	ErrNoDevice    = errors.New("This device does not exist")
+	ErrBadEndpoint = errors.New("Addresses must be IPs or domain names, with or without a port, with commas between them. Example: 203.0.113.5, vps.example.com:51820")
+	errFull        = errors.New("There are no addresses left for new devices")
 )
 
 // key is a WireGuard key: 32 bytes, written as base64 in files.
@@ -55,7 +55,7 @@ func (k key) hex() string                  { return hex.EncodeToString(k[:]) }
 func (k *key) UnmarshalText(text []byte) error {
 	raw, err := base64.StdEncoding.DecodeString(string(text))
 	if err != nil || len(raw) != len(k) {
-		return errors.New("khóa WireGuard không hợp lệ")
+		return errors.New("This WireGuard key is not valid")
 	}
 	copy(k[:], raw)
 	return nil
@@ -110,7 +110,7 @@ func LoadState(dir string) (*State, error) {
 		return nil, err
 	}
 	if err := json.Unmarshal(raw, s); err != nil {
-		return nil, fmt.Errorf("đọc %s: %w", s.path, err)
+		return nil, fmt.Errorf("Could not read %s: %w", s.path, err)
 	}
 	return s, nil
 }

@@ -17,10 +17,10 @@ export function ServicesPage() {
   return (
     <>
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-        <Tabs<View> label="Bảng đang xem" tabs={[{ id: 'services', name: 'Dịch vụ' }, { id: 'processes', name: 'Tiến trình' }]} active={view} onSelect={setView} />
+        <Tabs<View> label="Table to show" tabs={[{ id: 'services', name: 'Services' }, { id: 'processes', name: 'Processes' }]} active={view} onSelect={setView} />
         {view === 'services'
-          ? <input type="search" aria-label="Tìm dịch vụ" placeholder="Tìm dịch vụ" value={search} onChange={e => setSearch(e.target.value)} className="field h-8 w-56 px-3 text-mini" />
-          : <p className="text-mini text-text-muted">Những chương trình đang dùng nhiều CPU nhất</p>}
+          ? <input type="search" aria-label="Find a service" placeholder="Find a service" value={search} onChange={e => setSearch(e.target.value)} className="field h-8 w-56 px-3 text-mini" />
+          : <p className="text-mini text-text-muted">The programs that use the most CPU now</p>}
       </div>
       {view === 'services' ? <Services search={search.trim().toLowerCase()} /> : <Processes />}
     </>
@@ -28,12 +28,12 @@ export function ServicesPage() {
 }
 
 const BACKGROUND = /^(ssh|sshd|docker|incus|cloudflared|tailscaled|systemd-networkd|NetworkManager|vps-control)\.service$/
-const warningFor = (name: string) => (BACKGROUND.test(name) ? ' Đây là dịch vụ nền: dừng nó có thể làm mất kết nối hoặc làm app ngừng chạy.' : '')
+const warningFor = (name: string) => (BACKGROUND.test(name) ? ' This is a system service: stopping it can cut your connection or stop your apps.' : '')
 
 function stateOf({ active, sub }: Service): { rank: number; tone: Tone; text: string } {
-  if (active === 'failed') return { rank: 0, tone: 'danger', text: 'Lỗi' }
-  if (sub === 'running') return { rank: 1, tone: 'success', text: 'Đang chạy' }
-  return { rank: 2, tone: 'neutral', text: active === 'active' ? 'Đã chạy xong' : 'Không chạy' }
+  if (active === 'failed') return { rank: 0, tone: 'danger', text: 'Failed' }
+  if (sub === 'running') return { rank: 1, tone: 'success', text: 'Running' }
+  return { rank: 2, tone: 'neutral', text: active === 'active' ? 'Finished' : 'Not running' }
 }
 
 function Services({ search }: { search: string }) {
@@ -46,20 +46,20 @@ function Services({ search }: { search: string }) {
     .sort((a, b) => stateOf(a).rank - stateOf(b).rank || a.name.localeCompare(b.name))
 
   const actionsOf = ({ name, active }: Service) => [
-    { name: 'Xem log', onSelect: () => setLog(name) },
+    { name: 'View log', onSelect: () => setLog(name) },
     ...(isPending ? [] : active === 'active' ? [
-      { name: 'Khởi động lại', onSelect: () => setConfirmation({ title: `Khởi động lại ${name}?`, text: `Dịch vụ sẽ gián đoạn trong giây lát.${warningFor(name)}`, button: 'Khởi động lại', action: () => act(name, 'restart') }) },
-      { name: 'Dừng', onSelect: () => setConfirmation({ title: `Dừng ${name}?`, text: `Dịch vụ sẽ ngừng cho tới khi bạn chạy lại.${warningFor(name)}`, button: 'Dừng', action: () => act(name, 'stop') }) },
-    ] : [{ name: 'Chạy', onSelect: () => { void run(() => act(name, 'start')) } }]),
+      { name: 'Restart', onSelect: () => setConfirmation({ title: `Restart ${name}?`, text: `The service will be down for a moment.${warningFor(name)}`, button: 'Restart', action: () => act(name, 'restart') }) },
+      { name: 'Stop', onSelect: () => setConfirmation({ title: `Stop ${name}?`, text: `The service will not work until you start it again.${warningFor(name)}`, button: 'Stop', action: () => act(name, 'stop') }) },
+    ] : [{ name: 'Start', onSelect: () => { void run(() => act(name, 'start')) } }]),
   ]
   return (
     <>
       {(!data || error) && <Loading error={error} />}
-      {found && <Table key={search} label="Dịch vụ" isPaged items={found} idOf={({ name }) => name} nameOf={({ name }) => name} actionsOf={actionsOf}
-        empty={search ? 'Không có dịch vụ nào khớp.' : 'Không có dịch vụ nào.'}
+      {found && <Table key={search} label="Services" isPaged items={found} idOf={({ name }) => name} nameOf={({ name }) => name} actionsOf={actionsOf}
+        empty={search ? 'No matching services.' : 'No services.'}
         columns={[
-          { name: 'Dịch vụ', show: ({ name, description }) => <TwoLines main={name.replace(/\.service$/, '')} sub={description} /> },
-          { name: 'Trạng thái', width: 'w-40', show: service => { const { tone, text } = stateOf(service); return <Status tone={tone}>{text}</Status> } },
+          { name: 'Service', show: ({ name, description }) => <TwoLines main={name.replace(/\.service$/, '')} sub={description} /> },
+          { name: 'Status', width: 'w-40', show: service => { const { tone, text } = stateOf(service); return <Status tone={tone}>{text}</Status> } },
         ]} />}
       {log && <LogModal name={log} path={`/services/logs?name=${encodeURIComponent(log)}`} onClose={() => setLog(null)} />}
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
@@ -71,10 +71,10 @@ function Processes() {
   const { data, error } = usePoll<Process[]>('/processes', 10_000)
   if (!data) return <Loading error={error} />
   return (
-    <Table label="Tiến trình" items={data} idOf={({ pid }) => pid} empty="Không có tiến trình nào." columns={[
-      { name: 'Lệnh', show: ({ command }) => command },
-      { name: 'Số tiến trình', width: 'w-32', isNumber: true, show: ({ pid }) => String(pid) },
-      { name: 'Người chạy', width: 'w-40', show: ({ user }) => user },
+    <Table label="Processes" items={data} idOf={({ pid }) => pid} empty="No processes." columns={[
+      { name: 'Command', show: ({ command }) => command },
+      { name: 'Process ID', width: 'w-32', isNumber: true, show: ({ pid }) => String(pid) },
+      { name: 'User', width: 'w-40', show: ({ user }) => user },
       { name: 'CPU', width: 'w-24', isNumber: true, show: ({ cpu }) => `${num(cpu, 1)}%` },
       { name: 'RAM', width: 'w-28', isNumber: true, show: ({ rss }) => bytes(rss) },
     ]} />

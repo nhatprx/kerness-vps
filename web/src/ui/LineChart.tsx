@@ -57,7 +57,7 @@ export function LineChart({ name, times, series, max, show, showTime }: Props) {
       <div className="grid min-h-0 flex-1 grid-cols-[4rem_minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 text-micro leading-none text-text-muted">
         <div aria-hidden className="flex flex-col justify-between text-right"><span>{show(top)}</span><span>{show(0)}</span></div>
         <div className="relative border-y border-line has-focus-visible:outline has-focus-visible:outline-focus">
-          {newest < 0 && <p className="absolute inset-0 grid place-items-center">Chưa có số liệu trong khoảng này</p>}
+          {newest < 0 && <p className="absolute inset-0 grid place-items-center">No figures for this time range yet</p>}
           <svg aria-hidden viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 size-full overflow-visible">
             {series.map(({ label, values }, i) => (
               <path key={label} d={line(values)} fill="none" className={looks[i]!.color} stroke="currentColor" strokeWidth={2} strokeDasharray={looks[i]!.dash}
@@ -70,7 +70,7 @@ export function LineChart({ name, times, series, max, show, showTime }: Props) {
               style={{ left: `${left(at)}%`, top: `${down(values[at])}%` }} />
           ))}
           {newest >= 0 && (
-            <input type="range" aria-label={`${name}, thời điểm`} aria-valuetext={`${summary}, ${showTime(times[at]!)}`} min={0} max={last} value={at}
+            <input type="range" aria-label={`${name}, point in time`} aria-valuetext={`${summary}, ${showTime(times[at]!)}`} min={0} max={last} value={at}
               onChange={e => setChosen(Number(e.target.value))}
               onPointerMove={e => {
                 const box = e.currentTarget.getBoundingClientRect()
@@ -80,7 +80,7 @@ export function LineChart({ name, times, series, max, show, showTime }: Props) {
               className="absolute inset-0 size-full cursor-crosshair opacity-0" />
           )}
         </div>
-        <div aria-hidden className="col-start-2 flex justify-between"><span>{times.length > 0 && showTime(times[0]!)}</span><span>Bây giờ</span></div>
+        <div aria-hidden className="col-start-2 flex justify-between"><span>{times.length > 0 && showTime(times[0]!)}</span><span>Now</span></div>
       </div>
     </section>
   )

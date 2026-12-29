@@ -57,14 +57,14 @@ func RunScript(ctx context.Context, powerShell, script string, r, into any) erro
 	cmd.Env = append(os.Environ(), "VPS_AGENT_REQUEST="+string(raw))
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("chạy PowerShell: %w %s", err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("Could not run PowerShell: %w %s", err, strings.TrimSpace(stderr.String()))
 	}
 	var answer struct {
 		Error  string          `json:"error"`
 		Result json.RawMessage `json:"result"`
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &answer); err != nil {
-		return fmt.Errorf("Hyper-V trả lời không hợp lệ: %w", err)
+		return fmt.Errorf("Hyper-V gave an answer that is not valid: %w", err)
 	}
 	if answer.Error != "" {
 		return errors.New("Windows: " + answer.Error)

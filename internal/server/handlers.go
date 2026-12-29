@@ -23,7 +23,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	token, justLocked, err := s.sessions.login(in.Password)
 	if justLocked {
-		s.Monitor.Event(store.Auth, "Khóa đăng nhập tạm thời vì sai mật khẩu nhiều lần", false)
+		s.Monitor.Event(store.Auth, "Locked sign-in for a short time after too many wrong passwords", false)
 	}
 	var locked lockedError
 	if errors.As(err, &locked) {
@@ -32,7 +32,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, failure{http.StatusUnauthorized, err.Error()}
 	}
-	s.Monitor.Event(store.Auth, "Đăng nhập dashboard", true)
+	s.Monitor.Event(store.Auth, "Signed in to the dashboard", true)
 	http.SetCookie(w, sessionCookie(token, int(sessionLife.Seconds())))
 	return nil, nil
 }
@@ -70,7 +70,7 @@ func (s *server) addDevice(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	s.Monitor.Event(store.Auth, "Thêm thiết bị "+in.Name, true)
+	s.Monitor.Event(store.Auth, "Added device "+in.Name, true)
 	return map[string]string{"file": file}, nil
 }
 
@@ -82,13 +82,13 @@ func (s *server) removeDevice(_ http.ResponseWriter, r *http.Request) (any, erro
 	}
 	for _, d := range devices {
 		if d.Name == name && d.Current {
-			return nil, badRequest("Không thể xóa thiết bị bạn đang dùng")
+			return nil, badRequest("You cannot delete the device you are using")
 		}
 	}
 	if err := s.Network.RemoveDevice(name); err != nil {
 		return nil, err
 	}
-	s.Monitor.Event(store.Auth, "Xóa thiết bị "+name, true)
+	s.Monitor.Event(store.Auth, "Deleted device "+name, true)
 	return nil, nil
 }
 
@@ -107,9 +107,9 @@ func (s *server) setDynDNS(w http.ResponseWriter, r *http.Request) (any, error) 
 	if err := s.DynDNS.Configure(r.Context(), in.Name, in.Token); err != nil {
 		return nil, err
 	}
-	message := "Tắt tự cập nhật IP"
+	message := "Turned off Auto-update IP"
 	if in.Name != "" {
-		message = "Bật tự cập nhật IP cho " + in.Name
+		message = "Turned on Auto-update IP for " + in.Name
 	}
 	s.Monitor.Event(store.Auth, message, true)
 	return s.dynDNS(w, r)
@@ -131,7 +131,7 @@ func (s *server) setEndpoint(w http.ResponseWriter, r *http.Request) (any, error
 	if err := s.Network.SetEndpoint(in.Endpoint); err != nil {
 		return nil, err
 	}
-	s.Monitor.Event(store.Auth, "Đổi địa chỉ gọi tới VPS thành "+s.Network.Endpoint(), true)
+	s.Monitor.Event(store.Auth, "Changed the VPS address to "+s.Network.Endpoint(), true)
 	return s.endpoint(w, r)
 }
 
@@ -176,13 +176,13 @@ func (s *server) power(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	label, ok := map[system.PowerAction]string{system.Restart: "Khởi động lại VPS", system.Shutdown: "Tắt VPS"}[in.Action]
+	label, ok := map[system.PowerAction]string{system.Restart: "Restart VPS", system.Shutdown: "Shut down VPS"}[in.Action]
 	if !ok {
-		return nil, badRequest("Thao tác không hợp lệ")
+		return nil, badRequest("This action is not valid")
 	}
 	// Nothing on the VPS can turn it back on, so shutting down needs its name, checked here and not only in the UI.
 	if in.Action == system.Shutdown && in.Confirm != s.Monitor.Name() {
-		return nil, badRequest("Tên VPS xác nhận không khớp")
+		return nil, badRequest("The VPS name you typed does not match")
 	}
 	return nil, s.logged(r, label, func(ctx context.Context) error { return s.Machine.Power(ctx, in.Action) })
 }
@@ -192,7 +192,7 @@ type target struct {
 	Verb system.Verb `json:"verb"`
 }
 
-var verbLabel = map[system.Verb]string{"start": "Chạy", "stop": "Dừng", "restart": "Khởi động lại"}
+var verbLabel = map[system.Verb]string{"start": "Start", "stop": "Stop", "restart": "Restart"}
 
 func decodeTarget(r *http.Request) (target, error) {
 	var t target
@@ -200,7 +200,7 @@ func decodeTarget(r *http.Request) (target, error) {
 		return t, err
 	}
 	if !t.Verb.Valid() {
-		return t, badRequest("Thao tác không hợp lệ")
+		return t, badRequest("This action is not valid")
 	}
 	return t, nil
 }
@@ -250,19 +250,19 @@ var telegramToken = regexp.MustCompile(`^\d+:[A-Za-z0-9_-]+$`)
 func validate(v store.Settings) error {
 	for _, p := range []int{v.CPUPercent, v.MemPercent, v.DiskPercent} {
 		if p < 10 || p > 100 {
-			return badRequest("Ngưỡng cảnh báo phải từ 10 đến 100")
+			return badRequest("Alert limits must be from 10 to 100")
 		}
 	}
 	if v.SustainMinutes < 1 || v.SustainMinutes > 60 {
-		return badRequest("Thời gian kéo dài phải từ 1 đến 60 phút")
+		return badRequest("The time for high CPU or RAM must be from 1 to 60 minutes")
 	}
 	if len(v.TelegramChatID) > 64 || len(v.Sites) > 50 {
-		return badRequest("Chat ID quá dài hoặc có quá nhiều địa chỉ web")
+		return badRequest("The chat ID is too long, or there are too many website addresses")
 	}
 	for _, site := range v.Sites {
 		u, err := url.Parse(site)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(site) > 500 {
-			return badRequest("Địa chỉ web không hợp lệ: " + site)
+			return badRequest("This website address is not valid: " + site)
 		}
 	}
 	return nil
@@ -283,7 +283,7 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) (any, erro
 	var token *string
 	if in.TelegramToken != nil {
 		if err := json.Unmarshal(in.TelegramToken, &token); err != nil || (token != nil && !telegramToken.MatchString(*token)) {
-			return nil, badRequest("Bot token không hợp lệ")
+			return nil, badRequest("The bot token is not valid")
 		}
 		if token == nil {
 			token = new("")
@@ -299,11 +299,11 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) (any, erro
 			return nil, err
 		}
 	}
-	s.Monitor.Event(store.Action, "Lưu cài đặt", true)
+	s.Monitor.Event(store.Action, "Saved settings", true)
 	go s.Monitor.CheckSites(s.sessions.base)
 	return s.settings(w, r)
 }
 
 func (s *server) testTelegram(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return nil, s.Monitor.SendTelegram(r.Context(), "✅ ["+s.Monitor.Name()+"] Tin nhắn thử từ dashboard")
+	return nil, s.Monitor.SendTelegram(r.Context(), "✅ ["+s.Monitor.Name()+"] Test message from the dashboard")
 }

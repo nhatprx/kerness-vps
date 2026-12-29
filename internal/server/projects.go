@@ -32,7 +32,7 @@ func (s *server) createProject(_ http.ResponseWriter, r *http.Request) (any, err
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	return nil, s.logged(r, "Tạo project "+in.Name, func(ctx context.Context) error {
+	return nil, s.logged(r, "Create project "+in.Name, func(ctx context.Context) error {
 		return s.Projects.Create(ctx, in.Name, in.Image, in.Limits)
 	})
 }
@@ -43,7 +43,7 @@ func (s *server) configureProject(_ http.ResponseWriter, r *http.Request) (any, 
 		return nil, err
 	}
 	name := r.PathValue("name")
-	return nil, s.logged(r, "Đổi tài nguyên project "+name, func(ctx context.Context) error {
+	return nil, s.logged(r, "Change resources of project "+name, func(ctx context.Context) error {
 		return s.Projects.Configure(ctx, name, in)
 	})
 }
@@ -59,7 +59,7 @@ func (s *server) setProjectState(_ http.ResponseWriter, r *http.Request) (any, e
 		"start": s.Projects.Start, "stop": s.Projects.Stop, "restart": s.Projects.Restart,
 	}[in.Verb]
 	if !ok {
-		return nil, badRequest("Thao tác không hợp lệ")
+		return nil, badRequest("This action is not valid")
 	}
 	name := r.PathValue("name")
 	return nil, s.logged(r, verbLabel[in.Verb]+" project "+name, func(ctx context.Context) error { return act(ctx, name) })
@@ -74,7 +74,7 @@ func (s *server) deleteProject(_ http.ResponseWriter, r *http.Request) (any, err
 	}
 	name := r.PathValue("name")
 	if in.Confirm != name {
-		return nil, badRequest("Tên project xác nhận không khớp")
+		return nil, badRequest("The project name you typed does not match")
 	}
-	return nil, s.logged(r, "Xóa project "+name, func(ctx context.Context) error { return s.Projects.Delete(ctx, name) })
+	return nil, s.logged(r, "Delete project "+name, func(ctx context.Context) error { return s.Projects.Delete(ctx, name) })
 }

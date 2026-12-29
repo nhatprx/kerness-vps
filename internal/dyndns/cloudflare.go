@@ -30,7 +30,7 @@ type cloudflare struct{ api, trace string }
 
 // publicIP asks Cloudflare which address the VPS has on the internet.
 func (c cloudflare) publicIP(ctx context.Context) (netip.Addr, error) {
-	failed := errors.New("không hỏi được IP hiện tại từ Cloudflare")
+	failed := errors.New("Could not get the current IP from Cloudflare")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.trace, nil)
 	if err != nil {
 		return netip.Addr{}, failed
@@ -70,7 +70,7 @@ func (c cloudflare) point(ctx context.Context, token, name string, ip netip.Addr
 	case len(found) == 0:
 		return c.call(ctx, token, http.MethodPost, records, want, nil)
 	case len(found) > 1 || found[0].Type != "A" || found[0].Comment != mark:
-		return fmt.Errorf("tên %s đang được dùng cho việc khác. Hãy chọn một tên chưa có", name)
+		return fmt.Errorf("The name %s is already used for something else. Choose a name that does not exist yet", name)
 	}
 	id := found[0].ID
 	if found[0].ID = ""; found[0] == want {
@@ -92,7 +92,7 @@ func (c cloudflare) zone(ctx context.Context, token, name string) (string, error
 			return zones[0].ID, nil
 		}
 	}
-	return "", fmt.Errorf("token này không có quyền với tên miền của %s", name)
+	return "", fmt.Errorf("This token has no permission for the domain of %s", name)
 }
 
 func (c cloudflare) call(ctx context.Context, token, method, path string, in, out any) error {
@@ -112,7 +112,7 @@ func (c cloudflare) call(ctx context.Context, token, method, path string, in, ou
 	req.Header.Set("Content-Type", "application/json")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return errors.New("không kết nối được tới Cloudflare")
+		return errors.New("Could not connect to Cloudflare")
 	}
 	defer res.Body.Close()
 	var reply struct {
@@ -123,14 +123,14 @@ func (c cloudflare) call(ctx context.Context, token, method, path string, in, ou
 		Result json.RawMessage `json:"result"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&reply); err != nil {
-		return fmt.Errorf("Cloudflare trả lời không đúng (%d)", res.StatusCode)
+		return fmt.Errorf("Cloudflare gave an answer that is not valid (%d)", res.StatusCode)
 	}
 	if !reply.Success {
 		reason := http.StatusText(res.StatusCode)
 		if len(reply.Errors) > 0 {
 			reason = reply.Errors[0].Message
 		}
-		return fmt.Errorf("Cloudflare từ chối: %s", reason)
+		return fmt.Errorf("Cloudflare refused: %s", reason)
 	}
 	if out == nil {
 		return nil

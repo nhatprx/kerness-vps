@@ -41,7 +41,7 @@ export type Verb = 'start' | 'stop' | 'restart'
 export interface Project {
   name: string
   state: 'running' | 'stopped' | 'other'
-  /** What is being done to it right now, such as "Đang tạo". No other action is accepted meanwhile. */
+  /** What is being done to it right now, such as "Creating". No other action is accepted meanwhile. */
   busy: string | null
   image: string
   ip: string | null

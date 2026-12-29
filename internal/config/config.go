@@ -28,16 +28,16 @@ func Load(dir string) (Config, error) {
 	var c Config
 	raw, err := os.ReadFile(path(dir))
 	if errors.Is(err, fs.ErrNotExist) {
-		return c, errors.New("chưa có cấu hình, hãy chạy: vps-control setup")
+		return c, errors.New("There is no configuration yet. Run: vps-control setup")
 	}
 	if err != nil {
 		return c, err
 	}
 	if err := json.Unmarshal(raw, &c); err != nil {
-		return c, fmt.Errorf("đọc %s: %w", path(dir), err)
+		return c, fmt.Errorf("Could not read %s: %w", path(dir), err)
 	}
 	if c.PasswordHash == "" {
-		return c, errors.New("chưa đặt mật khẩu, hãy chạy: vps-control setup")
+		return c, errors.New("No password is set yet. Run: vps-control setup")
 	}
 	return c, nil
 }

@@ -9,9 +9,9 @@ import { Panel } from '../ui/Panel.tsx'
 import { DotStatus } from '../ui/Status.tsx'
 
 const STATES = {
-  opening: { tone: 'info', text: 'Đang kết nối' },
-  open: { tone: 'success', text: 'Đã kết nối' },
-  closed: { tone: 'neutral', text: 'Phiên đã đóng' },
+  opening: { tone: 'info', text: 'Connecting' },
+  open: { tone: 'success', text: 'Connected' },
+  closed: { tone: 'neutral', text: 'Session closed' },
 } as const
 
 /** The terminal of the VPS, or of one project. */
@@ -36,7 +36,7 @@ export function TerminalPage({ project }: { project: string | null }) {
     let isLive = true
     ws.onopen = () => { setState('open'); size(); term.focus() }
     ws.onmessage = e => term.write(new Uint8Array(e.data as ArrayBuffer))
-    ws.onclose = () => { if (isLive) { term.write('\r\n\x1b[33mPhiên terminal đã đóng.\x1b[0m\r\n'); setState('closed') } }
+    ws.onclose = () => { if (isLive) { term.write('\r\n\x1b[33mThe terminal session is closed.\x1b[0m\r\n'); setState('closed') } }
     term.onData(d => send({ t: 'data', d }))
     term.onResize(size)
     const observer = new ResizeObserver(() => fit.fit())
@@ -45,11 +45,11 @@ export function TerminalPage({ project }: { project: string | null }) {
   }, [session, project])
   const { tone, text } = STATES[state]
   return (
-    <Panel title={project ? `Bên trong project ${project}` : 'Bên trong VPS'} className="min-h-80 flex-1" bodyClass="bg-terminal p-3"
+    <Panel title={project ? `Inside project ${project}` : 'Inside the VPS'} className="min-h-80 flex-1" bodyClass="bg-terminal p-3"
       actions={<div className="flex items-center gap-3">
         <span role="status"><DotStatus tone={tone}>{text}</DotStatus></span>
-        {state === 'closed' && <Button look="primary" onClick={() => { setState('opening'); setSession(n => n + 1) }}>Kết nối lại</Button>}
-        {project && <a href="#projects" className={buttonClass()}><ArrowLeft aria-hidden size={16} />Về Project</a>}
+        {state === 'closed' && <Button look="primary" onClick={() => { setState('opening'); setSession(n => n + 1) }}>Reconnect</Button>}
+        {project && <a href="#projects" className={buttonClass()}><ArrowLeft aria-hidden size={16} />Back to Projects</a>}
       </div>}>
       <div ref={box} className="h-full" />
     </Panel>

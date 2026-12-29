@@ -10,7 +10,7 @@ export function ActionMenu({ label, actions }: { label: string; actions: Action[
   const menu = useRef<HTMLDivElement>(null)
   return (
     <>
-      <IconButton label={label} title="Thao tác" icon={Ellipsis} popoverTarget={id} disabled={actions.length === 0} className="ml-auto" />
+      <IconButton label={label} title="Actions" icon={Ellipsis} popoverTarget={id} disabled={actions.length === 0} className="ml-auto" />
       <div ref={menu} id={id} popover="auto"
         className="inset-auto m-0 mt-1 w-44 rounded-menu border border-line-strong bg-overlay p-1 text-mini text-text shadow-overlay
           [position-area:bottom_span-left] [position-try-fallbacks:flip-block]">

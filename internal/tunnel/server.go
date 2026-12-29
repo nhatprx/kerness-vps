@@ -72,7 +72,7 @@ func start(ip netip.Addr, settings string) (*device.Device, *netstack.Net, error
 	dev := device.NewDevice(tun, conn.NewDefaultBind(), device.NewLogger(device.LogLevelError, "WireGuard: "))
 	if err := errors.Join(dev.IpcSet(settings), dev.Up()); err != nil {
 		dev.Close()
-		return nil, nil, fmt.Errorf("khởi động WireGuard: %w", err)
+		return nil, nil, fmt.Errorf("Could not start WireGuard: %w", err)
 	}
 	return dev, stack, nil
 }

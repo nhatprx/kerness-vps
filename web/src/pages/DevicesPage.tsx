@@ -23,35 +23,35 @@ export function DevicesPage() {
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const toast = useToast()
   const askRemove = ({ name, agent }: Device) => setConfirmation({
-    title: `Xóa ${name}?`, button: 'Xóa', isDanger: true, typeName: name,
-    text: agent ? 'Dashboard sẽ không đổi được tài nguyên của VPS nữa, cho tới khi bạn tạo file khóa mới ở trang Máy chủ.'
-      : 'Thiết bị này mất kết nối ngay và file của nó không dùng được nữa.',
-    action: async () => { await api(`/devices/${name}`, 'DELETE'); toast(`Đã xóa ${name}`); await reload() },
+    title: `Delete ${name}?`, button: 'Delete', isDanger: true, typeName: name,
+    text: agent ? 'The dashboard can no longer change the resources of the VPS, until you create a new key file on the Host page.'
+      : 'This device loses its connection right away, and its key file stops working.',
+    action: async () => { await api(`/devices/${name}`, 'DELETE'); toast(`Deleted ${name}`); await reload() },
   })
   return (
     <>
       <div className="flex shrink-0 items-center justify-between gap-3">
-        <p className="text-mini text-text-secondary">Chỉ những thiết bị dưới đây kết nối được tới dashboard. Xóa ngay thiết bị bị mất hoặc không dùng nữa.</p>
+        <p className="text-mini text-text-secondary">Only the devices below can connect to the dashboard. If you lose a device or stop using it, delete it right away.</p>
         <div className="flex shrink-0 gap-2">
-          <Button onClick={() => setIsEditingAddress(true)}>Địa chỉ VPS</Button>
-          <Button onClick={() => setIsFollowing(true)}>Tự cập nhật IP</Button>
-          <Button look="primary" onClick={() => setIsAdding(true)}>Thêm thiết bị</Button>
+          <Button onClick={() => setIsEditingAddress(true)}>VPS address</Button>
+          <Button onClick={() => setIsFollowing(true)}>Auto-update IP</Button>
+          <Button look="primary" onClick={() => setIsAdding(true)}>Add device</Button>
         </div>
       </div>
       {(!data || error) && <Loading error={error} />}
-      {data && <Table label="Thiết bị" items={data} idOf={({ name }) => name} nameOf={({ name }) => name} empty="Chưa có thiết bị nào."
-        actionsOf={device => (device.current ? [] : [{ name: 'Xóa', onSelect: () => askRemove(device) }])}
+      {data && <Table label="Devices" items={data} idOf={({ name }) => name} nameOf={({ name }) => name} empty="No devices yet."
+        actionsOf={device => (device.current ? [] : [{ name: 'Delete', onSelect: () => askRemove(device) }])}
         columns={[
-          { name: 'Thiết bị', show: ({ name, agent, current, ip }) => <TwoLines main={name} sub={agent ? `Máy Windows chạy VPS · ${ip}` : current ? `Thiết bị này · ${ip}` : ip} /> },
-          { name: 'Trạng thái', width: 'w-36', show: ({ online, lastSeen }) => <Status tone={online ? 'success' : 'neutral'}>{online ? 'Đang kết nối' : lastSeen ? 'Ngoại tuyến' : 'Chưa kết nối'}</Status> },
-          { name: 'Kết nối lần cuối', width: 'w-44', isNumber: true, show: ({ lastSeen }) => (lastSeen ? dateTime(lastSeen) : '–') },
-          { name: 'Thêm lúc', width: 'w-44', isNumber: true, show: ({ createdAt }) => dateTime(createdAt) },
+          { name: 'Device', show: ({ name, agent, current, ip }) => <TwoLines main={name} sub={agent ? `Windows computer that runs the VPS · ${ip}` : current ? `This device · ${ip}` : ip} /> },
+          { name: 'Status', width: 'w-36', show: ({ online, lastSeen }) => <Status tone={online ? 'success' : 'neutral'}>{online ? 'Connected' : lastSeen ? 'Offline' : 'Never connected'}</Status> },
+          { name: 'Last connected', width: 'w-44', isNumber: true, show: ({ lastSeen }) => (lastSeen ? dateTime(lastSeen) : '–') },
+          { name: 'Added', width: 'w-44', isNumber: true, show: ({ createdAt }) => dateTime(createdAt) },
         ]} />}
       {isEditingAddress && <EditAddress onClose={() => setIsEditingAddress(false)} />}
       {isFollowing && <FollowAddress onClose={() => setIsFollowing(false)} />}
       {isAdding && <AddDevice onClose={() => setIsAdding(false)} onAdded={key => { setCreated(key); void reload() }} />}
-      {created && <KeyFileModal title={`File của ${created.name}`} file={created.file} fileName={`${created.name}.conf`} onClose={() => setCreated(null)}
-        text="File này là chìa khóa vào VPS và chỉ hiện một lần. Tải về, chép sang thiết bị đó, rồi xóa bản trên máy này." />}
+      {created && <KeyFileModal title={`Key file of ${created.name}`} file={created.file} fileName={`${created.name}.conf`} onClose={() => setCreated(null)}
+        text="This file is the key to your VPS and is shown only once. Download it, copy it to that device, then delete the copy on this computer." />}
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
     </>
   )
@@ -66,8 +66,8 @@ function AddDevice({ onClose, onAdded }: { onClose: () => void; onAdded: (key: N
     onClose()
   })
   return (
-    <Modal title="Thêm thiết bị" submitLabel="Thêm" isPending={isPending} onSubmit={add} onClose={onClose}>
-      <LabelledField label="Tên thiết bị" hint="Chữ thường không dấu, số và dấu gạch ngang" placeholder="ipad" required maxLength={31} pattern="[a-z0-9][a-z0-9\-]*"
+    <Modal title="Add device" submitLabel="Add" isPending={isPending} onSubmit={add} onClose={onClose}>
+      <LabelledField label="Device name" hint="Lowercase letters a to z, numbers and hyphens" placeholder="ipad" required maxLength={31} pattern="[a-z0-9][a-z0-9\-]*"
         autoComplete="off" autoCapitalize="none" spellCheck={false} value={name} onChange={e => setName(e.target.value)} />
     </Modal>
   )
@@ -79,8 +79,8 @@ function EditAddress({ onClose }: { onClose: () => void }) {
   useEffect(() => { void run(async () => setEndpoint((await api<{ endpoint: string }>('/endpoint')).endpoint)) }, [])
   const save = () => run(async () => { await api('/endpoint', 'PUT', { endpoint }); onClose() })
   return (
-    <Modal title="Địa chỉ gọi tới VPS" submitLabel="Lưu" isPending={isPending} onSubmit={save} onClose={onClose}>
-      <LabelledField label="Địa chỉ" hint="IP hoặc tên miền, cách nhau bằng dấu phẩy. Thiết bị thử lần lượt từ trái sang, và tự nhận danh sách mới ở lần kết nối sau. Địa chỉ trong mạng nhà được tự thêm vào."
+    <Modal title="VPS address" submitLabel="Save" isPending={isPending} onSubmit={save} onClose={onClose}>
+      <LabelledField label="Addresses" hint="IPs or domain names, with commas between them. Devices try them from left to right, and get a new list by themselves the next time they connect. The address in your home network is added for you."
         placeholder="203.0.113.5, vps.example.com" required autoComplete="off" autoCapitalize="none" spellCheck={false} value={endpoint} onChange={e => setEndpoint(e.target.value)} />
     </Modal>
   )
@@ -92,14 +92,14 @@ function FollowAddress({ onClose }: { onClose: () => void }) {
   const [token, setToken] = useState('')
   const { isPending, run } = useAction()
   useEffect(() => { void run(async () => { const now = await api<DynDNS>('/dyndns'); setState(now); setName(now.name) }) }, [])
-  const save = () => run(async () => { await api('/dyndns', 'PUT', { name: name.trim(), token: token.trim() }); onClose() }, name.trim() ? 'Đã bật tự cập nhật IP' : 'Đã tắt tự cập nhật IP')
+  const save = () => run(async () => { await api('/dyndns', 'PUT', { name: name.trim(), token: token.trim() }); onClose() }, name.trim() ? 'Auto-update IP is on' : 'Auto-update IP is off')
   return (
-    <Modal title="Tự cập nhật IP" submitLabel="Lưu" isPending={isPending} onSubmit={save} onClose={onClose}>
-      <p className="text-mini text-text-secondary">Nhà mạng có thể đổi IP của nhà bạn. VPS sẽ ghi IP mới vào một tên miền trên Cloudflare, để thiết bị đang ở ngoài vẫn tìm thấy VPS.</p>
-      {state?.name && <p role="status" className="text-mini text-text-secondary">{state.error ?? (state.ip ? `Đang trỏ tới ${state.ip}` : 'Đang kiểm tra…')}</p>}
-      <LabelledField label="Tên miền" hint="Một tên chưa dùng cho việc khác. Để trống để tắt." placeholder="vps.example.com"
+    <Modal title="Auto-update IP" submitLabel="Save" isPending={isPending} onSubmit={save} onClose={onClose}>
+      <p className="text-mini text-text-secondary">Your internet provider can change the IP of your home. The VPS then writes the new IP to a domain name on Cloudflare, so devices away from home can still find the VPS.</p>
+      {state?.name && <p role="status" className="text-mini text-text-secondary">{state.error ?? (state.ip ? `Now points to ${state.ip}` : 'Checking…')}</p>}
+      <LabelledField label="Domain name" hint="A name that is not used for anything else. Leave empty to turn this off." placeholder="vps.example.com"
         autoComplete="off" autoCapitalize="none" spellCheck={false} value={name} onChange={e => setName(e.target.value)} />
-      <LabelledField label="Token Cloudflare" type="password" hint={state?.hasToken ? 'Đã lưu. Để trống để giữ nguyên.' : 'Tạo ở Cloudflare → My Profile → API Tokens, với quyền Zone:Read và DNS:Edit cho đúng tên miền này.'}
+      <LabelledField label="Cloudflare token" type="password" hint={state?.hasToken ? 'Saved. Leave empty to keep it.' : 'Create it in Cloudflare → My Profile → API Tokens, with the permissions Zone:Read and DNS:Edit for this domain only.'}
         autoComplete="off" value={token} onChange={e => setToken(e.target.value)} />
     </Modal>
   )

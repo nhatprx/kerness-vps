@@ -38,12 +38,12 @@ type sessions struct {
 	lockedUntil time.Time
 }
 
-var errWrongPassword = errors.New("Sai mật khẩu")
+var errWrongPassword = errors.New("Wrong password")
 
 type lockedError struct{ wait time.Duration }
 
 func (e lockedError) Error() string {
-	return fmt.Sprintf("Sai quá nhiều lần. Thử lại sau %.0f giây.", math.Ceil(e.wait.Seconds()))
+	return fmt.Sprintf("Too many wrong passwords. Try again in %.0f seconds.", math.Ceil(e.wait.Seconds()))
 }
 
 // login returns a new session token. justLocked is true on the attempt that triggers the lock.

@@ -86,7 +86,7 @@ func (s *server) terminal(w http.ResponseWriter, r *http.Request) {
 	where := ""
 	var command []string
 	if project := r.FormValue("project"); project != "" {
-		where = " project " + project
+		where = " in project " + project
 		command, err = s.Projects.Shell(ctx, project)
 	}
 	var term *system.Terminal
@@ -102,8 +102,8 @@ func (s *server) terminal(w http.ResponseWriter, r *http.Request) {
 	defer term.Close()
 	// A program that stops reading its input blocks term.Write below; closing the terminal unblocks it.
 	defer context.AfterFunc(ctx, func() { term.Close() })()
-	s.Monitor.Event(store.Action, "Mở terminal"+where, true)
-	defer s.Monitor.Event(store.Action, "Đóng terminal"+where, true)
+	s.Monitor.Event(store.Action, "Opened terminal"+where, true)
+	defer s.Monitor.Event(store.Action, "Closed terminal"+where, true)
 
 	go func() { // ends when the shell exits or term.Close runs
 		defer cancel()

@@ -37,13 +37,13 @@ export function Modal({ title, size = 'small', submitLabel, isDanger, isPending,
       <form onSubmit={e => { e.preventDefault(); onSubmit?.() }}>
         <header className="flex h-12 items-center justify-between gap-4 border-b border-line pr-2.75 pl-5">
           <h2 id={titleId} title={title} className="min-w-0 truncate text-regular">{title}</h2>
-          <IconButton label="Đóng" icon={X} onClick={close} />
+          <IconButton label="Close" icon={X} onClick={close} />
         </header>
         <div className="flex flex-col gap-4 px-5 py-4 text-mini text-text-secondary">{children}</div>
         {(footer ?? submitLabel) && (
           <footer className="flex min-h-12 items-center justify-end gap-2 border-t border-line px-5 py-1.5">
             {footer ?? <>
-              <Button onClick={close}>Hủy</Button>
+              <Button onClick={close}>Cancel</Button>
               <Button type="submit" look={isDanger ? 'danger' : 'primary'} disabled={isPending} className="min-w-20">{submitLabel}</Button>
             </>}
           </footer>

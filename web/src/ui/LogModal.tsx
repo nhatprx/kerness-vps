@@ -12,10 +12,10 @@ export function LogModal({ name, path, onClose }: { name: string; path: string; 
   useEffect(() => { void load() }, [load])
   useEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight }, [text])
   return (
-    <Modal title={`Log của ${name}`} size="large" onClose={onClose} footer={<Button onClick={load}>Tải lại</Button>}>
+    <Modal title={`Log of ${name}`} size="large" onClose={onClose} footer={<Button onClick={load}>Reload</Button>}>
       {error && <Notice tone="danger">{error}</Notice>}
-      <pre ref={box} tabIndex={0} aria-label="Nội dung log" className="h-[60dvh] overflow-auto rounded-control border border-line bg-page p-3 font-mono text-micro wrap-anywhere whitespace-pre-wrap">
-        {text === null ? !error && 'Đang tải…' : text || 'Chưa có log.'}
+      <pre ref={box} tabIndex={0} aria-label="Log text" className="h-[60dvh] overflow-auto rounded-control border border-line bg-page p-3 font-mono text-micro wrap-anywhere whitespace-pre-wrap">
+        {text === null ? !error && 'Loading…' : text || 'The log is empty.'}
       </pre>
     </Modal>
   )

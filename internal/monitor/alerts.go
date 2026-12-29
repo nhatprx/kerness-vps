@@ -37,7 +37,7 @@ func (a *alerts) check(key string, bad bool, hold time.Duration, message string,
 	if !bad {
 		delete(a.states, key)
 		if s != nil && s.fired {
-			return recovered, "Đã ổn định: " + s.message
+			return recovered, "Resolved: " + s.message
 		}
 		return unchanged, ""
 	}

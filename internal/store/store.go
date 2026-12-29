@@ -60,7 +60,7 @@ var ranges = map[string]struct{ span, bucket time.Duration }{
 	"7d":  {7 * 24 * time.Hour, time.Hour},
 }
 
-var ErrBadRange = errors.New("khoảng thời gian không hợp lệ")
+var ErrBadRange = errors.New("This time range is not valid")
 
 type Store struct{ db *sql.DB }
 
@@ -83,7 +83,7 @@ func Open(path string) (*Store, error) {
 		CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);`)
 	if err != nil {
 		db.Close()
-		return nil, fmt.Errorf("mở database: %w", err)
+		return nil, fmt.Errorf("Could not open the database: %w", err)
 	}
 	return &Store{db}, nil
 }

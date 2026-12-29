@@ -9,7 +9,7 @@ export function KeyFileModal({ title, text, file, fileName, onClose }: Props) {
   const url = useMemo(() => URL.createObjectURL(new Blob([file], { type: 'text/plain' })), [file])
   useEffect(() => () => URL.revokeObjectURL(url), [url])
   return (
-    <Modal title={title} onClose={onClose} footer={<a className={buttonClass('primary')} href={url} download={fileName}>Tải file {fileName}</a>}>
+    <Modal title={title} onClose={onClose} footer={<a className={buttonClass('primary')} href={url} download={fileName}>Download {fileName}</a>}>
       <p>{text}</p>
     </Modal>
   )

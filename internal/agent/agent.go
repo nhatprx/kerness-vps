@@ -186,13 +186,13 @@ func (a *Agent) answer(ctx context.Context, r host.Request) host.Reply {
 	}
 	c := *r.Config
 	if c.CPU < 1 || c.CPU > a.settings.LimitCPU {
-		return host.Reply{Error: fmt.Sprintf("số vCPU phải từ 1 đến %d", a.settings.LimitCPU)}
+		return host.Reply{Error: fmt.Sprintf("vCPU must be from 1 to %d", a.settings.LimitCPU)}
 	}
 	if c.MinGB < 1 || c.MaxGB < c.MinGB || c.MaxGB > a.settings.LimitMemoryGB {
-		return host.Reply{Error: fmt.Sprintf("RAM phải từ 1 đến %d GB, và mức tối thiểu không lớn hơn mức tối đa", a.settings.LimitMemoryGB)}
+		return host.Reply{Error: fmt.Sprintf("RAM must be from 1 to %d GB, and the minimum cannot be higher than the maximum", a.settings.LimitMemoryGB)}
 	}
 	if !a.busy.TryLock() {
-		return host.Reply{Error: "đang có một thay đổi khác, hãy đợi xong rồi thử lại"}
+		return host.Reply{Error: "Another change is in progress. Wait until it is done, then try again"}
 	}
 	now, running, err := a.vm.Status(ctx)
 	if err != nil {
@@ -223,9 +223,9 @@ func needsRestart(now host.Status, c host.Config) bool {
 func (a *Agent) restart(ctx context.Context, c host.Config) {
 	defer a.busy.Unlock()
 	log.Printf("Tắt máy ảo để đổi thành %d vCPU, RAM %d đến %d GB", c.CPU, c.MinGB, c.MaxGB)
-	result := host.Reply{Notice: fmt.Sprintf("Đã đổi VPS thành %d vCPU, RAM từ %d đến %d GB", c.CPU, c.MinGB, c.MaxGB)}
+	result := host.Reply{Notice: fmt.Sprintf("Changed the VPS to %d vCPU and %d to %d GB RAM", c.CPU, c.MinGB, c.MaxGB)}
 	if err := a.vm.Configure(ctx, c, true); err != nil {
-		result = host.Reply{Notice: "Đổi tài nguyên VPS không thành công: " + err.Error(), Error: err.Error()}
+		result = host.Reply{Notice: "Could not change the resources of the VPS: " + err.Error(), Error: err.Error()}
 	}
 	log.Print(result.Notice)
 	a.mu.Lock()

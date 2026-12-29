@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-var errTelegramUnset = errors.New("chưa cấu hình Telegram")
+var errTelegramUnset = errors.New("Telegram is not set up yet")
 
 // SendTelegram returns errTelegramUnset when the token or chat ID is missing.
 func (m *Monitor) SendTelegram(ctx context.Context, text string) error {
@@ -32,7 +32,7 @@ func (m *Monitor) SendTelegram(ctx context.Context, text string) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	// Errors below never include the original one: it contains the URL, and the URL contains the token.
-	failed := errors.New("không kết nối được tới Telegram")
+	failed := errors.New("Could not connect to Telegram")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.telegram.org/bot"+token+"/sendMessage", bytes.NewReader(body))
 	if err != nil {
 		return failed
@@ -44,7 +44,7 @@ func (m *Monitor) SendTelegram(ctx context.Context, text string) error {
 	}
 	res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("Telegram từ chối (%d), kiểm tra token và chat ID", res.StatusCode)
+		return fmt.Errorf("Telegram refused (%d). Check the bot token and the chat ID", res.StatusCode)
 	}
 	return nil
 }

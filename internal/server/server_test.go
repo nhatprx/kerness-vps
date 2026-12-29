@@ -650,7 +650,7 @@ func TestLogoutEndsStuckTerminal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if events[0].Message == "Đóng terminal" {
+		if events[0].Message == "Closed terminal" {
 			return
 		}
 		select {

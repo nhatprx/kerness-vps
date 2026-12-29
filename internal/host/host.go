@@ -55,8 +55,8 @@ type Reply struct {
 }
 
 var (
-	ErrNeedsRestart = errors.New("thay đổi này cần tắt rồi bật lại VPS")
-	ErrOffline      = errors.New("máy Windows chưa kết nối")
+	ErrNeedsRestart = errors.New("For this change, the VPS must shut down and start again")
+	ErrOffline      = errors.New("The Windows computer is not connected")
 )
 
 const (
@@ -141,7 +141,7 @@ func (h *Hub) receive(l *link, r Reply) {
 	if r.Status != nil {
 		h.status, h.seen = r.Status, time.Now()
 		if err := h.memory.SetHost(r.Status); err != nil {
-			log.Printf("lưu trạng thái máy Windows: %v", err)
+			log.Printf("Could not save the status of the Windows computer: %v", err)
 		}
 	}
 	if r.Machine != nil && h.link == l {
@@ -209,7 +209,7 @@ func (h *Hub) ask(ctx context.Context, r Request) (Reply, error) {
 	case <-l.closed:
 		return Reply{}, ErrOffline
 	case <-ctx.Done():
-		return Reply{}, errors.New("máy Windows không trả lời kịp")
+		return Reply{}, errors.New("The Windows computer did not answer in time")
 	}
 }
 

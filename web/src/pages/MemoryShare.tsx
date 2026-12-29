@@ -6,13 +6,13 @@ export function MemoryShare({ config: { minGB, maxGB }, status }: { config: Host
   if (!(minGB >= 1 && maxGB >= minGB && maxGB <= status.limitMemoryGB)) return null
   const total = status.hostMemory / 1024 ** 3
   const parts = [
-    { name: 'VPS luôn có', size: minGB, look: 'bg-series-1' },
-    { name: 'VPS lấy khi cần, trả khi thôi dùng', size: maxGB - minGB, look: 'bg-series-1/40' },
-    { name: 'Luôn dành cho Windows', size: Math.max(0, total - maxGB), look: 'bg-text-faint' },
+    { name: 'Always for the VPS', size: minGB, look: 'bg-series-1' },
+    { name: 'For the VPS when it needs it, given back after', size: maxGB - minGB, look: 'bg-series-1/40' },
+    { name: 'Always for Windows', size: Math.max(0, total - maxGB), look: 'bg-text-faint' },
   ].filter(({ size }) => size > 0)
   return (
     <section className="flex flex-col gap-3 border-t border-line pt-4 text-mini">
-      <h3 className="text-small text-text-secondary">RAM của máy Windows sẽ được chia thế nào</h3>
+      <h3 className="text-small text-text-secondary">How the RAM of the Windows computer will be shared</h3>
       <div aria-hidden className="flex h-3 gap-0.5 overflow-hidden rounded-full">
         {parts.map(({ name, size, look }) => <div key={name} className={look} style={{ width: `${(size / total) * 100}%` }} />)}
       </div>
@@ -25,8 +25,8 @@ export function MemoryShare({ config: { minGB, maxGB }, status }: { config: Host
       </ul>
       <p className="text-text-secondary">
         {minGB === maxGB
-          ? `VPS luôn giữ đúng ${num(maxGB)} GB và không trả lại. Đặt RAM tối thiểu thấp hơn để Windows lấy lại được phần không dùng.`
-          : `Khi VPS dùng ít, RAM thừa tự trả về Windows. Khi cần nhiều hơn, VPS tự lấy thêm, đến ${num(maxGB)} GB.`}
+          ? `The VPS always holds exactly ${num(maxGB)} GB and gives nothing back. Set a lower minimum RAM, so that Windows can get back what is not used.`
+          : `When the VPS uses little, the spare RAM goes back to Windows. When it needs more, it takes more by itself, up to ${num(maxGB)} GB.`}
       </p>
     </section>
   )

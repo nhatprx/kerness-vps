@@ -22,7 +22,7 @@ type Windows interface {
 // agentOnly is the only thing that the agent's key opens.
 func (s *server) agentOnly(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != host.Path {
-		fail(w, failure{http.StatusForbidden, "Không được phép"})
+		fail(w, failure{http.StatusForbidden, "Not allowed"})
 		return
 	}
 	conn, err := websocket.Accept(w, r, nil)
@@ -49,12 +49,12 @@ func (s *server) configureHost(_ http.ResponseWriter, r *http.Request) (any, err
 	if errors.Is(err, host.ErrNeedsRestart) {
 		return nil, err // only a question so far
 	}
-	label := fmt.Sprintf("Đổi tài nguyên VPS thành %d vCPU, RAM từ %d đến %d GB", in.CPU, in.MinGB, in.MaxGB)
+	label := fmt.Sprintf("Change VPS resources to %d vCPU and %d to %d GB RAM", in.CPU, in.MinGB, in.MaxGB)
 	switch {
 	case err != nil:
 		label += ": " + err.Error()
 	case restarting:
-		label += ", đang tắt và bật lại VPS"
+		label += ". The VPS is shutting down and will start again"
 	}
 	s.Monitor.Event(store.Action, label, err == nil)
 	return map[string]bool{"restarting": restarting}, err
@@ -65,6 +65,6 @@ func (s *server) replaceAgent(http.ResponseWriter, *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.Monitor.Event(store.Auth, "Tạo file khóa mới cho máy Windows", true)
+	s.Monitor.Event(store.Auth, "Created a new key file for the Windows computer", true)
 	return map[string]string{"file": file}, nil
 }

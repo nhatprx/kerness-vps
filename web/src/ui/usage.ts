@@ -6,6 +6,6 @@ export function usage(name: string, percent: number | undefined, detail: string,
   const tone = toneOf(percent ?? 0, limit)
   return {
     name, percent: percent ?? 0, detail, value: percent === undefined ? '–' : value ?? `${num(percent)}%`,
-    ...(tone !== 'normal' && { note: { tone, text: tone === 'danger' ? 'Rất cao' : 'Cao' } }),
+    ...(tone !== 'normal' && { note: { tone, text: tone === 'danger' ? 'Very high' : 'High' } }),
   }
 }

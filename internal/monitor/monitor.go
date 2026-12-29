@@ -135,7 +135,7 @@ func (m *Monitor) publish() {
 func (m *Monitor) Event(kind store.EventKind, message string, ok bool) {
 	e, err := m.store.AddEvent(kind, message, ok)
 	if err != nil {
-		log.Printf("ghi nhật ký %q: %v", message, err)
+		log.Printf("Could not save the event %q: %v", message, err)
 		return
 	}
 	m.mu.Lock()
@@ -182,7 +182,7 @@ func (m *Monitor) check(key string, bad bool, hold time.Duration, message string
 	go func() {
 		err := m.SendTelegram(context.Background(), fmt.Sprintf("%s [%s] %s", icon, m.name, text))
 		if err != nil && !errors.Is(err, errTelegramUnset) {
-			m.Event(store.Alert, "Không gửi được cảnh báo: "+err.Error(), false)
+			m.Event(store.Alert, "Could not send the alert: "+err.Error(), false)
 		}
 	}()
 }
@@ -203,13 +203,13 @@ func (m *Monitor) poll(context.Context) {
 	}
 	s, err := m.store.Settings()
 	if err != nil {
-		log.Printf("đọc cài đặt: %v", err)
+		log.Printf("Could not read the settings: %v", err)
 		return
 	}
 	hold := time.Duration(s.SustainMinutes) * time.Minute
-	m.check("cpu", metrics.CPU >= float64(s.CPUPercent), hold, fmt.Sprintf("CPU của VPS vượt %d%%", s.CPUPercent))
-	m.check("mem", metrics.MemPercent() >= float64(s.MemPercent), hold, fmt.Sprintf("RAM của VPS vượt %d%%", s.MemPercent))
-	m.check("disk", metrics.DiskPercent() >= float64(s.DiskPercent), time.Minute, fmt.Sprintf("Ổ đĩa của VPS vượt %d%%", s.DiskPercent))
+	m.check("cpu", metrics.CPU >= float64(s.CPUPercent), hold, fmt.Sprintf("VPS CPU above %d%%", s.CPUPercent))
+	m.check("mem", metrics.MemPercent() >= float64(s.MemPercent), hold, fmt.Sprintf("VPS RAM above %d%%", s.MemPercent))
+	m.check("disk", metrics.DiskPercent() >= float64(s.DiskPercent), time.Minute, fmt.Sprintf("VPS disk above %d%%", s.DiskPercent))
 }
 
 func (m *Monitor) persist(context.Context) {
@@ -235,13 +235,13 @@ func (m *Monitor) persist(context.Context) {
 		RX: average(func(s system.Metrics) float64 { return s.RX }), TX: average(func(s system.Metrics) float64 { return s.TX }),
 	})
 	if err != nil {
-		log.Printf("ghi số liệu: %v", err)
+		log.Printf("Could not save the figures: %v", err)
 	}
 }
 
 func (m *Monitor) prune(context.Context) {
 	if err := m.store.Prune(time.Now()); err != nil {
-		log.Printf("dọn dữ liệu cũ: %v", err)
+		log.Printf("Could not delete old data: %v", err)
 	}
 }
 
@@ -282,9 +282,9 @@ func (m *Monitor) checkContainers(ctx context.Context) {
 		case expected:
 			m.expectedDown[c.Name] = true
 		}
-		f := finding{name: c.Name, message: "Container " + c.Name + " đã dừng"}
+		f := finding{name: c.Name, message: "Container " + c.Name + " stopped"}
 		if running && strings.Contains(c.Status, "(unhealthy)") {
-			f.bad, f.message = true, "Container "+c.Name+" không khỏe"
+			f.bad, f.message = true, "Container "+c.Name+" is unhealthy"
 		} else if !running {
 			f.bad = m.wasRunning[c.Name] && !expected
 		}
@@ -306,7 +306,7 @@ func (m *Monitor) checkContainers(ctx context.Context) {
 func (m *Monitor) CheckSites(ctx context.Context) {
 	settings, err := m.store.Settings()
 	if err != nil {
-		log.Printf("đọc cài đặt: %v", err)
+		log.Printf("Could not read the settings: %v", err)
 		return
 	}
 	wanted := map[string]bool{}
@@ -321,7 +321,7 @@ func (m *Monitor) CheckSites(ctx context.Context) {
 			m.mu.Lock()
 			m.sites[u] = site
 			m.mu.Unlock()
-			m.check("site:"+u, !*site.OK, sitesEvery-5*time.Second, fmt.Sprintf("%s không truy cập được (%s)", u, reason))
+			m.check("site:"+u, !*site.OK, sitesEvery-5*time.Second, fmt.Sprintf("%s not reachable (%s)", u, reason))
 		})
 	}
 	wg.Wait()

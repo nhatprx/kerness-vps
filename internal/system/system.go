@@ -39,7 +39,7 @@ func New(ceiling func() uint64) *Machine { return &Machine{ceiling: ceiling} }
 func (*Machine) Power(ctx context.Context, action PowerAction) error {
 	verb, ok := map[PowerAction]string{Restart: "reboot", Shutdown: "poweroff"}[action]
 	if !ok {
-		return errors.New("thao tác nguồn không hợp lệ")
+		return errors.New("This power action is not valid")
 	}
 	_, err := run(ctx, 30*time.Second, "sudo", "-n", "/usr/bin/systemctl", verb)
 	return err
@@ -73,7 +73,7 @@ func execute(ctx context.Context, timeout time.Duration, stdout, stderr *bytes.B
 	cmd.WaitDelay = 2 * time.Second
 	err := cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
-		return fmt.Errorf("lệnh %s chạy quá lâu", name)
+		return fmt.Errorf("The command %s took too long", name)
 	}
 	return err
 }
@@ -84,7 +84,7 @@ func describe(ctx context.Context, err error, output string) error {
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case errors.Is(err, exec.ErrNotFound):
-		return fmt.Errorf("VPS chưa cài %s", err.(*exec.Error).Name)
+		return fmt.Errorf("%s is not installed on the VPS", err.(*exec.Error).Name)
 	case errors.As(err, &exit) && strings.TrimSpace(output) != "":
 		output = strings.TrimSpace(output)
 		return errors.New(output[max(0, len(output)-2000):])

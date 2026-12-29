@@ -34,7 +34,7 @@ export function useLive() {
     const isNew = seen.current !== undefined && event && event.id !== seen.current
     seen.current = event?.id ?? null
     // The page that asked for a failed action has shown the reason itself.
-    const isSaidElsewhere = event?.kind === 'auth' || (event?.kind === 'action' && !event.ok) || /^(Mở|Đóng) terminal/.test(event?.message ?? '')
+    const isSaidElsewhere = event?.kind === 'auth' || (event?.kind === 'action' && !event.ok) || /^(Opened|Closed) terminal/.test(event?.message ?? '')
     if (isNew && !isSaidElsewhere) toast(event.message, !event.ok)
   }, [event?.id, !snap])
 

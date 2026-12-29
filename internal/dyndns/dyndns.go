@@ -21,8 +21,8 @@ const (
 )
 
 var (
-	ErrBadName  = errors.New("tên miền không hợp lệ, ví dụ đúng: vps.example.com")
-	ErrBadToken = errors.New("token Cloudflare không hợp lệ")
+	ErrBadName  = errors.New("This domain name is not valid. A valid example: vps.example.com")
+	ErrBadToken = errors.New("The Cloudflare token is not valid")
 
 	validName  = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
 	validToken = regexp.MustCompile(`^[A-Za-z0-9_-]{20,200}$`)
@@ -194,8 +194,8 @@ func (u *Updater) update(ctx context.Context) {
 	u.mu.Unlock()
 	switch {
 	case isNews:
-		u.notice("Chưa cập nhật được "+settings.Name+": "+err.Error(), false)
+		u.notice("Could not update "+settings.Name+": "+err.Error(), false)
 	case err == nil && before.IsValid() && ip != before:
-		u.notice("IP internet của nhà đổi thành "+ip.String()+", đã cập nhật "+settings.Name, true)
+		u.notice("The internet IP of your home changed to "+ip.String()+". Updated "+settings.Name, true)
 	}
 }

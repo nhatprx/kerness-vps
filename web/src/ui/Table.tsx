@@ -38,7 +38,7 @@ export function Table<Item>({ label, columns, items, idOf, nameOf, actionsOf, em
           <thead className="sticky top-0 z-10 bg-panel text-micro text-text-muted shadow-[inset_0_-1px_var(--color-line)] @max-3xl:hidden">
             <tr className="h-10.5">
               {columns.map(({ name, width = '', isNumber }) => <th key={name} scope="col" className={`font-normal ${padding} ${width} ${isNumber ? 'text-right' : ''}`}>{name}</th>)}
-              {actionsOf && <th scope="col" className={`w-20 text-right font-normal ${padding}`}>Thao tác</th>}
+              {actionsOf && <th scope="col" className={`w-20 text-right font-normal ${padding}`}>Actions</th>}
             </tr>
           </thead>
           <tbody className="@max-3xl:block">
@@ -56,7 +56,7 @@ export function Table<Item>({ label, columns, items, idOf, nameOf, actionsOf, em
                     </td>
                   )
                 })}
-                {actionsOf && <td className={`order-2 ${padding}`}><ActionMenu label={`Thao tác với ${nameOf?.(item) ?? idOf(item)}`} actions={actionsOf(item)} /></td>}
+                {actionsOf && <td className={`order-2 ${padding}`}><ActionMenu label={`Actions for ${nameOf?.(item) ?? idOf(item)}`} actions={actionsOf(item)} /></td>}
               </tr>
             ))}
           </tbody>

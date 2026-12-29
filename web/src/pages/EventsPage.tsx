@@ -5,11 +5,11 @@ import { Loading } from '../ui/Notice.tsx'
 import { Status, type Tone } from '../ui/Status.tsx'
 import { Table } from '../ui/Table.tsx'
 
-const KINDS: Record<EventRow['kind'], string> = { action: 'Thao tác', alert: 'Cảnh báo', recovery: 'Đã ổn lại', auth: 'Truy cập' }
+const KINDS: Record<EventRow['kind'], string> = { action: 'Action', alert: 'Alert', recovery: 'Resolved', auth: 'Access' }
 
 function resultOf({ kind, ok }: EventRow): { tone: Tone; text: string } {
-  if (kind === 'alert') return { tone: 'danger', text: 'Có sự cố' }
-  return ok ? { tone: 'success', text: 'Thành công' } : { tone: 'danger', text: 'Thất bại' }
+  if (kind === 'alert') return { tone: 'danger', text: 'Problem' }
+  return ok ? { tone: 'success', text: 'Success' } : { tone: 'danger', text: 'Failed' }
 }
 
 export function EventsPage({ lastEventId }: { lastEventId: number | undefined }) {
@@ -18,11 +18,11 @@ export function EventsPage({ lastEventId }: { lastEventId: number | undefined })
   return (
     <>
       {(!data || error) && <Loading error={error} />}
-      {data && <Table label="Nhật ký" isPaged items={data} idOf={({ id }) => id} empty="Chưa có sự kiện nào." columns={[
-        { name: 'Nội dung', isWrapped: true, show: ({ message }) => message },
-        { name: 'Loại', width: 'w-32', show: ({ kind }) => KINDS[kind] },
-        { name: 'Kết quả', width: 'w-32', show: event => { const { tone, text } = resultOf(event); return <Status tone={tone}>{text}</Status> } },
-        { name: 'Lúc', width: 'w-40', isNumber: true, show: ({ ts }) => dateTime(ts) },
+      {data && <Table label="Events" isPaged items={data} idOf={({ id }) => id} empty="No events yet." columns={[
+        { name: 'Event', isWrapped: true, show: ({ message }) => message },
+        { name: 'Type', width: 'w-32', show: ({ kind }) => KINDS[kind] },
+        { name: 'Result', width: 'w-32', show: event => { const { tone, text } = resultOf(event); return <Status tone={tone}>{text}</Status> } },
+        { name: 'Time', width: 'w-40', isNumber: true, show: ({ ts }) => dateTime(ts) },
       ]} />}
     </>
   )

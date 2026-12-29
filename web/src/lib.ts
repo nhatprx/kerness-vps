@@ -8,11 +8,11 @@ export async function api<T = { ok: true }>(path: string, method = 'GET', data?:
   let res: Response
   try {
     res = await fetch(`/api${path}`, { method, ...(data !== undefined && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }) })
-  } catch { throw new ApiError(0, 'Mất kết nối tới dashboard') }
+  } catch { throw new ApiError(0, 'Connection to the dashboard lost') }
   const json = await res.json().catch(() => ({}))
   if (!res.ok) {
     if (res.status === 401 && path !== '/login') window.dispatchEvent(new Event('signed-out'))
-    throw new ApiError(res.status, json.error ?? `Lỗi ${res.status}`)
+    throw new ApiError(res.status, json.error ?? `Error ${res.status}`)
   }
   return json as T
 }
@@ -40,7 +40,7 @@ export function usePoll<T>(path: string, ms: number) {
   return { data, error, reload }
 }
 
-const nf = (digits: number) => new Intl.NumberFormat('vi-VN', { maximumFractionDigits: digits })
+const nf = (digits: number) => new Intl.NumberFormat('en-GB', { maximumFractionDigits: digits })
 export const num = (v: number, digits = 0) => nf(digits).format(v)
 export function bytes(v: number, digits = 1): string {
   const u = ['B', 'KB', 'MB', 'GB', 'TB']
@@ -48,11 +48,12 @@ export function bytes(v: number, digits = 1): string {
   while (v >= 1024 && i < u.length - 1) { v /= 1024; i++ }
   return `${num(v, i < 2 ? 0 : digits)} ${u[i]}`
 }
+const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`
 export function duration(sec: number): string {
   const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60)
-  if (d) return `${d} ngày ${h} giờ`
-  if (h) return `${h} giờ ${m} phút`
-  return m ? `${m} phút` : `${Math.floor(sec)} giây`
+  if (d) return `${count(d, 'day')} ${count(h, 'hour')}`
+  if (h) return `${count(h, 'hour')} ${count(m, 'minute')}`
+  return m ? count(m, 'minute') : count(Math.floor(sec), 'second')
 }
-export const time = (ts: number) => new Date(ts).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
-export const dateTime = (ts: number) => new Date(ts).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+export const time = (ts: number) => new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+export const dateTime = (ts: number) => new Date(ts).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })

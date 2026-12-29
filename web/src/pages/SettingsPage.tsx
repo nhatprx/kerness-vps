@@ -9,10 +9,10 @@ import { SettingRow } from '../ui/SettingRow.tsx'
 import { useAction } from '../ui/useAction.ts'
 
 const LIMITS = [
-  { key: 'cpuPercent', label: 'CPU vượt', unit: '%', min: 10, max: 100 },
-  { key: 'memPercent', label: 'RAM vượt', unit: '%', min: 10, max: 100 },
-  { key: 'diskPercent', label: 'Ổ đĩa vượt', unit: '%', min: 10, max: 100 },
-  { key: 'sustainMinutes', label: 'CPU, RAM cao kéo dài', unit: 'phút', min: 1, max: 60, hint: 'Cao trong chốc lát là bình thường nên không báo.' },
+  { key: 'cpuPercent', label: 'CPU above', unit: '%', min: 10, max: 100 },
+  { key: 'memPercent', label: 'RAM above', unit: '%', min: 10, max: 100 },
+  { key: 'diskPercent', label: 'Disk above', unit: '%', min: 10, max: 100 },
+  { key: 'sustainMinutes', label: 'CPU, RAM high for', unit: 'min', min: 1, max: 60, hint: 'A short peak is normal, so it gives no alert.' },
 ] as const
 
 type Draft = Record<(typeof LIMITS)[number]['key'], string> & { telegramChatId: string; sites: string }
@@ -40,20 +40,20 @@ export function SettingsPage() {
   const save = (telegramToken?: string | null) => run(async () => apply(await api<SettingsView>('/settings', 'PUT', { ...settingsOf(draft), telegramToken })))
   return (
     <form onSubmit={e => { e.preventDefault(); void save(token.trim() || undefined) }}>
-      <Panel title="Cảnh báo" bodyClass="grid lg:grid-cols-3 max-lg:divide-y max-lg:divide-line lg:divide-x lg:divide-line"
-        footer={<Button type="submit" look="primary" disabled={isPending} className="min-w-20">Lưu</Button>}>
-        <Section title="Khi nào thì báo">
+      <Panel title="Alerts" bodyClass="grid lg:grid-cols-3 max-lg:divide-y max-lg:divide-line lg:divide-x lg:divide-line"
+        footer={<Button type="submit" look="primary" disabled={isPending} className="min-w-20">Save</Button>}>
+        <Section title="When to alert">
           {LIMITS.map(({ key, ...row }) => <SettingRow key={key} {...row} type="number" required value={draft[key]} onChange={value => change({ [key]: value })} />)}
         </Section>
-        <Section title="Web cần theo dõi">
-          <LabelledField label="Mỗi dòng một địa chỉ" hint="Bạn được báo khi một web không truy cập được." rows={7} spellCheck={false} placeholder="https://" value={draft.sites} onChange={e => change({ sites: e.target.value })} />
+        <Section title="Websites to watch">
+          <LabelledField label="One address per line" hint="You get an alert when a website cannot be reached." rows={7} spellCheck={false} placeholder="https://" value={draft.sites} onChange={e => change({ sites: e.target.value })} />
         </Section>
-        <Section title="Báo qua Telegram">
-          <LabelledField label="Bot token" type="password" autoComplete="off" hint="Lấy từ @BotFather trong Telegram." placeholder={hasToken ? 'Đã lưu, nhập để thay' : ''} value={token} onChange={e => setToken(e.target.value)} />
+        <Section title="Alerts by Telegram">
+          <LabelledField label="Bot token" type="password" autoComplete="off" hint="Get it from @BotFather in Telegram." placeholder={hasToken ? 'Saved. Type to replace it' : ''} value={token} onChange={e => setToken(e.target.value)} />
           <LabelledField label="Chat ID" value={draft.telegramChatId} onChange={e => change({ telegramChatId: e.target.value })} />
           {hasToken && <div className="flex flex-wrap gap-2">
-            <Button disabled={isPending} onClick={() => run(() => api('/settings/telegram-test', 'POST'), 'Đã gửi tin nhắn thử')}>Gửi tin nhắn thử</Button>
-            <Button disabled={isPending} onClick={() => save(null)}>Xóa token</Button>
+            <Button disabled={isPending} onClick={() => run(() => api('/settings/telegram-test', 'POST'), 'Test message sent')}>Send test message</Button>
+            <Button disabled={isPending} onClick={() => save(null)}>Delete token</Button>
           </div>}
         </Section>
       </Panel>

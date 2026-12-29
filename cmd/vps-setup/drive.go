@@ -44,11 +44,13 @@ func (d drive) String() string {
 
 // chooseDrive asks where the VPS shall live, unless there is only one place or an answer from before the restart.
 func (in installer) chooseDrive(all []drive, p plan) (drive, error) {
-	var fit []drive
-	for _, d := range all {
+	for _, d := range all { // Windows lists them in any order
 		if d.IsSystem && d.Free < leastSystemDisk*gigabyte {
 			return drive{}, fmt.Errorf("The drive %s: needs at least %d GB of free space for the downloads", d.Letter, leastSystemDisk)
 		}
+	}
+	var fit []drive
+	for _, d := range all {
 		if d.Free >= leastDisk*gigabyte {
 			fit = append(fit, d)
 		}

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -71,14 +73,20 @@ func run(screen *terminal.Screen, args []string) error {
 		return update(ctx, screen)
 	case len(args) == 1 && args[0] == "uninstall":
 		return uninstall(screen)
-	case len(args) == 1:
-		return connect(ctx, args[0], func() {
+	case len(args) == 1 && !strings.HasPrefix(args[0], "-"):
+		return foreground(ctx, args[0], func() {
 			screen.Success("Connected", terminal.Row{Name: "Dashboard", Text: dashboard}, terminal.Row{Text: "Keep this window open. Ctrl+C ends the connection."})
 			openBrowser()
 		})
 	}
 	return errors.New(usage)
 }
+
+// system runs the installed copy in the background. Tests replace it: a user has only one, wherever its files are.
+var system = struct {
+	check, stop, forget func() error
+	start               func(program, key, logFile string) error
+}{checkBackground, stopBackground, forgetBackground, startBackground}
 
 // programFiles is where install puts the program, the key and the log, private to this user.
 func programFiles() (string, error) {
@@ -97,7 +105,11 @@ func update(ctx context.Context, screen *terminal.Screen) error {
 	if err != nil {
 		return err
 	}
-	return installAndOpen(ctx, screen, filepath.Join(dir, installedKey))
+	key := filepath.Join(dir, installedKey)
+	if _, err := os.Stat(key); errors.Is(err, os.ErrNotExist) {
+		return errors.New("VPS Connect is not installed on this computer yet. It needs the key file of this device: vps-connect install KEY_FILE.conf")
+	}
+	return installAndOpen(ctx, screen, key)
 }
 
 func installAndOpen(ctx context.Context, screen *terminal.Screen, keyFile string) error {
@@ -105,7 +117,7 @@ func installAndOpen(ctx context.Context, screen *terminal.Screen, keyFile string
 	screen.Card("VPS Connect", "", terminal.Row{Text: "Opens the dashboard of your VPS on this computer."})
 	steps := screen.Steps(installing, connecting)
 	defer steps.End()
-	if err := steps.Run(installing, func(*terminal.Step) error { return install(ctx, keyFile) }); err != nil {
+	if err := steps.Run(installing, func(*terminal.Step) error { return install(keyFile) }); err != nil {
 		return err
 	}
 	err := steps.Run(connecting, func(*terminal.Step) error {
@@ -119,7 +131,7 @@ func installAndOpen(ctx context.Context, screen *terminal.Screen, keyFile string
 		return err
 	}
 	rows := []terminal.Row{{Name: "Dashboard", Text: dashboard}, {Text: "From now on, just open this address."}}
-	if dir, err := programFiles(); err == nil && filepath.Dir(keyFile) != dir {
+	if dir, err := programFiles(); err == nil && !isSameFile(keyFile, filepath.Join(dir, installedKey)) {
 		rows = append(rows, terminal.Row{Text: "The key has its own place now. Please delete the downloaded file " + filepath.Base(keyFile) + "."})
 	}
 	screen.Success("Connected", rows...)
@@ -128,7 +140,10 @@ func installAndOpen(ctx context.Context, screen *terminal.Screen, keyFile string
 }
 
 // install puts this program and the key in place, and starts it in the background.
-func install(ctx context.Context, keyFile string) error {
+func install(keyFile string) error {
+	if err := system.check(); err != nil { // before there is a second copy of the key
+		return err
+	}
 	dir, err := programFiles()
 	if err != nil {
 		return err
@@ -140,35 +155,62 @@ func install(ctx context.Context, keyFile string) error {
 	if _, err := tunnel.ParseClient(string(raw)); err != nil {
 		return err
 	}
-	if err := stopBackground(); err != nil {
+	if err := system.stop(); err != nil {
 		return err
 	}
 	if isTaken() {
-		return fmt.Errorf("Another program uses %s. Close the window in which vps-connect runs, then try again", tunnel.LocalHost)
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+		return fmt.Errorf("Another program uses %s. Close the window in which vps-connect runs, then try again", localHost)
 	}
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	program, err := os.ReadFile(self)
+	installed, err := place(dir, self, raw)
 	if err != nil {
 		return err
 	}
-	installed := filepath.Join(dir, "vps-connect"+filepath.Ext(self))
-	if installed != self {
+	return system.start(installed, filepath.Join(dir, installedKey), filepath.Join(dir, installedLog))
+}
+
+// place puts the program and the key into dir, and returns where the program is now.
+func place(dir, self string, key []byte) (installed string, err error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	installed = filepath.Join(dir, "vps-connect"+filepath.Ext(self))
+	if !isSameFile(self, installed) {
+		program, err := os.ReadFile(self)
+		if err != nil {
+			return "", err
+		}
 		// A new file instead of new content: macOS refuses to run a program that was changed in place.
-		if err := errors.Join(os.WriteFile(installed+".new", program, 0o700), os.Rename(installed+".new", installed)); err != nil {
-			return err
+		if err := replace(installed, program, 0o700); err != nil {
+			return "", err
 		}
 	}
-	key := filepath.Join(dir, installedKey)
-	if err := os.WriteFile(key, raw, 0o600); err != nil {
+	path := filepath.Join(dir, installedKey)
+	if now, err := os.ReadFile(path); err == nil && bytes.Equal(now, key) {
+		return installed, nil // an update. This may be the only copy, so it is not written again
+	}
+	// The addresses that were learned belong to the key from before.
+	if err := os.Remove(tunnel.AddressesFile(path)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	return installed, replace(path, key, 0o600)
+}
+
+// replace never leaves half a file behind, for example when the disk is full.
+func replace(path string, content []byte, mode os.FileMode) error {
+	if err := os.WriteFile(path+".new", content, mode); err != nil {
 		return err
 	}
-	return startBackground(installed, key, filepath.Join(dir, installedLog))
+	return os.Rename(path+".new", path)
+}
+
+func isSameFile(a, b string) bool {
+	one, err1 := os.Stat(a)
+	other, err2 := os.Stat(b)
+	return err1 == nil && err2 == nil && os.SameFile(one, other)
 }
 
 func uninstall(screen *terminal.Screen) error {
@@ -176,7 +218,7 @@ func uninstall(screen *terminal.Screen) error {
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(stopBackground(), forgetBackground()); err != nil {
+	if err := errors.Join(system.stop(), system.forget()); err != nil {
 		return err
 	}
 	left, err := removeFiles(dir)
@@ -221,9 +263,11 @@ func moveOut(dir string) (string, error) {
 func answers(ctx context.Context, wait time.Duration) bool {
 	client := http.Client{Timeout: 2 * time.Second}
 	for deadline := time.Now().Add(wait); ; time.Sleep(500 * time.Millisecond) {
-		if res, err := client.Get(dashboard); err == nil {
+		if res, err := client.Get("http://" + localHost); err == nil {
 			res.Body.Close()
-			return res.StatusCode == http.StatusOK
+			if res.StatusCode == http.StatusOK { // anything else may be a VPS that is still starting
+				return true
+			}
 		}
 		if ctx.Err() != nil || !time.Now().Before(deadline) {
 			return false

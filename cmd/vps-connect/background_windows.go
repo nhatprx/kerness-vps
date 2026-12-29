@@ -19,6 +19,8 @@ const (
 	valueName = "VPS Control"
 )
 
+func checkBackground() error { return nil }
+
 // startBackground runs the program now, without a window, and whenever this user signs in.
 func startBackground(program, key, logFile string) error {
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, runKey, registry.SET_VALUE)
@@ -26,12 +28,13 @@ func startBackground(program, key, logFile string) error {
 		return err
 	}
 	defer k.Close()
-	// At sign-in Windows gives a console program a window. PowerShell's hidden start avoids that.
-	start := `powershell.exe -NoProfile -WindowStyle Hidden -Command "Start-Process -WindowStyle Hidden -FilePath '` +
-		quote(program) + `' -ArgumentList 'background','\"` + quote(key) + `\"'"`
-	if err := k.SetStringValue(valueName, start); err != nil {
+	if err := k.SetStringValue(valueName, startCommand(program, key)); err != nil {
 		return err
 	}
+	return start(program, key, logFile)
+}
+
+func start(program, key, logFile string) error {
 	out, err := os.Create(logFile)
 	if err != nil {
 		return err
@@ -39,11 +42,26 @@ func startBackground(program, key, logFile string) error {
 	defer out.Close()
 	cmd := exec.Command(program, "background", key)
 	cmd.Stderr = out
+	cmd.Dir = filepath.Dir(program) // nobody can delete the folder that a program runs in
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 	return cmd.Start()
 }
 
-func quote(path string) string { return strings.ReplaceAll(path, "'", "''") }
+// startCommand is what Windows runs at sign-in. There, a console program gets a window. PowerShell's hidden start avoids
+// that. Windows ignores a command with more than 260 characters, so the folder, which has the name of the user in it, is
+// there only once: the program and its key are both in it.
+func startCommand(program, key string) string {
+	return `powershell.exe -NoProfile -WindowStyle Hidden -Command "cd -LiteralPath '` + quote(filepath.Dir(program)) +
+		`'; Start-Process -WindowStyle Hidden .\` + filepath.Base(program) + ` 'background','` + filepath.Base(key) + `'"`
+}
+
+// quote is for a text between single quotes. PowerShell takes the curved ones for the same.
+func quote(path string) string {
+	for _, sign := range []string{"'", "\u2018", "\u2019", "\u201a", "\u201b"} {
+		path = strings.ReplaceAll(path, sign, sign+sign)
+	}
+	return path
+}
 
 // stopBackground ends the installed copy, and nothing else that happens to have the same name.
 func stopBackground() error {
@@ -64,6 +82,9 @@ func stopBackground() error {
 		return nil // has ended
 	}
 	defer windows.CloseHandle(process)
+	if event, _ := windows.WaitForSingleObject(process, 0); event == windows.WAIT_OBJECT_0 {
+		return nil // has ended, but another program still looks at it. Windows does not tell its name any more
+	}
 	name := make([]uint16, windows.MAX_LONG_PATH)
 	size := uint32(len(name))
 	if err := windows.QueryFullProcessImageName(process, 0, &name[0], &size); err != nil {

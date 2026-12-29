@@ -3,8 +3,6 @@ package main
 import (
 	"fmt"
 	"net"
-
-	"vps-control/internal/tunnel"
 )
 
 // listen opens a port of this computer. The name localhost stands for 127.0.0.1 and ::1, and browsers try the second
@@ -49,9 +47,10 @@ func closeAll(listeners []net.Listener) {
 	}
 }
 
-// isTaken tells whether another program has the address of the dashboard, whatever that program answers.
+// isTaken tells whether another program has the address of the dashboard. That program may not answer like the dashboard,
+// such as vps-connect without a connection.
 func isTaken() bool {
-	listeners, err := listen(tunnel.LocalHost)
+	listeners, err := listen(localHost)
 	closeAll(listeners)
 	return err != nil
 }

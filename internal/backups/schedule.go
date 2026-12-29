@@ -32,6 +32,10 @@ var errLowSpace = fmt.Errorf("Less than %d%% of the disk for projects is free, s
 func (m *Manager) Run(ctx context.Context) {
 	m.worker.stop()
 	m.clean()
+	if !m.IsPaused() {
+		// The owner may want to restore something right away. What goes wrong here comes up again in copyRound.
+		_ = m.turn.background(ctx, func(ctx context.Context) error { return m.refresh(ctx, false) })
+	}
 	pause(ctx, m.wait)
 	names, err := m.Projects.RemoveUnfinished(ctx)
 	for _, name := range names {

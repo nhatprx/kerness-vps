@@ -240,6 +240,7 @@ type Place struct {
 	Size      uint64 `json:"size"`
 	CheckedAt int64  `json:"checkedAt"`
 	Error     string `json:"error"`
+	Listed    bool   `json:"listed"` // the copies are known, which takes a moment after a start
 }
 
 type State struct {
@@ -305,7 +306,7 @@ func (m *Manager) State(ctx context.Context) (State, error) {
 	}
 	if t := m.settings.Target; t != nil {
 		s.Place = &Place{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, Folder: t.Folder, Confirmed: t.Confirmed,
-			Size: m.results.Size, CheckedAt: m.results.Upkeep.OK, Error: cmp.Or(m.problem, m.results.Upkeep.Error)}
+			Size: m.results.Size, CheckedAt: m.results.Upkeep.OK, Error: cmp.Or(m.problem, m.results.Upkeep.Error), Listed: m.isListed}
 	}
 	return s, nil
 }

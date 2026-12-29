@@ -248,6 +248,8 @@ export interface BackupPlace {
   size: number
   checkedAt: number
   error: string
+  /** The copies are known. That takes a moment after a start of the VPS. */
+  listed: boolean
 }
 export interface BackupState {
   settings: BackupSettings

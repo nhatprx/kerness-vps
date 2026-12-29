@@ -40,9 +40,9 @@ export function BackupsPage() {
   const actionsOf = (item: BackupItem): Action[] => [
     ...(item.kind === 'project' && item.exists ? [{ name: 'Take a snapshot', onSelect: () => start(`/projects/${item.name}/snapshots`, 'POST', undefined, `Took a snapshot of ${item.name}`) }] : []),
     ...(item.snapshots + item.copies > 0 ? [{ name: 'Restore', onSelect: () => setOpen({ restore: item }) }] : []),
-    ...(item.kind === 'project' && item.copies > 0 ? [{ name: 'Delete outside copies', onSelect: () => setConfirmation({
+    ...(item.kind === 'project' && !item.exists && item.copies > 0 ? [{ name: 'Delete outside copies', onSelect: () => setConfirmation({
       title: `Delete the copies of ${item.name}?`, button: 'Delete', isDanger: true, typeName: item.name,
-      text: `All ${num(item.copies)} copies outside the VPS are deleted for good. ${item.exists ? 'The project itself and its snapshots stay, and the next backup makes a new copy.' : 'The project does not exist on this VPS any more, so its data is then gone.'}`,
+      text: `All ${num(item.copies)} copies outside the VPS are deleted for good. The project does not exist on this VPS any more, so its data is then gone.`,
       action: async () => { await api(`/projects/${item.name}/copies`, 'DELETE', { confirm: item.name }); await reload() },
     }) }] : []),
   ]
@@ -81,7 +81,7 @@ export function BackupsPage() {
               snapshots > 0 ? <TwoLines main={dateTime(lastSnapshot)} sub={`${num(snapshots)} kept${size === null ? '' : `, ${bytes(size)}`}`} />
                 : kind === 'folder' && name !== 'dashboard' ? 'Only outside' : exists ? 'None yet' : '–' },
             { name: 'Last outside copy', width: 'w-44', show: ({ copies, lastCopy, copySize }) =>
-              copies > 0 ? <TwoLines main={dateTime(lastCopy)} sub={`${num(copies)} kept, ${bytes(copySize)}`} /> : place?.confirmed ? 'None yet' : '–' },
+              copies > 0 ? <TwoLines main={dateTime(lastCopy)} sub={`${num(copies)} kept, ${bytes(copySize)}`} /> : !place?.confirmed ? '–' : place.listed ? 'None yet' : 'Loading…' },
             { name: 'Result', width: 'w-1/4', isWrapped: true, show: ({ exists, snapshotError, copyError, snapshots, copies }) =>
               snapshotError || copyError ? <span className="text-danger">{[snapshotError && `Snapshot: ${snapshotError}`, copyError && `Outside copy: ${copyError}`].filter(Boolean).join('. ')}</span>
                 : !exists ? <Status tone="neutral">Only copies left</Status>

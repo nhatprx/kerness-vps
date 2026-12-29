@@ -1,0 +1,20 @@
+# New versions of what this uses, a week after they came out: a bad one is mostly found by then. Fixes for known holes
+# do not wait. Nothing is merged by itself.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups: { go: { patterns: ['*'] } }
+  # The launcher in npm/ and Agent Pool use no packages.
+  - package-ecosystem: npm
+    directories: [/, /e2e]
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7, semver-major-days: 30 }
+    groups: { npm: { patterns: ['*'] } }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups: { actions: { patterns: ['*'] } }

@@ -15,6 +15,7 @@ func TestAllowed(t *testing.T) {
 		{"127.0.0.0/8", "127.0.0.1"},
 		{"192.168.1.5/32", "192.168.1.5"}, // cable
 		{"192.168.1.6/32", "192.168.1.6"}, // Wi-Fi
+		{"192.168.1.7/32", "192.168.1.5"}, // a second address of the cable
 		{"172.17.0.1/32", "172.17.0.1"},
 		{"172.17.0.0/16", "172.17.0.1"},
 		{"192.168.122.0/24", "192.168.122.1"},
@@ -32,12 +33,15 @@ func TestAllowed(t *testing.T) {
 		}
 		return own
 	}
+	none := func(netip.Addr) bool { return false }
+	ours := func(to netip.Addr) bool { return to == netip.MustParseAddr("192.168.1.7") }
 	for to, want := range map[string]bool{
 		"1.1.1.1":         true,
 		"192.168.1.20":    true, // a NAS at home
 		"10.99.0.1":       true, // behind the router
 		"192.168.1.5":     false,
 		"192.168.1.6":     false,
+		"192.168.1.7":     false,
 		"172.17.0.1":      false,
 		"172.17.0.3":      false, // a container
 		"192.168.122.40":  false, // another virtual machine
@@ -55,16 +59,17 @@ func TestAllowed(t *testing.T) {
 		"::1":             false,
 		"::ffff:1.1.1.1":  false,
 	} {
-		if got := allowed(netip.MustParseAddr(to), source); got != want {
+		if got := allowed(netip.MustParseAddr(to), source, ours); got != want {
 			t.Error(to, got)
 		}
 	}
 	routes = routes[:len(routes)-1]
-	if allowed(netip.MustParseAddr("8.8.8.8"), source) {
+	if allowed(netip.MustParseAddr("8.8.8.8"), source, none) {
 		t.Error("allowed without a network")
 	}
 }
 
+// It says most on a computer with a second address in one network (ip addr add), which is the hardest one to notice.
 func TestThisComputerIsRefused(t *testing.T) {
 	addresses, err := net.InterfaceAddrs()
 	if err != nil {

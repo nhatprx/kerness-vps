@@ -541,6 +541,92 @@ func TestTooManyConnections(t *testing.T) {
 	}
 }
 
+// stingy makes the VPS take next to nothing, so that what waits for it has to wait in this program.
+func (r *running) stingy() {
+	r.SetTransportProtocolOption(tcp.ProtocolNumber, &tcpip.TCPReceiveBufferSizeRangeOption{Min: 4096, Default: 4096, Max: 4096})
+	r.SetTransportProtocolOption(tcp.ProtocolNumber, &tcpip.TCPSendBufferSizeRangeOption{Min: 4096, Default: 4096, Max: 4096})
+}
+
+func heap() int {
+	runtime.GC()
+	runtime.GC() // the pools give up what they hold only at the second time
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return int(m.HeapAlloc)
+}
+
+// The other side sends a file and closes. The VPS closes as well and never reads, which must not get it another place.
+func TestPlaceStaysTakenUntilTheDataIsGone(t *testing.T) {
+	file := make([]byte, waiting/2)
+	few := usual
+	few.conns = 4
+	r := begin(t, Config{Allowed: nowhere, Resolver: listenTCP(t, func(c *net.TCPConn) { c.Write(file); c.Close() })}, few)
+	r.stingy()
+	var made []*gonet.TCPConn
+	for began := time.Now(); time.Since(began) < 2*time.Second; time.Sleep(5 * time.Millisecond) {
+		if c, err := r.dial(t, "10.213.76.1:53"); err == nil {
+			c.CloseWrite()
+			made = append(made, c)
+		}
+	}
+	if len(made) != few.conns {
+		t.Fatalf("%d connections, and the limit is %d", len(made), few.conns)
+	}
+	// Late is not lost, and then the place is free again.
+	for _, c := range made {
+		_ = c.SetDeadline(time.Now().Add(wait))
+		if got, err := io.ReadAll(c); err != nil || len(got) != len(file) {
+			t.Error(len(got), err)
+		}
+		c.Close()
+	}
+	for deadline := time.Now().Add(wait); ; time.Sleep(20 * time.Millisecond) {
+		if c, err := r.dial(t, "10.213.76.1:53"); err == nil {
+			c.Close()
+			return
+		} else if time.Now().After(deadline) {
+			t.Fatal("the place never got free:", err)
+		}
+	}
+}
+
+// Neither the VPS nor the other side reads, and both send as much as they can.
+func TestMemoryOfConnections(t *testing.T) {
+	r := begin(t, Config{Allowed: nowhere, Resolver: listenTCP(t, func(c *net.TCPConn) {
+		b := make([]byte, 4096)
+		for {
+			if _, err := c.Write(b); err != nil {
+				return
+			}
+		}
+	})}, usual)
+	r.stingy()
+	before := heap()
+	const many = 100
+	for range many {
+		c := r.mustDial(t)
+		_ = c.SetDeadline(time.Time{})
+		go func() {
+			b := make([]byte, 4096)
+			for {
+				if _, err := c.Write(b); err != nil {
+					return
+				}
+			}
+		}()
+	}
+	most := 0
+	for range 6 {
+		time.Sleep(500 * time.Millisecond)
+		most = max(most, heap()-before)
+	}
+	all := most / many * usual.conns
+	t.Logf("%d KB for a connection, %d MB for all of them", most/many>>10, all>>20)
+	if all > 1<<30 {
+		t.Error("a VPS can use up the memory of a small computer")
+	}
+}
+
 // The supervisor starts the VPS again after a crash, so nothing may stay behind.
 func TestNothingStaysBehind(t *testing.T) {
 	names := listenUDP(t)

@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -123,7 +124,17 @@ func TestAllowedAddress(t *testing.T) {
 	if got := ask(u, "over UDP"); got != "over UDP" {
 		t.Error(got)
 	}
-	if _, err := begin(t, Config{}, usual).dial(t, web); err == nil {
-		t.Error("without a word about it, the VPS reaches this computer")
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	usually := begin(t, Config{}, usual)
+	for _, a := range addresses {
+		if ip := a.(*net.IPNet).IP.To4(); ip != nil && !ip.IsLoopback() {
+			to := net.JoinHostPort(ip.String(), strconv.Itoa(l.Addr().(*net.TCPAddr).Port))
+			if _, err := usually.dial(t, to); err == nil {
+				t.Error("without a word about it, the VPS reaches this computer at", ip)
+			}
+		}
 	}
 }

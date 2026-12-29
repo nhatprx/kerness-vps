@@ -42,6 +42,7 @@ const (
 	mtu      = 1500
 	nic      = 1
 	dialTime = 30 * time.Second
+	waiting  = 128 << 10 // the most bytes of a connection over TCP that wait here, for each direction
 )
 
 var gateway = tcpip.AddrFrom4(Gateway.As4())
@@ -58,13 +59,13 @@ type Config struct {
 type limits struct {
 	callers int // conversations from outside
 	flows   int // conversations over UDP that the VPS began
-	conns   int // connections over TCP that the VPS made
+	conns   int // connections over TCP that the VPS made. Each can hold some 350 KB
 
 	unanswered time.Duration // the end of a conversation without an answer
 	idle       time.Duration // the end of one with an answer, when nothing more is said
 }
 
-var usual = limits{callers: 1024, flows: 4096, conns: 4096, unanswered: 10 * time.Second, idle: 3 * time.Minute}
+var usual = limits{callers: 1024, flows: 4096, conns: 2048, unanswered: 10 * time.Second, idle: 3 * time.Minute}
 
 type network struct {
 	Config
@@ -130,6 +131,12 @@ func (n *network) connect(card *channel.Endpoint) tcpip.Error {
 	// ever when many of them were busy at once. SACK alone is faster here as well.
 	noRACK := tcpip.TCPRecovery(0)
 	n.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &noRACK)
+	// gVisor would keep up to 4 MB for each direction. That is for long ways, and this cable is short.
+	n.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &tcpip.TCPSendBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: waiting, Max: waiting})
+	n.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &tcpip.TCPReceiveBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: waiting, Max: waiting})
+	// Nor can an old packet turn up after a minute. A connection that ended keeps its place for this time, see tcp.
+	after := tcpip.TCPTimeWaitTimeoutOption(time.Second)
+	n.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &after)
 	if err := n.stack.CreateNIC(nic, ethernet.NewWithNetworkMTU(card)); err != nil {
 		return err
 	}
@@ -140,7 +147,7 @@ func (n *network) connect(card *channel.Endpoint) tcpip.Error {
 	n.stack.SetPromiscuousMode(nic, true) // so that packets to every address end up here
 	n.stack.SetSpoofing(nic, true)        // and are answered in its name
 	n.stack.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, NIC: nic}})
-	n.stack.SetTransportProtocolHandler(tcp.ProtocolNumber, tcp.NewForwarder(n.stack, 0, 1024, n.tcp).HandlePacket)
+	n.stack.SetTransportProtocolHandler(tcp.ProtocolNumber, tcp.NewForwarder(n.stack, waiting, 1024, n.tcp).HandlePacket)
 	n.stack.SetTransportProtocolHandler(udp.ProtocolNumber, udp.NewForwarder(n.stack, n.udp).HandlePacket)
 	// Without this, a ping to any address in the world would be answered from here. Only the gateway answers.
 	n.stack.SetTransportProtocolHandler(icmp.ProtocolNumber4, func(id stack.TransportEndpointID, _ *stack.PacketBuffer) bool {
@@ -235,9 +242,6 @@ func (n *network) tcp(r *tcp.ForwarderRequest) {
 		return
 	}
 	ep.SocketOptions().SetKeepAlive(true)
-	in := gonet.NewTCPConn(&queue, ep)
-	defer in.Close()
-
 	// A connection that broke has to look broken on the other side as well. A normal end would make half a file look whole.
 	cut := func() {
 		_ = out.SetLinger(0)
@@ -245,6 +249,12 @@ func (n *network) tcp(r *tcp.ForwarderRequest) {
 		ep.Abort()
 	}
 	defer context.AfterFunc(n.ctx, cut)()
+
+	in := gonet.NewTCPConn(&queue, ep)
+	// What the VPS has not taken yet stays in memory after Close, for as long as it likes. The place gets free only when
+	// that is gone too. Otherwise many short connections, one after the other, could fill the memory of this computer.
+	defer ep.(*tcp.Endpoint).Wait()
+	defer in.Close()
 	var both sync.WaitGroup
 	pass := func(to, from half) {
 		if _, err := io.Copy(to, from); err != nil {
@@ -256,6 +266,7 @@ func (n *network) tcp(r *tcp.ForwarderRequest) {
 	both.Go(func() { pass(out, in) })
 	both.Go(func() { pass(in, out) })
 	both.Wait()
+	out.Close() // only the VPS still has something to take
 }
 
 type half interface {

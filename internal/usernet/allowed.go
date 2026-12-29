@@ -12,16 +12,31 @@ import (
 // other virtual machines, and networks behind a VPN.
 //
 // It is worked out for each connection, because networks come and go.
-func Allowed(to netip.Addr) bool { return allowed(to, source) }
+func Allowed(to netip.Addr) bool { return allowed(to, source, ours) }
 
-func allowed(to netip.Addr, source func(netip.Addr) netip.Addr) bool {
+func allowed(to netip.Addr, source func(netip.Addr) netip.Addr, ours func(netip.Addr) bool) bool {
 	if !to.Is4() || to.IsLoopback() || to.IsLinkLocalUnicast() || to.IsMulticast() || to.IsUnspecified() ||
 		to == netip.AddrFrom4([4]byte{255, 255, 255, 255}) || Subnet.Contains(to) {
 		return false
 	}
-	// A network that only this computer knows has another address of ours in it. Towards ourselves, both ends are the same.
+	// A network that only this computer knows has another address of ours in it. Towards ourselves, both ends are the same,
+	// but not always: Linux goes to a second address in one network from the first one. So those are looked up as well.
 	own := source(to)
-	return own.IsValid() && own != to && own == source(internet)
+	return own.IsValid() && own != to && own == source(internet) && !ours(to)
+}
+
+// ours tells whether an address belongs to this computer. When that cannot be found out, it does.
+func ours(to netip.Addr) bool {
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		return true
+	}
+	for _, a := range addresses {
+		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(to.AsSlice()) {
+			return true
+		}
+	}
+	return false
 }
 
 var internet = netip.MustParseAddr("192.0.2.1") // reserved for documentation, so it goes the way of all the rest

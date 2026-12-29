@@ -66,10 +66,14 @@ func (m *Manager) ownDir() string { return filepath.Join(m.Dir, "snapshots") }
 
 func (m *Manager) takeOwnSnapshot() error {
 	final := filepath.Join(m.ownDir(), time.Now().UTC().Format(stampFormat))
-	if err := m.saveOwn(final + ".new"); err != nil {
-		return err
+	err := m.saveOwn(final + ".new")
+	if err == nil {
+		err = os.Rename(final+".new", final)
 	}
-	return os.Rename(final+".new", final)
+	if err != nil { // the next try has another name
+		err = errors.Join(err, os.RemoveAll(final+".new"))
+	}
+	return err
 }
 
 func (m *Manager) ownSnapshots() []project.Snapshot {

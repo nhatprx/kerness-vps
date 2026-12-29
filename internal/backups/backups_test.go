@@ -53,7 +53,7 @@ type fakeWorker struct {
 func (w *fakeWorker) stop() {}
 func (w *fakeWorker) run(_ context.Context, j job, _ func(done, total uint64)) error {
 	w.jobs = append(w.jobs, j)
-	return nil
+	return w.failure[j.Subject]
 }
 
 type fixture struct {
@@ -150,7 +150,7 @@ func TestSnapshotsAreTakenOnceAndRetriedLater(t *testing.T) {
 	if want := []string{"take shop"}; !slices.Equal(f.projects.done, want) {
 		t.Fatalf("Did %v, want %v", f.projects.done, want)
 	}
-	if message := f.alerts["backup:The snapshot of shop"]; !strings.Contains(message, "no luck") {
+	if message := f.alerts["backup:snapshot project:shop"]; !strings.Contains(message, "no luck") {
 		t.Fatalf("The alert is %q", message)
 	}
 	f.projects.failure = nil

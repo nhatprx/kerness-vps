@@ -108,23 +108,24 @@ func (m *Manager) Connect(ctx context.Context, p NewPlace) (password string, err
 	m.changing.Lock()
 	defer m.changing.Unlock()
 	now := m.current().Target
+	isTyped := r.Password != ""
 	isKnown := now != nil && now.Confirmed && now.Endpoint == r.Endpoint && now.Bucket == r.Bucket && now.Folder == r.Folder
 	if isKnown && r.Password == "" { // only new keys
 		r.Password = now.Password
 	}
-	typed := r.Password
-	if typed == "" {
+	isUnknown := r.Password == ""
+	if isUnknown {
 		r.Password = "unknown" // only finds out whether there is something
 	}
 	err = m.turn.urgent(ctx, func() error { return m.look(ctx, r) })
 	switch {
-	case errors.Is(err, errNoCopies) && typed != "":
+	case errors.Is(err, errNoCopies) && isTyped:
 		return "", refuse("There are no backups at this place. Check the bucket and the folder, or leave the password empty to start new backups")
 	case errors.Is(err, errNoCopies):
 		r.Password = newPassword()
 		m.reset(target{repository: r})
 		return r.Password, m.save(func(s *settings) { s.Target = &target{repository: r} })
-	case errors.Is(err, errWrongPassword) && typed == "":
+	case errors.Is(err, errWrongPassword) && isUnknown:
 		return "", refuse("There are backups at this place already. Enter their encryption password to use them, or choose another folder")
 	case errors.Is(err, errWrongPassword):
 		return "", refuse("The encryption password is wrong for the backups at this place")
@@ -184,6 +185,7 @@ func (m *Manager) stopWaiting(at repository, isAgeKnown bool) error {
 func (m *Manager) reset(target) {
 	m.mu.Lock()
 	m.copies, m.isListed, m.problem, m.retryAt = nil, false, "", time.Time{}
+	m.placed = time.Now()
 	m.results.Copies, m.results.Size = map[string]record{}, 0
 	m.results.Upkeep = record{OK: time.Now().UnixMilli()} // the first one is a week away
 	saved := m.Store.SetBackupResults(m.results)
@@ -193,6 +195,7 @@ func (m *Manager) reset(target) {
 	}
 	m.Alert("backup:place", false, "")
 	m.Alert("backup:upkeep", false, "")
+	m.endAlerts(func(key alertKey) bool { return key.of == ofCopies })
 	_ = os.RemoveAll(m.cache())
 }
 
@@ -222,7 +225,10 @@ func (m *Manager) Confirm(ctx context.Context, typed string) error {
 	if err != nil {
 		return err
 	}
-	return m.save(func(s *settings) { s.Target = &target{repository: t.repository, Confirmed: true} })
+	return m.save(func(s *settings) {
+		s.Target = &target{repository: t.repository, Confirmed: true}
+		m.placed = time.Now()
+	})
 }
 
 // Password shows the encryption password again.

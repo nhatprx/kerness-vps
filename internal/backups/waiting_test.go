@@ -197,9 +197,10 @@ func TestWaitingTooLongIsAProblem(t *testing.T) {
 	f, _ := newVPS(t, oldCopy)
 	f.projects.list = []project.Snapshots{{Project: "shop", CreatedAt: time.Now().AddDate(0, 0, -9)}}
 	f.started = time.Now().AddDate(0, 0, -9)
+	f.placed = f.started
 	f.settings.Time = time.Now().Add(-13 * time.Hour).Format("15:04")
 	f.copyRound(t.Context())
-	if f.alerts["backup late:The outside copy of shop"] == "" {
+	if f.alerts["backup late:copy project:shop"] == "" {
 		t.Fatalf("The alerts are %v", f.alerts)
 	}
 }

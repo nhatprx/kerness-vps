@@ -145,13 +145,15 @@ type Manager struct {
 	retryAt  time.Time // when to try it again
 	asked    time.Time // when the owner last wanted a backup of everything at once
 	started  time.Time
+	placed   time.Time // when copies to the place could begin, if that was after the start
+	raised   map[alertKey]bool
 	working  *Working
 
 	turn turn
 }
 
 func New(parts Parts) (*Manager, error) {
-	m := &Manager{Parts: parts, program: Program, worker: &unitWorker{dir: parts.Dir}, used: used, wait: 2 * time.Minute, started: time.Now(), turn: newTurn()}
+	m := &Manager{Parts: parts, program: Program, worker: &unitWorker{dir: parts.Dir}, used: used, wait: 2 * time.Minute, started: time.Now(), raised: map[alertKey]bool{}, turn: newTurn()}
 	m.Folders = append([]Folder{m.dashboard()}, parts.Folders...)
 	m.settings.Settings = Settings{Time: "03:00", SnapshotDays: 7, CopyDays: 30}
 	if err := errors.Join(parts.Store.Backups(&m.settings), parts.Store.BackupResults(&m.results)); err != nil {

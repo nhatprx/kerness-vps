@@ -58,6 +58,16 @@ systemctl daemon-reload
 systemctl enable -q vps-control-web
 systemctl restart vps-control-web || true
 
+# Agent Pool is installed from the dashboard, which fetches it with git.
+if ! command -v git >/dev/null || ! command -v ssh >/dev/null; then
+  export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
+  apt-get update -qq
+  apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-install-recommends git openssh-client >/dev/null
+fi
+install -m 644 "$here/vps-control-pool.service" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable -q vps-control-pool
+
 if ufw status 2>/dev/null | grep -q "^Status: active"; then ufw allow 51820/udp >/dev/null; fi
 
 for group in docker incus-admin systemd-journal; do

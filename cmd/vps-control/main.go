@@ -24,6 +24,7 @@ import (
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
 	"vps-control/internal/pool"
+	"vps-control/internal/poolsetup"
 	"vps-control/internal/project"
 	"vps-control/internal/server"
 	"vps-control/internal/store"
@@ -49,6 +50,8 @@ func main() {
 		err = setup(*dir)
 	case "serve":
 		err = serve(ctx, *dir)
+	case "pool-install", "pool-recover": // as root, by vps-control-pool.service
+		err = installPool(ctx, *dir, flag.Arg(0) == "pool-recover")
 	default:
 		flag.Usage()
 		os.Exit(2)
@@ -56,6 +59,19 @@ func main() {
 	if err != nil {
 		log.Fatalf("Lỗi: %v", err)
 	}
+}
+
+func installPool(ctx context.Context, dir string, onlyRecover bool) error {
+	ui, err := fs.Sub(web.Dist, "dist")
+	if err != nil {
+		return err
+	}
+	installer := poolsetup.NewInstaller(dir, ui)
+	if onlyRecover {
+		installer.Recover(ctx)
+		return nil
+	}
+	return installer.Run(ctx)
 }
 
 // firstKey is the key file that setup makes when there is no device yet. A VPS from vps-setup has some already.
@@ -172,15 +188,21 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	agentPool := pool.New(pool.UIAddress, pool.APIAddress)
+	poolSetup, err := poolsetup.New(dir, st, machine, agentPool.Running, notice)
+	if err != nil {
+		return err
+	}
 	mon = monitor.New(name, st, machine, windows)
 	sites := server.New(ctx, server.Parts{
 		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs,
-		Pool: pool.New(pool.UIAddress, pool.APIAddress), Store: st, Monitor: mon, PasswordHash: cfg.PasswordHash, UI: ui,
+		Pool: agentPool, PoolSetup: poolSetup, Store: st, Monitor: mon, PasswordHash: cfg.PasswordHash, UI: ui,
 	})
 	monitoring := make(chan struct{})
 	go func() { defer close(monitoring); mon.Run(ctx) }()
 	go names.Run(ctx)
 	go webs.Run(ctx)
+	go poolSetup.Run(ctx)
 	go func() {
 		if err := tun.ServeSSH("127.0.0.1:22"); ctx.Err() == nil {
 			log.Printf("SSH qua WireGuard dừng: %v", err)

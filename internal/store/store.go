@@ -53,6 +53,7 @@ const (
 	keyHost          = "host"
 	keyDynDNS        = "dyndns"
 	keyDomains       = "domains"
+	keyPool          = "pool"
 )
 
 var ranges = map[string]struct{ span, bucket time.Duration }{
@@ -206,6 +207,10 @@ func (s *Store) SetDynDNS(value any) error { return s.save(keyDynDNS, value) }
 // Domains holds the domain names of projects, and the token that sets them up at Cloudflare.
 func (s *Store) Domains(value any) error    { return s.load(keyDomains, value) }
 func (s *Store) SetDomains(value any) error { return s.save(keyDomains, value) }
+
+// Pool holds where Agent Pool comes from.
+func (s *Store) Pool(value any) error    { return s.load(keyPool, value) }
+func (s *Store) SetPool(value any) error { return s.save(keyPool, value) }
 
 func (s *Store) load(key string, value any) error {
 	raw, err := s.get(key)

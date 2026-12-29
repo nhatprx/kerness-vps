@@ -11,10 +11,12 @@ import (
 	"net/http"
 
 	"vps-control/internal/cloudflare"
+	"vps-control/internal/deploykey"
 	"vps-control/internal/dyndns"
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
 	"vps-control/internal/pool"
+	"vps-control/internal/poolsetup"
 	"vps-control/internal/project"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
@@ -60,6 +62,7 @@ type Parts struct {
 	Windows      Windows
 	DynDNS       DynDNS
 	Pool         Pool
+	PoolSetup    PoolSetup
 	Domains      Domains
 	Store        *store.Store
 	Monitor      *monitor.Monitor
@@ -105,6 +108,9 @@ func New(ctx context.Context, parts Parts) Sites {
 	private.Handle("PUT /api/host", api(s.configureHost))
 	private.Handle("POST /api/host/agent", api(s.replaceAgent))
 	private.Handle("GET /api/pool", api(s.poolState))
+	private.Handle("POST /api/pool/install", api(s.installPool))
+	private.Handle("POST /api/pool/check", api(s.checkPool))
+	private.Handle("POST /api/pool/remove", api(s.removePool))
 	private.Handle("POST /api/pool/keys", api(s.addPoolKey))
 	private.Handle("POST /api/pool/codex", api(s.finishCodex))
 	private.Handle("GET /api/containers", api(s.containers))
@@ -218,12 +224,14 @@ func fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, host.ErrNeedsRestart):
 		status = http.StatusConflict
 		body["needsRestart"] = true
+	case errors.Is(err, poolsetup.ErrBusy):
+		status = http.StatusConflict
 	case errors.As(err, &f):
 		status = f.status
 	case errors.As(err, &input), errors.As(err, &refused), errors.Is(err, pool.ErrBadAddress), errors.Is(err, pool.ErrNoSignIn), errors.Is(err, pool.ErrOldAddress),
 		errors.Is(err, system.ErrBadName), errors.Is(err, store.ErrBadRange),
 		errors.Is(err, tunnel.ErrBadName), errors.Is(err, tunnel.ErrNameTaken), errors.Is(err, tunnel.ErrNoDevice), errors.Is(err, tunnel.ErrBadEndpoint),
-		errors.Is(err, cloudflare.ErrBadName), errors.Is(err, cloudflare.ErrBadToken):
+		errors.Is(err, cloudflare.ErrBadName), errors.Is(err, cloudflare.ErrBadToken), errors.Is(err, deploykey.ErrBadRepository), errors.Is(err, deploykey.ErrDenied):
 		status = http.StatusBadRequest
 	}
 	reply(w, status, body)

@@ -5,21 +5,65 @@ import (
 	"fmt"
 	"net/http"
 
+	"vps-control/internal/poolsetup"
 	"vps-control/internal/store"
 	"vps-control/internal/tunnel"
 )
 
 // Pool is Agent Pool, a program of its own on the VPS.
 type Pool interface {
-	Running(ctx context.Context) bool
 	AddKey(ctx context.Context, name string) (key string, err error)
 	FinishCodex(ctx context.Context, address string) error
 	UI() http.Handler
 	API() http.Handler
 }
 
+// PoolSetup installs, updates and removes Agent Pool. Its work goes on after the answer, and State tells how it goes.
+type PoolSetup interface {
+	State(ctx context.Context) poolsetup.State
+	Install(repository string) error
+	Check(ctx context.Context, repository string) error
+	Remove(withAccounts bool) error
+}
+
 func (s *server) poolState(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return map[string]bool{"running": s.Pool.Running(r.Context())}, nil
+	return s.PoolSetup.State(r.Context()), nil
+}
+
+type poolSource struct {
+	Repository string `json:"repository"`
+}
+
+func (s *server) installPool(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in poolSource
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	return nil, s.PoolSetup.Install(in.Repository)
+}
+
+func (s *server) checkPool(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in poolSource
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if err := s.PoolSetup.Check(r.Context(), in.Repository); err != nil {
+		return nil, err
+	}
+	return s.poolState(w, r)
+}
+
+func (s *server) removePool(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		DeleteAccounts *bool `json:"deleteAccounts"` // has to be said either way
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if in.DeleteAccounts == nil {
+		return nil, badRequest("Choose whether to keep the accounts")
+	}
+	return nil, s.PoolSetup.Remove(*in.DeleteAccounts)
 }
 
 func (s *server) addPoolKey(_ http.ResponseWriter, r *http.Request) (any, error) {

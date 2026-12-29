@@ -1,0 +1,23 @@
+# Installs, updates or removes Agent Pool when the dashboard asks for it. The dashboard may start this and nothing more:
+# what it asks for is in a file, which is read with suspicion. Without one, as at each start of the VPS, this only
+# cleans up after an installation that a power cut ended.
+[Unit]
+Description=Installer of Agent Pool for VPS Control
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/vps-control pool-install
+# Also runs when the line above was killed, and then brings the version from before back.
+ExecStopPost=/usr/local/bin/vps-control pool-recover
+RuntimeDirectory=vps-control-pool
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=30min
+UMask=0022
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

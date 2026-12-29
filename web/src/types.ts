@@ -92,6 +92,25 @@ export interface HostStatus {
 }
 export interface HostConfig { cpu: number; minGB: number; maxGB: number }
 
+/** Agent Pool on the VPS. `failing` means that it starts again and again. */
+export interface PoolState {
+  condition: 'missing' | 'stopped' | 'starting' | 'failing' | 'running'
+  /** '' while it is missing. */
+  version: string
+  /** A release to update to, or ''. */
+  newer: string
+  /** Accounts are on the VPS. They stay when only the program is removed. */
+  hasData: boolean
+  /** What the VPS is doing right now, or ''. */
+  step: string
+  /** Why the last work failed, or ''. */
+  error: string
+  repository: string
+  /** GitHub let the VPS read the repository before. */
+  isConnected: boolean
+  publicKey: string
+}
+
 export interface Device { name: string; ip: string; agent: boolean; current: boolean; online: boolean; lastSeen: number | null; createdAt: number }
 export interface Container { id: string; name: string; image: string; state: string; status: string; ports: string; cpu: string | null; mem: string | null }
 export interface Service { name: string; active: string; sub: string; description: string }

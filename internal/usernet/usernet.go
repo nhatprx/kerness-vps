@@ -43,6 +43,7 @@ const (
 	nic      = 1
 	dialTime = 30 * time.Second
 	waiting  = 128 << 10 // the most bytes of a connection over TCP that wait here, for each direction
+	pieces   = 96        // and the most writes to the VPS that they may consist of, see pour
 )
 
 var gateway = tcpip.AddrFrom4(Gateway.As4())
@@ -59,7 +60,7 @@ type Config struct {
 type limits struct {
 	callers int // conversations from outside
 	flows   int // conversations over UDP that the VPS began
-	conns   int // connections over TCP that the VPS made. Each can hold some 350 KB
+	conns   int // connections over TCP that the VPS made. Each can hold some 500 KB at worst
 
 	unanswered time.Duration // the end of a conversation without an answer
 	idle       time.Duration // the end of one with an answer, when nothing more is said
@@ -179,13 +180,42 @@ func receive(link Link, card *channel.Endpoint) error {
 		if err != nil {
 			return err
 		}
-		if size < header.EthernetMinimumSize {
+		good := sound(frame[:size])
+		if good == nil {
 			continue
 		}
-		p := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(frame[:size])})
-		card.InjectInbound(header.Ethernet(frame[:size]).Type(), p)
+		p := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(good)})
+		card.InjectInbound(header.Ethernet(good).Type(), p)
 		p.DecRef()
 	}
+}
+
+// sound is the part of a frame that may go on, or nil. An honest VPS loses nothing by it, except pings in
+// fragments. One that was taken over could otherwise use far more memory than gVisor counts.
+func sound(frame []byte) []byte {
+	if len(frame) < header.EthernetMinimumSize || len(frame) > header.EthernetMinimumSize+mtu {
+		return nil
+	}
+	ip := header.IPv4(frame[header.EthernetMinimumSize:])
+	if header.Ethernet(frame).Type() != header.IPv4ProtocolNumber || len(ip) < header.IPv4MinimumSize {
+		return frame
+	}
+	// What comes after the packet would stay in memory with it.
+	if size := int(ip.TotalLength()); size < len(ip) {
+		ip = ip[:size]
+	}
+	// "Packets are too big for this cable" is never true here, and would make gVisor send single bytes. A message in
+	// fragments could hide that.
+	if len(ip) >= header.IPv4MinimumSize && ip.TransportProtocol() == header.ICMPv4ProtocolNumber {
+		if ip.More() || ip.FragmentOffset() != 0 {
+			return nil
+		}
+		icmp := header.ICMPv4(ip[min(int(ip.HeaderLength()), len(ip)):])
+		if len(icmp) < header.ICMPv4MinimumSize || icmp.Type() == header.ICMPv4DstUnreachable && icmp.Code() == header.ICMPv4FragmentationNeeded {
+			return nil
+		}
+	}
+	return frame[:header.EthernetMinimumSize+len(ip)]
 }
 
 // target is where a packet of the VPS really goes, or "" when it may not go there.
@@ -256,20 +286,48 @@ func (n *network) tcp(r *tcp.ForwarderRequest) {
 	defer ep.(*tcp.Endpoint).Wait()
 	defer in.Close()
 	var both sync.WaitGroup
-	pass := func(to, from half) {
-		if _, err := io.Copy(to, from); err != nil {
+	pass := func(to interface{ CloseWrite() error }, copied error) {
+		if copied != nil {
 			cut()
 			return
 		}
 		_ = to.CloseWrite()
 	}
-	both.Go(func() { pass(out, in) })
-	both.Go(func() { pass(in, out) })
+	both.Go(func() {
+		_, err := io.Copy(out, in)
+		pass(out, err)
+	})
+	both.Go(func() { pass(in, pour(in, ep, out)) })
 	both.Wait()
 	out.Close() // only the VPS still has something to take
 }
 
-type half interface {
-	io.ReadWriter
-	CloseWrite() error
+// pour is io.Copy to the VPS, with a limit that holds. gVisor counts only the bytes that wait for the VPS. But it keeps
+// every write apart, and every packet that has no answer yet, and each of them costs some 700 bytes more. Somebody who
+// sends single bytes to a VPS that takes none could fill 90 MB with one connection.
+//
+// So the room for bytes is never more than the last writes had together. Then what waits is at most those writes.
+func pour(to *gonet.TCPConn, ep tcpip.Endpoint, from io.Reader) error {
+	// The VPS chooses how much fits into a packet, down to a few bytes.
+	packet, _ := ep.GetSockOptInt(tcpip.MaxSegOption)
+	most := min(waiting, pieces*packet)
+	var last [pieces]int
+	room := 0
+	b := make([]byte, 32<<10)
+	for i := 0; ; i = (i + 1) % pieces {
+		size, err := from.Read(b)
+		if size > 0 {
+			room += size - last[i]
+			last[i] = size
+			ep.SocketOptions().SetSendBufferSize(int64(min(most, room)), true)
+			if _, err := to.Write(b[:size]); err != nil {
+				return err
+			}
+		}
+		if err == io.EOF {
+			return nil
+		} else if err != nil {
+			return err
+		}
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"runtime"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
@@ -590,40 +592,183 @@ func TestPlaceStaysTakenUntilTheDataIsGone(t *testing.T) {
 	}
 }
 
-// Neither the VPS nor the other side reads, and both send as much as they can.
+// bent is the cable of a VPS that does not play by the rules.
+type bent struct {
+	Link
+	deaf   atomic.Bool // nothing is answered any more
+	padded bool        // every frame is as long as possible, whatever is in it
+}
+
+func (b *bent) Write(frame []byte) error {
+	if b.deaf.Load() {
+		return nil
+	}
+	if b.padded {
+		frame = append(frame, make([]byte, header.EthernetMinimumSize+mtu-len(frame))...)
+	}
+	return b.Link.Write(frame)
+}
+
+// tooBig claims, for a connection of the VPS to port 53 of the gateway, that the cable takes packets of 1 byte only.
+func (r *running) tooBig(t testing.TB, c net.Conn) {
+	vps := tcpip.AddrFrom4(VPS.As4())
+	b := make([]byte, 2*header.IPv4MinimumSize+header.ICMPv4MinimumSize+8)
+	ip := header.IPv4(b)
+	ip.Encode(&header.IPv4Fields{TotalLength: uint16(len(b)), TTL: 64, Protocol: uint8(header.ICMPv4ProtocolNumber), SrcAddr: vps, DstAddr: gateway})
+	ip.SetChecksum(^ip.CalculateChecksum())
+	icmp := header.ICMPv4(ip.Payload())
+	icmp.SetType(header.ICMPv4DstUnreachable)
+	icmp.SetCode(header.ICMPv4FragmentationNeeded)
+	icmp.SetMTU(1)
+	theirs := header.IPv4(icmp.Payload())
+	theirs.Encode(&header.IPv4Fields{TotalLength: 1000, TTL: 64, Protocol: uint8(header.TCPProtocolNumber), SrcAddr: gateway, DstAddr: vps})
+	theirs.SetChecksum(^theirs.CalculateChecksum())
+	ports := header.TCP(theirs[header.IPv4MinimumSize:])
+	ports.SetSourcePort(53)
+	ports.SetDestinationPort(uint16(c.LocalAddr().(*net.TCPAddr).Port))
+	icmp.SetChecksum(header.ICMPv4Checksum(icmp, 0))
+	if err := r.WritePacketToRemote(nic, "\x52\x54\x00\x4d\x00\x01", ipv4.ProtocolNumber, buffer.MakeWithData(b)); err != nil {
+		t.Error(err)
+	}
+}
+
+// A VPS that was taken over can have a server of its own outside, so both ends of a connection may do their worst.
 func TestMemoryOfConnections(t *testing.T) {
-	r := begin(t, Config{Allowed: nowhere, Resolver: listenTCP(t, func(c *net.TCPConn) {
-		b := make([]byte, 4096)
-		for {
-			if _, err := c.Write(b); err != nil {
-				return
-			}
-		}
-	})}, usual)
-	r.stingy()
-	before := heap()
-	const many = 100
-	for range many {
-		c := r.mustDial(t)
-		_ = c.SetDeadline(time.Time{})
-		go func() {
-			b := make([]byte, 4096)
+	const limit = 700 << 10 // see the comment at limits. The side of the VPS is measured here as well
+	// flood sends pieces of this size for as long as it can. Small ones need a pause, or the system joins them.
+	flood := func(size int) func(net.Conn) {
+		return func(c net.Conn) {
+			b := make([]byte, size)
 			for {
 				if _, err := c.Write(b); err != nil {
 					return
 				}
+				if size < mtu {
+					time.Sleep(20 * time.Microsecond)
+				}
 			}
-		}()
+		}
 	}
-	most := 0
-	for range 6 {
-		time.Sleep(500 * time.Millisecond)
-		most = max(most, heap()-before)
+	for _, test := range []struct {
+		name         string
+		outside, vps func(net.Conn) // nobody reads, only the ones below do at first
+		mtu          uint32
+		padded       bool
+		tooBig       bool
+	}{
+		{name: "much in both directions", outside: flood(4096), vps: flood(4096)},
+		{name: "single bytes from outside", outside: flood(1), vps: func(net.Conn) {}},
+		{name: "sizes that waste the most", outside: flood(1025), vps: flood(1100), padded: true},
+		{name: "small packets that are never answered", outside: flood(4096), mtu: 68},
+		{name: "packets of one byte that are never answered", outside: flood(4096), tooBig: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ours, theirs := net.Pipe()
+			cable := &bent{Link: Stream(theirs), padded: test.padded}
+			r := startOn(t, Stream(ours), cable, Config{Allowed: nowhere, Resolver: listenTCP(t, func(c *net.TCPConn) { test.outside(c) })}, usual)
+			if test.vps != nil {
+				r.stingy()
+			}
+			if test.mtu != 0 {
+				r.SetNICMTU(nic, test.mtu)
+			}
+			const many = 20
+			before := heap()
+			for range many {
+				c := r.mustDial(t)
+				_ = c.SetDeadline(time.Time{})
+				if test.tooBig {
+					time.AfterFunc(time.Second, func() { r.tooBig(t, c) })
+				}
+				if test.vps == nil {
+					go io.Copy(io.Discard, c) // the more is taken, the more gets sent without an answer
+				} else {
+					go test.vps(c)
+				}
+			}
+			if test.vps == nil {
+				time.Sleep(2 * time.Second)
+				cable.deaf.Store(true)
+			}
+			most := 0
+			for began := time.Now(); time.Since(began) < 4*time.Second && most <= limit; time.Sleep(200 * time.Millisecond) {
+				most = max(most, (heap()-before)/many)
+			}
+			t.Logf("%d KB for a connection", most>>10)
+			if most > limit {
+				t.Error("a VPS can use up the memory of a small computer")
+			}
+		})
 	}
-	all := most / many * usual.conns
-	t.Logf("%d KB for a connection, %d MB for all of them", most/many>>10, all>>20)
-	if all > 1<<30 {
-		t.Error("a VPS can use up the memory of a small computer")
+}
+
+// Pieces of all sizes, for a VPS that is sometimes slower and sometimes faster, arrive whole and without long pauses.
+func TestPieces(t *testing.T) {
+	data := make([]byte, 8<<20)
+	random := rand.New(rand.NewPCG(1, 2))
+	for i := range data {
+		data[i] = byte(random.Uint32())
+	}
+	r := begin(t, Config{Allowed: nowhere, Resolver: listenTCP(t, func(c *net.TCPConn) {
+		for i, rest := 0, data; len(rest) > 0; i++ {
+			size := min(len(rest), 1+i%40)
+			if i%1000 > 900 {
+				size = min(len(rest), 40000)
+			}
+			if _, err := c.Write(rest[:size]); err != nil {
+				return
+			}
+			rest = rest[size:]
+		}
+		c.Close()
+	})}, usual)
+	c := r.mustDial(t)
+	var got []byte
+	b := make([]byte, 100000)
+	for i := 0; ; i++ {
+		n, err := c.Read(b)
+		got = append(got, b[:n]...)
+		if err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatal(len(got), err)
+		}
+		if i%500 == 0 {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	if !bytes.Equal(got, data) {
+		t.Errorf("%d bytes arrived, and not the right ones", len(got))
+	}
+}
+
+func TestSound(t *testing.T) {
+	const macs = "\x52\x54\x00\x4d\x00\x01\x52\x54\x00\x4d\x01\x01"
+	packet := func(protocol, fragment, rest string) string {
+		return macs + "\x08\x00E\x00\x00" + string(rune(20+len(rest))) + "\x00\x00" + fragment + "\x40" + protocol + "\x00\x00\x0a\xd5\x4c\x02\x0a\xd5\x4c\x01" + rest
+	}
+	ping, tooBig, noPort := "\x08\x00\x00\x00\x00\x00\x00\x00", "\x03\x04\x00\x00\x00\x00\x00\x01", "\x03\x03\x00\x00\x00\x00\x00\x00"
+	arp := macs + "\x08\x06" + strings.Repeat("a", 46)
+	full := macs + "\x08\x00E\x00\x05\xdc" + strings.Repeat("a", mtu-4)
+	options := strings.Replace(packet("\x01", "\x00\x00", "\x00\x00\x00\x00"+tooBig), "\x08\x00E", "\x08\x00F", 1)
+	for _, test := range []struct{ name, frame, want string }{
+		{"nothing", "", ""},
+		{"no whole header", macs, ""},
+		{"not IPv4", arp, arp},
+		{"the longest", full, full},
+		{"too long", full + "a", ""},
+		{"with something after the packet", packet("\x06", "\x00\x00", "data") + "rest", packet("\x06", "\x00\x00", "data")},
+		{"a ping", packet("\x01", "\x00\x00", ping), packet("\x01", "\x00\x00", ping)},
+		{"nobody at this port", packet("\x01", "\x00\x00", noPort), packet("\x01", "\x00\x00", noPort)},
+		{"too big for the cable", packet("\x01", "\x00\x00", tooBig), ""},
+		{"the same behind options", options, ""},
+		{"the same in a first fragment", packet("\x01", "\x20\x00", tooBig), ""},
+		{"the same in a later fragment", packet("\x01", "\x00\x01", tooBig), ""},
+		{"a fragment of UDP", packet("\x11", "\x20\x00", tooBig), packet("\x11", "\x20\x00", tooBig)},
+	} {
+		if got := string(sound([]byte(test.frame))); got != test.want {
+			t.Errorf("%s: %q", test.name, got)
+		}
 	}
 }
 

@@ -22,14 +22,18 @@ export function SiteState({ site: { live, error, deployments: [last] } }: { site
 }
 
 type Open = { kind: 'change' | 'domains' | 'key'; site: Site }
-interface Props { web: DomainState | null; reload: () => Promise<void>; reloadWeb: () => Promise<void>; onDeleted?: () => void }
+interface Props { sites: Site[] | null; web: DomainState | null; reload: () => Promise<void>; reloadWeb: () => Promise<void>; onDeleted?: () => void }
 
 /** What can be done with a site, the same in the list and on its own page. */
-export function useSiteActions({ web, reload, reloadWeb, onDeleted }: Props) {
+export function useSiteActions({ sites, web, reload, reloadWeb, onDeleted }: Props) {
   const { run } = useAction()
   const [open, setOpen] = useState<Open | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
+  /** The site that was just saved, with the deploy key it had before. */
+  const [saved, setSaved] = useState<{ name: string; key: string } | null>(null)
+  const needsKey = sites?.find(({ name, key, private: isPrivate }) => isPrivate && name === saved?.name && key !== saved.key)
   const close = () => setOpen(null)
+  const onSaved = async (name: string, key = '') => { await reload(); setSaved({ name, key }) }
 
   const actionsOf = (site: Site): Action[] => {
     const { name } = site
@@ -48,11 +52,12 @@ export function useSiteActions({ web, reload, reloadWeb, onDeleted }: Props) {
   }
   const modals = (
     <>
-      {open?.kind === 'change' && <SiteModal site={open.site} onClose={close} onSaved={async () => { await reload(); close() }} />}
+      {open?.kind === 'change' && <SiteModal site={open.site} onClose={close} onSaved={name => onSaved(name, open.site.key)} />}
       {open?.kind === 'domains' && web && <DomainsModal target={{ site: open.site.name }} state={web} onChanged={reloadWeb} onClose={close} />}
       {open?.kind === 'key' && <DeployKeyModal site={open.site} onReload={reload} onClose={close} />}
+      {needsKey && <DeployKeyModal site={needsKey} onReload={reload} onClose={() => setSaved(null)} />}
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
     </>
   )
-  return { actionsOf, modals }
+  return { actionsOf, onSaved, modals }
 }

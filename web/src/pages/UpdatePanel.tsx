@@ -5,8 +5,7 @@ import { Button } from '../ui/Button.tsx'
 import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
 import { Loading, Notice } from '../ui/Notice.tsx'
 import { Facts, Panel } from '../ui/Panel.tsx'
-import { useToast } from '../ui/toast.tsx'
-import { useAction } from '../ui/useAction.ts'
+import { useAction, useCopy } from '../ui/useAction.ts'
 
 const PROGRESS: Partial<Record<UpdateRun['stage'], string>> = {
   starting: 'Starting…',
@@ -21,7 +20,7 @@ export function UpdatePanel() {
   const { data, error, reload } = usePoll<UpdateState>('/update', isRunning ? 1500 : 60_000)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const { isPending, run } = useAction()
-  const toast = useToast()
+  const copy = useCopy()
   if (data && data.isRunning !== isRunning) setIsRunning(data.isRunning)
   if (!data) return <Loading error={error} />
 
@@ -34,10 +33,6 @@ export function UpdatePanel() {
       + `If the new version does not work, the VPS goes back to ${current || 'the old one'} by itself. You cannot change anything in the dashboard until it is finished.`,
     action: async () => { await api('/update', 'POST', { version }); await reload() },
   })
-  // Browsers offer the clipboard only to HTTPS and localhost, so not at the VPS's own address.
-  const copyKey = async () => {
-    try { await navigator.clipboard.writeText(deployKey); toast('Copied') } catch { toast('Could not copy. Select the key and copy it yourself', true) }
-  }
   return (
     <>
       <Panel title="Version" className="shrink-0" bodyClass="flex flex-col gap-4 p-4"
@@ -62,7 +57,7 @@ export function UpdatePanel() {
             <p className="text-text-muted">At GitHub, open the repository nhatprx/vps-setup, then Settings, Deploy keys, Add deploy key. Paste the key below and leave "Allow write access" off. The key can only read this one repository.</p>
             <code className="w-full rounded-control border border-line bg-panel p-3 text-micro wrap-anywhere select-all">{deployKey}</code>
             <div className="flex flex-wrap gap-2">
-              <Button onClick={copyKey}>Copy key</Button>
+              <Button onClick={() => copy(deployKey)}>Copy key</Button>
               <Button disabled={isPending} onClick={() => setConfirmation({
                 title: 'Delete the deploy key?', button: 'Delete', isDanger: true,
                 text: 'While the repository is private, the VPS then finds no new versions until you add a new key. Delete the old one at GitHub too.',

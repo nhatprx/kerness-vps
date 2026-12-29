@@ -10,7 +10,7 @@ import { Loading } from '../ui/Notice.tsx'
 import { Status } from '../ui/Status.tsx'
 import { Table, TwoLines } from '../ui/Table.tsx'
 import { useToast } from '../ui/toast.tsx'
-import { useAction } from '../ui/useAction.ts'
+import { useAction, useWhileShown } from '../ui/useAction.ts'
 
 export interface NewKey { name: string; file: string }
 
@@ -69,10 +69,11 @@ export function AddDevice({ person, onClose, onAdded }: { person?: Person; onClo
   const [whose, setWhose] = useState(person?.id ?? 'owner')
   useEffect(() => { if (!person) api<Person[]>('/people').then(setPeople, () => {}) }, [person])
   const { isPending, run } = useAction()
+  const close = useWhileShown(onClose)
   const add = () => run(async () => {
     const { file } = await api<{ file: string }>('/devices', 'POST', { name, person: whose })
     onAdded({ name, file })
-    onClose()
+    close()
   })
   return (
     <Modal title={person ? `Add device of ${person.name}` : 'Add device'} submitLabel="Add" isPending={isPending} onSubmit={add} onClose={onClose}>
@@ -87,8 +88,9 @@ export function AddDevice({ person, onClose, onAdded }: { person?: Person; onClo
 function EditAddress({ onClose }: { onClose: () => void }) {
   const [endpoint, setEndpoint] = useState('')
   const { isPending, run } = useAction()
+  const close = useWhileShown(onClose)
   useEffect(() => { void run(async () => setEndpoint((await api<{ endpoint: string }>('/endpoint')).endpoint)) }, [])
-  const save = () => run(async () => { await api('/endpoint', 'PUT', { endpoint }); onClose() })
+  const save = () => run(async () => { await api('/endpoint', 'PUT', { endpoint }); close() })
   return (
     <Modal title="VPS address" submitLabel="Save" isPending={isPending} onSubmit={save} onClose={onClose}>
       <LabelledField label="Addresses" hint="IPs or domain names, with commas between them. Devices try them from left to right, and get a new list by themselves the next time they connect. The address in your home network is added for you."
@@ -102,10 +104,12 @@ function FollowAddress({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState('')
   const [token, setToken] = useState('')
   const { isPending, run } = useAction()
+  const close = useWhileShown(onClose)
+  // Save waits for this, because the name is empty until then, and saving that would turn it off.
   useEffect(() => { void run(async () => { const now = await api<DynDNS>('/dyndns'); setState(now); setName(now.name) }) }, [])
-  const save = () => run(async () => { await api('/dyndns', 'PUT', { name: name.trim(), token: token.trim() }); onClose() }, name.trim() ? 'Auto-update IP is on' : 'Auto-update IP is off')
+  const save = () => run(async () => { await api('/dyndns', 'PUT', { name: name.trim(), token: token.trim() }); close() }, name.trim() ? 'Auto-update IP is on' : 'Auto-update IP is off')
   return (
-    <Modal title="Auto-update IP" submitLabel="Save" isPending={isPending} onSubmit={save} onClose={onClose}>
+    <Modal title="Auto-update IP" submitLabel="Save" isPending={isPending || !state} onSubmit={save} onClose={onClose}>
       <p className="text-mini text-text-secondary">Your internet provider can change the IP of your home. The VPS then writes the new IP to a domain name on Cloudflare, so devices away from home can still find the VPS.</p>
       {state?.name && <p role="status" className="text-mini text-text-secondary">{state.error ?? (state.ip ? `Now points to ${state.ip}` : 'Checking…')}</p>}
       <LabelledField label="Domain name" hint="A name that is not used for anything else. Leave empty to turn this off." placeholder="vps.example.com"

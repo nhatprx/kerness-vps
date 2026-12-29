@@ -28,7 +28,7 @@ export function SitePage({ name }: { name: string }) {
   const { data: web, reload: reloadWeb } = usePoll<DomainState>('/domains', 5000)
   const [logOf, setLogOf] = useState<number | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
-  const { actionsOf, modals } = useSiteActions({ web, reload, reloadWeb, onDeleted: () => { location.hash = 'sites' } })
+  const { actionsOf, modals } = useSiteActions({ sites: data, web, reload, reloadWeb, onDeleted: () => { location.hash = 'sites' } })
   if (!data) return <Loading error={error} />
   const site = data.find(one => one.name === name)
   if (!site) return <Notice tone="warning">There is no site named {name}. <a href="#sites" className="underline underline-offset-2">See all sites</a></Notice>

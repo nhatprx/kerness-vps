@@ -1,9 +1,10 @@
 import { KeyRound, LogOut } from 'lucide-react'
 import { useState } from 'react'
-import { api } from '../lib.ts'
+import { api, type ApiError } from '../lib.ts'
 import type { Me } from '../types.ts'
 import { DotStatus, type Tone } from '../ui/Status.tsx'
 import { ThemeSwitch } from '../ui/ThemeSwitch.tsx'
+import { useToast } from '../ui/toast.tsx'
 import { Mark } from './Mark.tsx'
 import { PasswordModal } from './Password.tsx'
 import { groupsFor, type Page } from './routes.ts'
@@ -15,6 +16,14 @@ const quiet = 'text-text-secondary hover:bg-hover hover:text-text'
 
 export function Sidebar({ me, vpsName, status, page, onNavigate, onSignOut }: Props) {
   const [isChanging, setIsChanging] = useState(false)
+  const toast = useToast()
+  const signOut = () => {
+    void api('/logout', 'POST').then(onSignOut, ({ status, message }: ApiError) => {
+      // The session may still work, so the page must not look as if it had ended.
+      if (status === 401) onSignOut()
+      else toast(`Could not sign out. ${message}`, true)
+    })
+  }
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-5">
@@ -41,7 +50,7 @@ export function Sidebar({ me, vpsName, status, page, onNavigate, onSignOut }: Pr
         <button type="button" className={`${row} ${quiet}`} onClick={() => setIsChanging(true)}>
           <KeyRound aria-hidden size={16} />Change password
         </button>
-        <button type="button" className={`${row} ${quiet}`} onClick={() => { void api('/logout', 'POST').catch(() => {}).then(onSignOut) }}>
+        <button type="button" className={`${row} ${quiet}`} onClick={signOut}>
           <LogOut aria-hidden size={16} /><span className="truncate">Sign out{me.isOwner ? '' : ` ${me.name}`}</span>
         </button>
         {isChanging && <PasswordModal onClose={() => setIsChanging(false)} />}

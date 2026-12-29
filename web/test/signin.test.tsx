@@ -38,11 +38,22 @@ test('a wrong password is said, and has to be typed again', async () => {
   expect(onDone).not.toHaveBeenCalled()
 })
 
-test('the form is there even when the server cannot say what to ask', async () => {
-  serve({ 'GET /login': refuse(500, 'Broken') })
+test('asks again what to ask for, instead of leaving out the name', async () => {
+  vi.useFakeTimers()
+  const server: Answers = { 'GET /login': refuse(500, 'Broken') }
+  const requests = serve(server)
   render(<Login onDone={() => {}} />)
-  expect((await screen.findByRole('alert')).textContent).toBe('Broken')
-  expect(screen.getByLabelText('Password')).toBeTruthy()
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+  await pass(0)
+  expect(screen.getByRole('alert').textContent).toBe('Broken')
+  expect(screen.queryByLabelText('Password')).toBeNull()
+  server['GET /login'] = { asksName: true }
+  await pass(3000)
+  screen.getByLabelText('Name')
+  screen.getByLabelText('Password')
+  expect(screen.queryByRole('alert')).toBeNull()
+  await pass(10_000)
+  expect(requests).toHaveLength(2)
 })
 
 test('a new password is only sent when it was typed the same twice', async () => {

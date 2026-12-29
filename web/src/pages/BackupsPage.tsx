@@ -52,6 +52,8 @@ export function BackupsPage() {
       action: async () => { await api(`/projects/${item.name}/copies`, 'DELETE', { confirm: item.name }); await reload() },
     }) }] : []),
   ]
+  // The size of a folder is never known, so it does not count here.
+  const isSizeKnown = !items.some(({ kind, snapshots, snapshotSize }) => kind === 'project' && snapshots > 0 && snapshotSize === null)
   const snapshotSize = items.reduce((sum, item) => sum + (item.snapshotSize ?? 0), 0)
   const setUp = <button type="button" className="underline underline-offset-2" onClick={() => setOpen('place')}>Set it up</button>
   return (
@@ -74,7 +76,7 @@ export function BackupsPage() {
       {working && <Notice tone="info">{working.what}…{working.total > 0 && ` ${bytes(working.done)} of ${bytes(working.total)}`}</Notice>}
       <Figures label="Backups" figures={[
         { name: 'Next backup', value: dateTime(nextRun), detail: `Every day at ${settings.time}, ${settings.zone || 'in the time zone of the VPS'}. A missed one is made up for.` },
-        { name: 'Snapshots', value: bytes(snapshotSize), detail: `Kept for ${days(settings.snapshotDays)}. ${bytes(spaceFree)} of the disk is free.` },
+        { name: 'Snapshots', value: isSizeKnown ? bytes(snapshotSize) : '–', detail: `Kept for ${days(settings.snapshotDays)}. ${bytes(spaceFree)} of the disk is free.` },
         { name: 'Outside the VPS', value: !place?.confirmed ? 'Off' : place.size > 0 ? bytes(place.size) : 'On', detail: place?.confirmed ? `Kept for ${days(settings.copyDays)}, encrypted` : 'Not set up yet' },
       ]} />
       <Tabs<Tab> label="Part of the backups" tabs={[...TABS]} active={tab} onSelect={setTab} />
@@ -112,7 +114,7 @@ export function BackupsPage() {
         })} />}
 
       {open === 'schedule' && <ScheduleModal current={settings} onSaved={reload} onClose={close} />}
-      {open === 'place' && <PlaceModal current={place} onClose={close} onSaved={async password => { await reload(); setOpen(password ? { password } : null) }} />}
+      {open === 'place' && <PlaceModal current={place} onSaved={reload} onDone={password => setOpen(password ? { password } : null)} onClose={close} />}
       {open && typeof open === 'object' && 'password' in open && <PasswordModal password={open.password} isConfirmed={!!place?.confirmed} onSaved={reload} onClose={close} />}
       {open && typeof open === 'object' && 'restore' in open && <RestoreModal item={open.restore} onStart={start} onDelete={(path, moment) => { close(); setConfirmation({
         title: 'Delete this snapshot?', button: 'Delete', isDanger: true, text: `${moment}. The project itself stays as it is, but cannot go back to this moment any more.`,

@@ -6,7 +6,7 @@ import { LabelledField, LabelledSelect } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
 import { Notice } from '../ui/Notice.tsx'
 import { SettingRow } from '../ui/SettingRow.tsx'
-import { useAction } from '../ui/useAction.ts'
+import { useAction, useCopy, useWhileShown } from '../ui/useAction.ts'
 
 interface ScheduleProps { current: BackupSettings; onSaved: () => Promise<void>; onClose: () => void }
 
@@ -17,11 +17,12 @@ export function ScheduleModal({ current, onSaved, onClose }: ScheduleProps) {
   const [copyDays, setCopyDays] = useState(String(current.copyDays))
   const [uploadMbit, setUploadMbit] = useState(String(current.uploadMbit))
   const { isPending, run } = useAction()
+  const close = useWhileShown(onClose)
   const save = async () => {
     const next: BackupSettings = { time, zone, snapshotDays: Number(snapshotDays), copyDays: Number(copyDays), uploadMbit: Number(uploadMbit) }
     if (!await run(() => api('/backups', 'PUT', next), 'Saved')) return
     await onSaved()
-    onClose()
+    close()
   }
   return (
     <Modal title="Schedule" size="medium" submitLabel="Save" isPending={isPending} onSubmit={save} onClose={onClose}>
@@ -39,9 +40,10 @@ const SERVICES = [
   { value: 'other', name: 'Other S3-compatible service', endpoint: 'https://s3.example.com', hint: 'Without the name of the bucket. For a NAS at home you can use its IP address with http://.' },
 ]
 
-interface PlaceProps { current: BackupPlace | null; onSaved: (password: string) => Promise<void>; onClose: () => void }
+/** `onDone` gets the new password, or "" when the typed one stays. */
+interface PlaceProps { current: BackupPlace | null; onSaved: () => Promise<void>; onDone: (password: string) => void; onClose: () => void }
 
-export function PlaceModal({ current, onSaved, onClose }: PlaceProps) {
+export function PlaceModal({ current, onSaved, onDone, onClose }: PlaceProps) {
   const [service, setService] = useState(!current || current.endpoint.includes('.r2.') ? 'r2' : current.endpoint.includes('backblaze') ? 'b2' : 'other')
   const [endpoint, setEndpoint] = useState(current?.endpoint ?? '')
   const [region, setRegion] = useState(current?.region ?? '')
@@ -51,11 +53,14 @@ export function PlaceModal({ current, onSaved, onClose }: PlaceProps) {
   const [secretKey, setSecretKey] = useState('')
   const [password, setPassword] = useState('')
   const { isPending, run } = useAction()
+  const done = useWhileShown(onDone)
   const about = SERVICES.find(({ value }) => value === service)!
+  const hasRegion = service === 'other'
   const text = { autoComplete: 'off', autoCapitalize: 'none', spellCheck: false }
   const save = () => run(async () => {
-    const made = await api<{ password: string }>('/backups/place', 'PUT', { endpoint, region, bucket, folder, accessKey, secretKey, password })
-    await onSaved(made.password)
+    const { password: made } = await api<{ password: string }>('/backups/place', 'PUT', { endpoint, region: hasRegion ? region : '', bucket, folder, accessKey, secretKey, password })
+    await onSaved()
+    done(made)
   })
   return (
     <Modal title={current ? 'Change the place' : 'Set up copies outside the VPS'} size="medium" submitLabel={isPending ? 'Testing…' : 'Connect'} isPending={isPending} onSubmit={save} onClose={onClose}>
@@ -66,7 +71,7 @@ export function PlaceModal({ current, onSaved, onClose }: PlaceProps) {
         <LabelledField label="Bucket" placeholder="my-vps-backups" required {...text} value={bucket} onChange={e => setBucket(e.target.value)} />
         <LabelledField label="Folder" hint="One per VPS." required {...text} value={folder} onChange={e => setFolder(e.target.value)} />
       </div>
-      {service === 'other' && <LabelledField label="Region" hint="Leave it empty if your service does not mention one." {...text} value={region} onChange={e => setRegion(e.target.value)} />}
+      {hasRegion && <LabelledField label="Region" hint="Leave it empty if your service does not mention one." {...text} value={region} onChange={e => setRegion(e.target.value)} />}
       <LabelledField label="Access key" hint={service === 'b2' ? 'Backblaze calls it keyID.' : undefined} required {...text} value={accessKey} onChange={e => setAccessKey(e.target.value)} />
       <LabelledField label="Secret key" hint={service === 'b2' ? 'Backblaze calls it applicationKey.' : undefined} type="password" required autoComplete="off" value={secretKey} onChange={e => setSecretKey(e.target.value)} />
       <LabelledField label="Password of existing backups" hint="Only if there are backups at this place already, for example those of an old VPS. Otherwise leave it empty, and you get a new password in the next step."
@@ -82,12 +87,14 @@ export function PasswordModal({ password, isConfirmed, onSaved, onClose }: Passw
   const [isAsking, setIsAsking] = useState(false)
   const [typed, setTyped] = useState('')
   const { isPending, run } = useAction()
+  const close = useWhileShown(onClose)
+  const copy = useCopy()
   const url = useMemo(() => URL.createObjectURL(new Blob([`Password for the backups of my VPS\n\n${password}\n\nWithout it, the backups cannot be read. Do not keep it on the VPS or its PC.\n`], { type: 'text/plain' })), [password])
   useEffect(() => () => URL.revokeObjectURL(url), [url])
   const confirm = async () => {
     if (!await run(() => api('/backups/place/confirm', 'POST', { password: typed }), 'Set up. The first copy starts soon.')) return
     await onSaved()
-    onClose()
+    close()
   }
   if (isAsking) return (
     <Modal title="Is the password safe?" size="medium" onSubmit={confirm} onClose={onClose}
@@ -100,7 +107,7 @@ export function PasswordModal({ password, isConfirmed, onSaved, onClose }: Passw
     <Modal title="Password of the backups" size="medium" onClose={onClose}
       footer={<>
         <a className={buttonClass()} href={url} download="vps-backup-password.txt">Download</a>
-        <Button look={isConfirmed ? 'primary' : 'secondary'} onClick={() => run(() => navigator.clipboard.writeText(password), 'Copied')}>Copy</Button>
+        <Button look={isConfirmed ? 'primary' : 'secondary'} onClick={() => copy(password)}>Copy</Button>
         {!isConfirmed && <Button look="primary" onClick={() => setIsAsking(true)}>I have saved it</Button>}
       </>}>
       <p className="rounded-control border border-line bg-page p-3 text-center font-mono text-small text-text">{password}</p>
@@ -121,7 +128,7 @@ export function RestoreModal({ item: { kind, name, label, exists }, onStart, onD
   const isProject = kind === 'project'
   const path = isProject ? `/projects/${name}` : `/backups/folders/${name}`
   const { data, error } = usePoll<BackupVersions>(isProject ? `${path}/backups` : path, 30_000)
-  const [chosen, setChosen] = useState('')
+  const [chosen, setChosen] = useState<string | null>(null)
   const [way, setWay] = useState('new')
   const [as, setAs] = useState(exists ? '' : name)
   const [typed, setTyped] = useState('')
@@ -130,7 +137,9 @@ export function RestoreModal({ item: { kind, name, label, exists }, onStart, onD
     ...(data?.snapshots.map(one => ({ value: `snapshot ${one.name}`, at: one.createdAt, text: one.automatic || !isProject ? 'snapshot' : 'snapshot, taken by hand' })) ?? []),
     ...(data?.copies.map(one => ({ value: `copy ${one.id}`, at: one.createdAt, text: `outside copy, ${bytes(one.size)}` })) ?? []),
   ].sort((a, b) => b.at - a.at).map(({ value, at, text }) => ({ value, name: `${dateTime(at)}, ${text}` }))
-  const version = versions.some(({ value }) => value === chosen) ? chosen : versions[0]?.value ?? ''
+  // The newest one when they arrive, and then only what the owner chooses: a newer one, or one that is gone, must not change what comes back.
+  if (chosen === null && versions[0]) setChosen(versions[0].value)
+  const version = versions.find(({ value }) => value === chosen)?.value ?? ''
   const [source = '', id = ''] = version.split(' ')
   const isInPlace = isProject && exists && source === 'snapshot' && way === 'back'
 
@@ -147,7 +156,7 @@ export function RestoreModal({ item: { kind, name, label, exists }, onStart, onD
       <Button type="submit" look={isInPlace ? 'danger' : 'primary'} disabled={!version || (isInPlace && typed !== name)}>Restore</Button>
     </>}>
       {error && <Notice tone="danger">{error}</Notice>}
-      {data && versions.length === 0 ? <p>There is nothing left to restore.</p> : <LabelledSelect label="Go back to" options={versions} value={version} onChange={setChosen} />}
+      {data && versions.length === 0 ? <p>There is nothing left to restore.</p> : <LabelledSelect label="Go back to" options={version ? versions : [{ value: '', name: data ? 'Choose a moment' : '' }, ...versions]} value={version} onChange={setChosen} />}
       {isProject && exists && source === 'snapshot' && <LabelledSelect label="How" value={way} onChange={setWay}
         options={[{ value: 'new', name: 'As a new project, next to this one' }, { value: 'back', name: `Put ${name} back to that moment` }]} />}
       {isInPlace && <>

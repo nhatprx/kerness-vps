@@ -10,7 +10,7 @@ import { Loading, Notice } from '../ui/Notice.tsx'
 import { Panel } from '../ui/Panel.tsx'
 import { Tabs } from '../ui/Tabs.tsx'
 import { useToast } from '../ui/toast.tsx'
-import { useAction } from '../ui/useAction.ts'
+import { useAction, useCopy, useWhileShown } from '../ui/useAction.ts'
 import { ConnectPool, InstallPool, RemovePool } from './PoolSetup.tsx'
 
 /** The page of Agent Pool has a port of its own, on this computer and in the tunnel. */
@@ -18,6 +18,8 @@ const PAGE = `http://${location.hostname}:8788/`
 
 export function PoolPage() {
   const { data, error, reload } = usePoll<PoolState>('/pool', 2_000)
+  // Kept here, because the form is away during an installation. The VPS remembers the name only when that has worked.
+  const [repository, setRepository] = useState<string | null>(null)
   if (!data) return <Loading error={error} />
   const { condition, step } = data
   return (
@@ -25,7 +27,7 @@ export function PoolPage() {
       {error && <Notice tone="danger">{error}</Notice>}
       {step && <Notice tone="info">{step}… You can leave this page. The VPS goes on by itself.</Notice>}
       {data.error && <Notice tone="danger">{data.error}.</Notice>}
-      {condition === 'missing' ? !step && <InstallPool pool={data} onChanged={reload} /> : <InstalledPool pool={data} onChanged={reload} />}
+      {condition === 'missing' ? !step && <InstallPool pool={data} repository={repository ?? data.repository} onRepository={setRepository} onChanged={reload} /> : <InstalledPool pool={data} onChanged={reload} />}
     </>
   )
 }
@@ -129,11 +131,10 @@ type Tool = keyof typeof TOOLS
 
 function NewKey({ name, value, onClose }: { name: string; value: string; onClose: () => void }) {
   const [tool, setTool] = useState<Tool>('claude')
-  const { run } = useAction()
+  const copy = useCopy()
   const { where, text } = TOOLS[tool]
-  const copy = () => run(() => navigator.clipboard.writeText(text(value)), 'Copied')
   return (
-    <Modal title={`Key for ${name}`} size="medium" onClose={onClose} footer={<Button look="primary" onClick={copy}>Copy</Button>}>
+    <Modal title={`Key for ${name}`} size="medium" onClose={onClose} footer={<Button look="primary" onClick={() => copy(text(value))}>Copy</Button>}>
       <p>This key is shown only once. To remove it later, open Settings, then Connect, in Agent Pool.</p>
       <Tabs<Tool> label="Tool" active={tool} onSelect={setTool} tabs={(Object.keys(TOOLS) as Tool[]).map(id => ({ id, name: TOOLS[id].name }))} />
       <pre tabIndex={0} aria-label="Settings to copy" className="overflow-auto rounded-control border border-line bg-page p-3 font-mono text-micro">{text(value)}</pre>
@@ -145,7 +146,8 @@ function NewKey({ name, value, onClose }: { name: string; value: string; onClose
 function FinishCodex({ onClose }: { onClose: () => void }) {
   const [address, setAddress] = useState('')
   const { isPending, run } = useAction()
-  const send = async () => { if (await run(() => api('/pool/codex', 'POST', { address }), 'Sent. See the result in Agent Pool')) onClose() }
+  const close = useWhileShown(onClose)
+  const send = async () => { if (await run(() => api('/pool/codex', 'POST', { address }), 'Sent. See the result in Agent Pool')) close() }
   return (
     <Modal title="Finish Codex sign-in" submitLabel="Send" isPending={isPending} onSubmit={send} onClose={onClose}>
       <p>In Agent Pool, click Add account, then Codex. Open the link and sign in. The browser ends on a localhost:1455 page that does not open. That is normal. Copy the address of that page and paste it here within 2 minutes.</p>

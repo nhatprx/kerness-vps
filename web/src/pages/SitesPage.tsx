@@ -7,7 +7,7 @@ import { Loading, Notice } from '../ui/Notice.tsx'
 import { Table, TwoLines } from '../ui/Table.tsx'
 import { useAction } from '../ui/useAction.ts'
 import { DomainLink } from './ProjectDomains.tsx'
-import { DeployKeyModal, SiteModal } from './SiteForms.tsx'
+import { SiteModal } from './SiteForms.tsx'
 import { SiteState, useSiteActions } from './SiteParts.tsx'
 
 export function SitesPage() {
@@ -15,12 +15,10 @@ export function SitesPage() {
   const { data: web, error: webError, reload: reloadWeb } = usePoll<DomainState>('/domains', 5000)
   const { run } = useAction()
   const [isCreating, setIsCreating] = useState(false)
-  const [created, setCreated] = useState<string | null>(null)
-  const { actionsOf, modals } = useSiteActions({ web, reload, reloadWeb })
+  const { actionsOf, onSaved, modals } = useSiteActions({ sites: data, web, reload, reloadWeb })
   if (!data) return <Loading error={error} />
   const lost = web?.domains.filter(({ site }) => site && !data.some(({ name }) => name === site)) ?? []
   const add = <Button look="primary" onClick={() => setIsCreating(true)}>Add site</Button>
-  const newSite = data.find(({ name }) => name === created)
   return (
     <>
       <div className="flex shrink-0 items-center justify-between gap-3">
@@ -53,8 +51,7 @@ export function SitesPage() {
           } },
           { name: 'Last deployment', width: 'w-40', show: ({ deployments: [last] }) => last ? dateTime(last.createdAt) : '–' },
         ]} />
-      {isCreating && <SiteModal onClose={() => setIsCreating(false)} onSaved={async name => { await reload(); setIsCreating(false); setCreated(name) }} />}
-      {newSite?.private && <DeployKeyModal site={newSite} onReload={reload} onClose={() => setCreated(null)} />}
+      {isCreating && <SiteModal onClose={() => setIsCreating(false)} onSaved={name => onSaved(name)} />}
       {modals}
     </>
   )

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { LabelledField } from './LabelledField.tsx'
 import { Modal } from './Modal.tsx'
-import { useAction } from './useAction.ts'
+import { useAction, useWhileShown } from './useAction.ts'
 
 export interface Confirmation {
   title: string
@@ -18,7 +18,8 @@ export function ConfirmModal({ confirmation, onClose }: { confirmation: Confirma
   const { title, text, button, isDanger, typeName, action } = confirmation
   const [typed, setTyped] = useState('')
   const { isPending, run } = useAction()
-  const submit = async () => { if (await run(action)) onClose() }
+  const close = useWhileShown(onClose)
+  const submit = async () => { if (await run(action)) close() }
   return (
     <Modal title={title} submitLabel={button} isDanger={isDanger} isPending={isPending || (!!typeName && typed !== typeName)} onSubmit={submit} onClose={onClose}>
       <p>{text}</p>

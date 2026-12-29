@@ -87,6 +87,14 @@ function Frame({ me, route: { page, project, site }, vpsName, status, isOnline, 
   const part = project ?? site
   useEffect(() => { document.title = `${part ? `${part}: ` : ''}${page.name} | VPS Control` }, [page, part])
 
+  // On a wide screen the menu is hidden, but as an open modal it would still block the page. The width is that of `lg:hidden`.
+  useEffect(() => {
+    const wide = matchMedia('(min-width: 64rem)')
+    const close = () => drawer.current?.close()
+    wide.addEventListener('change', close)
+    return () => wide.removeEventListener('change', close)
+  }, [])
+
   const sidebar = <Sidebar me={me} vpsName={vpsName} status={status} page={page} onSignOut={onSignOut} onNavigate={() => drawer.current?.close()} />
   return (
     <div className="flex h-dvh overflow-hidden">

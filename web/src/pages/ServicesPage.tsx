@@ -32,8 +32,10 @@ const warningFor = (name: string) => (BACKGROUND.test(name) ? ' This is a system
 
 function stateOf({ active, sub }: Service): { rank: number; tone: Tone; text: string } {
   if (active === 'failed') return { rank: 0, tone: 'danger', text: 'Failed' }
-  if (sub === 'running') return { rank: 1, tone: 'success', text: 'Running' }
-  return { rank: 2, tone: 'neutral', text: active === 'active' ? 'Finished' : 'Not running' }
+  // Also a service that crashes right after each start.
+  if (active === 'activating') return { rank: 1, tone: 'warning', text: sub.startsWith('auto-restart') ? 'Restarting' : 'Starting' }
+  if (sub === 'running') return { rank: 2, tone: 'success', text: 'Running' }
+  return { rank: 3, tone: 'neutral', text: active === 'active' ? 'Finished' : 'Not running' }
 }
 
 function Services({ search }: { search: string }) {
@@ -47,7 +49,7 @@ function Services({ search }: { search: string }) {
 
   const actionsOf = ({ name, active }: Service) => [
     { name: 'View log', onSelect: () => setLog(name) },
-    ...(isPending ? [] : active === 'active' ? [
+    ...(isPending ? [] : active === 'active' || active === 'activating' ? [
       { name: 'Restart', onSelect: () => setConfirmation({ title: `Restart ${name}?`, text: `The service will be down for a moment.${warningFor(name)}`, button: 'Restart', action: () => act(name, 'restart') }) },
       // Without the dashboard nobody could start it again.
       ...(name === 'vps-control.service' ? [] : [{ name: 'Stop', onSelect: () => setConfirmation({ title: `Stop ${name}?`, text: `The service will not work until you start it again.${warningFor(name)}`, button: 'Stop', action: () => act(name, 'stop') }) }]),

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { api } from '../lib.ts'
 import { LabelledField } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
-import { useAction } from '../ui/useAction.ts'
+import { useAction, useWhileShown } from '../ui/useAction.ts'
 import { Entrance } from './Entrance.tsx'
 
 const MIN_LENGTH = 10
@@ -40,7 +40,8 @@ export function ChoosePassword({ onDone }: { onDone: () => void }) {
 export function PasswordModal({ onClose }: { onClose: () => void }) {
   const { save, fields } = useDraft()
   const { isPending, run } = useAction()
-  const submit = async () => { if (await run(save, 'Your password is changed')) onClose() }
+  const close = useWhileShown(onClose)
+  const submit = async () => { if (await run(save, 'Your password is changed')) close() }
   return (
     <Modal title="Change password" submitLabel="Save" isPending={isPending} onSubmit={submit} onClose={onClose}>
       <p>You are signed out on all your other devices.</p>

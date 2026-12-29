@@ -14,6 +14,9 @@ const STATES = {
   closed: { tone: 'neutral', text: 'Session closed' },
 } as const
 
+/** A long paste in parts, because the server takes at most 256 KB at once. No part ends inside a character. */
+const partsOf = (text: string) => text.match(/.{1,16000}/gsu) ?? []
+
 /** The terminal of the VPS, or of one project. */
 export function TerminalPage({ project }: { project: string | null }) {
   const box = useRef<HTMLDivElement>(null)
@@ -37,7 +40,7 @@ export function TerminalPage({ project }: { project: string | null }) {
     ws.onopen = () => { setState('open'); size(); term.focus() }
     ws.onmessage = e => term.write(new Uint8Array(e.data as ArrayBuffer))
     ws.onclose = () => { if (isLive) { term.write('\r\n\x1b[33mThe terminal session is closed.\x1b[0m\r\n'); setState('closed') } }
-    term.onData(d => send({ t: 'data', d }))
+    term.onData(text => { for (const d of partsOf(text)) send({ t: 'data', d }) })
     term.onResize(size)
     const observer = new ResizeObserver(() => fit.fit())
     observer.observe(box.current!)

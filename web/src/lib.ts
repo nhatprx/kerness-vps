@@ -4,12 +4,19 @@ export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) { super(message); this.status = status }
 }
+/** Longer than the slowest answer of the server, which waits up to 90 seconds for the Windows computer. */
+const GET_TIMEOUT = 100_000
+
 export async function api<T = { ok: true }>(path: string, method = 'GET', data?: unknown): Promise<T> {
+  const lost = () => new ApiError(0, 'Connection to the dashboard lost')
   let res: Response
   try {
-    res = await fetch(`/api${path}`, { method, ...(data !== undefined && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }) })
-  } catch { throw new ApiError(0, 'Connection to the dashboard lost') }
-  const json = await res.json().catch(() => ({}))
+    // A change has no limit: the server would go on with it, and it would only look as if it had failed.
+    const limit = method === 'GET' && { signal: AbortSignal.timeout(GET_TIMEOUT) }
+    res = await fetch(`/api${path}`, { method, ...limit, ...(data !== undefined && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }) })
+  } catch { throw lost() }
+  // Something in between can answer with a page instead of JSON. Any other error means that only a part has arrived.
+  const json = await res.json().catch((e: Error) => { if (e.name === 'SyntaxError') return {}; throw lost() })
   if (!res.ok) {
     if (res.status === 401 && path !== '/login') window.dispatchEvent(new Event('signed-out'))
     throw new ApiError(res.status, json.error ?? `Error ${res.status}`)
@@ -24,17 +31,19 @@ export async function reloadIfChanged() {
 }
 export const wsUrl = (path: string) => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${path}`
 
-/** Loads data now and every `ms`; keeps the previous data while refreshing. */
+/** Loads data now and every `ms`; keeps the previous data while refreshing, but not that of another path. */
 export function usePoll<T>(path: string, ms: number) {
-  const [data, setData] = useState<T | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [last, setLast] = useState<{ path: string; data: T | null; error: string | null }>({ path, data: null, error: null })
+  const { data, error } = last.path === path ? last : { data: null, error: null }
   const latest = useRef(0)
   const reload = useCallback(async () => {
     const id = ++latest.current
     try {
       const d = await api<T>(path)
-      if (id === latest.current) { setData(d); setError(null) }
-    } catch (e) { if (id === latest.current) setError((e as Error).message) }
+      if (id === latest.current) setLast({ path, data: d, error: null })
+    } catch (e) {
+      if (id === latest.current) setLast(old => ({ path, data: old.path === path ? old.data : null, error: (e as Error).message }))
+    }
   }, [path])
   useEffect(() => {
     let stop = false

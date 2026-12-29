@@ -22,7 +22,7 @@ test('api sends JSON only when there is something to send', async () => {
   await api('/a', 'PUT', { on: false })
   await api('/a', 'PUT', null)
   expect(seen).toEqual([
-    { method: 'GET' },
+    { method: 'GET', signal: expect.any(AbortSignal) },
     { method: 'PUT', headers: { 'content-type': 'application/json' }, body: '{"on":false}' },
     { method: 'PUT', headers: { 'content-type': 'application/json' }, body: 'null' },
   ])
@@ -38,6 +38,30 @@ test('api passes on the reason of the server, with the status', async () => {
 
 test('api says so when the dashboard cannot be reached', async () => {
   vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
+  await expect(api('/a')).rejects.toMatchObject({ status: 0, message: 'Connection to the dashboard lost' })
+})
+
+test('api gives up on an answer that does not come, but never on a change', async () => {
+  const limit = new AbortController()
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal)
+  const seen: RequestInit[] = []
+  vi.stubGlobal('fetch', (_: string, init: RequestInit) => {
+    seen.push(init)
+    return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new DOMException('Too late', 'TimeoutError'))))
+  })
+  void api('/a', 'POST')
+  expect(seen[0]!.signal).toBeUndefined()
+  const answer = expect(api('/a')).rejects.toMatchObject({ status: 0, message: 'Connection to the dashboard lost' })
+  // The server itself waits up to 90 seconds for the Windows computer.
+  expect(timeout.mock.lastCall![0]).toBeGreaterThan(90_000)
+  limit.abort()
+  await answer
+})
+
+test('api does not take a part of an answer for all of it', async () => {
+  vi.stubGlobal('fetch', async () => new Response(new ReadableStream({
+    start(body) { body.enqueue(new TextEncoder().encode('[{"name":')); body.error(new TypeError('network error')) },
+  })))
   await expect(api('/a')).rejects.toMatchObject({ status: 0, message: 'Connection to the dashboard lost' })
 })
 
@@ -95,6 +119,20 @@ test('usePoll ignores the answer and the error of an address that it left', asyn
   await old.give(Response.json({ error: 'Too late' }, { status: 500 }))
   await act(() => new Promise(done => setTimeout(done, 20)))
   expect(result.current).toMatchObject({ data: { n: 2 }, error: null })
+})
+
+test('usePoll does not show the data or the error of another address', async () => {
+  const slow = later<unknown>()
+  serve({ 'GET /a': { n: 1 }, 'GET /broken': refuse(500, 'Broken'), 'GET /slow': () => slow.promise })
+  const { result, rerender } = renderHook(({ path }) => usePoll<{ n: number }>(path, 60_000), { initialProps: { path: '/a' } })
+  await waitFor(() => expect(result.current.data).toEqual({ n: 1 }))
+  rerender({ path: '/broken' })
+  expect(result.current).toMatchObject({ data: null, error: null })
+  await waitFor(() => expect(result.current).toMatchObject({ data: null, error: 'Broken' }))
+  rerender({ path: '/slow' })
+  expect(result.current).toMatchObject({ data: null, error: null })
+  await slow.give({ n: 2 })
+  await waitFor(() => expect(result.current).toMatchObject({ data: { n: 2 }, error: null }))
 })
 
 test('usePoll keeps the data while there is an error, and asks again after a pause', async () => {

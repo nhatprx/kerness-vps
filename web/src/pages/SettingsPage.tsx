@@ -30,17 +30,20 @@ export const SettingsPage = () => <><UpdatePanel /><AlertSettings /></>
 
 function AlertSettings() {
   const [draft, setDraft] = useState<Draft | null>(null)
-  const [hasToken, setHasToken] = useState(false)
+  const [stored, setStored] = useState<SettingsView | null>(null)
   const [token, setToken] = useState('')
   const [error, setError] = useState<string | null>(null)
   const { isPending, run } = useAction()
-  const apply = (view: SettingsView) => { setDraft(draftOf(view)); setHasToken(view.hasTelegramToken); setToken('') }
+  const apply = (view: SettingsView) => { setDraft(draftOf(view)); setStored(view); setToken('') }
   useEffect(() => { api<SettingsView>('/settings').then(apply, (e: Error) => setError(e.message)) }, [])
-  if (!draft) return <Loading error={error} />
+  if (!draft || !stored) return <Loading error={error} />
 
   const change = (part: Partial<Draft>) => setDraft({ ...draft, ...part })
+  const { hasTelegramToken: hasToken, ...settings } = stored
   // Without `telegramToken` the server keeps the stored one, and null removes it.
-  const save = (telegramToken?: string | null) => run(async () => apply(await api<SettingsView>('/settings', 'PUT', { ...settingsOf(draft), telegramToken })))
+  const save = (telegramToken?: string) => run(async () => apply(await api<SettingsView>('/settings', 'PUT', { ...settingsOf(draft), telegramToken })))
+  // Saves nothing of what is typed, and leaves it there.
+  const deleteToken = () => run(async () => setStored(await api<SettingsView>('/settings', 'PUT', { ...settings, telegramToken: null })))
   return (
     <form onSubmit={e => { e.preventDefault(); void save(token.trim() || undefined) }}>
       <Panel title="Alerts" bodyClass="grid lg:grid-cols-3 max-lg:divide-y max-lg:divide-line lg:divide-x lg:divide-line"
@@ -56,7 +59,7 @@ function AlertSettings() {
           <LabelledField label="Chat ID" value={draft.telegramChatId} onChange={e => change({ telegramChatId: e.target.value })} />
           {hasToken && <div className="flex flex-wrap gap-2">
             <Button disabled={isPending} onClick={() => run(() => api('/settings/telegram-test', 'POST'), 'Test message sent')}>Send test message</Button>
-            <Button disabled={isPending} onClick={() => save(null)}>Delete token</Button>
+            <Button disabled={isPending} onClick={deleteToken}>Delete token</Button>
           </div>}
         </Section>
       </Panel>

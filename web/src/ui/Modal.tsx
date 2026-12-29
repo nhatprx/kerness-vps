@@ -1,7 +1,8 @@
 import { X } from 'lucide-react'
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Button } from './Button.tsx'
 import { IconButton } from './IconButton.tsx'
+import { useWhileShown } from './useAction.ts'
 
 const sizes = { small: 'w-110', medium: 'w-140', large: 'w-220' }
 
@@ -29,9 +30,12 @@ export function Modal({ title, size = 'small', submitLabel, isDanger, isPending,
     const start = dialog.current?.querySelector<HTMLElement>('input:enabled, textarea:enabled') ?? dialog.current
     start?.focus()
   }, [])
+  const closed = useWhileShown(onClose)
+  // After an action the parent just takes the modal away. The browser gives the focus back only when the dialog is closed before.
+  useLayoutEffect(() => { const shown = dialog.current; return () => shown?.close() }, [])
   const close = () => dialog.current?.close()
   return (
-    <dialog ref={dialog} tabIndex={-1} aria-labelledby={titleId} onClose={onClose}
+    <dialog ref={dialog} tabIndex={-1} aria-labelledby={titleId} onClose={closed}
       className={`m-auto max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] rounded-modal border border-line bg-raised text-text shadow-raised outline-none
         backdrop:bg-scrim backdrop:backdrop-blur-md ${sizes[size]}`}>
       <form onSubmit={e => { e.preventDefault(); onSubmit?.() }}>

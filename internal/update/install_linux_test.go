@@ -315,6 +315,27 @@ func TestInstallWithoutAgentPool(t *testing.T) {
 	}
 }
 
+// Agent Pool has two programs, and a new one of either is only in use after a restart.
+func TestInstallRestartsAgentPool(t *testing.T) {
+	in := newInstaller(t)
+	if _, err := in.run("all"); err != nil {
+		t.Fatal(err)
+	}
+	after := in.state()
+	for _, program := range []string{"/usr/local/lib/vps-control/node", "/usr/local/lib/vps-control/agent-pool.tar"} {
+		before := maps.Clone(after)
+		before[program] = "old"
+		before["/running/vps-control-pool.service"] = "with the old " + program
+		in.goBackTo(before)
+		if _, err := in.run("all"); err != nil {
+			t.Fatal(err)
+		}
+		if !maps.Equal(in.state(), after) {
+			t.Errorf("the old %s still runs", program)
+		}
+	}
+}
+
 // systemd deletes the folder of a unit in /run when the unit stops, with everything that another one has in there.
 func TestUnitsShareNoRuntimeDirectory(t *testing.T) {
 	units, err := filepath.Glob("../../deploy/*.service")

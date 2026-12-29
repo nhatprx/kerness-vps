@@ -1,0 +1,47 @@
+/* The page of one account. */
+
+#detailModal .drawer-head { padding-top: 8px; }
+.dtitle { flex: 1; min-width: 0; }
+#detailDot { margin-right: 4px; }
+.sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+  font-size: var(--text-micro);
+}
+#detailTabs { margin-top: 8px; }
+.dpanel { display: grid; gap: 12px; }
+.dpanel .sect { padding: 12px 16px; background: var(--color-page); }
+
+/* A row: what it is, and its button. One button per row, all the same width */
+.crow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 0;
+  border-top: 1px solid var(--color-line);
+}
+.crow:last-child { padding-bottom: 0; }
+.crow .t { flex: 1; min-width: 0; }
+.crow .t small { display: block; color: var(--color-text-muted); font-size: var(--text-micro); }
+.crow .val {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+.crow .btns { display: flex; gap: 8px; flex: none; }
+.crow > button { width: 104px; flex: none; }
+.sect.danger-zone { border-color: var(--color-danger-line); }
+.sect.danger-zone h4 { color: var(--color-danger); }
+
+/* Four figures, the name above each */
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.stats div { display: flex; flex-direction: column-reverse; justify-content: flex-end; }
+.stats b { font-size: var(--text-title); line-height: 28px; font-variant-numeric: tabular-nums; }
+.stats b.when { font-size: var(--text-small); }
+.stats span { display: block; color: var(--color-text-muted); font-size: var(--text-micro); }
+.stats span::first-letter { text-transform: uppercase; }

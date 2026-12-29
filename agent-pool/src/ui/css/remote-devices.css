@@ -1,0 +1,35 @@
+/* Settings, Connect: devices with remote access, a new key, and the log. */
+
+.rm-add { padding: 12px 0; }
+.rm-add input:nth-child(2) { flex: 0 0 170px; }
+.rm-dev { grid-template-columns: minmax(0, 1fr) auto; }
+.rm-dev b { overflow-wrap: anywhere; }
+.rm-key {
+  margin: 12px 0;
+  padding: 12px;
+  font-size: var(--text-mini);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-frame);
+  background: var(--color-panel);
+}
+.rm-key .seg { margin: 10px 0; }
+.rm-key pre, .rm-log pre {
+  margin: 0;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font: var(--text-micro)/1.5 var(--font-mono);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+}
+.rm-key pre { background: var(--color-page); }
+.rm-key small { display: block; margin: 6px 0 10px; color: var(--color-text-muted); font-size: var(--text-micro); }
+.rm-log { padding: 12px 0; border-top: 1px solid var(--color-line); }
+.rm-log summary { cursor: pointer; color: var(--color-text-muted); font-size: var(--text-micro); }
+.rm-log pre { max-height: 220px; margin-top: 8px; overflow: auto; background: var(--color-panel); }
+
+@media (max-width: 600px) {
+  .rm-add { flex-wrap: wrap; }
+  .rm-add input:nth-child(1) { flex: 1 0 100%; }
+  .rm-add input:nth-child(2) { flex: 1; }
+}

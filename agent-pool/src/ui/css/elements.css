@@ -1,0 +1,44 @@
+/* Plain elements: text, links, scroll bars and what holds for all. */
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html {
+  height: 100%;
+  background: var(--color-page);
+  color: var(--color-text);
+  font-synthesis: none;
+}
+body {
+  height: 100%;
+  margin: 0;
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  font: var(--text-small)/1.5 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Questrial has one weight: size and colour say what matters */
+h1, h2, h3, h4, b { font-weight: 400; }
+b { color: var(--color-text); }
+a { color: var(--color-text); text-decoration: underline; text-underline-offset: 4px; }
+a:hover { color: var(--color-text-secondary); }
+code {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  padding: 1px 5px;
+  background: var(--color-neutral-soft);
+  border-radius: var(--radius-mark);
+}
+:focus-visible { outline: 1.5px solid var(--color-focus); outline-offset: 2px; }
+
+::-webkit-scrollbar { width: var(--scrollbar); height: var(--scrollbar); }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--color-line-strong); border-radius: var(--radius-full); }
+::-webkit-scrollbar-thumb:hover { background: var(--color-line-hover); }
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--color-line-strong) transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}

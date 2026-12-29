@@ -1,0 +1,30 @@
+/* Settings, Connect: command line, IDEs and the Claude app. */
+
+.clirow { grid-template-columns: minmax(0, 1fr) auto; }
+.clirow button { min-width: 120px; }
+.clirow button.copied, .clirow button.copied:hover:enabled {
+  transition: none;
+  background: var(--color-neutral-soft);
+  color: var(--color-text-secondary);
+}
+.iderow { grid-template-columns: 36px minmax(0, 1fr) auto; }
+.iderow .av {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  font-size: var(--text-mini);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-neutral-soft);
+  color: var(--color-text-secondary);
+}
+.iderow b { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; }
+.iderow .acts { display: flex; gap: 8px; }
+.iderow .err { color: var(--color-danger); }
+.iderow .warn { color: var(--color-warning); }
+
+/* These buttons sit in rows of text, so they are smaller than a page's own */
+.iderow .acts button, .rm-step .acts button, .rm-dev button, .clirow button { height: 28px; }
+.ide-foot { margin: 0; padding: 12px 0; color: var(--color-text-muted); font-size: var(--text-micro); }
+.csect .callout { margin: 12px 0; }

@@ -1,0 +1,49 @@
+/* The list on the Accounts tab: one card per account. */
+
+.autosw { display: flex; align-items: center; gap: 8px; font-size: var(--text-mini); cursor: pointer; }
+#acctList { display: grid; gap: 8px; }
+
+/* Name and tags on one line, the two quota bars across the whole card below */
+.acct {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(62%);
+  align-items: center;
+  gap: 6px 24px;
+  height: auto;
+  padding: 12px 16px;
+  text-align: left;
+  line-height: 1.5;
+  border-color: var(--color-line);
+  border-radius: var(--radius-frame);
+  background: var(--color-panel);
+}
+.acct:hover:enabled { border-color: var(--color-line-strong); background: var(--color-hover); }
+.acct.off .nm, .acct.off .pct { color: var(--color-text-muted); }
+.acct.off .bar { opacity: .5; }
+.acct[draggable="true"] { cursor: grab; }
+.acct.dragging { opacity: .4; }
+
+/* Where the dragged card goes: a line inside the edge, as the list would cut one off over its first card */
+.acct.drop-before { box-shadow: inset 0 3px 0 var(--color-focus); }
+.acct.drop-after { box-shadow: inset 0 -3px 0 var(--color-focus); }
+.acct-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.acct-top .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-small);
+}
+.acct .meta {
+  grid-area: 1 / 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+}
+.acct .meta > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.acct .qrow { grid-column: 1 / -1; }
+
+@media (max-width: 600px) {
+  .acct { padding: 12px; column-gap: 12px; }
+}

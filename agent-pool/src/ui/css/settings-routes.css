@@ -1,0 +1,20 @@
+/* Settings, Routes. */
+
+#routeList { max-height: 210px; margin-bottom: 12px; overflow-y: auto; }
+.route { grid-template-columns: 140px minmax(0, 1fr) auto; }
+.route b { overflow: hidden; text-overflow: ellipsis; }
+.route code { margin-right: 4px; overflow-wrap: anywhere; }
+.route .accs {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+  font-size: var(--text-micro);
+}
+.route .more { cursor: help; color: var(--color-text-secondary); }
+.radd-row { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
+.radd-row input { flex: 1; }
+.radd-row small { color: var(--color-text-muted); font-size: var(--text-micro); }
+
+/* The list takes the height the rest of the page leaves free */
+.radd .picker-list { height: max(196px, calc(100vh - 560px)); }

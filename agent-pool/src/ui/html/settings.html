@@ -1,0 +1,46 @@
+<div class="drawer page" id="settingsModal" role="dialog" aria-label="Settings">
+  <div class="drawer-head">
+    <h3>Settings <small id="appVersion">v__APP_VERSION__</small></h3>
+    <!-- Icons: Lucide (ISC). -->
+    <div class="themes" id="themes" role="group" aria-label="Theme">
+      <button data-choice="system" title="Same as the computer" aria-label="Same as the computer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+          <rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/>
+        </svg>
+      </button>
+      <button data-choice="light" title="Light" aria-label="Light">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+        </svg>
+      </button>
+      <button data-choice="dark" title="Dark" aria-label="Dark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268
+              c.344-.215.825-.004.803.401"/>
+        </svg>
+      </button>
+    </div>
+    <button class="ghost iconbtn" data-close aria-label="Close">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <path d="M6 6l12 12M18 6L6 18"/>
+      </svg>
+    </button>
+  </div>
+  <div class="stabs" id="settingsTabs" role="tablist">
+    <button class="on" data-tab="rotation" role="tab">Rotation</button>
+    <button data-tab="routes" role="tab">Routes</button>
+    <button data-tab="connect" role="tab" title="Remote access: off">Connect</button>
+    <button data-tab="telegram" role="tab">Telegram</button>
+  </div>
+  <div class="drawer-body">
+<!-- part: settings-rotation.html -->
+<!-- part: settings-routes.html -->
+<!-- part: settings-connect.html -->
+    <div class="spanel" data-panel="telegram" id="tgBox" hidden></div>
+  </div>
+  <div class="drawer-foot">
+    <span class="spacer"></span>
+    <button class="primary" id="btnSaveSettings">Save</button>
+  </div>
+</div>

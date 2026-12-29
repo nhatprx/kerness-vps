@@ -1,0 +1,59 @@
+/* The Settings page: rows of a form, rules, and the accounts to stop on. */
+
+.themes { margin-right: 8px; }
+
+/* A row of a frame: what it is at the left, its field or button at the right */
+.sfield, .iderow, .clirow, .route, .rfile, .rm-step, .rm-dev, .tgchat, .rm-status {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-line);
+}
+:is(.sfield, .iderow, .clirow, .route, .rfile, .rm-step, .rm-dev, .tgchat, .rm-status):last-child { border-bottom: 0; }
+:is(.sfield, .iderow, .route, .rfile, .rm-step, .rm-dev, .tgchat) small {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: var(--text-micro);
+}
+.sfield { grid-template-columns: minmax(0, 1fr) 200px; }
+.sfield b { display: block; }
+.ctl { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.ctl > :is(select, input, .igrp) { width: 100%; }
+.ctl.row { flex-direction: row; align-items: center; gap: 12px; }
+.ctl.row > .igrp { flex: 1; width: auto; }
+
+/* Belongs to the row above it, so no line is between them */
+.sfield:has(+ #warmList:not([hidden])), .sfield:has(+ #stopList) { border-bottom: 0; }
+#warmList { padding-bottom: 12px; border-bottom: 1px solid var(--color-line); }
+#stopList { max-height: 200px; margin: 0 -6px; padding-bottom: 12px; overflow-y: auto; }
+.early { display: flex; gap: 12px; padding: 4px 0; color: var(--color-text-muted); font-size: var(--text-mini); }
+.early span:last-child { text-align: right; }
+.early .nm {
+  flex: 1 0 45%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+}
+.early.bad span:last-child { color: var(--color-warning); }
+
+/* Rule files: the name opens the file */
+.rfile { grid-template-columns: minmax(0, 1fr) auto auto; min-height: 44px; padding: 6px 0; }
+.rfile .nm, .rfile .nm:hover:enabled {
+  height: auto;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  line-height: 1.5;
+  border: 0;
+  border-radius: var(--radius-check);
+  background: none;
+}
+.rfile .nm:hover { text-decoration: underline; text-underline-offset: 4px; }
+.rfile .iconbtn { width: 28px; height: 28px; }
+.shead button { height: 28px; }
+.csect > .shint { padding: 12px 0; border-top: 1px solid var(--color-line); }

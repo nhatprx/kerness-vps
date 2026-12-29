@@ -1,0 +1,44 @@
+<section class="csect" id="remoteBox">
+  <div class="chead" data-local>
+    <h4 class="shead"
+      title="Use this pool from your other computers. This machine has to be on, with the app open.">Cloudflare</h4>
+    <label class="switch" id="rmSwitchWrap" hidden title="Let your devices reach this pool">
+      <input type="checkbox" id="rmSwitch"><span></span>
+    </label>
+  </div>
+  <p class="shint" data-server>Every device gets a key of its own below. A computer connected with vps-connect reaches Agent Pool at
+    <code>http://localhost:8789</code>. For other devices, give Agent Pool a name of yours on its page in VPS Control.</p>
+  <div id="rmWarn"></div>
+  <div id="rmStatus"></div>
+
+  <div class="rm-sect" id="rmSetup" data-local>
+    <div class="rm-step" id="rmStep1"></div>
+    <div class="rm-step" id="rmStep2"></div>
+    <div class="rm-step" id="rmStep3">
+      <div class="rm-n">3</div>
+      <div>
+        <b>Address</b><small id="rmHostNote"></small>
+        <div class="rm-row" id="rmHostForm">
+          <input id="rmHost" placeholder="pool.example.com" spellcheck="false" autocomplete="off">
+          <button class="primary" id="rmHostBtn">Create tunnel</button>
+        </div>
+      </div>
+      <div class="acts" id="rmStep3Acts"></div>
+    </div>
+  </div>
+
+  <div class="rm-sect" id="rmDevSect">
+    <h4 class="shead">Devices</h4>
+    <div id="rmDevices"></div>
+    <div class="rm-row rm-add">
+      <input id="rmDevName" placeholder="Device name, e.g. Work laptop" maxlength="40" autocomplete="off">
+      <input id="rmDevLimit" placeholder="USD / week (optional)" inputmode="decimal" autocomplete="off">
+      <button class="primary" id="rmDevAdd">Add device</button>
+    </div>
+    <div id="rmNewKey" hidden></div>
+    <p class="ide-foot"
+      title="Sharing personal Claude or ChatGPT subscriptions with other people breaks the providers' terms.">For your own devices only.</p>
+  </div>
+
+  <details class="rm-log" id="rmLogBox" data-local hidden><summary>Log</summary><pre id="rmLog"></pre></details>
+</section>

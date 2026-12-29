@@ -1,0 +1,70 @@
+<div class="spanel" data-panel="rotation">
+  <section class="csect">
+    <div class="sfield" title="Usage at which rotation moves on to another account">
+      <div><b>Switch threshold</b></div>
+      <div class="ctl"><label class="igrp"><input id="thr" type="number" min="1" max="100" step="0.1"><span>%</span></label></div>
+    </div>
+    <div class="sfield" title="Spread new sessions across accounts of equal priority">
+      <div><b>Session distribution</b></div>
+      <div class="ctl">
+        <select id="dist">
+          <option value="off">Off</option>
+          <option value="on">Even</option>
+          <option value="adaptive">Adaptive</option>
+          <option value="load">By load</option>
+        </select>
+        <select id="distScoring" title="Adaptive scoring">
+          <option value="burndown">Scoring: burndown</option>
+          <option value="pressure">Scoring: pressure</option>
+        </select>
+      </div>
+    </div>
+    <div class="sfield">
+      <div><b>Start 5-hour windows early</b>
+        <small>Claude accounts start counting before they are needed, so they reset sooner. Uses a little quota.</small>
+        <small data-server>Needs Claude Code on the VPS, installed for all its users:
+          <a href="https://code.claude.com/docs/en/setup" target="_blank" rel="noopener noreferrer">how to set it up</a></small></div>
+      <div class="ctl">
+        <label class="switch"><input type="checkbox" id="warmOn" aria-label="Start 5-hour windows early"><span></span></label>
+        <select id="warmMode" aria-label="When">
+          <option value="interval">As soon as possible</option>
+          <option value="reset">Daily, to reset at</option>
+          <option value="rolling">Reset every 5 hours from</option>
+        </select>
+        <label class="igrp" id="warmTimeGrp"><input id="warmTime" placeholder="15:30" aria-label="Time"><span>HH:MM</span></label>
+        <input id="warmTz" placeholder="Timezone" aria-label="Timezone">
+      </div>
+    </div>
+    <div id="warmList" hidden></div>
+    <div class="sfield" title="Read quota periodically (spends no quota)">
+      <div><b>Auto-refresh quota</b></div>
+      <div class="ctl row">
+        <label class="igrp"><input id="probe" type="number" min="30"><span>sec</span></label>
+        <label class="switch"><input type="checkbox" id="probeOn"><span></span></label>
+      </div>
+    </div>
+    <div class="sfield" title="Use accounts whose weekly quota resets soonest first">
+      <div><b>Prefer expiring quota</b></div>
+      <div class="ctl"><label class="switch"><input type="checkbox" id="expiry"><span></span></label></div>
+    </div>
+    <div class="sfield"
+      title="Stop answering requests instead of moving on to accounts you did not choose. Claude and Codex are checked separately. Serving resumes when the quota resets.">
+      <div><b>Stop when out of quota</b><small id="stopHint"></small></div>
+      <div class="ctl">
+        <select id="stopMode">
+          <option value="off">Off</option>
+          <option value="all">All chosen are out</option>
+          <option value="any">Any chosen is out</option>
+        </select>
+      </div>
+    </div>
+    <div id="stopList" hidden></div>
+  </section>
+
+  <section class="csect">
+    <h4 class="shead">Rules <button id="rulesAdd">Add files</button></h4>
+    <input type="file" id="rulesFiles" accept=".md,.markdown,.mdx,.txt,text/markdown,text/plain" multiple hidden>
+    <div id="rulesList"></div>
+    <p class="shint">Markdown files every agent in the pool follows. Contents are copied; add a file again after you edit it.</p>
+  </section>
+</div>

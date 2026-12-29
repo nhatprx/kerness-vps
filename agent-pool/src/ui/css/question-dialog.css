@@ -1,0 +1,44 @@
+/* The dialog that asks for a yes, a no or a text, over everything else. */
+
+.dlg-backdrop { z-index: 60; }
+.drawer.dlg { z-index: 61; }
+.dlg-ico {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  font-size: var(--text-mini);
+  border: 1px solid var(--color-danger-line);
+  border-radius: var(--radius-full);
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+.dlg-msg {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  font-size: var(--text-mini);
+  color: var(--color-text-secondary);
+}
+.dlg-code {
+  max-height: 50vh;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: var(--text-micro)/1.5 var(--font-mono);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-panel);
+}
+.dlg input { width: 100%; margin-top: 12px; }
+.dlg:has(.dlg-err:not([hidden])) input {
+  --color-focus-ring: var(--color-danger-ring);
+
+  border-color: var(--color-danger-mark);
+}
+.dlg-err { display: block; margin-top: 6px; color: var(--color-danger); font-size: var(--text-micro); }
+.dlg #dlgOk.danger { border-color: transparent; background: var(--color-danger-fill); color: var(--color-on-danger); }
+.dlg #dlgOk.danger:hover { background: var(--color-danger-fill-hover); }

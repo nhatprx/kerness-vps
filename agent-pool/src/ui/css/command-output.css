@@ -1,0 +1,48 @@
+/* Output of a command, and the line to answer it. */
+
+#outModal { z-index: 42; }
+pre.term, pre.mini {
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: var(--text-micro)/1.6 var(--font-mono);
+}
+pre.term { flex: 1; min-height: 160px; padding: 12px 20px 16px; color: var(--color-text-secondary); }
+
+/* A command, its end, and a note of the page */
+pre.term .tc {
+  display: block;
+  margin-top: 12px;
+  padding-top: 12px;
+  color: var(--color-text);
+  border-top: 1px solid var(--color-line);
+}
+pre.term .tc:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+pre.term .tc::before { content: "$ "; color: var(--color-text-muted); }
+pre.term .tx {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 0 6px;
+  border: 1px solid;
+  border-radius: var(--radius-check);
+}
+pre.term .tn { color: var(--color-text-muted); }
+.stdin {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 7px 20px;
+  border-top: 1px solid var(--color-line);
+}
+.stdin .pr { color: var(--color-text-muted); font-family: var(--font-mono); }
+.stdin input { flex: 1; }
+pre.mini {
+  max-height: 160px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-panel);
+}

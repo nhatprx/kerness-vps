@@ -1,0 +1,18 @@
+<div class="drawer page" id="detailModal" role="dialog" aria-label="Account details">
+  <div class="drawer-head">
+    <span class="sdot" id="detailDot"></span>
+    <div class="dtitle"><h3 id="detailTitle">Account</h3><div class="sub" id="detailSub"></div></div>
+    <span class="tag" id="detailStatus"></span>
+    <button class="ghost iconbtn" id="btnCloseDetail" aria-label="Close">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <path d="M6 6l12 12M18 6L6 18"/>
+      </svg>
+    </button>
+  </div>
+  <div class="stabs" id="detailTabs" role="tablist">
+    <button class="on" data-dtab="quota" role="tab">Quota &amp; usage</button>
+    <button data-dtab="settings" role="tab">Settings</button>
+    <button data-dtab="actions" role="tab">Actions</button>
+  </div>
+  <div class="drawer-body" id="detail"></div>
+</div>

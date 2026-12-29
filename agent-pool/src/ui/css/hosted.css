@@ -1,0 +1,7 @@
+/* VPS Control: on a server (data-hosted on <html>) the page leaves out what concerns the computer in front of you, and says
+   what holds there. */
+
+[data-hosted] [data-local] { display: none !important; }
+:root:not([data-hosted]) [data-server] { display: none !important; }
+.shint[data-server] { border-top: 0; }
+#wzPasteNote { margin: 0 0 12px; }

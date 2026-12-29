@@ -1,0 +1,65 @@
+<div class="drawer page" id="drawer" role="dialog" aria-label="Add account">
+  <div class="drawer-head">
+    <h3>Add account</h3>
+    <button class="ghost iconbtn" id="btnCloseDrawer" aria-label="Close">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <path d="M6 6l12 12M18 6L6 18"/>
+      </svg>
+    </button>
+  </div>
+  <div class="steps"><span></span><span></span><span></span></div>
+  <div class="drawer-body">
+    <!-- step 1: choose -->
+    <div class="wz" data-step="choose">
+      <div class="kinds" id="kinds">
+        <button class="kind" data-k="oauth"><b>Claude</b><span>Sign in to Pro / Max / Team in the browser</span></button>
+        <button class="kind" data-k="codex"><b>Codex</b><span>Sign in to ChatGPT Plus / Pro in the browser</span></button>
+        <button class="kind" data-k="api"><b>API key</b><span>Paste an Anthropic Console key</span></button>
+        <button class="kind" data-k="token" data-local><b>Claude (paste code)</b><span>When the browser cannot redirect back</span></button>
+        <button class="kind" data-k="longlived"><b>1-year token</b><span>Inference only, never refreshed</span></button>
+        <button class="kind" data-k="import" data-local><b>Import</b><span>Take the token Claude Code is using</span></button>
+      </div>
+    </div>
+    <!-- step 2: required input / confirm -->
+    <div class="wz" data-step="form">
+      <div data-for="api">
+        <label for="wzKey">Anthropic API key</label>
+        <input id="wzKey" type="password" placeholder="sk-ant-api03-…" autocomplete="off">
+      </div>
+      <div data-for="longlived">
+        <label for="wzName">Account name</label>
+        <input id="wzName" placeholder="e.g. max-year-1" autocomplete="off">
+      </div>
+      <div data-for="import" class="callout warn">This takes the token Claude Code is using. If another program
+        on this computer also holds this account, both share one refresh token and can break each other's sign-in.
+        If unsure, go back and choose "Claude".</div>
+      <p class="callout" id="wzHint"></p>
+    </div>
+    <!-- step 3: running -->
+    <div class="wz" data-step="run">
+      <div class="wait"><div class="spin"></div><span id="wzWaitText">Running…</span></div>
+      <div class="linkbox" id="wzLinkBox" hidden>
+        <a id="wzLink" href="#" target="_blank" rel="noopener noreferrer">Open sign-in page ↗</a>
+        <button id="wzCopyLink">Copy link</button>
+      </div>
+      <div id="wzPasteBox" hidden>
+        <p class="callout warn" id="wzPasteNote" hidden></p>
+        <label for="wzPaste" id="wzPasteLabel">Paste the code the sign-in page shows</label>
+        <div class="linkbox">
+          <input id="wzPaste" autocomplete="off" style="flex:1">
+          <button class="primary" id="wzPasteSend">Send</button>
+        </div>
+      </div>
+    </div>
+    <!-- step 4: result -->
+    <div class="wz" data-step="done">
+      <div class="result"><div class="big-ico" id="wzIco">✓</div><h4 id="wzTitle">Account added</h4><p id="wzMsg"></p></div>
+      <pre class="mini" id="wzLog2" hidden></pre>
+    </div>
+  </div>
+  <div class="drawer-foot">
+    <button id="wzBack">Back</button>
+    <span class="spacer"></span>
+    <button class="primary" id="wzNext">Continue</button>
+  </div>
+</div>

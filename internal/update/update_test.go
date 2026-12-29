@@ -630,6 +630,45 @@ func TestSSHSettings(t *testing.T) {
 	}
 }
 
+// A server that finds a mistake in its files does not start again, and the owner would be locked out.
+func TestSSHRestartsOnlyWithGoodSettings(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a shell")
+	}
+	script, err := os.ReadFile("../../deploy/install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(string(script), "config=/etc/ssh/sshd_config.d/vps-control.conf\n")
+	part, _, ok := strings.Cut(rest, "\nfi\n")
+	if !ok {
+		t.Fatal("install.sh does not write the settings")
+	}
+	for check, want := range map[string]string{"exit 0": "try-restart ssh\n", "exit 255": ""} {
+		dir := t.TempDir()
+		config, calls := filepath.Join(dir, "vps-control.conf"), filepath.Join(dir, "calls")
+		if err := errors.Join(os.WriteFile(calls, nil, 0o600),
+			os.WriteFile(filepath.Join(dir, "sshd"), []byte("#!/bin/sh\n[ \"$*\" = -t ] || exit 0\n"+check+"\n"), 0o700),
+			os.WriteFile(filepath.Join(dir, "systemctl"), []byte("#!/bin/sh\necho \"$@\" >>'"+calls+"'\n"), 0o700)); err != nil {
+			t.Fatal(err)
+		}
+		// Twice, because settings that are there already need no restart.
+		for range 2 {
+			cmd := exec.Command("sh", "-euc", "config='"+config+"'\n"+part+"\nfi\n")
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("sshd -t: %s: %v: %s", check, err, out)
+			}
+		}
+		if got, err := os.ReadFile(calls); err != nil || string(got) != want {
+			t.Errorf("sshd -t: %s: systemctl got %q, not %q, %v", check, got, want, err)
+		}
+		if _, err := os.Stat(config); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 func TestReadGetsOneFileOfABranch(t *testing.T) {
 	origin := t.TempDir()
 	want := "\x00 not text \n\n"

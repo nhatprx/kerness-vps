@@ -207,6 +207,8 @@ runuser -u "$user" -- incus list >/dev/null 2>&1 || true
 # Nothing tells the SSH server that a device in the tunnel is gone, for example a laptop that sleeps, and its session
 # would stay until the next restart. So the server asks the device. The tunnel comes from this address; other sessions
 # stay as they are. Sessions that are open now do not notice the restart.
+# The server refuses to start with a mistake in any of its files, which would lock the owner out. So it is only restarted
+# when all of them are fine, and otherwise gets this with its next restart.
 config=/etc/ssh/sshd_config.d/vps-control.conf
 if [ -d "${config%/*}" ]; then
   cat >$config.new <<'CONFIG'
@@ -219,7 +221,7 @@ CONFIG
     rm $config.new
   else
     mv $config.new $config
-    systemctl try-restart ssh || true
+    { sshd -t && systemctl try-restart ssh; } || true
   fi
 fi
 

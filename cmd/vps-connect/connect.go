@@ -227,12 +227,10 @@ func reconnect(ctx context.Context, keyFile, last string, look *lookout) {
 			if look.takeOver(ctx, version, keyFile) {
 				return
 			}
-			continue
-		}
-		if err != nil && ctx.Err() == nil && err.Error() != last { // only what is new: this may go on for days
+		} else if err != nil && ctx.Err() == nil && err.Error() != last { // only what is new: this may go on for days
 			last = err.Error()
 			log.Print(last)
 		}
-		pause(ctx, retryEvery)
+		pause(ctx, retryEvery) // also after a try: the VPS ignores a device that calls twice at the same moment
 	}
 }

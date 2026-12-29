@@ -124,7 +124,8 @@ type Connection struct {
 	isRefused bool      // Cloudflare does not take the access token, before its time
 	renewed   time.Time // the access token was new then
 	notBefore time.Time // the next renewal
-	trouble   error     // what the owner should know, or nil
+	trouble   error     // with the file or with renewing, or nil
+	refusal   error     // of the domains, or nil. Apart from trouble, because renewing can go on working all the same
 	isClosed  bool
 }
 
@@ -199,7 +200,7 @@ func (c *Connection) State() State {
 	if !c.saved.Since.IsZero() {
 		s.Since = c.saved.Since.UnixMilli()
 	}
-	err := c.trouble
+	err := cmp.Or(c.refusal, c.trouble)
 	if c.saved.Ended {
 		err = ErrEnded
 	}
@@ -379,7 +380,7 @@ func (c *Connection) replace(next credential) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !next.Since.Equal(c.saved.Since) { // another connection
-		c.isRefused, c.renewed, c.notBefore, c.trouble = false, c.now(), time.Time{}, nil
+		c.isRefused, c.renewed, c.notBefore, c.trouble, c.refusal = false, c.now(), time.Time{}, nil, nil
 	}
 	c.saved, c.unsaved = next, false
 	return nil
@@ -440,7 +441,8 @@ func (c *Connection) Disconnect(ctx context.Context) (left string, err error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.saved, c.unsaved, c.attempt, c.trouble, c.isRefused = credential{OwnClient: old.OwnClient}, false, nil, nil, false
+	c.saved, c.unsaved, c.isRefused = credential{OwnClient: old.OwnClient}, false, false
+	c.attempt, c.trouble, c.refusal = nil, nil, nil
 	return left, nil
 }
 
@@ -612,8 +614,8 @@ func (c *Connection) look(ctx context.Context) {
 		return // try again in an hour
 	}
 	c.mu.Lock()
-	isNews := err != nil && c.trouble == nil
-	c.trouble = err
+	isNews := err != nil && c.refusal == nil
+	c.refusal = err
 	c.mu.Unlock()
 	if isNews {
 		c.notice(err.Error(), false)

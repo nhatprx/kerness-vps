@@ -680,6 +680,52 @@ func TestTokenThatWasDeleted(t *testing.T) {
 	}
 }
 
+// Somebody may forbid the program in the account while its sign-in goes on. Renewing works then, and must not hide that.
+func TestDomainsThatAreForbidden(t *testing.T) {
+	for _, code := range []int{9109, 10000} {
+		f := connected(t)
+		f.cloud.Wait(25 * time.Hour)
+		f.cloud.ForbidZones(code)
+		calls := f.cloud.Calls(tokenPath)
+		for range 24 {
+			f.look(t.Context())
+			f.cloud.Wait(time.Hour)
+			if _, err := f.Client(t.Context()); err != nil { // renews
+				t.Fatal(err)
+			}
+			if s := f.State(); s.Error == nil || !strings.Contains(*s.Error, "does not accept the connection") {
+				t.Errorf("code %d: the page does not say it: %+v", code, s)
+				break
+			}
+		}
+		for range 24 {
+			f.look(t.Context())
+			f.cloud.Wait(time.Hour)
+		}
+		if n := f.cloud.Calls(tokenPath) - calls; n < 24 {
+			t.Errorf("code %d: only %d renewals", code, n)
+		}
+		if n := len(f.alerts()); n != 1 {
+			t.Errorf("code %d: %d alerts, want 1", code, n)
+		}
+
+		f.cloud.ForbidZones(0)
+		f.look(t.Context())
+		if s := f.State(); s.Error != nil {
+			t.Errorf("code %d: allowed again, but %q", code, *s.Error)
+		}
+		f.cloud.Wait(25 * time.Hour)
+		f.cloud.ForbidZones(code)
+		if f.look(t.Context()); f.State().Error == nil {
+			t.Errorf("code %d: the second time is not told", code)
+		}
+		f.cloud.ForbidZones(0)
+		if err := f.Finish(t.Context(), f.cloud.Authorize(f.signIn()), nil); err != nil || f.State().Error != nil {
+			t.Errorf("code %d: connecting again = %v, %+v", code, err, f.State())
+		}
+	}
+}
+
 func TestDisconnect(t *testing.T) {
 	f := connected(t)
 	left, err := f.Disconnect(t.Context())

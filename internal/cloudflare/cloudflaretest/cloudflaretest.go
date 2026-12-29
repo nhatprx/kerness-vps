@@ -93,6 +93,7 @@ type Cloud struct {
 	mu      sync.Mutex
 	now     time.Time
 	zones   []Zone
+	forbids int // the code with which the domains are refused, or 0
 	records []Record
 	tunnels []*Tunnel
 	codes   map[string]*code
@@ -131,6 +132,13 @@ func (c *Cloud) SetZones(zones ...Zone) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.zones = zones
+}
+
+// ForbidZones refuses the domains to everybody from now on, while signing in and renewing still work. 0 allows them again.
+func (c *Cloud) ForbidZones(code int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.forbids = code
 }
 
 func (c *Cloud) AddRecord(r Record) {
@@ -447,6 +455,8 @@ func (c *Cloud) serveAPI(w http.ResponseWriter, r *http.Request) {
 		c.serveRecords(w, r, parts[1], parts[3:])
 	case area == "argotunnel":
 		c.serveTunnels(w, r, parts[1], parts[3:])
+	case r.Method == "GET" && r.URL.Path == "/zones" && c.forbids != 0:
+		refuse(w, 403, c.forbids, "Forbidden")
 	case r.Method == "GET" && r.URL.Path == "/zones":
 		type account struct {
 			ID   string `json:"id"`

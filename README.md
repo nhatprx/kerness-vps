@@ -242,7 +242,7 @@ While `vps-setup` is private, the VPS needs a key to read it. Do this once: *Set
 
 ### Set up a Windows PC
 
-Use **WSL 2 with Ubuntu**. The dashboard is a Linux program and does not compile for Windows, and the release scripts need a Linux shell. The programs for Windows are built from there too.
+Use **WSL 2 with Ubuntu**. The dashboard is a Linux program: on Windows it compiles, and its tests run without the parts that only Linux has, but it does not work there. Also, the release scripts need a Linux shell. The programs for Windows are built from there too.
 
 ```powershell
 wsl --install -d Ubuntu
@@ -308,7 +308,7 @@ Every release is signed with `~/.vps-control/release.key`. **Bring this file fro
 | `internal/setup` | The parts of the installer that do not need Windows: disk image, first start, `setup.ps1` |
 | `internal/terminal` | The look of the programs in a terminal window |
 | `internal/agent`, `internal/host` | Both ends of the conversation with the Windows host |
-| `internal/system`, `internal/monitor`, `internal/store` | Reading and controlling Linux, alerts, SQLite |
+| `internal/system`, `internal/disk`, `internal/monitor`, `internal/store` | Reading and controlling Linux, its disk, alerts, SQLite |
 | `web/` | The dashboard in React, Vite and Tailwind |
 | `deploy/` | `install.sh` and the systemd units for the VPS, and the release scripts. `deploy/public` is what the repository `vps-setup` shows |
 

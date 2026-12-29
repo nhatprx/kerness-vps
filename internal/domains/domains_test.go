@@ -18,6 +18,7 @@ import (
 	"vps-control/internal/cloudflare"
 	"vps-control/internal/project"
 	"vps-control/internal/system"
+	"vps-control/internal/unixtest"
 )
 
 const (
@@ -419,7 +420,7 @@ func TestTokenFile(t *testing.T) {
 	}
 	raw, _ := os.ReadFile(path)
 	info, err := os.Stat(path)
-	if err != nil || string(raw) != "two" || info.Mode().Perm() != 0o600 {
+	if err != nil || string(raw) != "two" || !unixtest.HasMode(info, 0o600) {
 		t.Errorf("%q, %v, %v", raw, info, err)
 	}
 	if err := errors.Join(c.Stop(t.Context()), c.Stop(t.Context())); err != nil {

@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"vps-control/internal/unixtest"
 )
 
 func TestSitesComeBackWithTheirKeys(t *testing.T) {
@@ -27,7 +29,7 @@ func TestSitesComeBackWithTheirKeys(t *testing.T) {
 	if s.Key == "" || s.Key != old.List()[0].Key || s.Live != 0 || len(s.Deployments) != 1 || s.Deployments[0].Kept {
 		t.Fatalf("%+v", s)
 	}
-	if info, err := os.Stat(f.keyFile("blog")); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(f.keyFile("blog")); err != nil || !unixtest.HasMode(info, 0o600) {
 		t.Errorf("the key: %v, %v", info, err)
 	}
 	f.step("blog")

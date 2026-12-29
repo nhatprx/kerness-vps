@@ -17,10 +17,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
-	"golang.org/x/sys/unix"
-
+	"vps-control/internal/disk"
 	"vps-control/internal/pool"
 )
 
@@ -138,7 +138,7 @@ func open(inbox *os.Root, name string, limit int64) (*os.File, error) {
 	} else if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is not a file", path.Base(name))
 	}
-	file, err := inbox.OpenFile(name, os.O_RDONLY|unix.O_NONBLOCK, 0)
+	file, err := inbox.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +204,9 @@ func (i Installer) install(ctx context.Context, inbox *os.Root) error {
 			return err
 		}
 	}
-	unix.Sync() // or a power cut leaves empty files behind
+	if err := disk.Sync(); err != nil { // or a power cut leaves empty files behind
+		return err
+	}
 	if isFirst {
 		err = errors.Join(os.RemoveAll(i.program), os.Rename(i.next(), i.program))
 	} else {

@@ -13,10 +13,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode"
 
+	"vps-control/internal/disk"
 	"vps-control/internal/project"
 )
 
@@ -112,9 +112,8 @@ func New(store Store, projects Projects, garage Garage, notice func(message stri
 }
 
 func diskFree() (int64, error) {
-	var disk syscall.Statfs_t
-	err := syscall.Statfs(Dir, &disk)
-	return int64(disk.Bavail) * int64(disk.Bsize), err
+	space, err := disk.Of(Dir)
+	return int64(space.Available), err
 }
 
 func refuse(format string, args ...any) error {

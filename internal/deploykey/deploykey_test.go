@@ -14,6 +14,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
+
+	"vps-control/internal/unixtest"
 )
 
 func TestCheck(t *testing.T) {
@@ -34,7 +36,7 @@ func TestOpenKeepsTheKeyPrivate(t *testing.T) {
 	if err != nil || !strings.HasPrefix(first.Public, "ssh-ed25519 ") {
 		t.Fatalf("%q, %v", first.Public, err)
 	}
-	if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(file); err != nil || !unixtest.HasMode(info, 0o600) {
 		t.Errorf("mode %v, %v", info.Mode(), err)
 	}
 	if again, err := Open(file); err != nil || again != first {
@@ -79,6 +81,7 @@ func server(t *testing.T) (address, host string) {
 }
 
 func TestRefusalsOfARealServer(t *testing.T) {
+	unixtest.Needs(t, "ulimit, for git")
 	if _, err := exec.LookPath("ssh"); err != nil {
 		t.Skip("needs ssh")
 	}
@@ -105,6 +108,7 @@ func TestRefusalsOfARealServer(t *testing.T) {
 }
 
 func TestGitTalksOnlyOneProtocol(t *testing.T) {
+	unixtest.Needs(t, "ulimit, for git")
 	key, err := Open(filepath.Join(t.TempDir(), "key"))
 	if err != nil {
 		t.Fatal(err)

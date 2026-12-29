@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"syscall"
+
+	"vps-control/internal/disk"
 )
 
 var fileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9@._-]{0,100}$`)
@@ -147,6 +149,10 @@ func copyOver(source, target *os.Root, name string) error {
 	if !info.Mode().IsRegular() {
 		return errors.New("This is not a plain file")
 	}
+	uid, gid, err := ownerOf(info)
+	if err != nil {
+		return err
+	}
 	const temporary = ".update.new"
 	if err := target.RemoveAll(temporary); err != nil {
 		return err
@@ -155,9 +161,8 @@ func copyOver(source, target *os.Root, name string) error {
 	if err != nil {
 		return err
 	}
-	owner := info.Sys().(*syscall.Stat_t)
 	_, err = io.Copy(out, in)
-	if err := errors.Join(err, out.Chown(int(owner.Uid), int(owner.Gid)), out.Chmod(info.Mode().Perm()), out.Close()); err != nil {
+	if err := errors.Join(err, out.Chown(uid, gid), out.Chmod(info.Mode().Perm()), out.Close()); err != nil {
 		return err
 	}
 	return target.Rename(temporary, name)
@@ -173,7 +178,6 @@ func sizeOf(paths []string) (total int64) {
 }
 
 func freeSpace(path string) (int64, error) {
-	var disk syscall.Statfs_t
-	err := syscall.Statfs(path, &disk)
-	return int64(disk.Bavail) * int64(disk.Bsize), err
+	space, err := disk.Of(path)
+	return int64(space.Available), err
 }

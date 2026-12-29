@@ -7,8 +7,9 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
+
+	"vps-control/internal/disk"
 )
 
 type Metrics struct {
@@ -51,8 +52,8 @@ func (m *Machine) Metrics() (Metrics, error) {
 		raw, err := os.ReadFile(path)
 		files[i], errs = string(raw), append(errs, err)
 	}
-	var disk syscall.Statfs_t
-	errs = append(errs, syscall.Statfs("/", &disk))
+	space, err := disk.Of("/")
+	errs = append(errs, err)
 	if err := errors.Join(errs...); err != nil {
 		return Metrics{}, err
 	}
@@ -70,10 +71,8 @@ func (m *Machine) Metrics() (Metrics, error) {
 	if up := parseFloats(files[3], 1); len(up) == 1 {
 		out.UptimeSec = int64(up[0])
 	}
-	// Like df: blocks reserved for root count as neither used nor available.
-	block := uint64(disk.Bsize)
-	out.DiskUsed = (disk.Blocks - disk.Bfree) * block
-	out.DiskTotal = out.DiskUsed + disk.Bavail*block
+	out.DiskUsed = space.Used
+	out.DiskTotal = space.Used + space.Available
 
 	m.mu.Lock()
 	defer m.mu.Unlock()

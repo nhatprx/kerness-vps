@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"vps-control/internal/unixtest"
 )
 
 // fakeIncus answers like the daemon does and remembers what it was asked. Real behaviour is tested on a VPS.
@@ -217,6 +219,7 @@ func TestCPUPercent(t *testing.T) {
 }
 
 func TestMissingIncus(t *testing.T) {
+	unixtest.Needs(t, "a system that tells a missing socket from one that nobody listens to")
 	m := New(filepath.Join(t.TempDir(), "none"), nil)
 	if _, err := m.List(t.Context()); err == nil || !strings.Contains(err.Error(), "Incus is not installed") {
 		t.Errorf("err = %v", err)

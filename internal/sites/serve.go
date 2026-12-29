@@ -28,7 +28,7 @@ const (
 )
 
 // Socket is where the web server answers for a site.
-func Socket(name string) string { return filepath.Join(Sockets, name+".sock") }
+func Socket(name string) string { return Sockets + "/" + name + ".sock" }
 
 // Serve is the web server for all sites. It runs as a user of its own that can read their files and nothing else, and
 // follows the folders in Public, so that nobody has to give it orders.

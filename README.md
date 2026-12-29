@@ -248,7 +248,7 @@ Use **WSL 2 with Ubuntu**. The dashboard is a Linux program and does not compile
 wsl --install -d Ubuntu
 ```
 
-Then, inside Ubuntu, install Git, the [GitHub CLI](https://cli.github.com), Go 1.27.4 or newer and Node.js 24 or newer, and get the code. Keep it in the Linux home folder: `/mnt/c` is slow.
+Then, inside Ubuntu, install Git, the [GitHub CLI](https://cli.github.com), Go 1.27.5 or newer and Node.js 24 or newer, and get the code. Keep it in the Linux home folder: `/mnt/c` is slow.
 
 ```sh
 gh auth login

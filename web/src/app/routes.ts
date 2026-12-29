@@ -1,4 +1,4 @@
-import { Archive, Boxes, Cog, Container, Database, Globe, LayoutDashboard, MonitorSmartphone, ScrollText, Server, Settings, SquareTerminal, Users, UsersRound } from 'lucide-react'
+import { Archive, Boxes, Cloud, Cog, Container, Database, Globe, LayoutDashboard, MonitorSmartphone, ScrollText, Server, Settings, SquareTerminal, Users, UsersRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 /** The sidebar, from top to bottom. Pages are for the owner, unless they say `forMembers`. */
@@ -21,6 +21,7 @@ const GROUPS = [
     { id: 'people', name: 'People', icon: Users },
     { id: 'devices', name: 'Devices', icon: MonitorSmartphone },
     { id: 'events', name: 'Events', icon: ScrollText },
+    { id: 'cloudflare', name: 'Cloudflare', icon: Cloud },
     { id: 'settings', name: 'Settings', icon: Settings },
   ] },
 ] as const
@@ -40,6 +41,24 @@ function read(isOwner: boolean): Route {
   const pages = groupsFor(isOwner || project !== null).flatMap(group => group.pages)
   const page = pages.find(one => one.id === id) ?? pages[0]!
   return { page, project, site: page.id === 'sites' ? name : null }
+}
+
+const PLACE = 'place-before-cloudflare'
+
+/** Goes to the page Cloudflare, and keeps in mind where from. It is kept by the browser, because signing in leaves the dashboard. */
+export function goToCloudflare() {
+  try { sessionStorage.setItem(PLACE, location.hash) } catch { /* The browser forbids storage: the owner finds the way back alone. */ }
+  location.hash = 'cloudflare'
+}
+
+/** Where the owner was before, once: a page of the owner such as '#projects', or null. */
+export function placeBefore(): string | null {
+  try {
+    const place = sessionStorage.getItem(PLACE)
+    sessionStorage.removeItem(PLACE)
+    const id = place?.startsWith('#') && place.slice(1).split('/')[0]
+    return id && id !== 'cloudflare' && groupsFor(true).some(({ pages }) => pages.some(page => page.id === id)) ? place : null
+  } catch { return null }
 }
 
 /** Sites follow the same rule. */

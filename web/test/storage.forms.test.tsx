@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { expect, test } from 'vitest'
 import { StoragePage } from '../src/pages/StoragePage.tsx'
+import { noCloudflare } from './samples.ts'
 import { refuse, type Answers } from './server.ts'
 import { alertText, button, click, dialog, held, row, start, type } from './submitting.tsx'
 
@@ -131,18 +132,27 @@ test('a project is connected and disconnected, and nothing else is offered meanw
   ])
 })
 
-test('a public address is added as a host name, with the token only in the body', async () => {
+test('a public address is added as a host name', async () => {
   const wait = held()
   const sent = await open('Public', { 'PUT /storage/domains/cdn.example.com': wait.answer })
   await waitFor(() => row('files.example.com'))
   click('Add address')
   type('Domain', ' https://CDN.example.com/path ')
-  type('Cloudflare token', ' tok ')
   click('Add', dialog())
   expect(button('Add', dialog()).disabled).toBe(true)
   wait.release()
   await closed()
-  expect(sent()).toEqual([{ method: 'PUT', path: '/storage/domains/cdn.example.com', body: { token: 'tok' } }])
+  expect(sent()).toEqual([{ method: 'PUT', path: '/storage/domains/cdn.example.com', body: { takeOver: false } }])
+})
+
+test('without Cloudflare the page for it is offered instead of the form', async () => {
+  await open('Public', { 'GET /cloudflare': noCloudflare })
+  await waitFor(() => row('files.example.com'))
+  click('Add address')
+  await waitFor(() => expect(dialog().queryByLabelText('Domain')).toBeNull())
+  expect(dialog().queryByRole('button', { name: 'Add' })).toBeNull()
+  click('Connect Cloudflare', dialog())
+  expect(location.hash).toBe('#cloudflare')
 })
 
 test('an address that cannot be set up keeps the form', async () => {

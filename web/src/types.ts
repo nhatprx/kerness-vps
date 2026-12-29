@@ -69,9 +69,28 @@ export interface ProjectList {
   images: { id: string; label: string }[]
 }
 
-/** A domain name that leads to a port of a project, to a site, or to Storage. */
-export interface Domain { name: string; project?: string; port?: number; site?: string; storage?: boolean }
-export interface DomainState { domains: Domain[]; hasToken: boolean; connected: boolean; error: string | null }
+/** A domain name that leads to a port of a project, to a site, to Storage, or to Agent Pool. */
+export interface Domain { name: string; project?: string; port?: number; site?: string; storage?: boolean; pool?: boolean }
+export interface DomainState { domains: Domain[]; connected: boolean; error: string | null }
+
+/** How the VPS uses the Cloudflare account of the owner. Asking for it does not ask Cloudflare. */
+export interface CloudflareState {
+  /** '' while it is not connected. */
+  kind: '' | 'oauth' | 'token'
+  /** There is an OAuth client. Without one, only an API token works. */
+  canSignIn: boolean
+  /** The ID of a client that the owner made, or ''. */
+  ownClient: string
+  since: number
+  /** What is wrong, such as that Cloudflare ended the connection. `kind` stays as it was then. */
+  error: string | null
+  zones: CloudflareZone[]
+  /** Where a token is made with the permissions filled in, for the account and for the person. */
+  tokenPage: string
+  userTokenPage: string
+}
+/** A domain at Cloudflare. Its status is 'active' once it can be used. */
+export interface CloudflareZone { name: string; account: string; status: string }
 
 /** What the owner decides about a static site. An empty command publishes the files as they are. */
 export interface SiteConfig {
@@ -205,9 +224,9 @@ export interface UpdateRun {
   at: number
 }
 
+/** Auto-update IP. `name` is '' while it is off. */
 export interface DynDNS {
   name: string
-  hasToken: boolean
   ip: string
   error: string | null
 }

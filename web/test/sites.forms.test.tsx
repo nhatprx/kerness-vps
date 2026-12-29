@@ -1,9 +1,10 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { expect, test } from 'vitest'
+import { placeBefore } from '../src/app/routes.ts'
 import { SitePage } from '../src/pages/SitePage.tsx'
 import { SitesPage } from '../src/pages/SitesPage.tsx'
 import type { DomainState, Site } from '../src/types.ts'
-import { answers } from './samples.ts'
+import { answers, noCloudflare } from './samples.ts'
 import { refuse, type Answers } from './server.ts'
 import { alertText, button, click, dialog, held, row, start, type } from './submitting.tsx'
 
@@ -165,7 +166,7 @@ test('a domain of a site is added without a port, and is blocked while busy', as
   await screen.findByText(/^www.example.com is set up/)
   // The window stays for the next one.
   expect(dialog('Domains of docs').getByLabelText<HTMLInputElement>('Domain').value).toBe('')
-  expect(sent()).toEqual([{ method: 'PUT', path: '/sites/docs/domains/www.example.com', body: { token: '' } }])
+  expect(sent()).toEqual([{ method: 'PUT', path: '/sites/docs/domains/www.example.com', body: { takeOver: false } }])
 })
 
 test('a refused domain stays typed, and a domain is removed from its own site', async () => {
@@ -183,17 +184,17 @@ test('a refused domain stays typed, and a domain is removed from its own site', 
   expect(sent().at(-1)).toEqual({ method: 'DELETE', path: '/sites/docs/domains/docs.example.com', body: undefined })
 })
 
-test('the first domain needs a token of Cloudflare', async () => {
-  const sent = start(<SitesPage />, { 'GET /domains': { ...web, hasToken: false, domains: [] }, 'PUT /sites/docs/domains/a.example.com': { ok: true } })
+test('the first domain needs Cloudflare, and the way there is offered instead of the form', async () => {
+  start(<SitesPage />, { 'GET /domains': { ...web, domains: [] }, 'GET /cloudflare': noCloudflare })
   await screen.findByRole('table', { name: 'Sites' })
   await waitFor(() => { click('Domains', row('docs')); dialog() })
-  type('Domain', 'a.example.com')
-  click('Save')
-  expect(sent()).toEqual([])
-  type('Cloudflare token', 'tok')
-  click('Save')
-  await screen.findByText(/^a.example.com is set up/)
-  expect(sent()).toEqual([{ method: 'PUT', path: '/sites/docs/domains/a.example.com', body: { token: 'tok' } }])
+  await screen.findByText(/^Connect the VPS with your Cloudflare account first/)
+  expect(screen.queryByLabelText('Domain')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+  location.hash = 'sites'
+  click('Connect Cloudflare', dialog())
+  expect(location.hash).toBe('#cloudflare')
+  expect(placeBefore()).toBe('#sites')
 })
 
 test('a domain that leads to a deleted site can be removed', async () => {

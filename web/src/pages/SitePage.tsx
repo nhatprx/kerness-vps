@@ -10,7 +10,7 @@ import { Loading, Notice } from '../ui/Notice.tsx'
 import { Facts, Panel } from '../ui/Panel.tsx'
 import { Status } from '../ui/Status.tsx'
 import { Table, TwoLines } from '../ui/Table.tsx'
-import { DomainLink } from './ProjectDomains.tsx'
+import { DomainLink } from './DomainParts.tsx'
 import { canPreview, previewOf, SiteState, useSiteActions } from './SiteParts.tsx'
 
 const STATES = {

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { api } from '../lib.ts'
 import type { PoolState } from '../types.ts'
 import { Button, buttonClass } from '../ui/Button.tsx'
@@ -6,6 +6,7 @@ import { LabelledField, LabelledSelect } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
 import { Notice } from '../ui/Notice.tsx'
 import { Panel } from '../ui/Panel.tsx'
+import { Step } from '../ui/Step.tsx'
 import { useToast } from '../ui/toast.tsx'
 import { useAction, useCopy, useWhileShown } from '../ui/useAction.ts'
 
@@ -79,13 +80,6 @@ function Steps({ publicKey, repository, onRepository, last }: { publicKey: strin
     </ol>
   )
 }
-
-const Step = ({ number, children }: { number: number; children: ReactNode }) => (
-  <li className="flex gap-3">
-    <span aria-hidden className="flex size-5 shrink-0 items-center justify-center rounded-full border border-line-strong text-micro text-text tabular-nums">{number}</span>
-    <div className="min-w-0 flex-1">{children}</div>
-  </li>
-)
 
 export function RemovePool({ isOnlyAccounts = false, onChanged, onClose }: { isOnlyAccounts?: boolean; onChanged: () => Promise<void>; onClose: () => void }) {
   const [accounts, setAccounts] = useState(isOnlyAccounts ? 'delete' : 'keep')

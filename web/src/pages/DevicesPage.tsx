@@ -11,6 +11,7 @@ import { Status } from '../ui/Status.tsx'
 import { Table, TwoLines } from '../ui/Table.tsx'
 import { useToast } from '../ui/toast.tsx'
 import { useAction, useWhileShown } from '../ui/useAction.ts'
+import { CloudflareNotice, DomainField, hostOf, useCloudflare, useSetDomain } from './DomainParts.tsx'
 
 export interface NewKey { name: string; file: string }
 
@@ -102,20 +103,23 @@ function EditAddress({ onClose }: { onClose: () => void }) {
 function FollowAddress({ onClose }: { onClose: () => void }) {
   const [state, setState] = useState<DynDNS | null>(null)
   const [name, setName] = useState('')
-  const [token, setToken] = useState('')
-  const { isPending, run } = useAction()
+  const cloudflare = useCloudflare()
+  const { isPending: isLoading, run } = useAction()
+  const { isPending: isSaving, set, question, answer } = useSetDomain()
   const close = useWhileShown(onClose)
+  const host = hostOf(name)
   // Save waits for this, because the name is empty until then, and saving that would turn it off.
   useEffect(() => { void run(async () => { const now = await api<DynDNS>('/dyndns'); setState(now); setName(now.name) }) }, [])
-  const save = () => run(async () => { await api('/dyndns', 'PUT', { name: name.trim(), token: token.trim() }); close() }, name.trim() ? 'Auto-update IP is on' : 'Auto-update IP is off')
+  const save = () => set({ name: host, path: '/dyndns', body: { name: host }, success: host ? 'Auto-update IP is on' : 'Auto-update IP is off', then: close })
+  if (question) return <ConfirmModal confirmation={question} onClose={answer} />
+  // What is on can be turned off without Cloudflare.
+  const isPossible = !cloudflare.isMissing || !!state?.name
   return (
-    <Modal title="Auto-update IP" submitLabel="Save" isPending={isPending || !state} onSubmit={save} onClose={onClose}>
+    <Modal title="Auto-update IP" submitLabel={isPossible ? 'Save' : undefined} isPending={isLoading || isSaving || !state || (cloudflare.isMissing && !!host)} onSubmit={save} onClose={onClose}>
       <p className="text-mini text-text-secondary">Your internet provider can change the IP of your home. The VPS then writes the new IP to a domain name on Cloudflare, so devices away from home can still find the VPS.</p>
       {state?.name && <p role="status" className="text-mini text-text-secondary">{state.error ?? (state.ip ? `Now points to ${state.ip}` : 'Checking…')}</p>}
-      <LabelledField label="Domain name" hint="A name that is not used for anything else. Leave empty to turn this off." placeholder="vps.example.com"
-        autoComplete="off" autoCapitalize="none" spellCheck={false} value={name} onChange={e => setName(e.target.value)} />
-      <LabelledField label="Cloudflare token" type="password" hint={state?.hasToken ? 'Saved. Leave empty to keep it.' : 'Create it in Cloudflare → My Profile → API Tokens, with the permissions Zone:Read and DNS:Edit for this domain only.'}
-        autoComplete="off" value={token} onChange={e => setToken(e.target.value)} />
+      <CloudflareNotice cloudflare={cloudflare} />
+      {isPossible && <DomainField label="Domain name" hint="A name that is not used for anything else. Leave empty to turn this off." placeholder="vps.example.com" zones={cloudflare.zones} value={name} onChange={setName} />}
     </Modal>
   )
 }

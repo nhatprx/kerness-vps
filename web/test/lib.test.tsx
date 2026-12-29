@@ -30,10 +30,16 @@ test('api sends JSON only when there is something to send', async () => {
 
 test('api passes on the reason of the server, with the status', async () => {
   serve({ 'GET /named': refuse(409, 'Needs a restart'), 'GET /unnamed': refuse(500), 'GET /page': () => new Response('<html>', { status: 502 }) })
-  await expect(api('/named')).rejects.toEqual(new ApiError(409, 'Needs a restart'))
+  await expect(api('/named')).rejects.toEqual(new ApiError(409, 'Needs a restart', { error: 'Needs a restart' }))
   await expect(api('/named')).rejects.toMatchObject({ status: 409 })
   await expect(api('/unnamed')).rejects.toThrow('Error 500')
   await expect(api('/page')).rejects.toThrow('Error 502')
+})
+
+test('api passes on what else comes with an error', async () => {
+  serve({ 'PUT /name': () => Response.json({ error: 'Of another VPS', otherVPS: true }, { status: 409 }), 'GET /page': () => new Response('<html>', { status: 502 }) })
+  await expect(api('/name', 'PUT')).rejects.toMatchObject({ status: 409, body: { otherVPS: true } })
+  await expect(api('/page')).rejects.toMatchObject({ body: {} })
 })
 
 test('api says so when the dashboard cannot be reached', async () => {

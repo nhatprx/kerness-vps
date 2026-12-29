@@ -429,9 +429,6 @@ func (in installer) agentDir() string { return filepath.Join(in.pc.programFiles,
 
 func (in installer) update(ctx context.Context) error {
 	p := plan{Name: usualName}
-	if err := in.prepare(); err != nil {
-		return err
-	}
 	facts, _, isThere, err := in.look(ctx, p)
 	switch {
 	case err != nil:
@@ -443,6 +440,9 @@ func (in installer) update(ctx context.Context) error {
 	}
 	if _, err := os.Stat(filepath.Join(in.agentDir(), agentKey)); errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("There is a virtual machine called %s already, but this PC has no key for it. To start over, delete it in PowerShell:\n%s", p.Name, in.removeCommand())
+	}
+	if err := in.prepare(); err != nil {
+		return err
 	}
 	const updating = "Update the programs on this PC"
 	steps := in.screen.Steps(updating)

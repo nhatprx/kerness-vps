@@ -120,7 +120,8 @@ func (in installer) connect(ctx context.Context, keyFile string) (isDone bool, e
 // removeCommand is what to type into PowerShell to start over.
 func (in installer) removeCommand() string { return fmt.Sprintf(`  & "%s" delete`, in.pc.self) }
 
-// prepare makes the folder of setup. Only what installs something calls this: looking and removing leave nothing behind.
+// prepare makes the folder of setup. Only what installs something calls this, and only when nothing speaks against it any
+// more: by this folder, isHere knows that an installation has begun.
 func (in installer) prepare() error { return in.pc.privateDir(in.dir, "") }
 
 func (in installer) add(ctx context.Context, o options) error {
@@ -133,8 +134,10 @@ func (in installer) add(ctx context.Context, o options) error {
 func (in installer) resume(ctx context.Context) error { return in.run(ctx, true) }
 
 func (in installer) run(ctx context.Context, resume bool) error {
-	if err := in.prepare(); err != nil {
-		return err
+	if exists(in.dir) { // nobody shall answer all questions before he hears that the folder is not ours
+		if err := in.prepare(); err != nil {
+			return err
+		}
 	}
 	screen := in.screen
 	screen.Card(product, version, terminal.Row{Text: "Your own server, on this PC."})
@@ -178,6 +181,9 @@ func (in installer) run(ctx context.Context, resume bool) error {
 		screen.Card("Ready", "", terminal.Row{Name: "Name", Text: p.Server.Name}, terminal.Row{Name: "Drive", Text: drive.Letter + ":  " + drive.String()},
 			terminal.Row{Name: "Passwords", Text: passwords})
 		screen.Wait("Press Enter to install, or close this window to stop.")
+	}
+	if err := in.prepare(); err != nil {
+		return err
 	}
 	if !facts.HyperV {
 		raw, err := json.Marshal(p)

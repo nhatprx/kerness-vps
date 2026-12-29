@@ -202,6 +202,9 @@ func TestThePlanOutlivesTheRestart(t *testing.T) {
 	drives := fmt.Sprintf(`{"result":[{"letter":"C","kind":"SSD","free":%d,"size":%[1]d,"isSystem":true},{"letter":"D","kind":"HDD","free":%[1]d,"size":%[1]d}]}`, 100*gigabyte)
 	answers := map[string]string{"facts": noHyperV, "drives": drives, "resume": broken}
 	in, requests := onPC(t, "Bad Name\nhome\n2\n"+password+"\n"+password+"\n\n\n", answers)
+	if err := os.Remove(in.dir); err != nil { // the first time, there is none
+		t.Fatal(err)
+	}
 	wantError(t, in.run(t.Context(), false), "broken")
 	if got := actions(requests()); got != "facts drives enable resume" {
 		t.Errorf("did %s", got)
@@ -249,6 +252,18 @@ func TestNothingBeginsOnTheWrongPC(t *testing.T) {
 	wantError(t, in.run(t.Context(), false), "network cable")
 	if got := actions(requests()); strings.Contains(got, "create") || strings.Contains(got, "enable") {
 		t.Errorf("did %s", got)
+	}
+	// Such a PC does not count as one with an installation. The folder is only there when one has begun.
+	in, _ = onPC(t, "", map[string]string{"facts": strings.Replace(goodPC, "Professional", "Core", 1)})
+	t.Setenv("AppData", t.TempDir()) // or VPS Connect of whoever runs this test counts
+	if err := os.Remove(in.dir); err != nil {
+		t.Fatal(err)
+	}
+	for name, begin := range map[string]func() error{"add": func() error { return in.add(t.Context(), options{}) }, "update": func() error { return in.update(t.Context()) }} {
+		wantError(t, begin(), "Windows Home")
+		if isThere(in.dir) || in.isHere() {
+			t.Errorf("%s was refused, and left its folder", name)
+		}
 	}
 	// The task at sign-in goes even when Hyper-V does not work, or it would come back every time.
 	in, requests = onPC(t, "", map[string]string{"facts": goodPC, "ready": broken})

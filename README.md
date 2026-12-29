@@ -1,212 +1,97 @@
 # VPS Control
 
-Dashboard quản lý một VPS Linux, chạy ngay trong VPS đó. Mỗi dự án của bạn là một máy Linux nhỏ, có CPU, RAM, ổ đĩa và mạng riêng. Không cần tài khoản hay dịch vụ nào khác.
+VPS Control turns a Windows PC into the home of your own Linux server, and gives that server a dashboard. Each of your projects gets a small Linux machine of its own, with its own CPU, memory, disk and network. The dashboard is reachable only through an encrypted tunnel that is part of the program: there is no account to create and no company in the middle.
+
+- [How it works](#how-it-works)
+- [Install](#install)
+- [Connect a device](#connect-a-device)
+- [Use the dashboard](#use-the-dashboard)
+- [Operate the VPS](#operate-the-vps)
+- [Security](#security)
+- [Develop](#develop)
+- [Handover: where the project stands](#handover-where-the-project-stands)
+
+## How it works
 
 ```
-Mac, Windows: vps-connect ── WireGuard, cổng UDP 51820 ──> VPS: vps-control ──> project (Incus)
-              http://localhost:8787                             │
-Windows chứa VPS: vps-agent ── WireGuard ───────────────────────┘  đổi CPU, RAM của VPS
+Your computers:  vps-connect ── WireGuard, UDP 51820 ──> VPS: vps-control ──> projects (Incus)
+                 http://localhost:8787                        │
+Windows host:    vps-agent ──── WireGuard ────────────────────┘  changes the CPU and memory of the VPS
 ```
 
-| Chương trình | Chạy ở đâu | Để làm gì |
+| Program | Runs on | Job |
 |---|---|---|
-| `vps-control` | VPS | Dashboard, có sẵn WireGuard bên trong |
-| `vps-connect` | Mac, Windows, Linux | Mở dashboard bằng file khóa của thiết bị |
-| `vps-setup` | Máy Windows | Bộ cài: tạo VPS và cài hai chương trình còn lại trên Windows |
-| `vps-agent` | Máy Windows chứa VPS | Gửi CPU, RAM, ổ đĩa, nhiệt độ của máy Windows; đổi vCPU và RAM của VPS qua Hyper-V |
+| `vps-control` | The VPS | The dashboard, with WireGuard built in |
+| `vps-connect` | Windows, macOS, Linux | Opens the dashboard at `http://localhost:8787` with the key file of a device |
+| `vps-setup` | The Windows host | Installs, updates and removes everything |
+| `vps-agent` | The Windows host | A Windows service. Reports CPU, memory, disk and temperature, and changes the resources of the VPS through Hyper-V |
+| `vps-release` | Your development machine | Signs new versions |
 
-Dashboard làm được: tạo và quản lý project, sao lưu tự động, kho file S3 riêng, dùng chung tài khoản Claude và Codex qua Agent Pool, đổi tài nguyên của VPS, xem số liệu và lịch sử 7 ngày, terminal, Docker, dịch vụ hệ thống, theo dõi web, cảnh báo Telegram, tài khoản cho người khác trong nhóm, quản lý thiết bị, nhật ký thao tác.
+The VPS is an Ubuntu 26.04 virtual machine in Hyper-V. Inside it, [Incus](https://linuxcontainers.org/incus/) runs the projects on ZFS, [Garage](https://garagehq.deuxfleurs.fr) stores files, [restic](https://restic.net) makes backups, and `cloudflared` brings visitors to public websites.
 
-## Cài đặt
+**What it depends on.** Private access needs nothing but your own programs. These parts use an outside service, and only when you turn them on:
 
-Trên máy Windows, mở **PowerShell** và dán:
+| Part | Service |
+|---|---|
+| Public domain names, Auto-update IP | Cloudflare |
+| Updates, Sites, installing Agent Pool | GitHub |
+| Backups outside the VPS | Any S3-compatible storage |
+| Alerts | Telegram |
+
+## Install
+
+**You need:** Windows 10 or 11 Pro (64-bit), virtualization turned on in the BIOS, 8 GB of memory, a built-in drive with 60 GB of free space, and a network cable.
+
+1. Sign in to GitHub and download `vps-setup.exe` from the [releases](https://github.com/nhatprx/vps-setup/releases). The repository is private, so the link shows an error to everybody else. Take the release marked *Latest*.
+2. Double-click it, and press **Yes** when Windows asks. If Windows warns about an unknown program, choose *More info*, *Run anyway*.
+3. Answer the questions: the name of the server, the drive, a password for the dashboard, and a password for root.
+4. Windows restarts once to turn on Hyper-V. Sign in again, and setup goes on by itself. It opens the dashboard when it is done.
+
+The password of root is for the window of the VPS in Hyper-V Manager, in case the dashboard ever fails. SSH only accepts keys.
+
+If the `vps-setup` repository is ever made public, this line in PowerShell does the same:
 
 ```powershell
 irm https://raw.githubusercontent.com/nhatprx/vps-setup/main/cai.ps1 | iex
 ```
 
-Khi kho [vps-setup](https://github.com/nhatprx/vps-setup) đang để riêng tư thì dòng trên không tải được. Hãy đăng nhập GitHub trong trình duyệt, tải `vps-setup.exe` ở [trang phát hành](https://github.com/nhatprx/vps-setup/releases) rồi bấm đúp. Nếu Windows báo chương trình lạ, chọn *More info*, *Run anyway*.
-
-Bấm **Yes** khi Windows hỏi quyền. Bộ cài (tiếng Anh) hỏi tên máy chủ, ổ đĩa để cài, mật khẩu dashboard và mật khẩu root. Mật khẩu root chỉ dùng ở cửa sổ của máy ảo trong Hyper-V Manager, khi dashboard hỏng: SSH chỉ nhận khóa. Windows khởi động lại một lần để bật Hyper-V, sau khi đăng nhập thì bộ cài tự chạy tiếp và mở dashboard khi xong.
-
-**Cần có:** Windows 10 hoặc 11 bản Pro 64-bit, ảo hóa bật trong BIOS, 8 GB RAM, một ổ gắn trong còn trống 60 GB, máy cắm dây mạng.
-
-Trong bộ cài và kho đó không có khóa hay mật khẩu nào, tất cả được tạo trên máy của bạn.
-
-| Muốn | Cách làm |
+| To | Do this |
 |---|---|
-| Cập nhật chương trình trên Windows | Chạy lại đúng dòng trên, hoặc tải và mở `vps-setup.exe` mới, chọn *Update* |
-| Gỡ sạch VPS khỏi máy | Windows *Settings*, *Apps*, *VPS Control*, *Uninstall*; hoặc mở `vps-setup.exe`, chọn *Remove* |
-| Thử bộ cài mà không đụng VPS chính | Chạy `$env:VPS_SETUP='-name vps-test'` trước, rồi chạy dòng trên |
-| Xóa một VPS thử và toàn bộ dữ liệu của nó | Chạy `$env:VPS_SETUP='-remove -name vps-test'` trước, rồi chạy dòng trên |
+| Update the programs on Windows | Open a newer `vps-setup.exe` and choose *Update* |
+| Update the VPS | In the dashboard: *Settings*, *Update*. See [Updates](#updates) |
+| Try setup next to an existing VPS | In PowerShell as administrator: `.\vps-setup.exe -name vps-test` |
+| Remove that trial VPS | `.\vps-setup.exe -remove -name vps-test` |
+| Remove everything | Windows *Settings*, *Apps*, *VPS Control*, *Uninstall*. Or open `vps-setup.exe` and choose *Remove* |
 
-### Thêm máy Mac
+**Removing deletes the VPS with all of its data**, the programs on Windows, the virtual network switch and the downloads. You have to type `delete` to agree. Hyper-V stays on, and Windows still does not go to sleep by itself: change both in the settings of Windows. Copies of your data outside the VPS stay.
 
-1. Dashboard trên Windows, trang *Devices*, *Add device*, tải file khóa và chép sang Mac.
-2. Trên Mac, trong thư mục project này (cần Go 1.27):
+## Connect a device
+
+Every device needs a key file of its own. In the dashboard, open *Devices*, choose *Add device*, and download the file. It is shown only once. Move it to the device, for example with a USB stick, then delete the copy. Treat it like the key to your house: never send it in a chat, and never put it in git.
+
+**Windows, macOS, Linux:** use `vps-connect`. The Windows host has it already. For another computer, build it from this repository (see [Develop](#develop)):
 
 ```sh
-mkdir -p bin && go build -o bin/vps-connect ./cmd/vps-connect
-bin/vps-connect install FILE_KHÓA.conf
+go build -o bin/vps-connect ./cmd/vps-connect
+bin/vps-connect install DEVICE.conf    # Windows and macOS: runs in the background, always
+bin/vps-connect DEVICE.conf            # Linux, or only until you close the window
 ```
 
-Từ đó chỉ cần mở http://localhost:8787. Gỡ bằng `bin/vps-connect uninstall`.
+Then open http://localhost:8787. Remove it with `vps-connect uninstall`.
 
-### Vào từ ngoài
+**Phones and tablets:** install the official [WireGuard](https://www.wireguard.com/install/) app, import the key file, turn the connection on, and open `http://10.213.77.1`. The app is open source and needs no account.
 
-1. Nhà mạng phải cấp IP public. Nếu IP của modem bắt đầu bằng `100.64` đến `100.127` thì đó là IP dùng chung, hãy gọi nhà mạng.
-2. Trên modem: giữ cố định IP cho VPS, và chuyển cổng **UDP 51820** tới IP đó. VPS luôn dùng MAC `00:15:5D:01:04:01`, nên cài lại không phải chỉnh modem.
-3. Trên dashboard, trang *Devices*: bật *Auto-update IP* với một tên miền ở Cloudflare, hoặc nhập IP ở *VPS address*.
+**Away from home:**
 
-## Sử dụng
+1. Your internet provider has to give you a public IP. An address between `100.64.x.x` and `100.127.x.x` on your router is a shared one: ask the provider to change it.
+2. On the router, reserve the IP of the VPS and forward **UDP 51820** to it. The VPS always uses the MAC address `00:15:5D:01:04:01`, so this survives a new installation.
+3. On the page *Devices*, turn on *Auto-update IP* with a domain at Cloudflare, or enter your IP under *VPS address*.
 
-**Tài nguyên của VPS** nằm ở trang *Host*. VPS dùng ít thì trả RAM lại cho Windows, cần nhiều thì tăng dần tới mức tối đa. Nới rộng khoảng RAM có tác dụng ngay. Đổi số vCPU hoặc thu hẹp khoảng RAM thì VPS phải tắt rồi bật lại, dashboard sẽ hỏi trước.
+Do this before you create key files, because the address is written into them. `vps-connect` and the agent learn new addresses by themselves. In the WireGuard app you have to change the line `Endpoint` by hand.
 
-**Project:**
-
-- CPU, RAM, ổ đĩa đổi được ngay khi project đang chạy. Ổ đĩa không giảm xuống dưới mức đang dùng.
-- Project ra được internet nhưng không tới được project khác, VPS, container Docker của VPS hay mạng trong nhà. Bên ngoài chỉ vào được những cổng bạn gắn tên miền.
-- Docker chạy được bên trong project.
-- Project mới tải hệ điều hành từ images.linuxcontainers.org.
-- Xóa project là xóa hết dữ liệu và mọi snapshot của nó. Bản sao ngoài VPS thì vẫn còn, xem *Sao lưu*.
-
-**Đưa web ra internet:** trang *Projects*, menu *Domains* của project. Nhập tên miền và cổng mà app đang nghe, ví dụ `shop.example.com` và `3000`. Khách vào bằng HTTPS, modem không phải mở cổng nào.
-
-- Tên miền chính phải đang dùng Cloudflare. HTTPS miễn phí chỉ có cho `example.com` và tên một cấp như `shop.example.com`.
-- Lần đầu cần một API token của Cloudflare (*My Profile*, *API Tokens*, *Create Custom Token*) với ba quyền: `Account, Cloudflare Tunnel, Edit`, `Zone, Zone, Read` và `Zone, DNS, Edit`. Chỉ chọn đúng tài khoản và tên miền cần dùng.
-- Tên đang dùng cho việc khác thì bị từ chối, không bao giờ bị ghi đè.
-- App nghe HTTP ở `127.0.0.1` hoặc `0.0.0.0` trong project đều được. App thấy khách đến từ `127.0.0.1`; IP thật nằm trong header `CF-Connecting-IP`.
-- Project tắt thì khách thấy trang lỗi của Cloudflare. Xóa project thì tên miền của nó cũng được gỡ.
-
-**Kho file (S3):** trang *Storage*. App trong project cất ảnh, tài liệu vào đó bằng thư viện S3 bất kỳ, giống Amazon S3.
-
-1. *Create bucket*: mỗi app một bucket, kèm giới hạn dung lượng.
-2. Tab *Keys*, *Create key*: chọn quyền chỉ đọc hoặc đọc và ghi cho từng bucket. Khóa bí mật chỉ hiện một lần, cùng đoạn cấu hình để chép vào app.
-3. Tab *Projects*, *Connect*: cho project đó gọi tới kho. App gọi `http://127.0.0.1:3900` ngay trong project, hoặc `http://172.17.0.1:3900` nếu app chạy trong Docker của project.
-
-- Muốn trình duyệt của khách tải file lên hoặc xuống bằng link có chữ ký: tab *Public*, thêm một tên miền ở Cloudflare. Khi tạo link, app dùng tên miền đó làm endpoint. Không có khóa hoặc link có chữ ký thì không ai mở được file.
-- Dung lượng đã hứa cho project không bao giờ được tính là chỗ trống của kho. Khi ổ đĩa sắp đầy, app chỉ đọc được, và bạn nhận cảnh báo.
-- Upload nhiều phần bị bỏ dở được tự xóa sau khoảng một ngày. File đã xóa trả lại chỗ trống sau khoảng 10 phút.
-- Mất điện thì kho không hỏng, nhưng file vừa tải lên trong khoảng nửa phút cuối có thể mất.
-- Chưa có: xem danh sách file trong dashboard, bucket công khai không cần link có chữ ký, phiên bản cũ của file (versioning).
-
-**Web tĩnh từ GitHub:** trang *Sites*, nút *Add site*. Nhập kho GitHub, nhánh, và loại web (Vite, Astro, HTML thường...). VPS xem kho mỗi phút một lần. Có commit mới thì tự build rồi đưa lên.
-
-- Kho riêng tư: dashboard tạo một khóa chỉ đọc, bạn dán vào GitHub theo hướng dẫn trên màn hình. Mỗi kho một khóa.
-- Build lỗi thì khách vẫn thấy bản cũ, và có thông báo ở trang *Events*. Bấm vào tên site để xem log hoặc quay lại bản trước. VPS giữ 5 bản gần nhất.
-- Gắn tên miền ở menu *Domains* của site, giống như project. Chưa có tên miền thì bấm *Open preview*, chỉ bạn xem được, trên máy có `vps-connect`. Bản `vps-connect` cũ phải được cài lại một lần.
-- Chỉ dành cho web tĩnh. App cần chạy server (API, Next.js SSR) thì dùng project.
-- Biến môi trường được lưu trên VPS và không hiện lại. Biến bắt đầu bằng `VITE_` nằm luôn trong web, ai cũng đọc được, nên không dùng cho mật khẩu.
-- Node.js 24, có npm, pnpm và Yarn. Mỗi lần build có tối đa 15 phút. Web tối đa 500 MB và 20.000 file. Không hỗ trợ submodule và Git LFS.
-- Lần build đầu tiên của mỗi tháng lâu hơn vài phút, vì VPS chuẩn bị lại máy build với các bản vá mới.
-
-### Sao lưu
-
-Trang *Backups*. Có hai lớp, và chúng chống hai loại sự cố khác nhau:
-
-| Lớp | Cứu được khi | Không cứu được khi |
-|---|---|---|
-| **Snapshot trên VPS**, tự chụp mỗi ngày | Xóa nhầm, app hỏng, cập nhật lỗi | Ổ đĩa hỏng, mất máy: snapshot nằm cùng ổ đĩa với project |
-| **Bản sao ngoài VPS**, mã hóa rồi gửi lên một bucket S3 | Cả những việc trên, và khi mất cả máy | Mất mật khẩu của bản sao |
-
-Snapshot chạy sẵn, không phải cài gì: 03:00 mỗi ngày, giữ 7 ngày. Đổi ở nút *Schedule*. VPS tắt đúng giờ đó thì nó làm bù khi bật lại. *Restore* trong menu của project có hai cách: tạo project mới bên cạnh, hoặc đưa chính project đó về lúc ấy (mất những gì đổi sau đó, kể cả các snapshot mới hơn).
-
-**Bật bản sao ngoài VPS** (nên làm ngay), tab *Outside the VPS*, *Set up*:
-
-1. Tạo một bucket riêng tư ở Cloudflare R2, Backblaze B2 hay dịch vụ S3 khác, và một khóa chỉ đọc và ghi được bucket đó. NAS ở nhà có S3 cũng được, nhập IP của nó với `http://`.
-2. Nhập vào dashboard, bấm *Connect*. Dashboard thử ngay và nói rõ nếu sai.
-3. Dashboard hiện **mật khẩu mã hóa**. Cất nó ở nơi khác máy này: trình quản lý mật khẩu, hoặc giấy. **Không có mật khẩu này thì bản sao là vô dụng khi máy hỏng, không ai khôi phục được.** Dashboard bắt nhập lại mật khẩu, rồi mới bắt đầu sao lưu.
-
-**Khi mất cả máy:** cài VPS mới như bình thường, vào *Backups*, *Set up* với đúng bucket và folder cũ, nhập mật khẩu đã cất ở ô *Password of existing backups*, rồi bấm *Restore everything*. Project, kho S3, cài đặt, tên miền, người dùng và web tĩnh trở lại. Chỉ làm khi máy cũ đã mất hẳn. Còn phải làm bằng tay: tạo file khóa mới cho các thiết bị (trang *Events* liệt kê), và đăng nhập lại Agent Pool. Mật khẩu dashboard là mật khẩu bạn đặt khi cài máy mới.
-
-- Database đang chạy được lưu như lúc vừa mất điện. PostgreSQL, MySQL và SQLite tự phục hồi từ trạng thái đó khi khởi động.
-- Lần sau chỉ gửi phần đã đổi. Mỗi lần chỉ sao lưu một thứ, với ưu tiên CPU thấp. ZFS không có ưu tiên ổ đĩa, nên nếu mạng nhà hay ổ đĩa chậm đi thì đặt giới hạn upload trong *Schedule*.
-- Mỗi tuần VPS xóa bản cũ, và tải ngẫu nhiên tối đa 500 MB về để kiểm tra. Lỗi, trễ hơn 12 giờ, hoặc không tới được bucket thì có cảnh báo.
-- Ổ đĩa của project còn dưới 10% thì VPS ngừng chụp snapshot và xóa dần snapshot tự động cũ nhất, vì khi đầy thì mọi project đều dừng.
-- Project đã xóa thì bản sao cuối vẫn giữ mãi, tới khi bạn chọn *Delete outside copies*.
-- Không sao lưu: Agent Pool (hai nơi giữ cùng một lần đăng nhập sẽ làm hỏng nhau), file web tĩnh đã build (build lại được), Docker chạy thẳng trên VPS, lịch sử số liệu.
-- Đang sao lưu hay khôi phục thì phải chờ xong mới cập nhật được VPS.
-
-**Chống xóa bản sao:** ai chiếm được VPS thì cũng có khóa của bucket, và xóa được bản sao. Dịch vụ lưu trữ chặn được việc đó:
-
-- Cloudflare R2: trong cài đặt của bucket, thêm ba *lock rule* bằng số ngày giữ bản sao, cho `vps/data/`, `vps/snapshots/` và `vps/keys/` (`vps` là folder đã chọn). Không khóa cả bucket, vì restic phải xóa được `vps/locks/` và `vps/index/`.
-- Backblaze B2: tạo khóa không có quyền `deleteFiles`, và đặt bucket giữ phiên bản cũ đủ số ngày đó. Khi đó xóa chỉ là ẩn đi.
-
-**Ổ đĩa thứ hai trên máy Windows** chưa dùng được. Cần thêm: agent tạo một ổ đĩa ảo trên ổ đó và gắn vào VPS, và VPS được phép định dạng, gắn nó. Nó cũng không chống được mất trộm, cháy hay mã độc trên Windows.
-
-**Thêm thiết bị** ở trang *Devices*. Mỗi file khóa chỉ tải được một lần. File đúng chuẩn WireGuard, nên điện thoại có thể dùng ứng dụng WireGuard chính thức rồi mở `http://10.213.77.1`.
-
-### Thêm người
-
-Trang *People*, nút *Add person*. Đặt tên, rồi chọn quyền trên từng project:
-
-| Quyền | Được làm |
-|---|---|
-| *No access* | Không thấy project đó |
-| *View* | Xem trạng thái, mức dùng và tên miền |
-| *Manage* | Thêm: bật, tắt, khởi động lại, mở terminal có toàn quyền bên trong project đó. Chỉ chủ VPS gắn được tên miền |
-
-Mọi thứ khác chỉ dành cho bạn: tạo và xóa project, đổi tài nguyên, trang *Host*, *Docker*, *Services*, *Agent Pool*, terminal của VPS, SSH, thiết bị, nhật ký, cài đặt.
-
-1. Dashboard hiện mật khẩu tạm, rồi file khóa cho thiết bị đầu tiên. Mỗi thứ chỉ hiện một lần. Đưa chúng bằng hai đường khác nhau, ví dụ file qua USB và mật khẩu qua điện thoại.
-2. Người đó cài ứng dụng [WireGuard](https://www.wireguard.com/install/), nhập file khóa, bật kết nối rồi mở `http://10.213.77.1`. Dùng `vps-connect` cũng được.
-3. Đăng nhập bằng tên và mật khẩu tạm trong vòng 3 ngày, rồi phải chọn mật khẩu riêng.
-
-Mỗi thiết bị thuộc về một người, và chỉ mở được tài khoản của người đó. Các thiết bị có từ trước là của bạn. Bớt quyền, *Disable* hay *Remove* có tác dụng ngay, kể cả với terminal đang mở. Nhưng những gì người đó đã để lại trong project (chương trình chạy nền, khóa SSH, mật khẩu họ biết) thì vẫn còn, nên hãy kiểm tra project sau khi cho ai đó nghỉ.
-
-## Agent Pool
-
-[Agent Pool](https://github.com/Rokotix/agent-pool) chạy trên VPS như một dịch vụ riêng, và hiện trong trang *Agent Pool* của dashboard. Các thiết bị của bạn dùng chung tài khoản Claude và Codex ở đó.
+**SSH** needs no open port. While `vps-connect` runs, the SSH server of the VPS is at `127.0.0.1`, port `8722`. A new VPS accepts no key yet: open *Terminal* in the dashboard and add your public key to `~/.ssh/authorized_keys`. Then put this into `~/.ssh/config`:
 
 ```
-Claude Code ── http://localhost:8789 ── vps-connect ── WireGuard ── vps-control ── Agent Pool ── Claude, Codex
-```
-
-**Cài:** mở trang *Agent Pool* và làm theo các bước ở đó. VPS tự tải Agent Pool từ GitHub, không cần máy Mac.
-
-1. Chép khóa của VPS hiện trên trang.
-2. Mở trang *Deploy keys* của kho Agent Pool trên GitHub, dán khóa vào, không chọn *Allow write access*.
-3. Bấm *Install*. Lần đầu mất vài phút vì phải cài thêm Node.js.
-
-**Cập nhật:** trang *Agent Pool* báo khi có bản mới, bấm *Update*. VPS tự xem mỗi 12 giờ, muốn xem ngay thì chọn *Check for updates* trong menu `…`. Tài khoản được giữ nguyên. Bản mới không chạy được, hoặc VPS mất điện giữa chừng, thì bản cũ chạy lại.
-
-**Dùng:**
-
-1. Trang *Agent Pool*, nút *Add account*. Với Claude: mở link, đăng nhập, dán mã vào. Với Codex: mở link, đăng nhập, trình duyệt dừng ở một trang không mở được, chép địa chỉ trang đó vào *Finish Codex sign-in* trong vòng 2 phút.
-2. *Create key* cho từng máy, rồi chép cấu hình vào Claude Code, VS Code hoặc Codex trên máy đó. Mục CLI, IDE và Desktop app trong Settings, Connect của Agent Pool là cho chính VPS, không dùng cho máy của bạn.
-
-Đăng nhập mới trên VPS thay vì chép dữ liệu từ Mac: hai nơi giữ cùng một lần đăng nhập sẽ làm hỏng nhau.
-
-**Bảo mật:** Agent Pool chỉ nghe trên `127.0.0.1` của VPS. Trang của nó cần thiết bị có file khóa và phiên đăng nhập dashboard. API cần thiết bị có file khóa và khóa riêng của Agent Pool. Token nằm trong `/var/lib/agent-pool`, chỉ dịch vụ này và root đọc được. Khóa để tải từ GitHub chỉ đọc được đúng một kho đó và không rời VPS. Chương trình chạy thẳng trên VPS, và container dùng `network_mode: host`, thì gọi được Agent Pool mà không cần khóa. Project và container thường thì không.
-
-**Gỡ:** menu `…`, *Remove*. Dashboard hỏi giữ hay xóa tài khoản. Sau đó xóa khóa cũ ở trang *Deploy keys* trên GitHub.
-
-## Vận hành
-
-Các lệnh có `sudo` chạy trên VPS.
-
-| Việc | Cách làm |
-|---|---|
-| Cập nhật VPS | Trang *Settings*, nút *Update*. Xem phần dưới |
-| Cập nhật VPS khi dashboard hỏng, hoặc thử code chưa phát hành | Trên Mac: `deploy/deploy.sh vps@vps`. Cần Go 1.27, Node.js 22.18 trở lên và SSH vào VPS (xem dưới). Mật khẩu và dữ liệu được giữ nguyên |
-| Phát hành phiên bản mới | Trên Mac: viết điểm mới vào `deploy/notes.txt`, rồi `deploy/release.sh --publish` |
-| Đổi khóa của agent | Trang *Host*: tạo file khóa mới, chép `vps-agent.exe` từ `C:\Program Files\VPS Agent` ra cạnh file đó rồi mở |
-| Xem log cập nhật | `sudo journalctl -u "vps-control-update@*" -u vps-control-recover` |
-| Xem log dashboard | `sudo journalctl -u vps-control -n 50` (thêm `-f` để xem liên tục) |
-| Xem log agent | `C:\Program Files\VPS Agent\agent.log`, cần quyền quản trị viên |
-| Xem log cài đặt lần đầu | `/var/log/vps-setup.log` |
-
-**Đổi địa chỉ gọi tới VPS:** trang *Devices*, nút *VPS address*. Nhập được nhiều địa chỉ, thiết bị thử lần lượt. Địa chỉ của VPS trong mạng nhà được tự thêm vào. Các máy dùng `vps-connect` và agent tự nhận danh sách mới ở lần kết nối sau, nên hãy thêm địa chỉ mới trước khi bỏ địa chỉ cũ. Ứng dụng WireGuard chính thức thì phải sửa dòng `Endpoint` bằng tay.
-
-**Khi nhà mạng đổi IP:** trang *Devices*, nút *Auto-update IP*. Cần một tên miền đang dùng Cloudflare và một API token có quyền `Zone:Read` và `DNS:Edit` cho tên miền đó. VPS xem IP của mình mỗi 2 phút, và ghi IP mới vào tên bạn chọn. Nó từ chối tên đang dùng cho việc khác. Ai biết tên này cũng xem được IP nhà bạn, nhưng không vào được VPS nếu thiếu khóa.
-
-**SSH không cần mở cổng:** khi `vps-connect` đang chạy, SSH của VPS nằm ở `127.0.0.1` cổng `8722`. VPS chỉ nhận khóa SSH, không nhận mật khẩu, và lúc mới cài thì chưa có khóa nào. Mở *Terminal* trên dashboard và thêm khóa công khai của Mac vào `~/.ssh/authorized_keys`. Mẫu cho `~/.ssh/config`, ưu tiên đi thẳng khi ở nhà:
-
-```
-Match host vps exec "nc -z -G 1 192.168.1.8 22 2>/dev/null"
-  HostName 192.168.1.8
-  Port 22
-
 Host vps
   HostName 127.0.0.1
   Port 8722
@@ -214,9 +99,109 @@ Host vps
   User vps
 ```
 
-**Đổi mật khẩu:** nút *Change password* ở góc dưới bên trái. Các thiết bị khác của bạn phải đăng nhập lại.
+## Use the dashboard
 
-**Quên mật khẩu:** vào VPS bằng SSH với đúng user đã dùng khi cài. Không dùng terminal trong dashboard, vì nó đóng ngay khi dịch vụ dừng.
+### Resources of the VPS
+
+They are on the page *Host*. The VPS gives memory back to Windows when it needs little, and takes more up to the maximum when it needs it. A wider range of memory works at once. Another number of vCPUs, or a smaller range, needs a restart of the VPS, and the dashboard asks first.
+
+### Projects
+
+- CPU, memory and disk can change while a project runs. The disk cannot get smaller than what is in use.
+- A project reaches the internet, but not other projects, the VPS, its Docker containers or your home network. From outside, only ports with a domain name are open.
+- Docker works inside a project. New projects download their system from images.linuxcontainers.org.
+- Deleting a project deletes its data and all of its snapshots. Copies outside the VPS stay.
+
+**Domain names:** *Projects*, menu *Domains*. Enter a name and the port of your app, for example `shop.example.com` and `3000`. Visitors use HTTPS, and your router needs no open port.
+
+- The domain has to use Cloudflare. Free HTTPS covers `example.com` and one level below it, such as `shop.example.com`.
+- The first time, it asks for a Cloudflare API token with three permissions: `Account, Cloudflare Tunnel, Edit`, `Zone, Zone, Read` and `Zone, DNS, Edit`. Limit it to the account and domain that you use.
+- A name that is in use for something else is refused, never overwritten.
+- The app may listen on `127.0.0.1` or `0.0.0.0`. The address of the visitor is in the header `CF-Connecting-IP`.
+
+### Sites
+
+Static websites from GitHub: *Sites*, *Add site*. The VPS looks at the repository every minute, builds each new commit and puts it online.
+
+- For a private repository, the dashboard makes a read-only deploy key and shows where to paste it.
+- When a build fails, visitors keep seeing the last version. The five newest versions are kept, and you can go back to one of them.
+- Without a domain, *Open preview* shows the site to you alone, on a computer with `vps-connect`.
+- Only for static sites. An app with a server, such as an API or Next.js with SSR, belongs in a project.
+- Variables that begin with `VITE_` end up in the website, where everybody can read them.
+- Limits: Node.js 24, 15 minutes per build, 500 MB and 20,000 files per site. No submodules and no Git LFS.
+
+### Storage
+
+An S3-compatible store for the files of your apps.
+
+1. *Create bucket*, with a size limit.
+2. *Keys*, *Create key*, with read or write access per bucket. The secret is shown once, next to the settings for your app.
+3. *Projects*, *Connect*. Apps in that project then use `http://127.0.0.1:3900`, or `http://172.17.0.1:3900` from a Docker container in it.
+
+- For uploads and downloads straight from a browser, add a domain on the tab *Public* and use it as the endpoint of signed links. Nothing opens without a key or a signed link.
+- When the disk is nearly full, apps can only read, and you get an alert.
+- After a power cut the store is intact, but files from the last half minute may be missing.
+- Not there yet: a list of files in the dashboard, public buckets, and versions of files.
+
+### Backups
+
+| Layer | Helps after | Does not help after |
+|---|---|---|
+| **Snapshots on the VPS**, every night | A mistake, a broken app, a bad update | A dead disk or a lost PC: they are on the same disk |
+| **Copies outside the VPS**, encrypted, in an S3 bucket | All of that, and the loss of the whole PC | The loss of the backup password |
+
+Snapshots need no setup: 03:00 every night, kept for 7 days. Open the page *Backups* once, so that the VPS learns your time zone. *Restore* makes a new project from a snapshot, or takes the project itself back to it.
+
+**Copies outside the VPS** (set this up soon):
+
+1. Create a private bucket at Cloudflare R2, Backblaze B2 or another S3-compatible service, and a key that can read and write only this bucket.
+2. On the tab *Outside the VPS*, choose *Set up* and enter them.
+3. The dashboard shows the **encryption password**. Keep it somewhere else than on this PC. **Nobody can restore the copies without it.** Copies only start after you have typed it in again.
+
+**After the loss of the whole PC:** install a new VPS, open *Backups*, *Set up*, enter the same bucket and folder and the password that you kept, and choose *Restore everything*. Projects, files, settings, domains, people and sites come back. By hand, you create new key files for your devices and sign in to Agent Pool again. Only do this when the old VPS is gone for good.
+
+- A running database is saved as if the power had gone out. PostgreSQL, MySQL and SQLite recover from that.
+- Not in the backups: Agent Pool, built files of sites, Docker containers directly on the VPS, and the history of the charts.
+- Somebody who takes over the VPS also has the key of the bucket. To protect the copies from deletion, add *lock rules* at R2 for `vps/data/`, `vps/snapshots/` and `vps/keys/` (`vps` is the folder), or use a key without `deleteFiles` at Backblaze B2. Do not lock the whole bucket: restic has to delete files in `vps/locks/` and `vps/index/`.
+
+### Agent Pool
+
+[Agent Pool](https://github.com/Rokotix/agent-pool) shares your Claude and Codex accounts between your computers. It runs on the VPS as a service of its own.
+
+1. Open the page *Agent Pool* and copy the key of the VPS.
+2. Add it to the deploy keys of the Agent Pool repository at GitHub, without write access.
+3. Choose *Install*. The first time takes a few minutes.
+4. *Add account*, and sign in to Claude or Codex as the page describes.
+5. *Create key* for each computer, and copy the settings into Claude Code, VS Code or Codex there. Computers reach it at `http://localhost:8789` through `vps-connect`.
+
+Sign in on the VPS instead of copying the data of another Agent Pool: two places with the same sign-in lock each other out. Updates and removal are on the same page.
+
+### People
+
+*People*, *Add person*, then choose the access to each project:
+
+| Access | Allows |
+|---|---|
+| *No access* | Nothing. The project is not visible |
+| *View* | State, usage and domains |
+| *Manage* | Also start, stop, restart, and a terminal with all rights inside the project |
+
+Everything else is for the owner only. Give the person the temporary password and the key file over two different ways. They sign in within 3 days and choose a password of their own. Taking access away works at once, also for an open terminal. What the person left inside a project, such as a background program or an SSH key, stays: check the project afterwards.
+
+## Operate the VPS
+
+Commands with `sudo` run on the VPS.
+
+| To | Do this |
+|---|---|
+| See the log of the dashboard | `sudo journalctl -u vps-control -n 50`, with `-f` to follow it |
+| See the log of an update | `sudo journalctl -u "vps-control-update@*" -u vps-control-recover` |
+| See the log of the installation | `/var/log/vps-setup.log` |
+| See the log of the agent | `C:\Program Files\VPS Agent\agent.log`, as administrator |
+| Give the agent a new key | Page *Host*: create a key file. Copy `vps-agent.exe` from `C:\Program Files\VPS Agent` next to it, and open the copy |
+| Get in when the dashboard is broken | Hyper-V Manager, open the window of the VPS, sign in as `root` |
+
+**A forgotten dashboard password:** sign in over SSH as `vps`, or as root in the Hyper-V window followed by `su - vps`. The terminal in the dashboard does not work for this, because it closes with the service.
 
 ```sh
 sudo systemctl stop vps-control
@@ -224,88 +209,164 @@ vps-control setup
 sudo systemctl start vps-control
 ```
 
-Lệnh này đặt lại mật khẩu của chủ VPS. Nếu chủ không còn thiết bị nào, nó tạo thêm file khóa `/var/lib/vps-control/first-device.conf`. Thành viên quên mật khẩu thì dùng *Reset password* ở trang *People*.
+Data is in `/var/lib/vps-control` (settings, keys, tokens, history) and `/var/lib/vps-control-storage` (files of Storage). Never share these folders.
 
-File của kho S3 nằm trong `/var/lib/vps-control-storage`. Dữ liệu nằm trong `/var/lib/vps-control`: hash mật khẩu, khóa WireGuard, token Telegram và Cloudflare, khóa của bucket và mật khẩu sao lưu, lịch sử. Không chia sẻ thư mục này.
+### Updates
 
-### Cập nhật
+The VPS looks for a new version every 6 hours and tells you in *Events*. It never installs one by itself. When you press *Update*:
 
-VPS tự xem có phiên bản mới không, 6 giờ một lần, và báo trong *Events*. Nó không tự cài. Khi bạn bấm *Update* ở trang *Settings*:
+- The dashboard is away for a moment, usually less than a minute, and you sign in again. Projects keep running.
+- The VPS tries the new version for about 10 seconds. If it does not work, or the power goes out, the old version and its data come back.
+- You have to wait while a project, site, backup or Agent Pool is being worked on.
 
-- Dashboard ngừng, thường chưa tới một phút, rồi bạn đăng nhập lại. Terminal, SSH và Agent Pool đi qua dashboard bị ngắt. Project vẫn chạy. Web tĩnh ngắt khoảng một giây. Tên miền của project và kho S3 chỉ ngắt một lát khi chính phần đó có thay đổi.
-- Khi VPS đang tạo hay đổi một project, đang build web tĩnh, đang sao lưu hoặc đang cài Agent Pool thì phải chờ xong mới cập nhật được.
-- VPS thử phiên bản mới khoảng 10 giây. Nếu nó không chạy, không trả lời, hoặc mất điện giữa chừng, VPS tự quay về phiên bản cũ cùng dữ liệu cũ. Từ khi bấm *Update* tới khi xong, dashboard không nhận thay đổi nào, nên không có gì bị mất. Chỉ số liệu và nhật ký trong lúc thử là không giữ lại.
-- Gói phần mềm Ubuntu mà phiên bản mới đã cài thêm thì không bị gỡ khi quay về.
-- `vps-agent` và `vps-connect` không được cập nhật theo cách này. Xem bảng ở phần Cài đặt.
+While `vps-setup` is private, the VPS needs a key to read it. Do this once: *Settings*, *Create deploy key*, add it at GitHub to the repository `vps-setup` (*Settings*, *Deploy keys*, without write access), then *Check now*.
 
-**Khi kho `vps-setup` để riêng tư**, làm một lần: trang *Settings*, *Create deploy key*, chép khóa vào GitHub (kho `vps-setup`, *Settings*, *Deploy keys*, *Add deploy key*, không chọn *Allow write access*), rồi bấm *Check now*. Khóa này chỉ đọc được đúng kho đó và không hết hạn. Nếu kho công khai thì không cần khóa.
+### Limits
 
-**Khóa phát hành**, tạo một lần trên Mac: `go run ./cmd/vps-release key`, rồi commit `internal/update/release.pub`. Khóa bí mật nằm ở `~/.vps-control/release.key`. Hãy sao lưu nó, và không đưa cho ai: ai có nó thì cài được mọi thứ lên VPS. Mất hoặc lộ khóa thì xóa file đó, tạo khóa mới, commit, rồi cập nhật VPS một lần bằng `deploy/deploy.sh`.
+- The dashboard cannot start a VPS that is off. Use Hyper-V Manager.
+- Nobody sends an alert when the VPS itself is off or offline.
+- The temperature comes from a sensor on the mainboard. Many desktop PCs have none, and then the dashboard shows "–".
 
-### Gỡ cài đặt
+## Security
 
-Windows *Settings*, *Apps*, *VPS Control*, *Uninstall*; hoặc mở `vps-setup.exe` rồi chọn *Remove*; hoặc trong PowerShell quyền quản trị viên: `& "C:\Program Files\VPS Control\vps-setup.exe" -remove`. Phải gõ `delete` để đồng ý. Cách nào cũng xóa máy ảo và toàn bộ dữ liệu của nó, `vps-agent`, `vps-connect`, card mạng ảo và các file đã tải. Hyper-V vẫn bật và Windows vẫn không tự ngủ, chỉnh trong cài đặt của Windows. Trên máy khác: `vps-connect uninstall`.
+- **Two checks:** the key file of a device, then the password of the person it belongs to. Five wrong passwords in a minute lock the device for a minute.
+- **One open UDP port.** WireGuard does not answer without a valid key. The dashboard listens on no port of the VPS, so apps and containers there cannot reach it either.
+- **The owner's account is as strong as root.** The user `vps` has `sudo` without a password, and is in the groups `docker` and `incus-admin`. Use a strong password.
+- **The agent opens no port on Windows.** Its key does not open the dashboard. It changes one virtual machine, within limits that are set on Windows, even if the VPS is taken over.
+- **Updates need your signature.** The VPS refuses a version that is not signed with the release key or that is older than its own. Somebody who takes over the release repository can hide a version, but not install one. `vps-setup.exe` itself has no signature: only take it from your own repository.
+- **Projects share the Linux kernel with the VPS.** That is a weaker wall than a virtual machine. Do not let strangers run code in a project.
+- **Public websites go through Cloudflare Tunnel.** `cloudflared` runs as a user without rights, and cannot reach the VPS or your home network. Somebody who takes over your Cloudflare account can change what visitors see.
+- **Sites are built in containers** that are deleted afterwards, and that cannot see the VPS, your network, projects or keys.
 
-## Bảo mật
+## Develop
 
-- **Hai lớp kiểm tra:** phải có file khóa của thiết bị, sau đó phải nhập mật khẩu của đúng người sở hữu thiết bị đó. Sai mật khẩu 5 lần trong 1 phút thì thiết bị đó phải đợi 1 phút.
-- **Chỉ mở một cổng UDP.** WireGuard không trả lời gói tin không có khóa đúng. Trang web không nghe trên cổng nào của VPS, nên app và container trên VPS cũng không gọi tới được.
-- **Agent không mở cổng nào trên Windows.** Khóa của nó chỉ dùng được cho việc của agent, không vào được dashboard. Nó chỉ gửi số liệu của máy, và đổi tài nguyên của đúng một máy ảo trong trần đặt trên Windows. Dù VPS bị chiếm quyền cũng không vượt được trần đó.
-- **File khóa giống chìa khóa nhà:** không gửi qua chat hay đưa lên git. Mất thiết bị thì xóa nó ở trang *Devices*, khóa mất hiệu lực ngay.
-- **Web của project đi qua Cloudflare Tunnel.** `cloudflared` chỉ gọi ra ngoài, chạy bằng user riêng không có quyền gì, và không tới được VPS hay mạng trong nhà. Nó vào project qua một file socket cho từng cổng, nên tường lửa của project vẫn đóng. Ai chiếm được tài khoản Cloudflare của bạn thì đổi được web mà khách thấy, nhưng không vào được mạng nhà.
-- **VPS chỉ tin chữ ký, không tin GitHub.** Phiên bản mới phải được ký bằng khóa trên Mac của bạn, và phải mới hơn bản đang có. Root tự kiểm tra lại mọi thứ. Ai chiếm được kho phát hành cũng không cài được gì lên VPS và không đưa bản cũ trở lại được, nhưng giấu được bản mới. Vì vậy nếu bạn vừa phát hành mà VPS không thấy, hãy kiểm tra kho. Bộ cài cho Windows thì không có chữ ký này: chỉ tải nó từ đúng kho của bạn.
-- **Kho file chạy riêng, không có mạng.** [Garage](https://garagehq.deuxfleurs.fr) chạy bằng user riêng và chỉ mở hai file socket. Project được bật chỉ tới được socket S3, nơi mỗi lần gọi đều cần khóa. Socket quản trị chỉ dashboard mở được.
-- **Vào được dashboard bằng tài khoản của chủ gần như có quyền root:** user `vps` chạy dashboard dùng được `sudo` không cần mật khẩu, và nằm trong nhóm `incus-admin` và `docker`. Hãy dùng mật khẩu mạnh.
-- **Code của web tĩnh không chạy trên VPS.** Mỗi lần build nằm trong một container riêng, xong là xóa. Nó ra được internet, nhưng không thấy VPS, mạng nhà, project, khóa GitHub hay biến của site khác. File kết quả do một dịch vụ riêng phát ra, dịch vụ đó chỉ đọc được các file này và không có mạng. Log che giá trị của biến, trừ giá trị ngắn hơn 6 ký tự.
-- **Project dùng chung nhân Linux với VPS.** Root trong project không phải root của VPS, nhưng ngăn cách này yếu hơn máy ảo thật. Không cho người lạ chạy code trong project, và chỉ cho quyền *Manage* với người bạn tin.
-- Lỗ hổng trong thư viện chỉ được vá khi bạn cập nhật: `go get -u ./... && go mod tidy`, chạy test rồi cài lại. Riêng `cloudflared`, Garage và restic thì đổi phiên bản và mã SHA-256 trong `deploy/install.sh`.
+### Set up a Windows PC
 
-## Giới hạn
+Use **WSL 2 with Ubuntu**. The dashboard is a Linux program and does not compile for Windows, and the release scripts need a Linux shell. The programs for Windows are built from there too.
 
-- Không bật lại được VPS đã tắt. Hãy bật từ Hyper-V.
-- Nhiệt độ là của cảm biến trên bo mạch chủ, vì Windows không tự đọc được cảm biến trong lõi CPU. Nhiều máy bàn không có cảm biến này, khi đó dashboard hiện "–".
-- Không cảnh báo được khi chính VPS tắt hoặc mất mạng.
+```powershell
+wsl --install -d Ubuntu
+```
 
-## Phát triển
+Then, inside Ubuntu, install Git, the [GitHub CLI](https://cli.github.com), Go 1.27.4 or newer and Node.js 24 or newer, and get the code. Keep it in the Linux home folder: `/mnt/c` is slow.
 
 ```sh
+gh auth login
+gh repo clone nhatprx/nhatprx-vps -- --branch vps-agent
+cd nhatprx-vps
 npm ci
-npm run build     # build giao diện; cần chạy trước các lệnh Go vì Go nhúng web/dist
-npm run check     # kiểm tra kiểu TypeScript
+npm run build     # first, because Go embeds web/dist
+npm run check     # TypeScript
+go vet ./...
+GOOS=windows go vet ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect
 go test ./...
 ```
 
-| Thư mục | Nội dung |
-|---|---|
-| `cmd/` | Các chương trình ở bảng trên |
-| `internal/server` | API cho giao diện. Mỗi đường dẫn phải ghi ai được dùng, xem `access.go` |
-| `internal/accounts` | Người dùng, mật khẩu và quyền trên từng project |
-| `internal/project` | Project, qua API của Incus |
-| `internal/host`, `internal/agent` | Hai đầu của đường nói chuyện với máy Windows |
-| `internal/terminal` | Giao diện trong cửa sổ dòng lệnh, dùng chung cho `vps-setup`, `vps-agent`, `vps-connect` |
-| `internal/setup` | Phần của bộ cài không cần Windows: ổ đĩa, đĩa cấu hình, lần khởi động đầu của VPS |
-| `internal/tunnel` | WireGuard và danh sách thiết bị |
-| `internal/pool` | Đường tới Agent Pool |
-| `internal/poolsetup` | Cài, cập nhật và gỡ Agent Pool: phần của dashboard, và phần chạy bằng root |
-| `internal/deploykey` | Đọc kho trên GitHub, kho riêng thì bằng khóa của VPS |
-| `internal/sites` | Web tĩnh từ GitHub: theo dõi, build, web server |
-| `internal/domains` | Tên miền của project, qua Cloudflare Tunnel |
-| `internal/storage` | Kho file S3, qua Garage |
-| `internal/backups` | Snapshot, và bản sao ngoài VPS qua restic. Muốn sao lưu thêm một thư mục: thêm một `Folder` ở `cmd/vps-control/main.go`, chú thích ở kiểu `Folder` nói cần gì |
-| `internal/cloudflare` | Phần API của Cloudflare dùng chung |
-| `internal/update`, `cmd/vps-release` | Cập nhật VPS và quay về khi hỏng; ký phiên bản mới. `install.sh` cài thêm file nào thì file đó phải có trong danh sách ở `apply.go` |
-| `internal/dyndns` | Ghi IP mới vào tên miền trên Cloudflare |
-| `internal/system`, `internal/monitor`, `internal/store` | Đọc và điều khiển Linux, cảnh báo, SQLite |
-| `web/` | Giao diện React |
-| `deploy/` | Cập nhật VPS, phát hành bộ cài. `deploy/public` là nội dung của kho công khai |
+Tests of the Hyper-V scripts run real PowerShell against a fake Hyper-V, and are skipped without `pwsh`. Install [PowerShell for Linux](https://learn.microsoft.com/powershell/scripting/install/install-ubuntu) to include them.
 
-Test của các script Hyper-V chạy PowerShell thật với một Hyper-V giả lập, và tự bỏ qua nếu máy không có `pwsh`.
-
-Chạy ngay trên Mac (số liệu và project sẽ báo lỗi vì cần Linux):
+To see the dashboard without a VPS (numbers and projects then show errors):
 
 ```sh
 go build -o bin/vps-control ./cmd/vps-control
-bin/vps-control -data bin/data setup     # nhập địa chỉ 127.0.0.1
+bin/vps-control -data bin/data setup                  # address: 127.0.0.1
 bin/vps-control -data bin/data serve
-go run ./cmd/vps-connect bin/data/first-device.conf   # ở cửa sổ khác
+go run ./cmd/vps-connect bin/data/first-device.conf   # in another window
 ```
+
+`vps-connect` always uses port 8787. If the one on Windows is running, WSL may not be able to use that port: stop one of them.
+
+### Try a change on the VPS
+
+`deploy/deploy.sh vps@ADDRESS` builds the working tree and installs it over SSH. Data and passwords stay. From WSL, use the address of the VPS in your home network. This is also the way to repair a VPS whose dashboard no longer starts.
+
+There is no automatic way back here, unlike with the *Update* button.
+
+### Release a version
+
+1. Describe the changes in `deploy/notes.txt`, in simple English, one per line. The owner reads them before updating.
+2. Commit, and run the checks above.
+3. `deploy/release.sh` only builds into `bin/release`. `deploy/release.sh --publish` also uploads the installer and the signed update to `nhatprx/vps-setup`.
+
+Every release is signed with `~/.vps-control/release.key`. **Bring this file from the old development machine by USB stick, and keep a second copy in a safe place.** It must be readable by you alone (`chmod 600`). Whoever has it can install anything on your VPS. If it is lost or leaked: delete it, run `go run ./cmd/vps-release key`, commit `internal/update/release.pub`, and install that version once with `deploy/deploy.sh`.
+
+### Code map
+
+| Folder | Content |
+|---|---|
+| `cmd/` | The programs from the table at the top |
+| `internal/server` | The API. Every route names who may use it, see `access.go` |
+| `internal/accounts` | People, passwords and access per project |
+| `internal/tunnel` | WireGuard and the list of devices |
+| `internal/project` | Projects and snapshots, through the API of Incus |
+| `internal/domains`, `internal/cloudflare`, `internal/dyndns` | Domain names, the Cloudflare API, Auto-update IP |
+| `internal/sites` | Static sites: watching, building, serving |
+| `internal/storage` | S3 storage, through Garage |
+| `internal/backups` | Schedule, and copies outside the VPS with restic |
+| `internal/pool`, `internal/poolsetup` | The way to Agent Pool, and its installation |
+| `internal/deploykey` | Reads repositories at GitHub |
+| `internal/update` | Updates the VPS, and goes back when they fail |
+| `internal/setup` | The parts of the installer that do not need Windows: disk image, first start, `setup.ps1` |
+| `internal/terminal` | The look of the programs in a terminal window |
+| `internal/agent`, `internal/host` | Both ends of the conversation with the Windows host |
+| `internal/system`, `internal/monitor`, `internal/store` | Reading and controlling Linux, alerts, SQLite |
+| `web/` | The dashboard in React, Vite and Tailwind |
+| `deploy/` | `install.sh` and the systemd units for the VPS, and the release scripts. `deploy/public` is what the repository `vps-setup` shows |
+
+### Rules worth knowing
+
+- **What `deploy/install.sh` installs must be in `systemFiles`** in `internal/update/apply.go`. Otherwise an update that fails cannot be undone completely. Name systemd units `vps-control*`.
+- `install.sh` runs on new and on existing VPSs. It has to work when it runs twice.
+- The health check in `internal/update/health.go` is a contract between versions: older dashboards ask newer ones.
+- `cloudflared`, Garage and restic are pinned by version and SHA-256 in `install.sh`. For Go: `go get -u ./... && go mod tidy`.
+- PowerShell scripts stay ASCII-only, and get their request as data, never as part of a command.
+- To back up another folder, add a `Folder` in `cmd/vps-control/main.go`.
+- `.gitattributes` keeps Unix line endings. Scripts with Windows line endings break the VPS.
+
+## Handover: where the project stands
+
+*As of 29 December 2026, version 2026.12.29-1611.*
+
+**Repositories**, both private:
+
+| Repository | Content |
+|---|---|
+| `nhatprx/nhatprx-vps` | The code. Work happens on the branch `vps-agent`. `main` only has the first version |
+| `nhatprx/vps-setup` | Releases: the installer, and the signed updates that VPSs fetch. Keep it private until the project is ready for others |
+
+**Tested:**
+
+- Unit tests of all packages.
+- Installing in an emulated PC, including a power cut, with version 1553. That covers all pages, a project, a site from GitHub and a storage bucket.
+- The *Update* button from an older version to 1535, with a stand-in for GitHub.
+- Backups, including the loss of the whole VPS, against a local S3 server.
+- An early version of the installer on a real Windows PC.
+
+**Not tested on real systems yet.** Look here first when something fails:
+
+- Version 1611 on Windows: the new look, the choice of the drive, the password of root, and *Remove*.
+- An update from the real GitHub repository with a deploy key.
+- Cloudflare Tunnel with a real token, and copies to R2 or B2.
+- Signing in to Claude and Codex in Agent Pool on the VPS.
+
+**To do after the installation:**
+
+1. *Settings*: create the deploy key for updates.
+2. *Devices*: turn on *Auto-update IP* for `vps.example.com` with a new Cloudflare token, then add the other devices.
+3. Router: check that UDP 51820 goes to the IP of the VPS.
+4. *Backups*: open the page once, then set up copies outside the VPS.
+5. *Agent Pool*: install it and sign in.
+6. Test the connection from a phone without Wi-Fi.
+7. Copy the release key to the new development machine.
+
+**Known problems:**
+
+- Once, after a restart of the dashboard, a request through a running `vps-connect` hung for more than two minutes. The likely cause is an old TCP connection in the tunnel. Restarting `vps-connect` helps.
+- After an update you have to sign in again, because sessions are only in memory.
+
+**Ideas for later:**
+
+- A download of `vps-connect`, together with the key, on the page *Devices*. Today it has to be built for every computer except the Windows host.
+- A list of files in *Storage*.
+- Backups to a second drive in the PC.
+- The versions of `vps-connect` and `vps-agent` in the list of devices.
+- A code signature for `vps-setup.exe`, so that Windows does not warn.

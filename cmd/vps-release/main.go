@@ -29,7 +29,7 @@ func main() {
 	if err != nil {
 		home = "."
 	}
-	key := flag.String("key", filepath.Join(home, ".vps-control", "release.key"), "file khóa bí mật")
+	key := flag.String("key", filepath.Join(home, ".vps-control", "release.key"), "file with the secret key")
 	flag.Parse()
 	switch {
 	case flag.Arg(0) == "key" && flag.NArg() == 1:
@@ -39,18 +39,18 @@ func main() {
 	case flag.Arg(0) == "sign" && flag.NArg() == 6:
 		err = sign(*key, flag.Arg(1), flag.Arg(2), flag.Arg(3), flag.Arg(4), flag.Arg(5))
 	default:
-		fmt.Fprintln(os.Stderr, "Cách dùng: vps-release [-key FILE] key | check | sign PHIÊN_BẢN KIẾN_TRÚC FILE_NÉN FILE_GHI_CHÚ FILE_KẾT_QUẢ")
+		fmt.Fprintln(os.Stderr, "Usage: vps-release [-key FILE] key | check | sign VERSION ARCH ARCHIVE NOTES OUTPUT")
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Lỗi:", err)
+		fmt.Fprintln(os.Stderr, "Error:", err)
 		os.Exit(1)
 	}
 }
 
 func makeKey(path string) error {
 	if _, err := os.Stat(publicFile); err != nil {
-		return errors.New("hãy chạy lệnh này trong thư mục của project")
+		return errors.New("Run this in the folder of the project")
 	}
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -61,7 +61,7 @@ func makeKey(path string) error {
 	}
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // never replaces a key
 	if errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("đã có khóa ở %s, không tạo khóa mới", path)
+		return fmt.Errorf("There is a key at %s already, so no new one was made", path)
 	}
 	if err != nil {
 		return err
@@ -73,7 +73,7 @@ func makeKey(path string) error {
 	if err := os.WriteFile(publicFile, []byte(base64.StdEncoding.EncodeToString(public)+"\n"), 0o644); err != nil {
 		return err
 	}
-	fmt.Printf("Khóa bí mật: %s\nHãy sao lưu file này ở nơi an toàn, không đưa lên git và không gửi cho ai.\nKhóa công khai: %s. Hãy commit file này.\n", path, publicFile)
+	fmt.Printf("Secret key: %s\nKeep a second copy in a safe place. Never put it in git, and never send it to anybody.\nPublic key: %s. Commit this file.\n", path, publicFile)
 	return nil
 }
 
@@ -81,13 +81,13 @@ func makeKey(path string) error {
 func readKey(path string) (ed25519.PrivateKey, error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("chưa có khóa phát hành ở %s. Tạo một lần bằng: go run ./cmd/vps-release key", path)
+		return nil, fmt.Errorf("There is no release key at %s. Bring it from your other development machine. If there is none yet: go run ./cmd/vps-release key", path)
 	}
 	if err != nil {
 		return nil, err
 	}
 	if info.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("người khác trên máy này đọc được %s. Sửa bằng: chmod 600 '%s'", path, path)
+		return nil, fmt.Errorf("Other people on this computer can read %s. Fix it with: chmod 600 '%s'", path, path)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -95,11 +95,11 @@ func readKey(path string) (ed25519.PrivateKey, error) {
 	}
 	seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw)))
 	if err != nil || len(seed) != ed25519.SeedSize {
-		return nil, fmt.Errorf("%s không phải là khóa phát hành", path)
+		return nil, fmt.Errorf("%s is not a release key", path)
 	}
 	key := ed25519.NewKeyFromSeed(seed)
 	if public, err := update.PublicKey(); err != nil || !public.Equal(key.Public()) {
-		return nil, fmt.Errorf("khóa ở %s không khớp với %s. Mọi VPS sẽ từ chối bản phát hành này", path, publicFile)
+		return nil, fmt.Errorf("The key at %s does not belong to %s. Every VPS would refuse this release", path, publicFile)
 	}
 	return key, nil
 }

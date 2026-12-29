@@ -2,13 +2,13 @@
 # Updates the dashboard on the VPS, and vps-connect for this computer: deploy/deploy.sh vps@vps
 # A new VPS comes from the installer for Windows instead; see release.sh.
 set -eu
-target=${1:?Cách dùng: deploy/deploy.sh user@vps}
+target=${1:?Usage: deploy/deploy.sh user@vps}
 cd "$(dirname "$0")/.."
 
 case $(ssh "$target" uname -m) in
   x86_64) arch=amd64 ;;
   aarch64) arch=arm64 ;;
-  *) echo "Kiến trúc CPU chưa được hỗ trợ" >&2; exit 1 ;;
+  *) echo "This CPU architecture is not supported" >&2; exit 1 ;;
 esac
 npm ci --silent
 npm run build
@@ -26,16 +26,16 @@ scp -q "$out"/* "$target:$remote/"
 # -t lets sudo ask for a password.
 ssh -t "$target" "sudo sh '$remote/install.sh' \"\$(id -un)\"; code=\$?; rm -rf '$remote'; exit \$code"
 
-echo "Đang chờ dashboard khởi động lại…"
+echo "Waiting for the dashboard to come back…"
 sleep 6
 tries=0
 until ssh -o ConnectTimeout=5 "$target" 'systemctl is-active --quiet vps-control && [ "$(systemctl show -P NRestarts vps-control)" = 0 ]' 2>/dev/null; do
   tries=$((tries + 1))
   if [ $tries = 20 ]; then
-    echo "Dashboard chưa chạy lại được:" >&2
+    echo "The dashboard did not come back:" >&2
     ssh "$target" journalctl -u vps-control -n 30 --no-pager
     exit 1
   fi
   sleep 5
 done
-echo "Dashboard đang chạy, phiên bản $version. Nếu vps-connect cũng có thay đổi: bin/vps-connect install"
+echo "The dashboard runs version $version. If vps-connect has changed too: bin/vps-connect install"

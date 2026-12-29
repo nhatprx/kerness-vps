@@ -1,2 +1,3 @@
-* text=auto
+# Also on Windows: install.sh and others go into the VPS as they are here.
+* text=auto eol=lf
 *.cmd text eol=crlf

@@ -4,6 +4,8 @@
 # deploy/notes.txt says what is new, in simple English, one change per line. The owner reads it before updating.
 # The key for signing is made once, see cmd/vps-release.
 set -eu
+publish=${1:-}
+set -- # below, for the options of tar
 cd "$(dirname "$0")/.."
 repo=nhatprx/vps-setup
 payload=cmd/vps-setup/payload
@@ -20,7 +22,12 @@ cp deploy/install.sh deploy/*.service $payload/
 rm -rf bin/release
 mkdir -p bin/release
 # Only plain files with plain names, and nothing about this computer.
-(cd $payload && COPYFILE_DISABLE=1 tar --no-xattrs --uid 0 --gid 0 --uname '' --gname '' -czf - vps-control install.sh *.service) >bin/release/vps.tar.gz
+if tar --version | grep -q GNU; then
+  set -- "$@" --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX
+else # macOS
+  set -- "$@" --no-xattrs --uid 0 --gid 0 --uname '' --gname ''
+fi
+(cd $payload && COPYFILE_DISABLE=1 tar "$@" -czf - vps-control install.sh *.service) >bin/release/vps.tar.gz
 bin/vps-release sign "$version" amd64 bin/release/vps.tar.gz deploy/notes.txt bin/release/vps.json
 for program in vps-agent vps-connect; do GOOS=windows GOARCH=amd64 build -o $payload/$program.exe ./cmd/$program; done
 GOOS=windows GOARCH=amd64 build -o bin/release/vps-setup.exe ./cmd/vps-setup
@@ -29,9 +36,9 @@ GOOS=windows GOARCH=amd64 build -o bin/release/vps-setup.exe ./cmd/vps-setup
 sum=$(shasum -a 256 bin/release/vps-setup.exe | cut -d' ' -f1)
 sed -e "s/@VERSION@/$version/" -e "s/@SHA256@/$sum/" deploy/public/cai.ps1 >bin/release/cai.ps1
 cp deploy/public/README.md bin/release/
-echo "Đã tạo bin/release, phiên bản $version. Người dùng sẽ đọc thấy:"
+echo "Made version $version in bin/release. The owner will read:"
 sed 's/^/  /' deploy/notes.txt
-[ "${1:-}" = --publish ] || exit 0
+[ "$publish" = --publish ] || exit 0
 
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
@@ -59,5 +66,5 @@ alone() {
 archive=$(alone vps.tar.gz)
 manifest=$(alone vps.json)
 git -C "$out" push --quiet --atomic origin "$archive:refs/tags/vps-$version" "+$manifest:refs/heads/vps-latest"
-echo "Đã phát hành $version. VPS thấy bản này trong vòng 6 giờ, hoặc khi bấm Check now ở trang Settings."
-echo "Cài VPS mới: tải vps-setup.exe ở https://github.com/$repo/releases, hoặc nếu kho công khai: irm https://raw.githubusercontent.com/$repo/main/cai.ps1 | iex"
+echo "Published $version. VPSs see it within 6 hours, or after "Check now" on the page Settings."
+echo "For a new VPS: vps-setup.exe from https://github.com/$repo/releases, or if the repository is public: irm https://raw.githubusercontent.com/$repo/main/cai.ps1 | iex"

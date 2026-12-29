@@ -75,3 +75,65 @@ process.exitCode = await main(args, { keys: [key], base, cache })`
 		}
 	}
 }
+
+// Otherwise the dashboard offers a release as an update to a newer change, and one click takes the change away again.
+func TestDevBuildIsNewerThanReleases(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("The shell of Git for Windows would take its own curl")
+	}
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("deploy/version.sh needs Node")
+	}
+	script, err := os.ReadFile("../../deploy/version.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ name, version, answer, want string }{
+		{"no release yet", "1.0.0", base, "1.0.0"},
+		{"the last one is out", "1.2.0", base + "/tag/v1.1.9", "1.2.0"},
+		{"out already, and Git does not know", "1.0.0", base + "/tag/v1.0.0", "1.0.1"},
+		{"compared as numbers", "1.10.0", base + "/tag/v1.9.0", "1.10.0"},
+		{"an old clone", "1.9.0", base + "/tag/v1.10.3", "1.10.4"},
+		{"another page", "1.0.0", "https://login.example/", "1.0.1"},
+		{"no internet", "1.0.0", "", "1.0.1"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			folder := t.TempDir()
+			for name, text := range map[string]string{
+				"deploy/version.sh": string(script),
+				"package.json":      `{"version": "` + test.version + `"}`,
+				// It only answers for the page that the dashboard goes by.
+				"bin/curl": `#!/bin/sh
+for last; do :; done
+[ -n "$ANSWER" ] && [ "$last" = '` + base + `/latest' ] && printf %s "$ANSWER"
+`,
+			} {
+				path := filepath.Join(folder, name)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.CommandContext(t.Context(), "sh", filepath.Join(folder, "deploy/version.sh"))
+			cmd.Env = append(os.Environ(), "PATH="+filepath.Join(folder, "bin")+":"+os.Getenv("PATH"), "ANSWER="+test.answer)
+			var warning strings.Builder
+			cmd.Stderr = &warning
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("%v: %s", err, &warning)
+			}
+			version := strings.TrimSpace(string(out))
+			if !strings.HasPrefix(version, test.want+"-dev.") || !IsNewer(test.want, version) {
+				t.Errorf("This is %q, and not a build before %s", version, test.want)
+			}
+			if _, tag, ok := strings.Cut(test.answer, "/tag/v"); ok && !IsNewer(version, tag) {
+				t.Errorf("%s is not newer than %s", version, tag)
+			}
+			if known := strings.HasPrefix(test.answer, base); known != (warning.Len() == 0) {
+				t.Errorf("It said: %q", &warning)
+			}
+		})
+	}
+}

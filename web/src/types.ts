@@ -191,3 +191,54 @@ export interface DynDNS {
   ip: string
   error: string | null
 }
+
+export interface BackupSettings {
+  /** HH:MM in `zone`, such as Asia/Tokyo. */
+  time: string
+  zone: string
+  snapshotDays: number
+  copyDays: number
+  /** 0 is no limit. */
+  uploadMbit: number
+}
+/** A project, or a folder of the VPS itself. Times are 0 for never, and errors '' for none. */
+export interface BackupItem {
+  kind: 'project' | 'folder'
+  name: string
+  label: string
+  /** false when only copies outside the VPS are left. */
+  exists: boolean
+  snapshots: number
+  /** Space that only the snapshots take. null when it is not known. */
+  snapshotSize: number | null
+  lastSnapshot: number
+  snapshotError: string
+  copies: number
+  lastCopy: number
+  copySize: number
+  copyError: string
+}
+export interface BackupPlace {
+  endpoint: string
+  region: string
+  bucket: string
+  folder: string
+  /** The owner has the password. Nothing is copied before that. */
+  confirmed: boolean
+  size: number
+  checkedAt: number
+  error: string
+}
+export interface BackupState {
+  settings: BackupSettings
+  nextRun: number
+  spaceFree: number
+  spaceTotal: number
+  items: BackupItem[]
+  place: BackupPlace | null
+  working: { what: string; done: number; total: number } | null
+}
+export interface BackupVersions {
+  snapshots: { name: string; createdAt: number; automatic: boolean }[]
+  copies: { id: string; createdAt: number; size: number }[]
+}

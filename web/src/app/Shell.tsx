@@ -1,6 +1,7 @@
 import { Menu, X } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { usePoll } from '../lib.ts'
+import { BackupsPage } from '../pages/BackupsPage.tsx'
 import { DevicesPage } from '../pages/DevicesPage.tsx'
 import { DockerPage } from '../pages/DockerPage.tsx'
 import { EventsPage } from '../pages/EventsPage.tsx'
@@ -35,6 +36,7 @@ function pageOf({ page, project, site }: Route, snap: Snapshot, me: Me): ReactNo
     case 'projects': return <ProjectsPage me={me} />
     case 'sites': return site ? <SitePage key={site} name={site} /> : <SitesPage />
     case 'storage': return <StoragePage />
+    case 'backups': return <BackupsPage />
     case 'host': return <HostPage machine={snap.machine} />
     case 'terminal': return <TerminalPage key={project} project={project} />
     case 'docker': return <DockerPage />

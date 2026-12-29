@@ -1,4 +1,4 @@
-// Package domains lets visitors on the internet reach the web apps in projects, under the owner's domain names.
+// Package domains lets visitors on the internet reach the web apps in projects and the static sites, under the owner's domain names.
 // One Cloudflare Tunnel serves all of them: cloudflared calls out to Cloudflare, so no port is open at home.
 package domains
 
@@ -17,6 +17,7 @@ import (
 
 	"vps-control/internal/cloudflare"
 	"vps-control/internal/project"
+	"vps-control/internal/sites"
 )
 
 const (
@@ -45,16 +46,21 @@ type Connector interface {
 
 type Domain struct {
 	Name    string `json:"name"`
-	Project string `json:"project"`
-	Port    int    `json:"port"`
-	// Storage is true for a name that leads to the S3 server of the VPS. Then there is no project and no port.
-	Storage bool `json:"storage,omitempty"`
+	Project string `json:"project,omitempty"`
+	Port    int    `json:"port,omitempty"`
+	// Storage is true for a name that leads to the S3 server of the VPS, and Site is set for one that leads to a static
+	// site. Then there is no project and no port.
+	Storage bool   `json:"storage,omitempty"`
+	Site    string `json:"site,omitempty"`
 }
 
 // socket is where cloudflared finds what the name leads to.
 func (d Domain) socket() string {
-	if d.Storage {
+	switch {
+	case d.Storage:
 		return project.StorageSocket
+	case d.Site != "":
+		return sites.Socket(d.Site)
 	}
 	return project.WebSocket(d.Project, d.Port)
 }
@@ -177,7 +183,7 @@ func refuse(format string, args ...any) error {
 	return project.InputError(fmt.Sprintf(format, args...))
 }
 
-// Set leads a domain name to a port of a project. An empty token keeps the stored one.
+// Set leads a domain name to a port of a project or to a site, which has to exist. An empty token keeps the stored one.
 func (m *Manager) Set(ctx context.Context, d Domain, token string) error {
 	m.busy.Lock()
 	defer m.busy.Unlock()
@@ -188,11 +194,11 @@ func (m *Manager) Set(ctx context.Context, d Domain, token string) error {
 	if err := cloudflare.Check(d.Name, next.Token); err != nil {
 		return err
 	}
-	if !d.Storage && (d.Port < 1 || d.Port > 65535) {
+	if !d.Storage && d.Site == "" && (d.Port < 1 || d.Port > 65535) {
 		return refuse("The port must be from 1 to 65535")
 	}
 	at := next.index(d.Name)
-	if at >= 0 && next.Domains[at].Storage != d.Storage {
+	if at >= 0 && (next.Domains[at].Storage != d.Storage || next.Domains[at].Site != d.Site) {
 		return refuse("%s is already used here for something else. Remove it there first", d.Name)
 	}
 	if at >= 0 && next.Domains[at].Project != d.Project {
@@ -301,9 +307,9 @@ func (m *Manager) publish(ctx context.Context, s settings, d Domain, zone, recor
 	return needs(dnsRight, m.client(s).Put(ctx, zone, record, s.record(d.Name)))
 }
 
-// setPorts opens the ports of the project that a name leads to. Storage always has its socket.
+// setPorts opens the ports of the project that a name leads to. Storage and the sites always have their sockets.
 func (m *Manager) setPorts(ctx context.Context, s settings, d Domain) error {
-	if d.Storage {
+	if d.Storage || d.Site != "" {
 		return nil
 	}
 	return m.projects.SetPorts(ctx, d.Project, s.ports(d.Project))
@@ -331,16 +337,29 @@ func (m *Manager) route(ctx context.Context, s settings) error {
 
 // Remove takes a domain of a project off the internet.
 func (m *Manager) Remove(ctx context.Context, project, name string) error {
-	isIt := func(d Domain) bool { return d.Project == project && d.Name == name }
+	return m.remove(ctx, name, "project", func(d Domain) bool { return d.Site == "" && d.Project == project && d.Name == name })
+}
+
+// RemoveOfSite takes a domain of a site off the internet.
+func (m *Manager) RemoveOfSite(ctx context.Context, site, name string) error {
+	return m.remove(ctx, name, "site", func(d Domain) bool { return d.Site == site && d.Name == name })
+}
+
+func (m *Manager) remove(ctx context.Context, name, kind string, isIt func(Domain) bool) error {
 	if !slices.ContainsFunc(m.current().Domains, isIt) {
-		return refuse("%s does not lead to this project", name)
+		return refuse("%s does not lead to this %s", name, kind)
 	}
 	return m.leave(ctx, isIt)
 }
 
 // RemoveProject is for a project that was deleted.
 func (m *Manager) RemoveProject(ctx context.Context, project string) error {
-	return m.leave(ctx, func(d Domain) bool { return d.Project == project })
+	return m.leave(ctx, func(d Domain) bool { return d.Site == "" && d.Project == project })
+}
+
+// RemoveSite is for a site that was deleted.
+func (m *Manager) RemoveSite(ctx context.Context, site string) error {
+	return m.leave(ctx, func(d Domain) bool { return d.Site == site })
 }
 
 func (m *Manager) leave(ctx context.Context, isLeaving func(Domain) bool) error {
@@ -511,8 +530,8 @@ func (m *Manager) check(ctx context.Context) {
 	m.mu.Unlock()
 	switch {
 	case isFailing && !wasFailing:
-		m.notice("Domains of projects: "+err.Error(), false)
+		m.notice("Domains: "+err.Error(), false)
 	case wasFailing && connected && !isFailing:
-		m.notice("Domains of projects work again", true)
+		m.notice("Domains work again", true)
 	}
 }

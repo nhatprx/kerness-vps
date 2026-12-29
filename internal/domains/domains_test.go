@@ -292,6 +292,37 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
+func TestSite(t *testing.T) {
+	f := setup(t)
+	f.set(t, "shop.example.com", "shop", 3000)
+	if err := f.Set(t.Context(), Domain{Name: "www2.example.com", Site: "shop"}, ""); err != nil { // the same name as a project
+		t.Fatal(err)
+	}
+	if got := f.cloud.ingress[1]; got != (rule{"www2.example.com", "unix:/var/lib/vps-control-web/sites/shop.sock"}) {
+		t.Errorf("rule %v", got)
+	}
+	if !slices.Equal(f.projects.open["shop"], []int{3000}) {
+		t.Errorf("ports %v", f.projects.open)
+	}
+	for _, d := range []Domain{{Name: "www2.example.com", Project: "shop", Port: 80}, {Name: "shop.example.com", Site: "shop"}} {
+		if err := f.Set(t.Context(), d, ""); err == nil || !strings.Contains(err.Error(), "something else") {
+			t.Errorf("%v: %v", d, err)
+		}
+	}
+	if err := f.RemoveProject(t.Context(), "shop"); err != nil || !slices.Equal(f.cloud.names(), []string{"www2.example.com"}) {
+		t.Errorf("without the project: %v, %v", f.cloud.names(), err)
+	}
+	if err := f.RemoveOfSite(t.Context(), "blog", "www2.example.com"); err == nil {
+		t.Error("another site gave the domain away")
+	}
+	if err := f.Remove(t.Context(), "shop", "www2.example.com"); err == nil {
+		t.Error("a project with the name of the site gave the domain away")
+	}
+	if err := f.RemoveSite(t.Context(), "shop"); err != nil || len(f.cloud.names()) != 0 || len(f.cloud.ingress) != 1 {
+		t.Errorf("without the site: %v, %v", f.cloud.names(), err)
+	}
+}
+
 func TestMissingRights(t *testing.T) {
 	for denied, right := range map[string]string{"/zones": zoneRight, "/cfd_tunnel": tunnelRight, "/dns_records": dnsRight} {
 		f := setup(t)

@@ -194,6 +194,16 @@ func TestOneAtATime(t *testing.T) {
 	}
 }
 
+func TestBadRepositoryNames(t *testing.T) {
+	s, _, hub := newSetup(t)
+	hub.err = errors.New("GitHub was asked")
+	for _, name := range []string{"", "https://evil.example/a/b", "git@evil.example:a/b", "--upload-pack=x/y", "a/..", "a/b/c", "a/b'", "a/b x", "a/b\n"} {
+		if a, b := s.Install(name), s.Check(t.Context(), name); a != deploykey.ErrBadRepository || b != deploykey.ErrBadRepository {
+			t.Errorf("%q: %v, %v", name, a, b)
+		}
+	}
+}
+
 func TestInstallerThatDoesNotStart(t *testing.T) {
 	s, machine, _ := newSetup(t)
 	machine.refuses = errors.New("sudo says no")
@@ -206,12 +216,15 @@ func TestInstallerThatDoesNotStart(t *testing.T) {
 	}
 }
 
-func TestNewestIn(t *testing.T) {
-	got, err := newestIn("1\trefs/tags/v1.9.0\n2\trefs/tags/v1.10.0\n3\trefs/tags/v2.0.0-beta\n4\trefs/tags/v02.0.0\n5\trefs/tags/v3.0.0;id\n6\trefs/heads/v9.0.0\n7\trefs/tags/v9.9\n")
-	if got != "v1.10.0" || err != nil {
-		t.Errorf("%q, %v", got, err)
-	}
-	if _, err := newestIn("1\trefs/tags/latest\n"); err != errNoRelease {
+func TestNewestOf(t *testing.T) {
+	refs := map[string]string{"refs/heads/v9.0.0": "1"}
+	if _, err := newestOf(refs); err != errNoRelease {
 		t.Error(err)
+	}
+	for _, tag := range []string{"v1.9.0", "v1.10.0", "v2.0.0-beta", "v02.0.0", "v3.0.0;id", "v9.9", "latest"} {
+		refs["refs/tags/"+tag] = "1"
+	}
+	if got, err := newestOf(refs); got != "v1.10.0" || err != nil {
+		t.Errorf("%q, %v", got, err)
 	}
 }

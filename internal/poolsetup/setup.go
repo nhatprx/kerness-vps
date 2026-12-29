@@ -361,18 +361,19 @@ func (s *Setup) Run(ctx context.Context) {
 type github struct{}
 
 func (github) newest(ctx context.Context, key deploykey.Key, repository string) (string, error) {
-	out, err := key.Git(ctx, "ls-remote", "--tags", "--refs", "--", deploykey.Address(repository), "v*")
+	refs, err := deploykey.Private(repository, key.File).Refs(ctx, tags+"v*")
 	if err != nil {
 		return "", err
 	}
-	return newestIn(out)
+	return newestOf(refs)
 }
 
-func newestIn(list string) (newest string, err error) {
+const tags = "refs/tags/"
+
+func newestOf(refs map[string]string) (newest string, err error) {
 	var best version
-	for line := range strings.Lines(list) {
-		_, name, _ := strings.Cut(strings.TrimSpace(line), "\t")
-		tag := strings.TrimPrefix(name, "refs/tags/")
+	for ref := range refs {
+		tag := strings.TrimPrefix(ref, tags)
 		if v, ok := parseVersion(tag); ok && (newest == "" || v.isAfter(best)) {
 			newest, best = tag, v
 		}
@@ -383,26 +384,18 @@ func newestIn(list string) (newest string, err error) {
 	return newest, nil
 }
 
-// download writes the parts of a release that a VPS needs into a tar file. Git checks nothing out, so nothing from
-// the repository is ever run or followed here.
+// download writes the parts of a release that a VPS needs into a tar file.
 func (github) download(ctx context.Context, key deploykey.Key, repository, tag, file string) error {
 	folder := filepath.Join(filepath.Dir(file), "download")
 	if err := os.RemoveAll(folder); err != nil { // left by a download that was cut short
 		return err
 	}
 	defer os.RemoveAll(folder)
-	in := func(args ...string) error {
-		_, err := key.Git(ctx, append([]string{"--git-dir=" + folder}, args...)...)
+	from := deploykey.Private(repository, key.File)
+	if err := from.Fetch(ctx, folder, tags+tag); err != nil {
 		return err
 	}
-	ref := "refs/tags/" + tag
-	if err := in("init", "--quiet", "--bare", "--template="); err != nil {
-		return err
-	}
-	if err := in("fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", deploykey.Address(repository), ref+":"+ref); err != nil {
-		return err
-	}
-	err := in(append([]string{"archive", "--format=tar", "--output=" + file, ref, "--"}, contents...)...)
+	_, err := from.Git(ctx, append([]string{"--git-dir=" + folder, "archive", "--format=tar", "--output=" + file, "FETCH_HEAD", "--"}, contents...)...)
 	if err != nil && strings.Contains(err.Error(), "pathspec") {
 		return errNotAgentPool
 	}

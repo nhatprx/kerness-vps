@@ -28,6 +28,7 @@ import (
 	"vps-control/internal/poolsetup"
 	"vps-control/internal/project"
 	"vps-control/internal/server"
+	"vps-control/internal/sites"
 	"vps-control/internal/storage"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
@@ -39,7 +40,7 @@ func main() {
 	log.SetFlags(0) // journald adds timestamps
 	dir := flag.String("data", "/var/lib/vps-control", "thư mục dữ liệu")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "Cách dùng: %s [tùy chọn] setup|serve\n", os.Args[0])
+		fmt.Fprintf(flag.CommandLine.Output(), "Cách dùng: %s [tùy chọn] setup|serve|serve-sites\n", os.Args[0])
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -54,6 +55,8 @@ func main() {
 		err = serve(ctx, *dir)
 	case "pool-install", "pool-recover": // as root, by vps-control-pool.service
 		err = installPool(ctx, *dir, flag.Arg(0) == "pool-recover")
+	case "serve-sites": // a service of its own, see deploy/vps-control-sites.service
+		err = sites.Serve(ctx, sites.Public, sites.Sockets)
 	default:
 		flag.Usage()
 		os.Exit(2)
@@ -162,7 +165,8 @@ func serve(ctx context.Context, dir string) error {
 	listener, err1 := tun.HTTP()
 	poolListener, err2 := tun.Pool()
 	apiListener, err3 := tun.PoolAPI()
-	if err := errors.Join(err1, err2, err3); err != nil {
+	previewListener, err4 := tun.Sites()
+	if err := errors.Join(err1, err2, err3, err4); err != nil {
 		return err
 	}
 
@@ -208,9 +212,13 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	static, err := sites.New(st, projects, filepath.Join(dir, "sites"), sites.Public, notice)
+	if err != nil {
+		return err
+	}
 	mon = monitor.New(name, st, machine, windows)
-	sites := server.New(ctx, server.Parts{
-		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs, Storage: files,
+	handlers := server.New(ctx, server.Parts{
+		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs, StaticSites: static, Storage: files,
 		Pool: agentPool, PoolSetup: poolSetup, Store: st, Monitor: mon, Accounts: people, UI: ui,
 	})
 	monitoring := make(chan struct{})
@@ -218,16 +226,18 @@ func serve(ctx context.Context, dir string) error {
 	go names.Run(ctx)
 	go webs.Run(ctx)
 	go poolSetup.Run(ctx)
+	go static.Run(ctx)
 	go files.Run(ctx)
 	go func() {
 		if err := tun.ServeSSH("127.0.0.1:22"); ctx.Err() == nil {
 			log.Printf("SSH qua WireGuard dừng: %v", err)
 		}
 	}()
-	go serveHTTP(ctx, poolListener, sites.PoolUI)
-	go serveHTTP(ctx, apiListener, sites.PoolAPI)
+	go serveHTTP(ctx, poolListener, handlers.PoolUI)
+	go serveHTTP(ctx, apiListener, handlers.PoolAPI)
+	go serveHTTP(ctx, previewListener, handlers.Previews)
 	log.Printf("Đang chờ thiết bị ở cổng UDP %d", tunnel.Port)
-	err = serveHTTP(ctx, listener, sites.Dashboard)
+	err = serveHTTP(ctx, listener, handlers.Dashboard)
 	stop()
 	<-monitoring
 	if errors.Is(err, http.ErrServerClosed) {

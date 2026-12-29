@@ -119,6 +119,12 @@ func (f fakeDomains) Remove(_ context.Context, project, name string) error {
 func (f fakeDomains) RemoveProject(_ context.Context, name string) error {
 	return f.record("remove domains of", name)
 }
+func (f fakeDomains) RemoveOfSite(_ context.Context, site, name string) error {
+	return f.record("remove domain of site", site, name)
+}
+func (f fakeDomains) RemoveSite(_ context.Context, name string) error {
+	return f.record("remove domains of site", name)
+}
 func (f fakeDomains) Disconnect(context.Context) error { return f.record("disconnect") }
 
 // fakeMachine records actions instead of running them. Only OpenTerminal is real.
@@ -239,7 +245,7 @@ func newHandler(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.server = build(ctx, Parts{
-		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, PoolSetup: fakeSetup{f.machine}, Domains: fakeDomains{f.machine}, Storage: fakeStorage{f.machine},
+		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, PoolSetup: fakeSetup{f.machine}, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Storage: fakeStorage{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, UI: ui,
 	})
 	f.sites = f.server.sites()
@@ -757,7 +763,7 @@ func TestDomains(t *testing.T) {
 	f.expect(200, "PUT", "/api/projects/shop/domains/shop.example.com", `{"port":3000,"token":"a-secret-token"}`)
 	f.expect(200, "DELETE", "/api/projects/shop/domains/shop.example.com", "")
 	f.expect(200, "DELETE", "/api/domains", "")
-	want := []string{"domain {shop.example.com shop 3000 false}\n", "remove domain shop shop.example.com\n", "disconnect\n"}
+	want := []string{"domain {shop.example.com shop 3000 false }\n", "remove domain shop shop.example.com\n", "disconnect\n"}
 	if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
 		t.Errorf("did %q, want %q", got, want)
 	}

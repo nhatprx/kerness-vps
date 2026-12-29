@@ -26,6 +26,8 @@ const (
 	// LocalPool is the page of Agent Pool, and LocalPoolAPI what tools such as Claude Code call.
 	LocalPool    = "localhost:8788"
 	LocalPoolAPI = "localhost:8789"
+	// LocalSites is for the static sites. Each has a name of its own in front of it.
+	LocalSites = "localhost:8791"
 	// AddressesPath tells a connected device where else the VPS can be reached.
 	AddressesPath = "/addresses"
 
@@ -43,6 +45,7 @@ var Forwards = []Forward{
 	{"SSH", LocalSSH, sshPort},
 	{"Agent Pool", LocalPool, PoolPort},
 	{"Agent Pool API", LocalPoolAPI, poolAPIPort},
+	{"Sites", LocalSites, sitesPort},
 }
 
 // ErrNoAnswer hides which of many reasons it was: WireGuard never reports a wrong key or address.

@@ -57,6 +57,7 @@ const (
 	keyPool          = "pool"
 	keyStorage       = "storage"
 	keyPeople        = "people"
+	keyStaticSites   = "staticSites"
 )
 
 var ranges = map[string]struct{ span, bucket time.Duration }{
@@ -236,6 +237,10 @@ func (s *Store) SetStorage(value any) error { return s.save(keyStorage, value) }
 // People holds the members and the hashes of their passwords.
 func (s *Store) People(value any) error    { return s.load(keyPeople, value) }
 func (s *Store) SetPeople(value any) error { return s.save(keyPeople, value) }
+
+// StaticSites holds the websites that are published from GitHub, with the variables for their builds.
+func (s *Store) StaticSites(value any) error    { return s.load(keyStaticSites, value) }
+func (s *Store) SetStaticSites(value any) error { return s.save(keyStaticSites, value) }
 
 func (s *Store) load(key string, value any) error {
 	raw, err := s.get(key)

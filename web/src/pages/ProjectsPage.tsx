@@ -56,7 +56,7 @@ export function ProjectsPage({ me: { isOwner, rights } }: { me: Me }) {
       ...(isOwner ? [remove] : []),
     ]
   }
-  const lost = web?.domains.filter(({ project, storage }) => !storage && !data.projects.some(({ name }) => name === project)) ?? []
+  const lost = web?.domains.filter(({ project }) => project && !data.projects.some(({ name }) => name === project)) ?? []
   const create = <Button look="primary" onClick={() => setIsCreating(true)}>Create project</Button>
   return (
     <>
@@ -93,7 +93,7 @@ export function ProjectsPage({ me: { isOwner, rights } }: { me: Me }) {
         ]} />
       {isCreating && <NewProjectModal list={data} onClose={() => setIsCreating(false)} onCreate={project => { setIsCreating(false); start('/projects', 'POST', project) }} />}
       {changing && <LimitsModal project={changing} capacity={data.capacity} onClose={() => setChanging(null)} onSaved={reload} />}
-      {publishing && web && <DomainsModal project={publishing} state={web} onChanged={reloadWeb} onClose={() => setPublishing(null)} />}
+      {publishing && web && <DomainsModal target={{ project: publishing }} state={web} onChanged={reloadWeb} onClose={() => setPublishing(null)} />}
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
     </>
   )

@@ -26,6 +26,8 @@ type fakeVM struct {
 	now     host.Status
 	calls   []bool // the restart argument of each change
 	failure error
+	// answered holds a restart back until the dashboard has its answer. The real one takes many seconds.
+	answered chan struct{}
 
 	asking, most atomic.Int32
 }
@@ -41,6 +43,9 @@ func (f *fakeVM) Status(context.Context) (host.Status, bool, error) {
 }
 
 func (f *fakeVM) Configure(_ context.Context, c host.Config, restart bool) error {
+	if restart {
+		<-f.answered
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, restart)
@@ -65,7 +70,7 @@ type fixture struct {
 // connect runs a real agent against a real hub, without the tunnel, and reconnects like Run does.
 func connect(t *testing.T) fixture {
 	t.Helper()
-	f := fixture{vm: &fakeVM{now: host.Status{VMName: "vps", CPU: 4, MinGB: 16, MaxGB: 16}}, notices: make(chan string, 1)}
+	f := fixture{vm: &fakeVM{now: host.Status{VMName: "vps", CPU: 4, MinGB: 16, MaxGB: 16}, answered: make(chan struct{})}, notices: make(chan string, 1)}
 	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -131,6 +136,7 @@ func TestChanges(t *testing.T) {
 	if restarting, err := f.hub.Configure(ctx, want, true); err != nil || !restarting {
 		t.Fatalf("restart: %v, %v", restarting, err)
 	}
+	close(f.vm.answered)
 	// The result arrives on a new connection.
 	if got := <-f.notices; !strings.Contains(got, "8 vCPU") {
 		t.Errorf("notice %q", got)
@@ -200,6 +206,7 @@ func TestFailedRestartIsReported(t *testing.T) {
 	if _, err := f.hub.Configure(t.Context(), host.Config{CPU: 8, MinGB: 2, MaxGB: 16}, true); err != nil {
 		t.Fatal(err)
 	}
+	close(f.vm.answered)
 	if got := <-f.notices; !strings.Contains(got, "out of memory") {
 		t.Errorf("notice %q", got)
 	}

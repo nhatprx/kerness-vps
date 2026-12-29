@@ -87,6 +87,16 @@ Từ đó chỉ cần mở http://localhost:8787. Gỡ bằng `bin/vps-connect u
 - Mất điện thì kho không hỏng, nhưng file vừa tải lên trong khoảng nửa phút cuối có thể mất.
 - Chưa có: xem danh sách file trong dashboard, bucket công khai không cần link có chữ ký, phiên bản cũ của file (versioning).
 
+**Web tĩnh từ GitHub:** trang *Sites*, nút *Add site*. Nhập kho GitHub, nhánh, và loại web (Vite, Astro, HTML thường...). VPS xem kho mỗi phút một lần. Có commit mới thì tự build rồi đưa lên.
+
+- Kho riêng tư: dashboard tạo một khóa chỉ đọc, bạn dán vào GitHub theo hướng dẫn trên màn hình. Mỗi kho một khóa.
+- Build lỗi thì khách vẫn thấy bản cũ, và có thông báo ở trang *Events*. Bấm vào tên site để xem log hoặc quay lại bản trước. VPS giữ 5 bản gần nhất.
+- Gắn tên miền ở menu *Domains* của site, giống như project. Chưa có tên miền thì bấm *Open preview*, chỉ bạn xem được, trên máy có `vps-connect`. Bản `vps-connect` cũ phải được cài lại một lần.
+- Chỉ dành cho web tĩnh. App cần chạy server (API, Next.js SSR) thì dùng project.
+- Biến môi trường được lưu trên VPS và không hiện lại. Biến bắt đầu bằng `VITE_` nằm luôn trong web, ai cũng đọc được, nên không dùng cho mật khẩu.
+- Node.js 24, có npm, pnpm và Yarn. Mỗi lần build có tối đa 15 phút. Web tối đa 500 MB và 20.000 file. Không hỗ trợ submodule và Git LFS.
+- Lần build đầu tiên của mỗi tháng lâu hơn vài phút, vì VPS chuẩn bị lại máy build với các bản vá mới.
+
 **Thêm thiết bị** ở trang *Devices*. Mỗi file khóa chỉ tải được một lần. File đúng chuẩn WireGuard, nên điện thoại có thể dùng ứng dụng WireGuard chính thức rồi mở `http://10.213.77.1`.
 
 ### Thêm người
@@ -192,6 +202,7 @@ Xóa VPS cùng toàn bộ dữ liệu: xem bảng ở phần Cài đặt, với 
 - **Web của project đi qua Cloudflare Tunnel.** `cloudflared` chỉ gọi ra ngoài, chạy bằng user riêng không có quyền gì, và không tới được VPS hay mạng trong nhà. Nó vào project qua một file socket cho từng cổng, nên tường lửa của project vẫn đóng. Ai chiếm được tài khoản Cloudflare của bạn thì đổi được web mà khách thấy, nhưng không vào được mạng nhà.
 - **Kho file chạy riêng, không có mạng.** [Garage](https://garagehq.deuxfleurs.fr) chạy bằng user riêng và chỉ mở hai file socket. Project được bật chỉ tới được socket S3, nơi mỗi lần gọi đều cần khóa. Socket quản trị chỉ dashboard mở được.
 - **Vào được dashboard bằng tài khoản của chủ gần như có quyền root:** user `vps` chạy dashboard dùng được `sudo` không cần mật khẩu, và nằm trong nhóm `incus-admin` và `docker`. Hãy dùng mật khẩu mạnh.
+- **Code của web tĩnh không chạy trên VPS.** Mỗi lần build nằm trong một container riêng, xong là xóa. Nó ra được internet, nhưng không thấy VPS, mạng nhà, project, khóa GitHub hay biến của site khác. File kết quả do một dịch vụ riêng phát ra, dịch vụ đó chỉ đọc được các file này và không có mạng. Log che giá trị của biến, trừ giá trị ngắn hơn 6 ký tự.
 - **Project dùng chung nhân Linux với VPS.** Root trong project không phải root của VPS, nhưng ngăn cách này yếu hơn máy ảo thật. Không cho người lạ chạy code trong project, và chỉ cho quyền *Manage* với người bạn tin.
 - Lỗ hổng trong thư viện chỉ được vá khi bạn cập nhật: `go get -u ./... && go mod tidy`, chạy test rồi cài lại. Riêng `cloudflared` và Garage thì đổi phiên bản và mã SHA-256 trong `deploy/install.sh`.
 
@@ -221,7 +232,8 @@ go test ./...
 | `internal/tunnel` | WireGuard và danh sách thiết bị |
 | `internal/pool` | Đường tới Agent Pool |
 | `internal/poolsetup` | Cài, cập nhật và gỡ Agent Pool: phần của dashboard, và phần chạy bằng root |
-| `internal/deploykey` | Đọc một kho riêng trên GitHub bằng khóa của VPS |
+| `internal/deploykey` | Đọc kho trên GitHub, kho riêng thì bằng khóa của VPS |
+| `internal/sites` | Web tĩnh từ GitHub: theo dõi, build, web server |
 | `internal/domains` | Tên miền của project, qua Cloudflare Tunnel |
 | `internal/storage` | Kho file S3, qua Garage |
 | `internal/cloudflare` | Phần API của Cloudflare dùng chung |

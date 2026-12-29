@@ -53,10 +53,33 @@ if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
     echo "Could not install cloudflared, so domains for projects do not work yet. Run this again later." >&2
   fi
 fi
+printf 'nameserver 1.1.1.1\nnameserver 1.0.0.1\n' >/usr/local/lib/vps-control/web-resolv.conf
 install -m 644 "$here/vps-control-web.service" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable -q vps-control-web
 systemctl restart vps-control-web || true
+
+# restic encrypts the backups and brings them to a place outside the VPS. Its releases come packed. The checksums are
+# of the unpacked program, taken from files that match SHA256SUMS at https://github.com/restic/restic/releases
+version=0.20.0
+case $arch in
+  amd64) sum=c109579d3a1a4d26094bef5400ac5645fceb1043414c05f51b8fb48272001c72 ;;
+  *) sum=763416877dfa22cd26ac032b9cf45ea3f3363c6dad1070fa97044e4b7cf90e7b ;;
+esac
+program=/usr/local/lib/vps-control/restic
+if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
+  echo "Downloading restic…"
+  command -v bunzip2 >/dev/null || apt-get -o DPkg::Lock::Timeout=300 install -y -qq bzip2 >/dev/null || true
+  if curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1000 --speed-time 60 -o "$program.bz2" "https://github.com/restic/restic/releases/download/v$version/restic_${version}_linux_$arch.bz2" &&
+    bunzip2 -c "$program.bz2" >"$program.new" && echo "$sum  $program.new" | sha256sum -c --status; then
+    chmod 755 "$program.new"
+    mv "$program.new" "$program"
+  else
+    echo "Could not install restic, so backups outside the VPS do not work yet. Run this again later." >&2
+  fi
+  rm -f "$program.bz2" "$program.new"
+fi
+install -m 644 "$here/vps-control-copy.service" /etc/systemd/system/
 
 if ufw status 2>/dev/null | grep -q "^Status: active"; then ufw allow 51820/udp >/dev/null; fi
 

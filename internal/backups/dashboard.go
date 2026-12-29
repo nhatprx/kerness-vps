@@ -28,13 +28,8 @@ func (m *Manager) dashboard() Folder {
 	return Folder{
 		Name: dashboardFolder, Label: "Dashboard settings", Path: path,
 		Prepare: func(context.Context) error { return m.saveOwn(path) },
-		Restore: func(_ context.Context, dir string) error {
-			// Devices and the password stay as they are: with those of the old VPS, the device in use would be locked out.
-			if err := m.Store.Import(filepath.Join(dir, databaseFile)); err != nil {
-				return err
-			}
-			return m.Reload()
-		},
+		// Devices and the owner's password stay as they are. With those of an old VPS, the device in use would be locked out.
+		Restore: func(_ context.Context, dir string) error { return m.Import(dir) },
 	}
 }
 
@@ -53,6 +48,8 @@ func (m *Manager) saveOwn(dir string) error {
 	}
 	return m.Store.SaveCopy(filepath.Join(dir, databaseFile))
 }
+
+func (m *Manager) restoreDir() string { return filepath.Join(m.Dir, "restore") }
 
 func (m *Manager) ownDir() string { return filepath.Join(m.Dir, "snapshots") }
 
@@ -88,7 +85,7 @@ func (m *Manager) deleteOwnSnapshot(name string) error {
 
 // clean removes what a power cut left in the data directory.
 func (m *Manager) clean() {
-	_ = os.RemoveAll(filepath.Join(m.Dir, "restore"))
+	_ = os.RemoveAll(m.restoreDir())
 	_ = os.Remove(filepath.Join(m.Dir, jobFile))
 	entries, err := os.ReadDir(m.ownDir())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {

@@ -15,7 +15,6 @@ import (
 	_ "time/tzdata" // the VPS may not have the time zones
 
 	"vps-control/internal/project"
-	"vps-control/internal/system"
 )
 
 type Projects interface {
@@ -36,7 +35,6 @@ type Store interface {
 	BackupResults(value any) error
 	SetBackupResults(value any) error
 	SaveCopy(path string) error
-	Import(path string) error
 }
 
 // Folder is data outside the projects. It has no snapshots, only copies outside the VPS. To back up one more, add it
@@ -60,11 +58,10 @@ type Parts struct {
 	Alert func(key string, isBad bool, message string)
 	// Event tells about something that happened while nobody was waiting for it.
 	Event func(message string, ok bool)
-	// Reload makes the dashboard use settings that were restored.
-	Reload func() error
+	// Import takes over the dashboard's settings from a directory with copies of its files.
+	Import func(dir string) error
 	// Reconnect leads the domains of a project to it again.
 	Reconnect func(ctx context.Context, project string) error
-	Act       func(ctx context.Context, service string, verb system.Verb) error
 }
 
 // Settings are what the owner chooses.

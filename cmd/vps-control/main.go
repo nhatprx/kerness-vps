@@ -14,10 +14,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
+	"vps-control/internal/accounts"
+	"vps-control/internal/backups"
 	"vps-control/internal/config"
 	"vps-control/internal/domains"
 	"vps-control/internal/dyndns"
@@ -49,6 +52,8 @@ func main() {
 		err = setup(*dir)
 	case "serve":
 		err = serve(ctx, *dir)
+	case "copy": // only for vps-control-copy.service
+		err = backups.Work(ctx)
 	default:
 		flag.Usage()
 		os.Exit(2)
@@ -58,7 +63,7 @@ func main() {
 	}
 }
 
-// firstKey is the key file that setup makes when there is no device yet. A VPS from vps-setup has some already.
+// firstKey is the key file that setup makes when the owner has no device yet. A VPS from vps-setup has some already.
 const firstKey = "first-device.conf"
 
 func setup(dir string) error {
@@ -77,8 +82,8 @@ func setup(dir string) error {
 	if err := askEndpoint(state); err != nil {
 		return err
 	}
-	if len(state.Peers) == 0 {
-		file, err := state.AddDevice("first")
+	if !state.HasDeviceOf(accounts.Owner) {
+		file, err := state.AddDevice(tunnel.OwnersFirst)
 		if err != nil {
 			return err
 		}
@@ -172,15 +177,41 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	people, err := accounts.New(st, cfg.PasswordHash, func(hash string) error {
+		cfg.PasswordHash = hash
+		return config.Save(dir, cfg)
+	})
+	if err != nil {
+		return err
+	}
 	mon = monitor.New(name, st, machine, windows)
+	saver, err := backups.New(backups.Parts{
+		Store: st, Projects: projects, Dir: dir, Alert: mon.Report, Event: notice, Reconnect: webs.Reconnect,
+		Import: func(saved string) error {
+			old, err := store.Open(filepath.Join(saved, "dashboard.db"))
+			if err != nil {
+				return err
+			}
+			defer old.Close()
+			if err := errors.Join(st.Import(filepath.Join(saved, "dashboard.db")), people.Restore(old), names.Reload(), webs.Reload()); err != nil {
+				return err
+			}
+			return missingDevices(saved, tun, people, notice)
+		},
+	})
+	if err != nil {
+		return err
+	}
 	sites := server.New(ctx, server.Parts{
-		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs,
-		Pool: pool.New(pool.UIAddress, pool.APIAddress), Store: st, Monitor: mon, PasswordHash: cfg.PasswordHash, UI: ui,
+		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs, Backups: saver,
+		Pool: pool.New(pool.UIAddress, pool.APIAddress), Store: st, Monitor: mon, Accounts: people, UI: ui,
 	})
 	monitoring := make(chan struct{})
 	go func() { defer close(monitoring); mon.Run(ctx) }()
 	go names.Run(ctx)
 	go webs.Run(ctx)
+	saving := make(chan struct{})
+	go func() { defer close(saving); saver.Run(ctx) }()
 	go func() {
 		if err := tun.ServeSSH("127.0.0.1:22"); ctx.Err() == nil {
 			log.Printf("SSH qua WireGuard dừng: %v", err)
@@ -192,10 +223,31 @@ func serve(ctx context.Context, dir string) error {
 	err = serveHTTP(ctx, listener, sites.Dashboard)
 	stop()
 	<-monitoring
+	<-saving
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
 	return err
+}
+
+// missingDevices tells the owner which devices of a backup need a new key file. They cannot come back by themselves:
+// their files only fit the key of the VPS that is gone.
+func missingDevices(saved string, tun *tunnel.Server, people *accounts.Manager, notice func(string, bool)) error {
+	old, err := tunnel.LoadState(saved)
+	if err != nil {
+		return err
+	}
+	var list []string
+	for device, id := range tun.Missing(old) {
+		if p, ok := people.Find(id); ok {
+			list = append(list, device+" of "+p.Name)
+		}
+	}
+	if len(list) > 0 {
+		slices.Sort(list)
+		notice("These devices from the backup need a new key file. Add each on the Devices page, for the same person: "+strings.Join(list, ", "), true)
+	}
+	return nil
 }
 
 // serveHTTP answers until ctx ends.

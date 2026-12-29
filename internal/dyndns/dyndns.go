@@ -65,6 +65,20 @@ func New(store Store, network Network, notice func(message string, ok bool)) (*U
 	return u, store.DynDNS(&u.settings)
 }
 
+// Reload reads the settings again after they were restored from a backup.
+func (u *Updater) Reload() error {
+	u.busy.Lock()
+	defer u.busy.Unlock()
+	var s settings
+	if err := u.store.DynDNS(&s); err != nil {
+		return err
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.settings, u.updated, u.err = s, time.Time{}, nil
+	return nil
+}
+
 func (u *Updater) State() State {
 	u.mu.Lock()
 	defer u.mu.Unlock()

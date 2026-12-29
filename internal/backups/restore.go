@@ -132,7 +132,11 @@ func (m *Manager) RestoreFolder(ctx context.Context, name, snapshot, id string) 
 		if at != 0 || !slices.ContainsFunc(m.ownSnapshots(), func(s project.Snapshot) bool { return s.Name == snapshot }) {
 			return refuse("This snapshot does not exist")
 		}
-		return m.restored(ctx, f, filepath.Join(m.ownDir(), snapshot))
+		return m.turn.urgent(ctx, func() error {
+			return m.restoreInto(ctx, f, func(dir string) error {
+				return os.CopyFS(dir, os.DirFS(filepath.Join(m.ownDir(), snapshot)))
+			})
+		})
 	}
 	return m.turn.urgent(ctx, func() error { return m.restoreFolder(ctx, f, id) })
 }
@@ -148,18 +152,20 @@ func (m *Manager) restoreFolder(ctx context.Context, f Folder, id string) error 
 	}
 	defer m.setWorking(nil)
 	m.progress("Restoring "+strings.ToLower(f.Label))(0, c.Size)
-	dir := filepath.Join(m.Dir, "restore")
+	return m.restoreInto(ctx, f, func(dir string) error {
+		return m.restic(t.repository).run(ctx, true, nil, "restore", c.ID+":"+c.path, "--target", dir)
+	})
+}
+
+func (m *Manager) restoreInto(ctx context.Context, f Folder, fill func(dir string) error) error {
+	dir := m.restoreDir()
 	if err := errors.Join(os.RemoveAll(dir), os.Mkdir(dir, 0o700)); err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	if err := m.restic(t.repository).run(ctx, true, nil, "restore", c.ID+":"+c.path, "--target", dir); err != nil {
+	if err := fill(dir); err != nil {
 		return err
 	}
-	return m.restored(ctx, f, dir)
-}
-
-func (m *Manager) restored(ctx context.Context, f Folder, dir string) error {
 	if err := f.Restore(ctx, dir); err != nil {
 		return err
 	}

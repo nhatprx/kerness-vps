@@ -88,6 +88,31 @@ func New(store Store, projects Projects, connector Connector, notice func(messag
 	return m, store.Domains(&m.settings)
 }
 
+// Reload reads the settings again after they were restored from a backup.
+func (m *Manager) Reload() error {
+	m.busy.Lock()
+	defer m.busy.Unlock()
+	var s settings
+	if err := m.store.Domains(&s); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.settings, m.checked, m.failures = s, time.Time{}, 0
+	return nil
+}
+
+// Reconnect leads the domains of a project to it again, after it was restored from a backup.
+func (m *Manager) Reconnect(ctx context.Context, project string) error {
+	var failed error
+	for _, d := range m.State().Domains {
+		if d.Project == project {
+			failed = errors.Join(failed, m.Set(ctx, d, ""))
+		}
+	}
+	return failed
+}
+
 func (m *Manager) State() State {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -183,7 +208,8 @@ func (m *Manager) Set(ctx context.Context, d Domain, token string) error {
 	}
 	at := next.index(d.Name)
 	if at >= 0 && next.Domains[at].Project != d.Project {
-		return refuse("%s already leads to the project %s. Remove it there first", d.Name, next.Domains[at].Project)
+		// Does not say which one: whoever asks may not know about that project.
+		return refuse("%s already leads to another project. Remove it there first", d.Name)
 	}
 	ctx, cancel := context.WithTimeout(ctx, callWithin)
 	defer cancel()
@@ -307,9 +333,13 @@ func (m *Manager) route(ctx context.Context, s settings) error {
 	return needs(tunnelRight, err)
 }
 
-// Remove takes a domain off the internet.
-func (m *Manager) Remove(ctx context.Context, name string) error {
-	return m.leave(ctx, func(d Domain) bool { return d.Name == name })
+// Remove takes a domain of a project off the internet.
+func (m *Manager) Remove(ctx context.Context, project, name string) error {
+	isIt := func(d Domain) bool { return d.Project == project && d.Name == name }
+	if !slices.ContainsFunc(m.current().Domains, isIt) {
+		return refuse("%s does not lead to this project", name)
+	}
+	return m.leave(ctx, isIt)
 }
 
 // RemoveProject is for a project that was deleted.

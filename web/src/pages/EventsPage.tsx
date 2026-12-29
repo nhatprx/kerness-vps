@@ -20,6 +20,7 @@ export function EventsPage({ lastEventId }: { lastEventId: number | undefined })
       {(!data || error) && <Loading error={error} />}
       {data && <Table label="Events" isPaged items={data} idOf={({ id }) => id} empty="No events yet." columns={[
         { name: 'Event', isWrapped: true, show: ({ message }) => message },
+        { name: 'Person', width: 'w-32', show: ({ person }) => person || '–' },
         { name: 'Type', width: 'w-32', show: ({ kind }) => KINDS[kind] },
         { name: 'Result', width: 'w-32', show: event => { const { tone, text } = resultOf(event); return <Status tone={tone}>{text}</Status> } },
         { name: 'Time', width: 'w-40', isNumber: true, show: ({ ts }) => dateTime(ts) },

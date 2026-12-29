@@ -132,8 +132,14 @@ func (m *Monitor) publish() {
 	}
 }
 
+// Event records what happened by itself.
 func (m *Monitor) Event(kind store.EventKind, message string, ok bool) {
-	e, err := m.store.AddEvent(kind, message, ok)
+	m.EventBy("", kind, message, ok)
+}
+
+// EventBy records what a person did.
+func (m *Monitor) EventBy(person string, kind store.EventKind, message string, ok bool) {
+	e, err := m.store.AddEvent(kind, person, message, ok)
 	if err != nil {
 		log.Printf("Could not save the event %q: %v", message, err)
 		return
@@ -168,6 +174,9 @@ func (m *Monitor) Snapshot() (Snapshot, error) {
 	}
 	return s, nil
 }
+
+// Report raises an alert when a condition of another part of the dashboard turns bad, and ends it when it is good again.
+func (m *Monitor) Report(key string, isBad bool, message string) { m.check(key, isBad, 0, message) }
 
 func (m *Monitor) check(key string, bad bool, hold time.Duration, message string) {
 	kind, icon := store.Alert, "🔴"

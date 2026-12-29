@@ -239,7 +239,7 @@ func TestDomainFromStartToEnd(t *testing.T) {
 		t.Errorf("a token got out: %s, %s", raw, f.store.raw)
 	}
 
-	if err := f.Remove(t.Context(), "example.com"); err != nil {
+	if err := f.Remove(t.Context(), "shop", "example.com"); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.Disconnect(t.Context()); err == nil {
@@ -266,7 +266,7 @@ func TestRefusals(t *testing.T) {
 		{Domain{"www.example.com", "shop", 80}, "", "already used"},
 		{Domain{"vps.example.com", "shop", 80}, "", "already used"},
 		{Domain{"other.example.com", "shop", 80}, "", "already used"}, // another VPS
-		{Domain{"shop.example.com", "blog", 80}, "", "project shop"},
+		{Domain{"shop.example.com", "blog", 80}, "", "another project"},
 		{Domain{"a.b.example.com", "shop", 80}, "", "Free HTTPS"},
 		{Domain{"a.example.org", "shop", 80}, "", "another Cloudflare account"},
 		{Domain{"a.waiting.com", "shop", 80}, "", "not active"},
@@ -280,6 +280,11 @@ func TestRefusals(t *testing.T) {
 	} {
 		if err := f.Set(t.Context(), c.d, c.token); err == nil || !strings.Contains(err.Error(), c.says) || strings.Contains(err.Error(), token[1:]) {
 			t.Errorf("%v: %v", c.d, err)
+		}
+	}
+	for _, name := range []string{"shop.example.com", "none.example.com"} { // the same answer, so nothing is learned from it
+		if err := f.Remove(t.Context(), "blog", name); err == nil || err.Error() != name+" does not lead to this project" {
+			t.Errorf("blog removed %s: %v", name, err)
 		}
 	}
 	if after := fmt.Sprint(f.cloud.records, f.cloud.ingress, f.projects.open, f.State()); after != before {
@@ -319,7 +324,7 @@ func TestRemovalIsFinishedLater(t *testing.T) {
 	f := setup(t)
 	f.set(t, "shop.example.com", "shop", 3000)
 	f.cloud.down = true
-	if err := f.Remove(t.Context(), "shop.example.com"); err == nil {
+	if err := f.Remove(t.Context(), "shop", "shop.example.com"); err == nil {
 		t.Error("no word about the failure")
 	}
 	if len(f.projects.open["shop"]) != 0 || len(f.State().Domains) != 0 {
@@ -363,7 +368,7 @@ func TestDisconnectWithABadToken(t *testing.T) {
 	f := setup(t)
 	f.set(t, "shop.example.com", "shop", 3000)
 	f.cloud.denied = "/"
-	_ = f.Remove(t.Context(), "shop.example.com")
+	_ = f.Remove(t.Context(), "shop", "shop.example.com")
 	if err := f.Disconnect(t.Context()); err == nil || f.State().HasToken || f.connector.token != "" {
 		t.Errorf("%v, %+v", err, f.State())
 	}

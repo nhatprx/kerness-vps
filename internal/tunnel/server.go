@@ -15,6 +15,8 @@ import (
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun/netstack"
+
+	"vps-control/internal/accounts"
 )
 
 const (
@@ -40,6 +42,7 @@ type Device struct {
 	Name      string `json:"name"`
 	IP        string `json:"ip"`
 	Agent     bool   `json:"agent"`
+	Person    string `json:"person"`  // the ID of its person; "" for the agent
 	Current   bool   `json:"current"` // the device that is asking
 	Online    bool   `json:"online"`
 	LastSeen  *int64 `json:"lastSeen"` // null when it has not connected since the dashboard started
@@ -94,7 +97,7 @@ func (s *Server) PoolAPI() (net.Listener, error) {
 }
 
 // ServeSSH passes connections to port 22 on to the SSH server of the VPS, so that SSH needs no open port either.
-// The SSH server still asks for its own key.
+// The SSH server still asks for its own key. Only the owner's devices get there.
 func (s *Server) ServeSSH(sshServer string) error {
 	listener, err := s.stack.ListenTCP(&net.TCPAddr{Port: sshPort})
 	if err != nil {
@@ -105,7 +108,7 @@ func (s *Server) ServeSSH(sshServer string) error {
 		if err != nil {
 			return err
 		}
-		if agent, err := s.Authorize(conn.RemoteAddr().String()); err != nil || agent {
+		if caller, err := s.Authorize(conn.RemoteAddr().String()); err != nil || !caller.IsOwners() {
 			conn.Close()
 			continue
 		}
@@ -129,28 +132,50 @@ func Join(a, b net.Conn) {
 	_, _ = io.Copy(b, a)
 }
 
+// Caller is the device at the other end of a connection. The zero value is nobody's.
+type Caller struct {
+	Device string
+	Person string // the ID; "" for the agent
+	Agent  bool
+}
+
+func (c Caller) IsOwners() bool { return !c.Agent && c.Person == accounts.Owner }
+
 // Authorize accepts registered devices only. WireGuard already guarantees that the address is genuine;
 // this also cuts off requests still in flight when a device is removed.
-func (s *Server) Authorize(remoteAddr string) (agent bool, err error) {
+func (s *Server) Authorize(remoteAddr string) (Caller, error) {
 	remote, err := netip.ParseAddrPort(remoteAddr)
 	if err != nil {
-		return false, err
+		return Caller{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, p := range s.state.Peers {
 		if p.IP == remote.Addr() {
-			return p.Agent, nil
+			return Caller{Device: p.Name, Person: p.Person, Agent: p.Agent}, nil
 		}
 	}
-	return false, ErrNoDevice
+	return Caller{}, ErrNoDevice
 }
 
-// AddDevice lets a new device in and returns its configuration file.
-func (s *Server) AddDevice(name string) (file string, err error) {
+// Missing are the devices of an older state that this one does not have, each with the ID of its person.
+func (s *Server) Missing(old *State) map[string]string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.add(func() (string, error) { return s.state.AddDevice(name) })
+	missing := map[string]string{}
+	for _, p := range old.Peers {
+		if !p.Agent && s.state.find(p.Name) < 0 {
+			missing[p.Name] = p.Person
+		}
+	}
+	return missing
+}
+
+// AddDevice lets a new device of a person in and returns its configuration file.
+func (s *Server) AddDevice(person, name string) (file string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.add(func() (string, error) { return s.state.AddDeviceOf(person, name) })
 }
 
 // ReplaceAgent returns a new configuration file for the Windows agent. The previous one stops working.
@@ -209,7 +234,7 @@ func (s *Server) Devices(_ context.Context, remoteAddr string) ([]Device, error)
 	defer s.mu.Unlock()
 	list := []Device{}
 	for _, p := range s.state.Peers {
-		d := Device{Name: p.Name, IP: p.IP.String(), Agent: p.Agent, Current: p.IP == remote.Addr(), CreatedAt: p.CreatedAt.UnixMilli()}
+		d := Device{Name: p.Name, IP: p.IP.String(), Agent: p.Agent, Person: p.Person, Current: p.IP == remote.Addr(), CreatedAt: p.CreatedAt.UnixMilli()}
 		if at, ok := seen[p.PublicKey.hex()]; ok {
 			ms := at.UnixMilli()
 			d.LastSeen, d.Online = &ms, time.Since(at) < onlineWithin

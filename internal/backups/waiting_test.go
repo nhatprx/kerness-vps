@@ -55,9 +55,28 @@ func TestANewVPSCopiesNothingBeforeItsOwnerHasRestored(t *testing.T) {
 	if err := f.RestoreEverything(t.Context()); err != nil || !strings.Contains(calls(), "restore OLD:/old") {
 		t.Fatalf("Restored %q, %v", calls(), err)
 	}
+	firstRoundKeepsOldCopies(t, f, calls)
+}
+
+// firstRoundKeepsOldCopies is for the moment after the wait. Next to a new copy, forget can delete all those of the lost VPS.
+func firstRoundKeepsOldCopies(t *testing.T, f *fixture, calls func() string) {
+	t.Helper()
 	f.copyRound(t.Context())
-	if len(f.worker.jobs) != 1 || !strings.Contains(calls(), "forget") {
-		t.Fatalf("Afterwards it copied %v and ran %q", f.worker.jobs, calls())
+	if len(f.worker.jobs) != 1 || strings.Contains(calls(), "forget") {
+		t.Fatalf("The first round copied %v and ran %q", f.worker.jobs, calls())
+	}
+	again, err := New(f.Parts)
+	if err != nil || time.Since(time.UnixMilli(again.results.Upkeep.OK)) > time.Hour {
+		t.Fatalf("After a restart the upkeep is %+v, %v", again.results.Upkeep, err)
+	}
+	// A week later it runs, also when somebody asks for the start again.
+	f.results.Upkeep.OK = time.Now().AddDate(0, 0, -8).UnixMilli()
+	if err := f.StartHere(); err != nil {
+		t.Fatal(err)
+	}
+	f.copyRound(t.Context())
+	if !strings.Contains(calls(), "forget") {
+		t.Fatalf("A week later it ran %q", calls())
 	}
 }
 
@@ -70,14 +89,12 @@ func TestCopiesStillWaitAfterAFailedRestore(t *testing.T) {
 }
 
 func TestTheOwnerCanStartNewBackupsNextToOldOnes(t *testing.T) {
-	f, _ := newVPS(t, oldCopy)
+	f, calls := newVPS(t, oldCopy)
+	f.results.Upkeep.OK = time.Now().AddDate(0, 0, -8).UnixMilli() // connected 8 days ago
 	if err := f.StartHere(); err != nil {
 		t.Fatal(err)
 	}
-	f.copyRound(t.Context())
-	if len(f.worker.jobs) != 1 {
-		t.Fatalf("Copied %v", f.worker.jobs)
-	}
+	firstRoundKeepsOldCopies(t, f, calls)
 }
 
 func TestAPlaceWithoutCopiesNeedsNoChoice(t *testing.T) {

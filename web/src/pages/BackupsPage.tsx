@@ -111,7 +111,7 @@ export function BackupsPage() {
         })}
         onStart={() => setConfirmation({
           title: 'Start new backups here?', button: 'Start',
-          text: `For when you do not need what is there. "Restore everything" then takes the new copies of this VPS, and the ones from before are deleted after ${days(settings.copyDays)}. Is this a new VPS after the old one is lost? Then restore first.`,
+          text: `For when you do not need what is there. "Restore everything" then takes the new copies of this VPS. In a week, the first weekly check deletes copies that are more than ${days(settings.copyDays)} older than the newest one, and that can be all the ones from before. Is this a new VPS after the old one is lost? Then restore first.`,
           action: async () => { await api('/backups/place/start', 'POST'); await reload() },
         })}
         onDisconnect={() => setConfirmation({

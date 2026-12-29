@@ -159,13 +159,20 @@ func (m *Manager) StartHere() error {
 	return m.stopWaiting(t.repository)
 }
 
-// stopWaiting lets copies begin, unless another place was chosen in the meantime.
+// stopWaiting lets copies begin, unless another place was chosen in the meantime. The first upkeep is a week away again:
+// next to a new copy it can delete all the old ones, and the owner may still find out that one of those is needed.
 func (m *Manager) stopWaiting(at repository) error {
-	return m.save(func(s *settings) {
-		if s.Target != nil && s.Target.repository == at {
+	var failed error
+	err := m.save(func(s *settings) {
+		if s.Target == nil || !s.Target.Waiting || s.Target.repository != at {
+			return
+		}
+		m.results.Upkeep = record{OK: time.Now().UnixMilli()}
+		if failed = m.Store.SetBackupResults(m.results); failed == nil {
 			s.Target = &target{repository: at, Confirmed: s.Target.Confirmed}
 		}
 	})
+	return errors.Join(failed, err)
 }
 
 // reset forgets everything about the place before.

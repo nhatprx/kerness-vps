@@ -1,23 +1,59 @@
-# Installs, updates or removes Agent Pool when the dashboard asks for it. The dashboard may start this and nothing more:
-# what it asks for is in a file, which is read with suspicion. Without one, as at each start of the VPS, this only
-# cleans up after an installation that a power cut ended.
+# Agent Pool: the owner's Claude and Codex accounts in one place. It is on while the dashboard's file pool.on exists.
 [Unit]
-Description=Installer of Agent Pool for VPS Control
+Description=Agent Pool of VPS Control
 Wants=network-online.target
 After=network-online.target
+ConditionPathExists=/var/lib/vps-control/pool.on
+# Without its download it would try again for ever.
+ConditionFileIsExecutable=/usr/local/lib/vps-control/node
 StartLimitIntervalSec=0
 
 [Service]
-Type=oneshot
-ExecStart=/usr/local/bin/vps-control pool-install
-# Also runs when the line above was killed, and then brings the version from before back.
-ExecStopPost=/usr/local/bin/vps-control pool-recover
+User=vps-control-pool
+Environment=AP_HOSTED=1 AP_PAGE_SOCKET=/run/vps-control-pool/page.sock AP_SHARE_SOCKET=/run/vps-control-pool/share.sock
+Environment=HOME=/var/lib/vps-control-pool AP_DATA_DIR=/var/lib/vps-control-pool/data TC_PORT=3466 TEAMCLAUDE_PASTE=1
+# The code belongs to root and is new at each start, so nothing that runs here can change it.
+ExecStartPre=+/bin/sh -ec 'umask 022; rm -rf /run/vps-control-pool-code; mkdir /run/vps-control-pool-code; tar -xf /usr/local/lib/vps-control/agent-pool.tar --no-same-owner -C /run/vps-control-pool-code'
+ExecStart=/usr/local/lib/vps-control/node /run/vps-control-pool-code/src/server/server.mjs
+Restart=always
+RestartSec=5
+# A sign-in that is being renewed gets 10 seconds to be saved, because the old one no longer works by then. So KillMode
+# stays as it is, too: "mixed" would kill the proxy as soon as the server has ended.
+TimeoutStopSec=25
+StateDirectory=vps-control-pool
+StateDirectoryMode=0700
+# Everybody may come to the two sockets. Which of them somebody can open is a matter of their own modes.
 RuntimeDirectory=vps-control-pool
-RuntimeDirectoryPreserve=yes
-TimeoutStartSec=30min
-UMask=0022
+RuntimeDirectoryMode=0755
+UMask=0077
+MemoryMax=1G
+
+# It talks to the internet for everybody who has a key, and holds the accounts. It has no business with the dashboard,
+# the websites and the projects.
+InaccessiblePaths=-/var/lib/vps-control -/var/lib/vps-control-web -/var/lib/incus
+InaccessiblePaths=-/run/snapd.socket -/run/snapd-snap.socket -/run/dbus -/run/systemd/journal
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
 ProtectHome=yes
+ProtectProc=invisible
 PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+# There is no MemoryDenyWriteExecute here: Node makes machine code while it runs.
+SystemCallFilter=@system-service
+# The dashboard connects to the two sockets, and may use Docker and Incus. With a link to one of theirs in the place of
+# ours, somebody who has taken over Agent Pool would be root. io_uring, which is in @aio, can make links too.
+SystemCallFilter=~symlink symlinkat @aio
+# Node goes on when these are refused. Without this line it would be killed.
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=multi-user.target

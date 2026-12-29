@@ -70,12 +70,12 @@ if ! command -v incus >/dev/null || ! command -v zpool >/dev/null; then
   apt-get update -qq
   apt-get -o DPkg::Lock::Timeout=300 install -y -qq incus zfsutils-linux iptables >/dev/null
 fi
-# These get new versions of the dashboard, static sites and Agent Pool from GitHub. The rest of the VPS works without them.
+# These get static sites from GitHub. The rest of the VPS works without them.
 if ! command -v git >/dev/null || ! command -v ssh >/dev/null; then
   echo "Installing git…"
   export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
   { apt-get update -qq && apt-get -o DPkg::Lock::Timeout=300 install -y -qq git openssh-client >/dev/null; } ||
-    echo "Could not install git, so updates from the dashboard, sites and Agent Pool cannot be downloaded yet. Run this again later." >&2
+    echo "Could not install git, so static sites cannot be downloaded yet. Run this again later." >&2
 fi
 # By default ZFS caches in up to half of the memory, and then Windows never gets it back.
 cache=$((1024 * 1024 * 1024))
@@ -145,10 +145,48 @@ if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
 fi
 copy_unit vps-control-copy.service
 
-# Installs Agent Pool when the dashboard asks for it.
-copy_unit vps-control-pool.service
-systemctl daemon-reload
-systemctl enable -q vps-control-pool
+# Agent Pool comes with the release and is off until the owner turns it on. It needs Node.js. The checksums are of the
+# unpacked program, taken from files that match https://nodejs.org/dist/v24.24.0/SHASUMS256.txt
+version=24.24.0
+case $(uname -m) in
+  x86_64) arch=x64 sum=33a44002e9325102d5c6b62ded489d780fa5de598991538bc3c83187718ce48f ;;
+  *) arch=arm64 sum=b8f5804352b9aa4f85b08680b5f0f9d98b3fa1f8962ba6666b81bc9d4e1bc04d ;;
+esac
+program=/usr/local/lib/vps-control/node
+code=/usr/local/lib/vps-control/agent-pool.tar
+if [ -e "$here/agent-pool.tar" ]; then
+  getent passwd vps-control-pool >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin vps-control-pool
+  # systemd would make it too, but only at the first start, and a backup can come back before that.
+  install -d -m 700 -o vps-control-pool -g vps-control-pool /var/lib/vps-control-pool
+  if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
+    echo "Downloading Node.js…"
+    packed=xz
+    command -v xz >/dev/null || packed=gz # larger, with the same program in it
+    if curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1000 --speed-time 60 -o "$program.tar" "https://nodejs.org/dist/v$version/node-v$version-linux-$arch.tar.$packed" &&
+      tar -xOf "$program.tar" "node-v$version-linux-$arch/bin/node" >"$program.new" && rm "$program.tar" &&
+      echo "$sum  $program.new" | sha256sum -c --status; then
+      stop vps-control-pool.service
+      place 755 "$program"
+    else
+      rm -f "$program.tar" "$program.new"
+      echo "Could not install Node.js, so Agent Pool cannot be turned on yet. Run this again later." >&2
+    fi
+  fi
+  if ! cmp -s "$here/agent-pool.tar" $code; then
+    stop vps-control-pool.service
+    cp "$here/agent-pool.tar" $code.new
+    place 644 $code
+  fi
+  copy_unit vps-control-pool-erase.service
+  systemctl daemon-reload
+  # The dashboard works without it, so an Agent Pool that does not start ends neither an installation nor an update.
+  unit vps-control-pool.service || true
+else
+  # This release was built without it. The accounts stay, for a later one.
+  systemctl disable -q --now vps-control-pool.service 2>/dev/null || true
+  rm -f /etc/systemd/system/vps-control-pool.service /etc/systemd/system/vps-control-pool-erase.service $code "$program"
+  systemctl daemon-reload
+fi
 
 # Garage is the S3 server of Storage. Its makers publish no checksums. These are of the files at garagehq.deuxfleurs.fr,
 # which are the same as in their image dxflrs/garage on Docker Hub. An update that fails brings the old Garage back, but not
@@ -205,8 +243,8 @@ getent passwd vps-control-sites >/dev/null || useradd --system --user-group --no
 install -d -m 2750 -o "$user" -g vps-control-sites /var/lib/vps-control-sites
 install -d -m 750 -o vps-control-sites -g vps-control-web /var/lib/vps-control-web/sites
 
-# vps-control-web lets the dashboard show a site that has no domain yet.
-for group in docker incus-admin systemd-journal vps-control-storage vps-control-web; do
+# vps-control-web lets the dashboard show a site that has no domain yet, and vps-control-pool the page of Agent Pool.
+for group in docker incus-admin systemd-journal vps-control-storage vps-control-web vps-control-pool; do
   if getent group "$group" >/dev/null; then usermod -aG "$group" "$user"; fi
 done
 

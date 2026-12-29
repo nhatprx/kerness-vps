@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"time"
 
 	"vps-control/internal/accounts"
 	"vps-control/internal/cloudflare"
@@ -82,6 +83,8 @@ type server struct {
 	requests requests
 	previews previews
 	shells   shells
+
+	firstWithin time.Duration // the tests shorten it
 }
 
 // Sites are the handlers of the tunnel's ports.
@@ -91,7 +94,7 @@ type Sites struct{ Dashboard, PoolUI, PoolAPI, Previews http.Handler }
 func New(ctx context.Context, parts Parts) Sites { return build(ctx, parts).sites() }
 
 func build(ctx context.Context, parts Parts) *server {
-	return &server{Parts: parts, sessions: newSessions(ctx), requests: requests{open: map[*func()]struct{}{}}}
+	return &server{Parts: parts, sessions: newSessions(ctx), requests: requests{open: map[*func()]struct{}{}}, firstWithin: firstWithin}
 }
 
 func (s *server) sites() Sites {

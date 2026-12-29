@@ -721,9 +721,8 @@ func TestLimitOfTerminals(t *testing.T) {
 }
 
 func TestSilentTerminalIsClosed(t *testing.T) {
-	defer func(before time.Duration) { firstWithin = before }(firstWithin)
-	firstWithin = 50 * time.Millisecond
 	f := newLoggedInServer(t)
+	f.server.firstWithin = 50 * time.Millisecond
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	if _, err := readAll(ctx, f.mustDial("/ws/terminal")); ctx.Err() != nil {

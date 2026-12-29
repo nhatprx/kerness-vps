@@ -273,7 +273,8 @@ func follow(pipe string, wait time.Duration, step *terminal.Step) (netip.Addr, e
 	if err != nil {
 		return netip.Addr{}, fmt.Errorf("Could not listen to the VPS: %w", err)
 	}
-	defer serial.Close()
+	// Close waits for a read that begins at the same moment, and that one ends with the next line of the VPS, or never.
+	defer func() { go serial.Close() }()
 	type result struct {
 		ip  netip.Addr
 		err error

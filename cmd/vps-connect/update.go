@@ -159,6 +159,7 @@ func change(ctx context.Context, program, fresh, keyFile string) error {
 
 // changeInPlace tries the new program where it will stay. Anywhere else, Windows would ask the person at the screen
 // about the firewall, and once more for every version. A program that runs can be renamed there, but not replaced.
+// When the power goes out during the try, the new one stays without having passed it.
 func changeInPlace(ctx context.Context, program, fresh, keyFile string) error {
 	old := beside(program, randomName(".old"))
 	if err := move(program, old); err != nil {

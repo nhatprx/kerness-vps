@@ -19,6 +19,7 @@ type Projects interface {
 	Stop(ctx context.Context, name string) error
 	Restart(ctx context.Context, name string) error
 	Delete(ctx context.Context, name string) error
+	SetStorage(ctx context.Context, name string, on bool) error
 	Shell(ctx context.Context, name string) (command []string, err error)
 }
 

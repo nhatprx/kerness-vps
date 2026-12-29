@@ -64,6 +64,7 @@ type Parts struct {
 	Pool        Pool
 	Domains     Domains
 	StaticSites StaticSites
+	Storage     Storage
 	Store       *store.Store
 	Monitor     *monitor.Monitor
 	UI          fs.FS
@@ -149,6 +150,16 @@ func (s *server) routes() *router {
 	private.handle("GET /api/sites/{name}/open", ownerOnly, http.HandlerFunc(s.openSite))
 	private.handle("PUT /api/sites/{name}/domains/{domain}", ownerOnly, api(s.setSiteDomain))
 	private.handle("DELETE /api/sites/{name}/domains/{domain}", ownerOnly, api(s.removeSiteDomain))
+	private.handle("GET /api/storage", ownerOnly, api(s.storage))
+	private.handle("POST /api/storage/buckets", ownerOnly, api(s.createBucket))
+	private.handle("PUT /api/storage/buckets/{name}", ownerOnly, api(s.configureBucket))
+	private.handle("DELETE /api/storage/buckets/{name}", ownerOnly, api(s.deleteBucket))
+	private.handle("POST /api/storage/keys", ownerOnly, api(s.createStorageKey))
+	private.handle("PUT /api/storage/keys/{id}", ownerOnly, api(s.setStorageRights))
+	private.handle("DELETE /api/storage/keys/{id}", ownerOnly, api(s.deleteStorageKey))
+	private.handle("PUT /api/storage/domains/{domain}", ownerOnly, api(s.setStorageDomain))
+	private.handle("DELETE /api/storage/domains/{domain}", ownerOnly, api(s.removeStorageDomain))
+	private.handle("PUT /api/projects/{project}/storage", ownerOnly, api(s.setProjectStorage))
 	private.handle("GET /api/host", ownerOnly, api(s.hostState))
 	private.handle("PUT /api/host", ownerOnly, api(s.configureHost))
 	private.handle("POST /api/host/agent", ownerOnly, api(s.replaceAgent))

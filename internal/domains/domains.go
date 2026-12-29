@@ -44,26 +44,22 @@ type Connector interface {
 	Stop(ctx context.Context) error
 }
 
-// Domain leads to a port of a project, or to a static site.
 type Domain struct {
 	Name    string `json:"name"`
 	Project string `json:"project,omitempty"`
 	Port    int    `json:"port,omitempty"`
+	// Storage is true for a name that leads to the S3 server of the VPS, and Site is set for one that leads to a static
+	// site. Then there is no project and no port.
+	Storage bool   `json:"storage,omitempty"`
 	Site    string `json:"site,omitempty"`
 }
 
-func (d Domain) kind() string {
-	if d.Site != "" {
-		return "site"
-	}
-	return "project"
-}
-
-// owner says what the domain belongs to. A site can have the name of a project.
-func (d Domain) owner() string { return d.kind() + " " + d.Project + d.Site }
-
+// socket is where cloudflared finds what the name leads to.
 func (d Domain) socket() string {
-	if d.Site != "" {
+	switch {
+	case d.Storage:
+		return project.StorageSocket
+	case d.Site != "":
 		return sites.Socket(d.Site)
 	}
 	return project.WebSocket(d.Project, d.Port)
@@ -198,13 +194,16 @@ func (m *Manager) Set(ctx context.Context, d Domain, token string) error {
 	if err := cloudflare.Check(d.Name, next.Token); err != nil {
 		return err
 	}
-	if d.Site == "" && (d.Port < 1 || d.Port > 65535) {
+	if !d.Storage && d.Site == "" && (d.Port < 1 || d.Port > 65535) {
 		return refuse("The port must be from 1 to 65535")
 	}
 	at := next.index(d.Name)
-	if at >= 0 && next.Domains[at].owner() != d.owner() {
-		// Does not say what: whoever asks may not know about that project.
-		return refuse("%s already leads to something else on this VPS. Remove it there first", d.Name)
+	if at >= 0 && (next.Domains[at].Storage != d.Storage || next.Domains[at].Site != d.Site) {
+		return refuse("%s is already used here for something else. Remove it there first", d.Name)
+	}
+	if at >= 0 && next.Domains[at].Project != d.Project {
+		// Does not say which one: whoever asks may not know about that project.
+		return refuse("%s already leads to another project. Remove it there first", d.Name)
 	}
 	ctx, cancel := context.WithTimeout(ctx, callWithin)
 	defer cancel()
@@ -308,9 +307,9 @@ func (m *Manager) publish(ctx context.Context, s settings, d Domain, zone, recor
 	return needs(dnsRight, m.client(s).Put(ctx, zone, record, s.record(d.Name)))
 }
 
-// setPorts opens what the domains of a project need, and closes the rest. The web server of the sites needs no word.
+// setPorts opens the ports of the project that a name leads to. Storage and the sites always have their sockets.
 func (m *Manager) setPorts(ctx context.Context, s settings, d Domain) error {
-	if d.Site != "" {
+	if d.Storage || d.Site != "" {
 		return nil
 	}
 	return m.projects.SetPorts(ctx, d.Project, s.ports(d.Project))
@@ -338,18 +337,17 @@ func (m *Manager) route(ctx context.Context, s settings) error {
 
 // Remove takes a domain of a project off the internet.
 func (m *Manager) Remove(ctx context.Context, project, name string) error {
-	return m.remove(ctx, Domain{Name: name, Project: project})
+	return m.remove(ctx, name, "project", func(d Domain) bool { return d.Site == "" && d.Project == project && d.Name == name })
 }
 
 // RemoveOfSite takes a domain of a site off the internet.
 func (m *Manager) RemoveOfSite(ctx context.Context, site, name string) error {
-	return m.remove(ctx, Domain{Name: name, Site: site})
+	return m.remove(ctx, name, "site", func(d Domain) bool { return d.Site == site && d.Name == name })
 }
 
-func (m *Manager) remove(ctx context.Context, asked Domain) error {
-	isIt := func(d Domain) bool { return d.Name == asked.Name && d.owner() == asked.owner() }
+func (m *Manager) remove(ctx context.Context, name, kind string, isIt func(Domain) bool) error {
 	if !slices.ContainsFunc(m.current().Domains, isIt) {
-		return refuse("%s does not lead to this %s", asked.Name, asked.kind())
+		return refuse("%s does not lead to this %s", name, kind)
 	}
 	return m.leave(ctx, isIt)
 }

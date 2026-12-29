@@ -266,7 +266,7 @@ func TestRefusals(t *testing.T) {
 		{Domain{Name: "www.example.com", Project: "shop", Port: 80}, "", "already used"},
 		{Domain{Name: "vps.example.com", Project: "shop", Port: 80}, "", "already used"},
 		{Domain{Name: "other.example.com", Project: "shop", Port: 80}, "", "already used"}, // another VPS
-		{Domain{Name: "shop.example.com", Project: "blog", Port: 80}, "", "something else"},
+		{Domain{Name: "shop.example.com", Project: "blog", Port: 80}, "", "another project"},
 		{Domain{Name: "a.b.example.com", Project: "shop", Port: 80}, "", "Free HTTPS"},
 		{Domain{Name: "a.example.org", Project: "shop", Port: 80}, "", "another Cloudflare account"},
 		{Domain{Name: "a.waiting.com", Project: "shop", Port: 80}, "", "not active"},
@@ -305,7 +305,7 @@ func TestSite(t *testing.T) {
 		t.Errorf("ports %v", f.projects.open)
 	}
 	for _, d := range []Domain{{Name: "www2.example.com", Project: "shop", Port: 80}, {Name: "shop.example.com", Site: "shop"}} {
-		if err := f.Set(t.Context(), d, ""); err == nil || !strings.Contains(err.Error(), "already leads") {
+		if err := f.Set(t.Context(), d, ""); err == nil || !strings.Contains(err.Error(), "something else") {
 			t.Errorf("%v: %v", d, err)
 		}
 	}
@@ -430,5 +430,25 @@ func TestTokenFile(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err == nil {
 		t.Error("the token is still there")
+	}
+}
+
+func TestStorage(t *testing.T) {
+	f := setup(t)
+	f.set(t, "shop.example.com", "shop", 3000)
+	files := Domain{Name: "files.example.com", Storage: true}
+	if err := f.Set(t.Context(), files, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(f.cloud.ingress, rule{"files.example.com", "unix:" + project.StorageSocket}) || !slices.Contains(f.cloud.names(), "files.example.com") {
+		t.Errorf("ingress %v, names %v", f.cloud.ingress, f.cloud.names())
+	}
+	for _, d := range []Domain{{Name: "files.example.com", Project: "shop", Port: 80}, {Name: "shop.example.com", Storage: true}} {
+		if err := f.Set(t.Context(), d, ""); err == nil {
+			t.Errorf("%+v took over another use", d)
+		}
+	}
+	if err := f.Remove(t.Context(), "", "files.example.com"); err != nil || len(f.cloud.ingress) != 2 || slices.Contains(f.cloud.names(), "files.example.com") {
+		t.Errorf("%v, ingress %v", err, f.cloud.ingress)
 	}
 }

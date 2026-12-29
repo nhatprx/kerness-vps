@@ -6,7 +6,7 @@ import { Button } from '../ui/Button.tsx'
 import { Loading, Notice } from '../ui/Notice.tsx'
 import { Table, TwoLines } from '../ui/Table.tsx'
 import { useAction } from '../ui/useAction.ts'
-import { DomainLink } from './Domains.tsx'
+import { DomainLink } from './ProjectDomains.tsx'
 import { DeployKeyModal, SiteModal } from './SiteForms.tsx'
 import { SiteState, useSiteActions } from './SiteParts.tsx'
 

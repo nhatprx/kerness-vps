@@ -15,7 +15,7 @@ Windows chứa VPS: vps-agent ── WireGuard ───────────
 | `vps-setup` | Máy Windows | Bộ cài: tạo VPS và cài hai chương trình còn lại trên Windows |
 | `vps-agent` | Máy Windows chứa VPS | Gửi CPU, RAM, ổ đĩa, nhiệt độ của máy Windows; đổi vCPU và RAM của VPS qua Hyper-V |
 
-Dashboard làm được: tạo và quản lý project, dùng chung tài khoản Claude và Codex qua Agent Pool, đổi tài nguyên của VPS, xem số liệu và lịch sử 7 ngày, terminal, Docker, dịch vụ hệ thống, theo dõi web, cảnh báo Telegram, tài khoản cho người khác trong nhóm, quản lý thiết bị, nhật ký thao tác.
+Dashboard làm được: tạo và quản lý project, kho file S3 riêng, dùng chung tài khoản Claude và Codex qua Agent Pool, đổi tài nguyên của VPS, xem số liệu và lịch sử 7 ngày, terminal, Docker, dịch vụ hệ thống, theo dõi web, cảnh báo Telegram, tài khoản cho người khác trong nhóm, quản lý thiết bị, nhật ký thao tác.
 
 ## Cài đặt
 
@@ -74,6 +74,28 @@ Từ đó chỉ cần mở http://localhost:8787. Gỡ bằng `bin/vps-connect u
 - Tên đang dùng cho việc khác thì bị từ chối, không bao giờ bị ghi đè.
 - App nghe HTTP ở `127.0.0.1` hoặc `0.0.0.0` trong project đều được. App thấy khách đến từ `127.0.0.1`; IP thật nằm trong header `CF-Connecting-IP`.
 - Project tắt thì khách thấy trang lỗi của Cloudflare. Xóa project thì tên miền của nó cũng được gỡ.
+
+**Kho file (S3):** trang *Storage*. App trong project cất ảnh, tài liệu vào đó bằng thư viện S3 bất kỳ, giống Amazon S3.
+
+1. *Create bucket*: mỗi app một bucket, kèm giới hạn dung lượng.
+2. Tab *Keys*, *Create key*: chọn quyền chỉ đọc hoặc đọc và ghi cho từng bucket. Khóa bí mật chỉ hiện một lần, cùng đoạn cấu hình để chép vào app.
+3. Tab *Projects*, *Connect*: cho project đó gọi tới kho. App gọi `http://127.0.0.1:3900` ngay trong project, hoặc `http://172.17.0.1:3900` nếu app chạy trong Docker của project.
+
+- Muốn trình duyệt của khách tải file lên hoặc xuống bằng link có chữ ký: tab *Public*, thêm một tên miền ở Cloudflare. Khi tạo link, app dùng tên miền đó làm endpoint. Không có khóa hoặc link có chữ ký thì không ai mở được file.
+- Dung lượng đã hứa cho project không bao giờ được tính là chỗ trống của kho. Khi ổ đĩa sắp đầy, app chỉ đọc được, và bạn nhận cảnh báo.
+- Upload nhiều phần bị bỏ dở được tự xóa sau khoảng một ngày. File đã xóa trả lại chỗ trống sau khoảng 10 phút.
+- Mất điện thì kho không hỏng, nhưng file vừa tải lên trong khoảng nửa phút cuối có thể mất.
+- Chưa có: xem danh sách file trong dashboard, bucket công khai không cần link có chữ ký, phiên bản cũ của file (versioning).
+
+**Web tĩnh từ GitHub:** trang *Sites*, nút *Add site*. Nhập kho GitHub, nhánh, và loại web (Vite, Astro, HTML thường...). VPS xem kho mỗi phút một lần. Có commit mới thì tự build rồi đưa lên.
+
+- Kho riêng tư: dashboard tạo một khóa chỉ đọc, bạn dán vào GitHub theo hướng dẫn trên màn hình. Mỗi kho một khóa.
+- Build lỗi thì khách vẫn thấy bản cũ, và có thông báo ở trang *Events*. Bấm vào tên site để xem log hoặc quay lại bản trước. VPS giữ 5 bản gần nhất.
+- Gắn tên miền ở menu *Domains* của site, giống như project. Chưa có tên miền thì bấm *Open preview*, chỉ bạn xem được, trên máy có `vps-connect`. Bản `vps-connect` cũ phải được cài lại một lần.
+- Chỉ dành cho web tĩnh. App cần chạy server (API, Next.js SSR) thì dùng project.
+- Biến môi trường được lưu trên VPS và không hiện lại. Biến bắt đầu bằng `VITE_` nằm luôn trong web, ai cũng đọc được, nên không dùng cho mật khẩu.
+- Node.js 24, có npm, pnpm và Yarn. Mỗi lần build có tối đa 15 phút. Web tối đa 500 MB và 20.000 file. Không hỗ trợ submodule và Git LFS.
+- Lần build đầu tiên của mỗi tháng lâu hơn vài phút, vì VPS chuẩn bị lại máy build với các bản vá mới.
 
 **Thêm thiết bị** ở trang *Devices*. Mỗi file khóa chỉ tải được một lần. File đúng chuẩn WireGuard, nên điện thoại có thể dùng ứng dụng WireGuard chính thức rồi mở `http://10.213.77.1`.
 
@@ -163,7 +185,7 @@ sudo systemctl start vps-control
 
 Lệnh này đặt lại mật khẩu của chủ VPS. Nếu chủ không còn thiết bị nào, nó tạo thêm file khóa `/var/lib/vps-control/first-device.conf`. Thành viên quên mật khẩu thì dùng *Reset password* ở trang *People*.
 
-Dữ liệu nằm trong `/var/lib/vps-control`: hash mật khẩu, khóa WireGuard, token Telegram và Cloudflare, lịch sử. Không chia sẻ thư mục này.
+File của kho S3 nằm trong `/var/lib/vps-control-storage`. Dữ liệu nằm trong `/var/lib/vps-control`: hash mật khẩu, khóa WireGuard, token Telegram và Cloudflare, lịch sử. Không chia sẻ thư mục này.
 
 ### Gỡ cài đặt
 
@@ -176,9 +198,11 @@ Xóa VPS cùng toàn bộ dữ liệu: xem bảng ở phần Cài đặt, với 
 - **Agent không mở cổng nào trên Windows.** Khóa của nó chỉ dùng được cho việc của agent, không vào được dashboard. Nó chỉ gửi số liệu của máy, và đổi tài nguyên của đúng một máy ảo trong trần đặt trên Windows. Dù VPS bị chiếm quyền cũng không vượt được trần đó.
 - **File khóa giống chìa khóa nhà:** không gửi qua chat hay đưa lên git. Mất thiết bị thì xóa nó ở trang *Devices*, khóa mất hiệu lực ngay.
 - **Web của project đi qua Cloudflare Tunnel.** `cloudflared` chỉ gọi ra ngoài, chạy bằng user riêng không có quyền gì, và không tới được VPS hay mạng trong nhà. Nó vào project qua một file socket cho từng cổng, nên tường lửa của project vẫn đóng. Ai chiếm được tài khoản Cloudflare của bạn thì đổi được web mà khách thấy, nhưng không vào được mạng nhà.
+- **Kho file chạy riêng, không có mạng.** [Garage](https://garagehq.deuxfleurs.fr) chạy bằng user riêng và chỉ mở hai file socket. Project được bật chỉ tới được socket S3, nơi mỗi lần gọi đều cần khóa. Socket quản trị chỉ dashboard mở được.
 - **Vào được dashboard bằng tài khoản của chủ gần như có quyền root:** user `vps` chạy dashboard dùng được `sudo` không cần mật khẩu, và nằm trong nhóm `incus-admin` và `docker`. Hãy dùng mật khẩu mạnh.
+- **Code của web tĩnh không chạy trên VPS.** Mỗi lần build nằm trong một container riêng, xong là xóa. Nó ra được internet, nhưng không thấy VPS, mạng nhà, project, khóa GitHub hay biến của site khác. File kết quả do một dịch vụ riêng phát ra, dịch vụ đó chỉ đọc được các file này và không có mạng. Log che giá trị của biến, trừ giá trị ngắn hơn 6 ký tự.
 - **Project dùng chung nhân Linux với VPS.** Root trong project không phải root của VPS, nhưng ngăn cách này yếu hơn máy ảo thật. Không cho người lạ chạy code trong project, và chỉ cho quyền *Manage* với người bạn tin.
-- Lỗ hổng trong thư viện chỉ được vá khi bạn cập nhật: `go get -u ./... && go mod tidy`, chạy test rồi cài lại. Riêng `cloudflared` thì đổi phiên bản và mã SHA-256 trong `deploy/install.sh`.
+- Lỗ hổng trong thư viện chỉ được vá khi bạn cập nhật: `go get -u ./... && go mod tidy`, chạy test rồi cài lại. Riêng `cloudflared` và Garage thì đổi phiên bản và mã SHA-256 trong `deploy/install.sh`.
 
 ## Giới hạn
 
@@ -205,7 +229,9 @@ go test ./...
 | `internal/setup` | Phần của bộ cài không cần Windows: ổ đĩa, đĩa cấu hình, lần khởi động đầu của VPS |
 | `internal/tunnel` | WireGuard và danh sách thiết bị |
 | `internal/pool` | Đường tới Agent Pool |
+| `internal/sites` | Web tĩnh từ GitHub: theo dõi, build, web server |
 | `internal/domains` | Tên miền của project, qua Cloudflare Tunnel |
+| `internal/storage` | Kho file S3, qua Garage |
 | `internal/cloudflare` | Phần API của Cloudflare dùng chung |
 | `internal/dyndns` | Ghi IP mới vào tên miền trên Cloudflare |
 | `internal/system`, `internal/monitor`, `internal/store` | Đọc và điều khiển Linux, cảnh báo, SQLite |

@@ -5,7 +5,7 @@ import type { Action } from '../ui/ActionMenu.tsx'
 import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
 import { Status } from '../ui/Status.tsx'
 import { useAction } from '../ui/useAction.ts'
-import { DomainsModal } from './Domains.tsx'
+import { DomainsModal } from './ProjectDomains.tsx'
 import { DeployKeyModal, SiteModal } from './SiteForms.tsx'
 
 /** Without a domain, a site opens at an address of vps-connect. The WireGuard apps do not have that. */

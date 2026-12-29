@@ -13,6 +13,7 @@ import { ServicesPage } from '../pages/ServicesPage.tsx'
 import { SettingsPage } from '../pages/SettingsPage.tsx'
 import { SitePage } from '../pages/SitePage.tsx'
 import { SitesPage } from '../pages/SitesPage.tsx'
+import { StoragePage } from '../pages/StoragePage.tsx'
 import { TerminalPage } from '../pages/TerminalPage.tsx'
 import type { Me, Snapshot } from '../types.ts'
 import { IconButton } from '../ui/IconButton.tsx'
@@ -33,6 +34,7 @@ function pageOf({ page, project, site }: Route, snap: Snapshot, me: Me): ReactNo
     case 'overview': return <OverviewPage snap={snap} />
     case 'projects': return <ProjectsPage me={me} />
     case 'sites': return site ? <SitePage key={site} name={site} /> : <SitesPage />
+    case 'storage': return <StoragePage />
     case 'host': return <HostPage machine={snap.machine} />
     case 'terminal': return <TerminalPage key={project} project={project} />
     case 'docker': return <DockerPage />

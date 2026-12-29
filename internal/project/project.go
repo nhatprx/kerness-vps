@@ -61,6 +61,7 @@ type Project struct {
 	CreatedAt int64   `json:"createdAt"`
 	Limits    Limits  `json:"limits"`
 	Usage     *Usage  `json:"usage"`
+	Storage   bool    `json:"storage"` // whether it can reach Storage
 }
 
 type Capacity struct {
@@ -211,6 +212,7 @@ func (m *Manager) describe(i instance, now time.Time) Project {
 		Name: i.Name, State: "other", Image: imageLabel(i.Config[imageKey]), CreatedAt: i.CreatedAt.UnixMilli(),
 		Limits: Limits{CPU: atoi(i.Config["limits.cpu"]), MemoryGB: atoi(i.Config["limits.memory"]), DiskGB: atoi(i.Devices["root"]["size"])},
 	}
+	_, p.Storage = i.Devices[storageDevice]
 	switch i.Status {
 	case "Stopped":
 		p.State = "stopped"
@@ -249,22 +251,29 @@ func (m *Manager) cpuPercent(name string, used int64, cores int, now time.Time) 
 	return percent
 }
 
-func (m *Manager) capacity(ctx context.Context) (Capacity, error) {
+// space is the size of the disk that the projects share, in bytes.
+func (m *Manager) space(ctx context.Context) (used, total uint64, err error) {
 	var disk struct {
 		Space struct {
 			Used  uint64 `json:"used"`
 			Total uint64 `json:"total"`
 		} `json:"space"`
 	}
-	if err := m.incus.call(ctx, http.MethodGet, "/1.0/storage-pools/"+pool+"/resources", nil, &disk); err != nil {
+	err = m.incus.call(ctx, http.MethodGet, "/1.0/storage-pools/"+pool+"/resources", nil, &disk)
+	return disk.Space.Used, disk.Space.Total, err
+}
+
+func (m *Manager) capacity(ctx context.Context) (Capacity, error) {
+	used, total, err := m.space(ctx)
+	if err != nil {
 		return Capacity{}, err
 	}
 	return Capacity{
 		CPU: runtime.NumCPU(),
 		// Rounded, because Linux reports slightly less than the machine has.
 		MemoryGB:   int((m.memoryBytes() + gib/2) / gib),
-		DiskGB:     int(disk.Space.Total / gib),
-		DiskFreeGB: int((disk.Space.Total - min(disk.Space.Used, disk.Space.Total)) / gib),
+		DiskGB:     int(total / gib),
+		DiskFreeGB: int((total - min(used, total)) / gib),
 	}, nil
 }
 

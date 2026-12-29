@@ -107,10 +107,23 @@ func install(screen *terminal.Screen, o options) error {
 // replaceService puts the files in place and starts the service with them.
 func replaceService(manager *mgr.Mgr, dir, self string, key []byte, o options) (settings agent.Settings, service *mgr.Service, err error) {
 	fail := func(err error) (agent.Settings, *mgr.Service, error) { return settings, nil, err }
-	if err := stopService(manager); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil { // Program Files: only administrators can write here
 		return fail(err)
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil { // Program Files: only administrators can write here
+	// Before the old service stops, because this is where a wrong option shows.
+	settings, err = newSettings(dir, o)
+	if err != nil {
+		return fail(err)
+	}
+	if old, openErr := manager.OpenService(serviceName); openErr == nil {
+		defer old.Close()
+		defer func() {
+			if err != nil {
+				_ = old.Start() // or the dashboard loses this PC until Windows starts again
+			}
+		}()
+	}
+	if err := stopService(manager); err != nil {
 		return fail(err)
 	}
 	program, err := os.ReadFile(self)
@@ -119,10 +132,6 @@ func replaceService(manager *mgr.Mgr, dir, self string, key []byte, o options) (
 	}
 	exe := filepath.Join(dir, "vps-agent.exe")
 	if err := errors.Join(os.WriteFile(exe, program, 0o755), os.WriteFile(filepath.Join(dir, scriptFile), agent.Script, 0o644)); err != nil {
-		return fail(err)
-	}
-	settings, err = chooseSettings(dir, o)
-	if err != nil {
 		return fail(err)
 	}
 	raw, err := json.MarshalIndent(settings, "", "  ")
@@ -150,11 +159,12 @@ func replaceService(manager *mgr.Mgr, dir, self string, key []byte, o options) (
 	if err := changeGroups(procNetLocalGroupAddMembers, sid, windows.ERROR_MEMBER_IN_ALIAS); err != nil {
 		return fail(fmt.Errorf("Could not give the service its rights: %w", err))
 	}
+	learned := learnedAddresses(filepath.Join(dir, keyFile), key)
 	// The service may read its key file, and note new addresses of the VPS in a file of their own. Nobody else but administrators can open them.
 	if err := writePrivate(filepath.Join(dir, keyFile), key, sid, "FR"); err != nil {
 		return fail(err)
 	}
-	if err := writePrivate(tunnel.AddressesFile(filepath.Join(dir, keyFile)), nil, sid, "FRFW"); err != nil {
+	if err := writePrivate(tunnel.AddressesFile(filepath.Join(dir, keyFile)), learned, sid, "FRFW"); err != nil {
 		return fail(err)
 	}
 	if err := writePrivate(filepath.Join(dir, logFile), nil, sid, "FRFW"); err != nil {
@@ -164,6 +174,17 @@ func replaceService(manager *mgr.Mgr, dir, self string, key []byte, o options) (
 		return fail(fmt.Errorf("Could not start the service: %w", err))
 	}
 	return settings, service, nil
+}
+
+// learnedAddresses are where the VPS has been since the installation. The key file only has its first address, so an update
+// must not lose them. A new key file has the address of today.
+func learnedAddresses(keyPath string, key []byte) []byte {
+	before, err := os.ReadFile(keyPath)
+	if err != nil || !bytes.Equal(before, key) {
+		return nil
+	}
+	learned, _ := os.ReadFile(tunnel.AddressesFile(keyPath)) // there is none before the first connection
+	return learned
 }
 
 // joinHomeNetwork goes back to the old network when the VPS cannot be reached on the new one.
@@ -185,6 +206,26 @@ func joinHomeNetwork(vm agent.HyperV, manager *mgr.Mgr, service *mgr.Service, lo
 		return errors.Join(err, undo(), reconnect())
 	}
 	return nil
+}
+
+// newSettings asks Hyper-V with a script of its own, because the old service still uses the installed one.
+func newSettings(dir string, o options) (agent.Settings, error) {
+	work, err := os.MkdirTemp(dir, "new-")
+	if err != nil {
+		return agent.Settings{}, err
+	}
+	defer os.RemoveAll(work)
+	saved, err := os.ReadFile(filepath.Join(dir, settingsFile))
+	if err == nil {
+		err = os.WriteFile(filepath.Join(work, settingsFile), saved, 0o644)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return agent.Settings{}, err
+	}
+	if err := os.WriteFile(filepath.Join(work, scriptFile), agent.Script, 0o644); err != nil {
+		return agent.Settings{}, err
+	}
+	return chooseSettings(work, o)
 }
 
 func chooseSettings(dir string, o options) (agent.Settings, error) {
@@ -217,14 +258,14 @@ func chooseSettings(dir string, o options) (agent.Settings, error) {
 	if err != nil {
 		return s, err
 	}
-	// Windows keeps a quarter of its memory, at least 8 GB, and 4 threads.
 	hostGB := int((status.HostMemory + 1<<29) >> 30)
+	cpu, memoryGB := agent.Share(status.HostCPU, hostGB)
 	for _, limit := range []struct {
-		value              *int
-		asked, most, usual int
+		value                          *int
+		asked, most, usual, now, least int
 	}{
-		{&s.LimitCPU, o.cpu, status.HostCPU, max(1, status.HostCPU-4)},
-		{&s.LimitMemoryGB, o.memoryGB, hostGB, max(1, hostGB-max(8, hostGB/4))},
+		{&s.LimitCPU, o.cpu, status.HostCPU, cpu, status.CPU, agent.LeastCPU},
+		{&s.LimitMemoryGB, o.memoryGB, hostGB, memoryGB, int(min(status.MaxGB, float64(hostGB))), agent.LeastMemoryGB},
 	} {
 		switch {
 		case limit.asked < 0 || limit.asked > limit.most:
@@ -232,7 +273,10 @@ func chooseSettings(dir string, o options) (agent.Settings, error) {
 		case limit.asked > 0:
 			*limit.value = limit.asked
 		case *limit.value == 0:
-			*limit.value = limit.usual
+			*limit.value = min(limit.usual, limit.most)
+		default:
+			// Agents until December 2026 saved a limit below what setup gives the VPS on a small PC.
+			*limit.value = max(*limit.value, min(limit.now, limit.least))
 		}
 	}
 	return s, nil

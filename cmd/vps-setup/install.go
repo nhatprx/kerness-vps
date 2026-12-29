@@ -113,9 +113,10 @@ func (in installer) create(ctx context.Context, p plan, f facts, d drive, image 
 		return err
 	}
 	memory := f.memoryGB()
+	cpu, maxGB := agent.Share(f.Threads, memory)
 	r := request{
 		Action: "create", Name: p.Name, Folder: folder, Image: disk, CD: in.cd(p), Pipe: pipeOf(p), MAC: usualMAC, AutoStart: "Start",
-		CPU: max(2, f.Threads-4), MinGB: 2, StartupGB: min(4, memory/2), MaxGB: max(4, memory-max(8, memory/4)),
+		CPU: cpu, MinGB: 2, StartupGB: min(4, memory/2), MaxGB: maxGB,
 		DiskGB: int(d.Free / gigabyte * 4 / 5),
 	}
 	if p.isTrial() { // leaves enough for the main one

@@ -3,7 +3,7 @@ function Note { param($Line) Add-Content -Path $env:FAKE_CALLS -Value $Line }
 function Get-VM { Get-Content $env:FAKE_VMS | Where-Object { $_ } | ForEach-Object { $n, $m, $p = $_ -split ' ', 3; [pscustomobject]@{ Name = $n; MacAddress = $m; Path = $p; State = 'Running' } } }
 function Convert-VHD { param($Path, $DestinationPath, $VHDType) Note "convert $Path $VHDType" }
 function Resize-VHD { param($Path, $SizeBytes) Note "resize $($SizeBytes / 1GB)" }
-function Get-VMSwitch { param($Id) [pscustomobject]@{ Name = 'Standardswitch'; Notes = '' }; if (-not $Id) { [pscustomobject]@{ Name = 'LAN'; Notes = 'Made by VPS Control' }; [pscustomobject]@{ Name = 'Mine'; Notes = '' } } }
+function Get-VMSwitch { param($Id) [pscustomobject]@{ Name = 'Standardswitch'; Notes = '' }; if (-not $Id) { [pscustomobject]@{ Name = 'LAN'; Notes = 'Made by VPS Control' }; [pscustomobject]@{ Name = 'Mine'; Notes = ''; SwitchType = $env:FAKE_SWITCH } } }
 function Remove-VMSwitch { param([Parameter(ValueFromPipeline)]$VMSwitch, [switch]$Force) process { Note "remove switch $($VMSwitch.Name)" } }
 function New-VM { param($Name, $Generation, $Path, $VHDPath, $MemoryStartupBytes, $SwitchName)
   Note "new $Name generation $Generation memory $($MemoryStartupBytes / 1GB) on $SwitchName"

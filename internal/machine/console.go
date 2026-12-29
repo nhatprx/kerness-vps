@@ -10,12 +10,13 @@ import (
 )
 
 const (
-	keptText     = 64 << 10 // what a viewer of the console gets of the time before it came
-	viewerWithin = 10 * time.Second
-	partWithin   = 100 * time.Millisecond
+	keptText   = 64 << 10 // what a viewer of the console gets of the time before it came
+	partWithin = 100 * time.Millisecond
 	// first-boot.sh talks to setup in lines with this. It says "ready" for ever, which nobody else wants to see.
 	marker = "@@vps "
 )
+
+var viewerWithin = 10 * time.Second
 
 // console is the text console of the VPS. It lives longer than a virtual machine, so a viewer sees a restart.
 type console struct {

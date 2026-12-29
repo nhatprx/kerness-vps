@@ -153,7 +153,7 @@ func (m *Manager) throwaway(ctx context.Context, source object, use func(name st
 	config["limits.cpu.priority"] = "1" // projects go first
 	config["limits.processes"] = "2048"
 	config["security.idmap.isolated"] = "true"
-	config["security.guestapi"] = "false"
+	config[guestAPIKey] = "false"
 	err = m.incus.call(ctx, http.MethodPost, "/1.0/instances", object{
 		"name": name, "type": "container", "profiles": []string{}, "config": config, "source": source,
 		"devices": object{

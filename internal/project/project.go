@@ -30,6 +30,9 @@ const (
 	// unfinishedKey marks an instance whose data is still coming back from a backup.
 	unfinishedKey = "user.vps-control.unfinished"
 	imageServer   = "https://images.linuxcontainers.org"
+	// guestAPIKey is about the socket /dev/incus in a machine. Nothing here needs it, and one request to it can make
+	// Incus use up the memory of the VPS (GHSA-23fc-ggg4-5r2r).
+	guestAPIKey = "security.guestapi"
 
 	gib         = 1 << 30
 	minDiskGB   = 5
@@ -65,6 +68,7 @@ type Project struct {
 	Limits    Limits  `json:"limits"`
 	Usage     *Usage  `json:"usage"`
 	Storage   bool    `json:"storage"` // whether it can reach Storage
+	Pool      bool    `json:"pool"`    // whether it can reach Agent Pool
 }
 
 type Capacity struct {
@@ -233,6 +237,7 @@ func (m *Manager) describe(i instance, now time.Time) Project {
 		Limits: i.limits(),
 	}
 	_, p.Storage = i.Devices[storageDevice]
+	_, p.Pool = i.Devices[poolDevice]
 	switch i.Status {
 	case "Stopped":
 		p.State = "stopped"
@@ -393,6 +398,7 @@ func (m *Manager) build(ctx context.Context, name, image string, limits Limits, 
 	config["limits.processes"] = "8192"        // a runaway project must not use up the process numbers of the VPS
 	config["security.nesting"] = "true"        // Docker inside the project
 	config["security.idmap.isolated"] = "true" // no two projects share user numbers on the VPS
+	config[guestAPIKey] = "false"
 	maps.Copy(config, extra)
 	all := map[string]map[string]string{
 		"root": limits.root(),
@@ -531,6 +537,32 @@ func (m *Manager) remove(ctx context.Context, name string) error {
 		}
 	}
 	return nil
+}
+
+// CloseGuestAPI takes the guest API away from projects that were made before new ones came without it. It works while
+// they run.
+func (m *Manager) CloseGuestAPI(ctx context.Context) error {
+	var found []instance
+	if err := m.incus.call(ctx, http.MethodGet, "/1.0/instances?recursion=1", nil, &found); err != nil {
+		return err
+	}
+	var failed error
+	for _, i := range found {
+		if !i.isOurs() || i.Config[guestAPIKey] == "false" {
+			continue
+		}
+		err := m.act(ctx, i.Name, "Closing the guest API", func() error {
+			return m.edit(ctx, i.Name, func(s *settings) error {
+				s.Config[guestAPIKey] = "false"
+				return nil
+			})
+		})
+		// One that is busy or gone can wait: the next start of the dashboard looks again.
+		if err != nil && !errors.Is(err, ErrBusy) && !errors.Is(err, ErrMissing) {
+			failed = errors.Join(failed, fmt.Errorf("%s: %w", i.Name, err))
+		}
+	}
+	return failed
 }
 
 // Shell returns the command that opens a root shell inside a project.

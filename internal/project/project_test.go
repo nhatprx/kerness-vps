@@ -1,6 +1,7 @@
 package project
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,10 +23,14 @@ import (
 type fakeIncus struct {
 	mu        sync.Mutex
 	requests  []string
-	body      []byte // of the last change
+	body      []byte   // of the last change
+	bodies    [][]byte // of all of them
 	instances map[string]map[string]any
 	networks  map[string]bool // the ones that exist already
 	fail      string          // the request, as "METHOD path", that ends in a failed operation
+	reason    string          // why, or "" for a missing image
+	// anySnapshot is true when every snapshot that somebody asks for exists.
+	anySnapshot bool
 }
 
 func (f *fakeIncus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -42,7 +47,7 @@ func (f *fakeIncus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case strings.HasPrefix(r.URL.Path, "/1.0/operations/"):
 		if strings.Contains(r.URL.Path, "failing") {
-			reply("sync", map[string]any{"status_code": 400, "err": "no such image"})
+			reply("sync", map[string]any{"status_code": 400, "err": cmp.Or(f.reason, "no such image")})
 		} else {
 			reply("sync", map[string]any{"status_code": 200})
 		}
@@ -62,6 +67,8 @@ func (f *fakeIncus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET":
 		if i, ok := f.instances[name]; ok {
 			reply("sync", i)
+		} else if f.anySnapshot && strings.Contains(name, "/snapshots/") {
+			reply("sync", map[string]any{})
 		} else {
 			notFound()
 		}
@@ -69,6 +76,7 @@ func (f *fakeIncus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	f.requests = append(f.requests, request)
 	f.body, _ = io.ReadAll(r.Body)
+	f.bodies = append(f.bodies, f.body)
 	var sent struct{ Name string }
 	_ = json.Unmarshal(f.body, &sent)
 	switch {
@@ -179,7 +187,7 @@ func TestOnlyOwnProjectsAreTouched(t *testing.T) {
 	ctx := t.Context()
 	for _, name := range []string{"someone-elses", "missing", "../networks/x", ""} {
 		_, shell := m.Shell(ctx, name)
-		for i, err := range []error{m.Configure(ctx, name, Limits{1, 1, 10}), m.Start(ctx, name), m.Stop(ctx, name), m.Restart(ctx, name), m.Delete(ctx, name), m.SetPorts(ctx, name, []int{80}), m.SetStorage(ctx, name, true), shell} {
+		for i, err := range []error{m.Configure(ctx, name, Limits{1, 1, 10}), m.Start(ctx, name), m.Stop(ctx, name), m.Restart(ctx, name), m.Delete(ctx, name), m.SetPorts(ctx, name, []int{80}), m.SetStorage(ctx, name, true), m.SetPool(ctx, name, true), shell} {
 			if !errors.Is(err, ErrMissing) {
 				t.Errorf("action %d on %q = %v", i, name, err)
 			}

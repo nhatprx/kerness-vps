@@ -267,9 +267,7 @@ func serve(ctx context.Context, dir string) error {
 			if err := errors.Join(st.Import(filepath.Join(saved, "dashboard.db")), people.Restore(old), static.Restore(old, filepath.Join(saved, "sites")), names.Reload(), webs.Reload()); err != nil {
 				return err
 			}
-			if cloud.State().Kind == "" && (names.State().Name != "" || len(webs.State().Domains) > 0) { // it is not in the backup
-				notice("Connect Cloudflare on the page Cloudflare. The domains of the backup then come back by themselves", true)
-			}
+			missingCloudflare(cloud.State(), names.State(), webs.State(), notice)
 			return missingDevices(saved, tun, people, notice)
 		},
 	})
@@ -347,6 +345,14 @@ func missingDevices(saved string, tun *tunnel.Server, people *accounts.Manager, 
 		notice("These devices from the backup need a new key file. Add each on the Devices page, for the same person: "+strings.Join(list, ", "), true)
 	}
 	return nil
+}
+
+// missingCloudflare tells the owner that the domains of a backup wait. The connection to Cloudflare is not in there, because
+// a copy of it would end the connection of the VPS that it is from.
+func missingCloudflare(cloud cloudflare.State, address dyndns.State, webs domains.State, notice func(string, bool)) {
+	if cloud.Kind == "" && (address.Name != "" || len(webs.Domains) > 0) {
+		notice("Connect Cloudflare on the page Cloudflare. The domains of the backup then come back by themselves", true)
+	}
 }
 
 // serveHTTP answers until ctx ends. What is being answered then gets a moment to finish.

@@ -41,7 +41,7 @@ func TestStorage(t *testing.T) {
 		t.Errorf("the new key was not shown: %s", got)
 	}
 	want := []string{"create bucket photos 5 [https://a.example]\n", "delete bucket photos false\n", "storage of shop true\n",
-		"domain {files.example.com  0 true }\n", "remove domain  files.example.com\n", "create key app map[photos:read]\n"}
+		"domain {files.example.com  0 true  false}\n", "remove domain {files.example.com  0 true  false}\n", "create key app map[photos:read]\n"}
 	if got := f.machine.recorded(); !slices.Equal(got, want) {
 		t.Errorf("did %q, want %q", got, want)
 	}

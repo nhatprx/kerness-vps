@@ -104,35 +104,42 @@ func (n *fakeNetwork) SetEndpoint(string) error { return nil }
 
 type fakeNames struct{}
 
-func (fakeNames) State() dyndns.State { return dyndns.State{Name: "vps.example.com", HasToken: true} }
-func (fakeNames) Configure(_ context.Context, name, _ string) error {
-	if name == "bad" {
+func (fakeNames) State() dyndns.State { return dyndns.State{Name: "vps.example.com"} }
+func (fakeNames) Configure(_ context.Context, name string, takeOver bool) error {
+	switch {
+	case name == "bad":
 		return cloudflare.ErrBadName
+	case name == "other.example.com" && !takeOver:
+		return cloudflare.OtherVPSError(name)
 	}
 	return nil
 }
+func (fakeNames) Accepts(context.Context, cloudflare.Client, []cloudflare.Zone) error { return nil }
+func (fakeNames) Refresh()                                                            {}
+func (fakeNames) Disconnect(context.Context, bool) (string, error)                    { return "", nil }
 
 type fakeDomains struct{ *fakeMachine }
 
 func (fakeDomains) State() domains.State {
-	return domains.State{HasToken: true, Error: new("secret-bank.example.com fails"), Domains: []domains.Domain{{Name: "shop.example.com", Project: "shop", Port: 80}, {Name: "secret-bank.example.com", Project: "bank", Port: 80}}}
+	return domains.State{Error: new("secret-bank.example.com fails"), Domains: []domains.Domain{{Name: "shop.example.com", Project: "shop", Port: 80}, {Name: "secret-bank.example.com", Project: "bank", Port: 80}}}
 }
-func (f fakeDomains) Set(_ context.Context, d domains.Domain, _ string) error {
+func (f fakeDomains) Set(_ context.Context, d domains.Domain, takeOver bool) error {
+	if d.Name == "other.example.com" && !takeOver {
+		return cloudflare.OtherVPSError(d.Name)
+	}
 	return f.record("domain", d)
 }
-func (f fakeDomains) Remove(_ context.Context, project, name string) error {
-	return f.record("remove domain", project, name)
+func (f fakeDomains) Remove(_ context.Context, d domains.Domain) error {
+	return f.record("remove domain", d)
 }
-func (f fakeDomains) RemoveProject(_ context.Context, name string) error {
-	return f.record("remove domains of", name)
+func (f fakeDomains) RemoveAll(_ context.Context, of domains.Domain) error {
+	return f.record("remove domains of", of)
 }
-func (f fakeDomains) RemoveOfSite(_ context.Context, site, name string) error {
-	return f.record("remove domain of site", site, name)
+func (fakeDomains) Accepts(context.Context, cloudflare.Client, []cloudflare.Zone) error { return nil }
+func (f fakeDomains) Repair(context.Context) error                                      { return f.record("repair") }
+func (f fakeDomains) Disconnect(context.Context) ([]string, error) {
+	return nil, f.record("disconnect")
 }
-func (f fakeDomains) RemoveSite(_ context.Context, name string) error {
-	return f.record("remove domains of site", name)
-}
-func (f fakeDomains) Disconnect(context.Context) error { return f.record("disconnect") }
 
 type fakeUpdates struct{ *fakeMachine }
 
@@ -275,7 +282,7 @@ func newHandler(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.server = build(ctx, Parts{
-		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, PoolSetup: fakeSetup{f.machine}, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
+		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, Cloudflare: noCloudflare(t), DynDNS: fakeNames{}, Pool: f.pool, PoolSetup: fakeSetup{f.machine}, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, UI: ui,
 	})
 	f.sites = f.server.sites()
@@ -879,7 +886,7 @@ func TestProjects(t *testing.T) {
 	f.expect(400, "POST", "/api/projects/shop/state", `{"verb":"explode"}`)
 	f.expect(400, "DELETE", "/api/projects/shop", `{"confirm":"shoe"}`)
 	f.expect(200, "DELETE", "/api/projects/shop", `{"confirm":"shop"}`)
-	want := []string{"create new debian/13 {2 3 10}\n", "configure shop {1 2 20}\n", "restart shop\n", "delete shop\n", "remove domains of shop\n"}
+	want := []string{"create new debian/13 {2 3 10}\n", "configure shop {1 2 20}\n", "restart shop\n", "delete shop\n", "remove domains of { shop 0 false  false}\n"}
 	if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
 		t.Errorf("ran %q, want %q", got, want)
 	}
@@ -908,24 +915,35 @@ func TestHostAsksBeforeRestart(t *testing.T) {
 func TestDynDNS(t *testing.T) {
 	f := newLoggedInServer(t)
 	f.expect(400, "PUT", "/api/dyndns", `{"name":"bad"}`)
-	f.expect(200, "PUT", "/api/dyndns", `{"name":"vps.example.com","token":"a-secret-token"}`)
-	if body := f.expect(200, "GET", "/api/events", ""); strings.Contains(body, "a-secret-token") {
-		t.Errorf("the log contains the token: %s", body)
+	f.expect(200, "PUT", "/api/dyndns", `{"name":"vps.example.com"}`)
+	f.expect(400, "PUT", "/api/dyndns", `{"name":"vps.example.com","token":"from an old page"}`)
+	if body := f.expect(409, "PUT", "/api/dyndns", `{"name":"other.example.com"}`); !strings.Contains(body, `"otherVPS":true`) || !strings.Contains(body, "other.example.com") {
+		t.Errorf("a name of another VPS: %s", body)
 	}
+	f.expect(200, "PUT", "/api/dyndns", `{"name":"other.example.com","takeOver":true}`)
 }
 
 func TestDomains(t *testing.T) {
 	f := newLoggedInServer(t)
-	f.expect(200, "PUT", "/api/projects/shop/domains/shop.example.com", `{"port":3000,"token":"a-secret-token"}`)
-	f.expect(200, "DELETE", "/api/projects/shop/domains/shop.example.com", "")
-	f.expect(200, "DELETE", "/api/domains", "")
-	want := []string{"domain {shop.example.com shop 3000 false }\n", "remove domain shop shop.example.com\n", "disconnect\n"}
+	var want []string
+	for path, of := range map[string]string{"projects/shop": "shop 3000 false  false", "sites/shop": " 0 false shop false", "storage": " 0 true  false"} {
+		port := ""
+		if strings.HasPrefix(path, "projects") {
+			port = `"port":3000,`
+		}
+		f.expect(200, "PUT", "/api/"+path+"/domains/a.example.com", "{"+port+`"takeOver":false}`)
+		f.expect(400, "PUT", "/api/"+path+"/domains/a.example.com", "{"+port+`"token":"from an old page"}`)
+		if body := f.expect(409, "PUT", "/api/"+path+"/domains/other.example.com", "{"+port+`"takeOver":false}`); !strings.Contains(body, `"otherVPS":true`) {
+			t.Errorf("a name of another VPS: %s", body)
+		}
+		f.expect(200, "PUT", "/api/"+path+"/domains/other.example.com", "{"+port+`"takeOver":true}`)
+		f.expect(200, "DELETE", "/api/"+path+"/domains/a.example.com", "")
+		want = append(want, "domain {a.example.com "+of+"}\n", "domain {other.example.com "+of+"}\n", "remove domain {a.example.com "+strings.Replace(of, "3000", "0", 1)+"}\n")
+	}
 	if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
 		t.Errorf("did %q, want %q", got, want)
 	}
-	if body := f.expect(200, "GET", "/api/events", "") + f.expect(200, "GET", "/api/domains", ""); strings.Contains(body, "a-secret-token") {
-		t.Errorf("an answer contains the token: %s", body)
-	}
+	f.expect(404, "DELETE", "/api/domains", "")
 }
 
 func TestUpdate(t *testing.T) {

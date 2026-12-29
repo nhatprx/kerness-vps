@@ -179,7 +179,7 @@ func (m *Manager) Set(ctx context.Context, d Domain, token string) error {
 		return err
 	}
 	if d.Port < 1 || d.Port > 65535 {
-		return refuse("the port must be from 1 to 65535")
+		return refuse("The port must be from 1 to 65535")
 	}
 	at := next.index(d.Name)
 	if at >= 0 && next.Domains[at].Project != d.Project {
@@ -234,7 +234,7 @@ func (m *Manager) look(ctx context.Context, s settings, name string) (zone cloud
 	}
 	// Cloudflare's free certificate covers no more than this. Visitors of other names would only see a security error.
 	if _, parent, _ := strings.Cut(name, "."); name != zone.Name && parent != zone.Name {
-		return zone, "", refuse("free HTTPS from Cloudflare only works for %s and names like shop.%s", zone.Name, zone.Name)
+		return zone, "", refuse("Free HTTPS from Cloudflare only works for %s and names like shop.%s", zone.Name, zone.Name)
 	}
 	records, err := client.Records(ctx, zone.ID, name)
 	if err != nil {
@@ -402,7 +402,7 @@ func (m *Manager) Disconnect(ctx context.Context) error {
 	defer m.busy.Unlock()
 	s := m.current()
 	if len(s.Domains) > 0 {
-		return refuse("remove all domains first")
+		return refuse("Remove all domains first")
 	}
 	ctx, cancel := context.WithTimeout(ctx, callWithin)
 	defer cancel()

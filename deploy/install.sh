@@ -44,7 +44,7 @@ program=/usr/local/lib/vps-control/cloudflared
 if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
   echo "Downloading cloudflared…"
   # The rest of the VPS works without it, so a failure here does not end the installation.
-  if curl -fsSL --retry 3 -o "$program.new" "https://github.com/cloudflare/cloudflared/releases/download/$version/cloudflared-linux-$arch" &&
+  if curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1000 --speed-time 60 -o "$program.new" "https://github.com/cloudflare/cloudflared/releases/download/$version/cloudflared-linux-$arch" &&
     echo "$sum  $program.new" | sha256sum -c --status; then
     chmod 755 "$program.new"
     mv "$program.new" "$program"

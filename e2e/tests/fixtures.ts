@@ -1,0 +1,119 @@
+import { test as base, chromium, expect, type BrowserContext, type Page } from '@playwright/test'
+import { writeFileSync } from 'node:fs'
+import { PASSWORD, Vps } from './vps.ts'
+
+export { expect, PASSWORD }
+
+interface Fixtures {
+  /** What a browser complained about in this test. Must be empty at the end, apart from `expected`. */
+  watch: (context: BrowserContext, expected?: RegExp) => void
+  /** The owner on their own computer, signed in. `page` is the same computer before that. */
+  owner: Page
+  /** Opens the dashboard on another computer, with a key file. */
+  openWith: (keyFile: string, expected?: RegExp) => Promise<Page>
+}
+
+export const test = base.extend<Fixtures, { vps: Vps }>({
+  vps: [async ({}, use) => {
+    const vps = new Vps()
+    try {
+      await vps.start()
+      await use(vps)
+    } finally { await vps.stop() }
+  }, { scope: 'worker', auto: true }],
+
+  watch: async ({}, use) => {
+    const problems: string[] = []
+    await use((context, expected) => {
+      const add = (text: string) => { if (!expected?.test(text)) problems.push(text) }
+      context.on('weberror', error => add(`Error: ${error.error().stack}`))
+      context.on('console', message => {
+        // The answers behind these are looked at below.
+        if (['error', 'warning'].includes(message.type()) && !message.text().startsWith('Failed to load resource')) add(`Console: ${message.text()}`)
+      })
+      context.on('response', response => {
+        const path = new URL(response.url()).pathname, status = response.status()
+        // The API says 502 when a part of the VPS is missing, and 4xx when it refuses. A page of its own always loads.
+        const isFine = path.startsWith('/api/') ? status < 500 && status !== 404 || status === 502 : status < 400
+        if (!isFine) add(`${response.request().method()} ${path}: ${status}`)
+      })
+    })
+    expect(problems, 'The browser reports no errors').toEqual([])
+  },
+
+  page: async ({ page, watch }, use) => {
+    watch(page.context())
+    await use(page)
+  },
+
+  owner: async ({ page }, use) => {
+    await page.goto('/')
+    await page.getByLabel('Password').fill(PASSWORD)
+    await page.getByRole('button', { name: 'Sign in' }).click()
+    await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
+    await use(page)
+  },
+
+  openWith: async ({ vps, watch }, use, testInfo) => {
+    const ends: (() => Promise<void>)[] = []
+    await use(async (keyFile, expected) => {
+      const computer = await vps.addComputer(keyFile)
+      ends.push(computer.stop)
+      const program = testInfo.outputPath('chromium')
+      writeFileSync(program, `#!/bin/sh\nexec ${computer.enter} browser "$@"\n`, { mode: 0o755 })
+      const browser = await chromium.launch({ executablePath: program })
+      ends.push(() => browser.close())
+      const page = await browser.newPage()
+      watch(page.context(), expected)
+      await page.goto('/')
+      return page
+    })
+    for (const end of ends.reverse()) await end()
+  },
+})
+
+/** The id of each page and its name, as in the sidebar. */
+export const PAGES = {
+  overview: 'Overview', projects: 'Projects', sites: 'Sites', storage: 'Storage', backups: 'Backups', host: 'Host',
+  terminal: 'Terminal', docker: 'Docker', services: 'Services', pool: 'Agent Pool',
+  people: 'People', devices: 'Devices', events: 'Events', settings: 'Settings',
+}
+
+/** Goes to a page by its address, and waits until it shows its data or why there is none. */
+export async function open(page: Page, id: string) {
+  await page.evaluate(id => { location.hash = id }, id)
+  await expect(page.getByRole('main').getByText('Loading…')).toHaveCount(0)
+}
+
+export const shot = (page: Page, name: string) => page.screenshot({ path: `/out/shots/${name}.png` })
+
+export const signIn = async (page: Page, name: string, password: string) => {
+  await page.getByLabel('Name').fill(name)
+  await page.getByLabel('Password').fill(password)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+}
+
+/** Reads the file that a link in the dashboard offers. */
+export async function download(page: Page, button: string | RegExp): Promise<string> {
+  const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: button }).click()])
+  const parts = await (await file.createReadStream()).toArray()
+  return Buffer.concat(parts).toString()
+}
+
+/** What the browser gets when it asks for more than the page offers. `page.request` would not go through its computer. */
+export const statusOf = (page: Page, method: string, path: string, body: object = {}) =>
+  page.evaluate(async ([method, path, body]) => (await fetch(path, { method, ...(method !== 'GET' && { body }) })).status, [method, `/api/${path}`, JSON.stringify(body)] as const)
+
+export async function act(page: Page, row: string, action: string) {
+  await page.getByRole('button', { name: `Actions for ${row}` }).click()
+  await page.getByRole('button', { name: action, exact: true }).click()
+}
+
+/** What sticks out to the right of the window, where a phone would have to scroll sideways to see it. */
+export const sticksOut = (page: Page) => page.evaluate(() => {
+  const isScrolled = (e: Element) => e.scrollWidth > e.clientWidth
+  const frames = [document.documentElement, ...document.querySelectorAll('main, dialog[open]')].filter(isScrolled)
+  return frames.flatMap(frame => [...frame.querySelectorAll('*')]
+    .filter(e => e.getBoundingClientRect().right > frame.getBoundingClientRect().left + frame.clientWidth + 1)
+    .map(e => `<${e.tagName.toLowerCase()}> ${e.textContent!.trim().slice(0, 60)}`).slice(0, 5).concat(`(in ${frame.tagName.toLowerCase()})`))
+})

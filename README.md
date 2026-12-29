@@ -281,6 +281,8 @@ go run ./cmd/vps-connect bin/data/first-device.conf   # in another window
 
 `vps-connect` always uses port 8787. If the one on Windows is running, WSL may not be able to use that port: stop one of them.
 
+To test the real programs with a real browser, run `e2e/run.sh`. It needs Docker, takes about two minutes, and leaves screenshots of every page in `e2e/out/shots`. It has no VPS: Incus is a stand-in, and pages about systemd, Docker and Storage only show that these are missing.
+
 ### Try a change on the VPS
 
 `deploy/deploy.sh vps` builds the working tree and installs it over SSH. Data and passwords stay. `vps` is the name from [Connect a device](#connect-a-device), which leads through the tunnel. WSL usually does not see the ports of Windows at `127.0.0.1`, so run `vps-connect` in WSL too, with a key file of its own.
@@ -319,6 +321,7 @@ Every release is signed with `~/.vps-control/release.key`. **Bring this file fro
 | `internal/agent`, `internal/host` | Both ends of the conversation with the Windows host |
 | `internal/system`, `internal/disk`, `internal/monitor`, `internal/store` | Reading and controlling Linux, its disk, alerts, SQLite |
 | `web/` | The dashboard in React, Vite and Tailwind |
+| `e2e/` | The test with a real browser |
 | `deploy/` | `install.sh` and the systemd units for the VPS, and the release scripts. `deploy/public` is what the repository `vps-setup` shows |
 
 ### Rules worth knowing

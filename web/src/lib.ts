@@ -18,7 +18,8 @@ export async function api<T = { ok: true }>(path: string, method = 'GET', data?:
   // Something in between can answer with a page instead of JSON. Any other error means that only a part has arrived.
   const json = await res.json().catch((e: Error) => { if (e.name === 'SyntaxError') return {}; throw lost() })
   if (!res.ok) {
-    if (res.status === 401 && path !== '/login') window.dispatchEvent(new Event('signed-out'))
+    // Everybody may ask for themselves, so a 403 to that means that the owner has disabled the person.
+    if ((res.status === 401 && path !== '/login') || (res.status === 403 && path === '/me')) window.dispatchEvent(new Event('signed-out'))
     throw new ApiError(res.status, json.error ?? `Error ${res.status}`)
   }
   return json as T

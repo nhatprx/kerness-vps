@@ -69,6 +69,7 @@ Description=VPS Connect
 
 [Service]
 ExecStart=/bin/sh -c ` + unitQuote(`exec "$0" "$@"`) + " " + unitQuote(program) + " background " + unitQuote(key) + `
+SyslogIdentifier=vps-connect
 Restart=always
 RestartSec=5
 

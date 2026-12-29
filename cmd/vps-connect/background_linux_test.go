@@ -39,6 +39,7 @@ Description=VPS Connect
 
 [Service]
 ExecStart=/bin/sh -c "exec \"$$0\" \"$$@\"" "/home/me/it's 100%% \"$$HOME\" \\x/vps-connect" background "/home/me/it's 100%% \"$$HOME\" \\x/device.conf"
+SyslogIdentifier=vps-connect
 Restart=always
 RestartSec=5
 

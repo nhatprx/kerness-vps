@@ -25,6 +25,7 @@ export function telegramRoutes({ telegram, chats, deliver, hook }) {
     follow: body => telegram.setFollow({ id: body.id, on: body.on, all: body.all, send: body.send }),
     async options(body) {
       if (!telegram.linked) throw new Error('Link Telegram first.');
+      // VPS Control
       if (HOSTED && (body.control || body.prompts)) throw new Error('Agents cannot be written to from here: they run on your other devices.');
       await telegram.setOptions(body);
       if (body.control === false) deliver.stop();

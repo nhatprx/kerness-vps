@@ -20,7 +20,22 @@ Whole folders are copied, and what a server has no use for is switched off with 
 | `src/ui/css/theme.css`, `src/server/{command-policy,proxy-process,server}.mjs`, `src/ui/html/add-account.html`, `src/ui/js/overview/header.mjs` | Words about other programs of the author's computer |
 | `package.json` | No Electron, no address of the repository |
 | `assets/logo.svg` | Drawn anew |
+| `src/server/hosted.mjs` (new), `environment.mjs` | `AP_HOSTED`, the two sockets, which routes are allowed, and keeping the proxy on |
+| `src/server/server.mjs`, `http-server.mjs` | The page on its socket, no route that is switched off, `hosted.mjs` looks after the proxy |
+| `src/server/{remote,remote-gateway}.mjs`, `api/remote.mjs` | The way in for devices is a socket that is always there and takes only their keys. `POST /api/remote/address` says the name it has |
+| `src/server/remote-devices.mjs` | The proxy is told of a change with the pool's key. **The original needs this too**, as soon as `proxy.trustLoopback` is false |
+| `src/server/{pool-config,config-edit}.mjs` | `proxy.trustLoopback` is false at every start, so programs on the server need a key as well |
+| `src/server/engine.mjs`, `engine/src/codex-auth.js` | A sign-in at OpenAI can be finished by pasting an address |
+| `src/server/{jobs,command-policy}.mjs`, `api/{commands,proxy}.mjs`, `telegram-pool-changes.mjs` | One Codex sign-in at a time, no `import`, and stopping the proxy is waited for |
+| `src/server/awake.mjs`, `telegram{,-link,-chats,-files,-hook}.mjs`, `api/telegram.mjs` | Nothing that needs Claude Code, an editor or a file of the computer the agent runs on |
+| `src/server/ui-files.mjs`, `src/ui/css/hosted.css` and `src/ui/js/base/hosted.mjs` (new), `src/ui/index.html` | `data-hosted` on the page hides `data-local` and shows `data-server` |
+| `src/ui/html/{header,add-account,settings-connect,settings-remote,settings-rotation}.html` | Those two attributes, and why a pasted address was not taken |
+| `src/ui/js/accounts/{sign-in-kinds,account-actions,add-account}.mjs` | Claude always with a pasted code, Codex with a pasted address |
+| `src/ui/js/settings/{settings-page,remote-view,device-key,early-windows,telegram-page,telegram-view}.mjs`, `js/overview/proxy-power.mjs` | The addresses of the VPS for a device, and texts that hold there |
+| `src/ui/js/base/toast.mjs` | Copying also works on `http://`, where a browser has no clipboard to give |
 | `test/{shutdown,telegram-tabs,ui-theme,api-run}.test.mjs` | Without the cases that read a file that is left out, and the words above |
+| `test/{open-chats,telegram-wrapper}.test.mjs` | They wait for what they look at. The original's fail now and then without that |
+| `test/hosted-*.test.mjs`, `test/support/{hosted-world,five-minutes}.mjs` (new) | How it behaves with `AP_HOSTED=1` |
 
 ## Bring changes over
 

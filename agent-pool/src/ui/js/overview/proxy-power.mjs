@@ -42,6 +42,7 @@ async function startProxy() {
   toast('Starting the proxy…');
   await waitForProxy();
 }
+// VPS Control: there it is turned on again by itself, unless it was turned off here.
 const STOP = {
   title: 'Stop the proxy?',
   message: 'Claude Code and Codex sessions using Agent Pool will lose their connection.'

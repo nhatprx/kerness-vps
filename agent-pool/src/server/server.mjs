@@ -71,6 +71,7 @@ const remote = createRemote({
 const order = createAccountOrder({ settings, views, settingsView, edit: remote });
 const activity = createActivity();
 const overview = createOverview({ proxy, settings, settingsView, views, awake, remote, activity });
+// VPS Control: on a server nobody is there to turn the proxy on.
 const keeper = HOSTED ? createKeeper({ proxy, settings, hasAccounts: async () => !DEMO && !!(await readConfig())?.accounts?.length }) : null;
 const actions = createPoolActions({
   overview, remote, awake, syncAwake, checkArgs, runCapture,

@@ -64,6 +64,7 @@ async function connect(button) {
 }
 const DISCONNECT = {
   title: 'Disconnect Telegram?',
+  // VPS Control: nothing was added to any settings there.
   message: HOSTED ? 'Answers stop arriving, and the bot token is removed from the VPS. The bot itself stays; delete it with @BotFather.'
     : 'Answers stop arriving, and the bot token and what Agent Pool added for it to the settings of Claude Code and '
     + 'your editors are removed from this computer. '

@@ -3,6 +3,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -10,83 +11,150 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
 )
 
+// version is set when a release is built. It is empty in a build for development.
+var version string
+
 const usage = `This is how to use it:
-  vps-connect install KEY_FILE.conf   run in the background, always
-  vps-connect install                 update the installed copy with this program
-  vps-connect uninstall               remove it
-  vps-connect KEY_FILE.conf           run until this window is closed`
+  vps-connect connect KEY_FILE.conf            run in the background, always
+  vps-connect connect KEY_FILE.conf --window   run until this window is closed
+  vps-connect connect                          update the installed copy with this program
+  vps-connect disconnect                       remove it from this computer
+  vps-connect version                          show the version`
 
 const dashboard = "http://" + tunnel.LocalHost
 
+// The exit codes of all our programs. The launcher of the npm package deletes its downloads after exitGone.
+const (
+	exitDone        = 0
+	exitFailed      = 1
+	exitWrongUse    = 2
+	exitGone        = 10
+	exitInterrupted = 130 // as after Ctrl+C in a shell
+)
+
 func main() {
-	if len(os.Args) == 3 && os.Args[1] == "background" { // what install sets up. It has a log and no window
-		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer cancel()
-		if err := background(ctx, os.Args[2]); err != nil {
+	args := os.Args[1:]
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if len(args) == 2 && args[0] == "background" { // what connect sets up. It has a log and no window
+		if err := background(ctx, args[1]); err != nil {
 			log.Fatal(err)
 		}
 		return
 	}
+	if len(args) == 1 {
+		switch args[0] {
+		case "version":
+			fmt.Println(cmp.Or(version, "development"))
+			return
+		case "help", "-h", "--help":
+			fmt.Println(usage)
+			return
+		}
+	}
 	screen := terminal.Open("VPS Connect")
-	err := run(screen, os.Args[1:])
+	code, err := run(ctx, screen, args)
 	if err != nil {
 		screen.Fail("VPS Connect stopped", err)
-		if runtime.GOOS == "windows" { // or a window from a double click closes before anyone can read it
+		if runtime.GOOS == "windows" && code == exitFailed && !isCommand(args) { // or the window closes before anyone can read it
 			screen.Wait("Press Enter to close.")
 		}
 	}
 	screen.Close()
-	if err != nil {
-		os.Exit(1)
-	}
+	os.Exit(code)
 }
 
-func run(screen *terminal.Screen, args []string) error {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
+// isCommand is false after a double click on the program, and after a key file was dropped on it.
+func isCommand(args []string) bool {
+	return len(args) > 0 && slices.Contains([]string{"connect", "disconnect", "install", "uninstall"}, args[0])
+}
+
+func run(ctx context.Context, screen *terminal.Screen, args []string) (code int, err error) {
+	word := ""
+	if isCommand(args) {
+		word, args = args[0], args[1:]
+	}
+	inWindow := word == "" && len(args) == 1
+	if word == "connect" || word == "install" { // install and uninstall are the names from before
+		inWindow = slices.Contains(args, "--window")
+		args = slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg == "--window" })
+	}
+	isRemoval := word == "disconnect" || word == "uninstall"
+	if len(args) > 1 || len(args) == 1 && (isRemoval || strings.HasPrefix(args[0], "-")) || word == "" && len(args) == 0 && runtime.GOOS != "windows" {
+		return exitWrongUse, errors.New(usage)
+	}
 	switch {
-	case len(args) == 0 && runtime.GOOS == "windows": // a double click
-		self, err := os.Executable()
-		if err != nil {
+	case isRemoval:
+		err = uninstall(screen)
+	case inWindow:
+		err = connectInWindow(ctx, screen, args)
+	case word == "" && len(args) == 0:
+		err = doubleClick(ctx, screen)
+	case len(args) == 0:
+		err = update(ctx, screen)
+	default:
+		err = installAndOpen(ctx, screen, args[0], filepath.Base(args[0]))
+	}
+	switch {
+	case err == nil && word == "disconnect": // but not after uninstall: setup and scripts take it for a failure
+		return exitGone, nil
+	case ctx.Err() != nil:
+		return exitInterrupted, err
+	case err != nil:
+		return exitFailed, err
+	}
+	return exitDone, nil
+}
+
+// doubleClick is also how setup starts this program, with the key of this computer next to it.
+func doubleClick(ctx context.Context, screen *terminal.Screen) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	key := filepath.Join(filepath.Dir(self), "windows.conf")
+	if _, err := os.Stat(key); errors.Is(err, os.ErrNotExist) {
+		return update(ctx, screen)
+	}
+	return installAndOpen(ctx, screen, key, firstKey)
+}
+
+func connectInWindow(ctx context.Context, screen *terminal.Screen, args []string) error {
+	var keyFile string
+	if len(args) == 1 {
+		keyFile = args[0]
+	} else {
+		var err error
+		if keyFile, err = installedKey(); err != nil {
 			return err
 		}
-		key := filepath.Join(filepath.Dir(self), "windows.conf")
-		if _, err := os.Stat(key); errors.Is(err, os.ErrNotExist) {
-			return update(ctx, screen)
-		}
-		return installAndOpen(ctx, screen, key)
-	case len(args) == 2 && args[0] == "install":
-		return installAndOpen(ctx, screen, args[1])
-	case len(args) == 1 && args[0] == "install":
-		return update(ctx, screen)
-	case len(args) == 1 && args[0] == "uninstall":
-		return uninstall(screen)
-	case len(args) == 1 && !strings.HasPrefix(args[0], "-"):
-		return foreground(ctx, args[0], func() {
-			screen.Success("Connected", terminal.Row{Name: "Dashboard", Text: dashboard}, terminal.Row{Text: "Keep this window open. Ctrl+C ends the connection."})
-			openBrowser()
-		})
 	}
-	return errors.New(usage)
+	return foreground(ctx, keyFile, func() {
+		screen.Success("Connected", terminal.Row{Name: "Dashboard", Text: dashboard}, terminal.Row{Text: "Keep this window open. Ctrl+C ends the connection."})
+		system.open()
+	})
 }
 
-// system runs the installed copy in the background. Tests replace it: a user has only one, wherever its files are.
+// system is what differs per system, and what is there only once for a user, wherever the files of the program are. So
+// tests replace it.
 var system = struct {
 	check, stop, forget func() error
 	start               func(program, key, logFile string) error
-}{checkBackground, stopBackground, forgetBackground, startBackground}
+	open                func() // a convenience: when it fails, the address is on the screen
+}{checkBackground, stopBackground, forgetBackground, startBackground, openBrowser}
 
 // programFiles is where install puts the program, the key and the log, private to this user.
 func programFiles() (string, error) {
@@ -95,32 +163,52 @@ func programFiles() (string, error) {
 }
 
 const (
-	installedKey = "device.conf"
+	firstKey     = "device.conf" // the only key that older versions had
+	currentKey   = "current"     // a file with the name of the key that is in use
 	installedLog = "vps-connect.log"
 )
 
+// installedKey is the key file that the copy in the background uses.
+func installedKey() (string, error) {
+	dir, err := programFiles()
+	if err != nil {
+		return "", err
+	}
+	name := firstKey
+	if raw, err := os.ReadFile(filepath.Join(dir, currentKey)); err == nil {
+		name = filepath.Base(strings.TrimSpace(string(raw)))
+	}
+	path := filepath.Join(dir, name)
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return "", errors.New("VPS Connect is not installed on this computer yet. It needs the key file of this device: vps-connect connect KEY_FILE.conf")
+	}
+	return path, nil
+}
+
 // update installs this program over the one that is there, and keeps the key.
 func update(ctx context.Context, screen *terminal.Screen) error {
-	dir, err := programFiles()
+	key, err := installedKey()
 	if err != nil {
 		return err
 	}
-	key := filepath.Join(dir, installedKey)
-	if _, err := os.Stat(key); errors.Is(err, os.ErrNotExist) {
-		return errors.New("VPS Connect is not installed on this computer yet. It needs the key file of this device: vps-connect install KEY_FILE.conf")
-	}
-	return installAndOpen(ctx, screen, key)
+	return installAndOpen(ctx, screen, key, filepath.Base(key))
 }
 
-func installAndOpen(ctx context.Context, screen *terminal.Screen, keyFile string) error {
+// installAndOpen keeps the key under this name, if it can.
+func installAndOpen(ctx context.Context, screen *terminal.Screen, keyFile, name string) error {
 	const installing, connecting = "Install VPS Connect", "Connect to your VPS"
-	screen.Card("VPS Connect", "", terminal.Row{Text: "Opens the dashboard of your VPS on this computer."})
+	screen.Card("VPS Connect", version, terminal.Row{Text: "Opens the dashboard of your VPS on this computer."})
 	steps := screen.Steps(installing, connecting)
 	defer steps.End()
-	if err := steps.Run(installing, func(*terminal.Step) error { return install(keyFile) }); err != nil {
+	var installed string
+	err := steps.Run(installing, func(*terminal.Step) (err error) {
+		installed, err = install(keyFile, name)
+		return err
+	})
+	if err != nil {
 		return err
 	}
-	err := steps.Run(connecting, func(*terminal.Step) error {
+	err = steps.Run(connecting, func(*terminal.Step) error {
 		if !answers(ctx, 40*time.Second) {
 			return fmt.Errorf("It is installed, but the VPS does not answer yet. It keeps trying. Once there is a connection, open %s", dashboard)
 		}
@@ -131,72 +219,141 @@ func installAndOpen(ctx context.Context, screen *terminal.Screen, keyFile string
 		return err
 	}
 	rows := []terminal.Row{{Name: "Dashboard", Text: dashboard}, {Text: "From now on, just open this address."}}
-	if dir, err := programFiles(); err == nil && !isSameFile(keyFile, filepath.Join(dir, installedKey)) {
+	if !isSameFile(keyFile, installed) {
 		rows = append(rows, terminal.Row{Text: "The key has its own place now. Please delete the downloaded file " + filepath.Base(keyFile) + "."})
 	}
 	screen.Success("Connected", rows...)
-	openBrowser()
+	if heading, text := adviceAfterInstall(); text != "" {
+		screen.Say(heading, text)
+	}
+	system.open()
 	return nil
 }
 
-// install puts this program and the key in place, and starts it in the background.
-func install(keyFile string) error {
+// install puts this program and the key in place, and starts it in the background. It returns where the key is now.
+func install(keyFile, name string) (installed string, err error) {
 	if err := system.check(); err != nil { // before there is a second copy of the key
-		return err
+		return "", err
 	}
 	dir, err := programFiles()
 	if err != nil {
-		return err
+		return "", err
 	}
 	raw, err := os.ReadFile(keyFile)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if _, err := tunnel.ParseClient(string(raw)); err != nil {
-		return err
+		return "", err
 	}
 	if err := system.stop(); err != nil {
-		return err
+		return "", err
 	}
 	if isTaken() {
-		return fmt.Errorf("Another program uses %s. Close the window in which vps-connect runs, then try again", localHost)
+		return "", fmt.Errorf("Another program uses %s. Close the window in which vps-connect runs, then try again", localHost)
 	}
 	self, err := os.Executable()
 	if err != nil {
-		return err
-	}
-	installed, err := place(dir, self, raw)
-	if err != nil {
-		return err
-	}
-	return system.start(installed, filepath.Join(dir, installedKey), filepath.Join(dir, installedLog))
-}
-
-// place puts the program and the key into dir, and returns where the program is now.
-func place(dir, self string, key []byte) (installed string, err error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	installed = filepath.Join(dir, "vps-connect"+filepath.Ext(self))
-	if !isSameFile(self, installed) {
-		program, err := os.ReadFile(self)
+	program, key, err := place(dir, self, name, raw)
+	if err != nil {
+		return "", err
+	}
+	return key, system.start(program, key, filepath.Join(dir, installedLog))
+}
+
+// place puts the program and the key into dir, and returns where they are now.
+func place(dir, self, name string, key []byte) (program, keyFile string, err error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", "", err
+	}
+	program = programIn(dir)
+	if !isSameFile(self, program) {
+		content, err := os.ReadFile(self)
+		if err != nil {
+			return "", "", err
+		}
+		// A new file instead of new content: macOS refuses to run a program that was changed in place.
+		if err := replace(program, content, 0o700); err != nil {
+			return "", "", err
+		}
+	}
+	name, err = keyName(dir, name, key)
+	if err != nil {
+		return "", "", err
+	}
+	keyFile = filepath.Join(dir, name)
+	if now, err := os.ReadFile(keyFile); err != nil || !bytes.Equal(now, key) { // this may be the only copy, so never write it again
+		// The addresses that were learned belong to the key from before.
+		if err := os.Remove(tunnel.AddressesFile(keyFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", "", err
+		}
+		if err := replace(keyFile, key, 0o600); err != nil {
+			return "", "", err
+		}
+	}
+	return program, keyFile, replace(filepath.Join(dir, currentKey), []byte(name+"\n"), 0o600)
+}
+
+// programIn is the installed program. The downloaded one may have another name, such as vps-connect-linux-amd64.
+func programIn(dir string) string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(dir, "vps-connect.exe")
+	}
+	return filepath.Join(dir, "vps-connect")
+}
+
+// keyName chooses the file in dir for a key. It never takes one that has the key of another VPS: that may be the only copy.
+func keyName(dir, wanted string, key []byte) (string, error) {
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	for _, file := range files {
+		if !strings.HasSuffix(file.Name(), keyEnding) {
+			continue
+		}
+		if raw, err := os.ReadFile(filepath.Join(dir, file.Name())); err == nil && bytes.Equal(raw, key) {
+			return file.Name(), nil // it is there already
+		}
+	}
+	stem := plainName(wanted)
+	name := stem + keyEnding
+	for n := 2; ; n++ {
+		now, err := os.ReadFile(filepath.Join(dir, name))
+		if errors.Is(err, os.ErrNotExist) || err == nil && isSameVPS(now, key) { // a new key for the same VPS
+			return name, nil
+		}
 		if err != nil {
 			return "", err
 		}
-		// A new file instead of new content: macOS refuses to run a program that was changed in place.
-		if err := replace(installed, program, 0o700); err != nil {
-			return "", err
+		name = fmt.Sprintf("%s-%d%s", stem, n, keyEnding)
+	}
+}
+
+const keyEnding = ".conf"
+
+// plainName is short and without special characters, because the name becomes a part of commands. Those that the
+// dashboard gives to key files stay as they are.
+func plainName(file string) string {
+	stem := strings.TrimSuffix(file, filepath.Ext(file))
+	stem = strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("-_.", r) {
+			return r
 		}
+		return '-'
+	}, stem)
+	if letters := []rune(stem); len(letters) > 32 {
+		stem = string(letters[:32])
 	}
-	path := filepath.Join(dir, installedKey)
-	if now, err := os.ReadFile(path); err == nil && bytes.Equal(now, key) {
-		return installed, nil // an update. This may be the only copy, so it is not written again
-	}
-	// The addresses that were learned belong to the key from before.
-	if err := os.Remove(tunnel.AddressesFile(path)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	}
-	return installed, replace(path, key, 0o600)
+	return cmp.Or(strings.Trim(stem, "-."), "device")
+}
+
+func isSameVPS(a, b []byte) bool {
+	one, err1 := tunnel.ParseClient(string(a))
+	other, err2 := tunnel.ParseClient(string(b))
+	return err1 == nil && err2 == nil && one.ServerKey == other.ServerKey
 }
 
 // replace never leaves half a file behind, for example when the disk is full.
@@ -230,6 +387,9 @@ func uninstall(screen *terminal.Screen) error {
 		rows = append(rows, terminal.Row{Text: "Windows does not delete a program while it runs. You can delete this file now. Your key is not in it: " + left})
 	}
 	screen.Success("VPS Connect is gone from this computer", rows...)
+	if heading, text := adviceAfterRemoval(programIn(dir)); text != "" {
+		screen.Say(heading, text)
+	}
 	return nil
 }
 
@@ -272,15 +432,5 @@ func answers(ctx context.Context, wait time.Duration) bool {
 		if ctx.Err() != nil || !time.Now().Before(deadline) {
 			return false
 		}
-	}
-}
-
-// openBrowser is a convenience: when it fails, the address is on the screen.
-func openBrowser() {
-	switch runtime.GOOS {
-	case "darwin":
-		_ = exec.Command("open", dashboard).Run()
-	case "windows":
-		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", dashboard).Run()
 	}
 }

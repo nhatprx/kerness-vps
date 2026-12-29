@@ -1,12 +1,15 @@
-//go:build !darwin && !windows
+//go:build !darwin && !linux && !windows
 
 package main
 
 import "errors"
 
-var errUnsupported = errors.New("This system cannot run it in the background. Use: vps-connect KEY_FILE.conf")
+var errUnsupported = errors.New("This system cannot run it in the background. Add --window to run it until you close the window: vps-connect connect KEY_FILE.conf --window")
 
-func checkBackground() error               { return errUnsupported }
-func startBackground(_, _, _ string) error { return errUnsupported }
-func stopBackground() error                { return nil }
-func forgetBackground() error              { return nil }
+func checkBackground() error                           { return errUnsupported }
+func startBackground(_, _, _ string) error             { return errUnsupported }
+func stopBackground() error                            { return nil }
+func forgetBackground() error                          { return nil }
+func adviceAfterInstall() (heading, text string)       { return "", "" }
+func adviceAfterRemoval(string) (heading, text string) { return "", "" }
+func openBrowser()                                     {}

@@ -83,3 +83,8 @@ func forgetBackground() error {
 	}
 	return nil
 }
+
+func adviceAfterInstall() (heading, text string)       { return "", "" }
+func adviceAfterRemoval(string) (heading, text string) { return "", "" }
+
+func openBrowser() { _ = exec.Command("open", dashboard).Run() }

@@ -1,9 +1,12 @@
 package main
 
 import (
+	"crypto/rand"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -11,6 +14,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 // copyOfThis puts this program into dir, under the name of the installed one.
@@ -60,7 +64,7 @@ func TestStopBackgroundAndReplace(t *testing.T) {
 	if err := stopBackground(); err != nil {
 		t.Errorf("nothing is installed: %v", err)
 	}
-	program, key := filepath.Join(dir, "vps-connect.exe"), filepath.Join(dir, installedKey)
+	program, key := filepath.Join(dir, "vps-connect.exe"), filepath.Join(dir, firstKey)
 	copyOfThis(t, program)
 	if err := start(program, key, filepath.Join(dir, installedLog)); err != nil {
 		t.Fatal(err)
@@ -72,7 +76,7 @@ func TestStopBackgroundAndReplace(t *testing.T) {
 	if isAlive(t, filepath.Join(dir, pidFile)) {
 		t.Error("it still runs")
 	}
-	if _, err := place(dir, os.Args[0], []byte("key")); err != nil {
+	if _, _, err := place(dir, os.Args[0], firstKey, []byte("key")); err != nil {
 		t.Errorf("could not replace it: %v", err)
 	}
 	if err := stopBackground(); err != nil {
@@ -94,7 +98,7 @@ func TestStopBackgroundLeavesOthersAlone(t *testing.T) {
 	elsewhere := t.TempDir()
 	program := filepath.Join(elsewhere, "vps-connect.exe")
 	copyOfThis(t, program)
-	other := exec.Command(program, "background", filepath.Join(elsewhere, installedKey))
+	other := exec.Command(program, "background", filepath.Join(elsewhere, firstKey))
 	if err := other.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +121,7 @@ func TestStopBackgroundLeavesOthersAlone(t *testing.T) {
 // Runs the command as Windows does at sign-in, from a folder with everything in its name that may break it.
 func TestStartCommand(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "it's \u2019test\u2018 $HOME & 100%")
-	program, key := filepath.Join(dir, "vps-connect.exe"), filepath.Join(dir, installedKey)
+	program, key := filepath.Join(dir, "vps-connect.exe"), filepath.Join(dir, firstKey)
 	copyOfThis(t, program)
 	line := startCommand(program, key)
 	path, arguments, _ := strings.Cut(line, " ")
@@ -132,14 +136,15 @@ func TestStartCommand(t *testing.T) {
 	}
 	within(t, 20*time.Second, "the start", hasStarted(dir))
 	raw, err := os.ReadFile(filepath.Join(dir, "started"))
-	if err != nil || !strings.EqualFold(filepath.Base(string(raw)), installedKey) || filepath.Base(filepath.Dir(string(raw))) != filepath.Base(dir) {
+	if err != nil || !strings.EqualFold(filepath.Base(string(raw)), firstKey) || filepath.Base(filepath.Dir(string(raw))) != filepath.Base(dir) {
 		t.Errorf("started with the key %q, %v", raw, err)
 	}
 	stop(t, filepath.Join(dir, pidFile))
 
 	// Windows ignores a longer command. A user name has up to 20 characters.
 	folder := `C:\Users\` + strings.Repeat("x", 20) + `\AppData\Roaming\VPS Control\`
-	if n := len(startCommand(folder+"vps-connect.exe", folder+installedKey)); n > 260 {
+	longest := plainName(strings.Repeat("y", 100)) + "-99" + keyEnding
+	if n := len(startCommand(folder+"vps-connect.exe", folder+longest)); n > 260 {
 		t.Errorf("the command has %d characters", n)
 	}
 }
@@ -166,7 +171,7 @@ func TestRemoveFilesFromTheInstalledCopy(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "VPS Control")
 	program := filepath.Join(dir, "vps-connect.exe")
 	copyOfThis(t, program)
-	if err := os.WriteFile(filepath.Join(dir, installedKey), []byte("key"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, firstKey), []byte("key"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(program, "remove-files", dir)
@@ -176,5 +181,51 @@ func TestRemoveFilesFromTheInstalledCopy(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("the folder is still there: %v", err)
+	}
+}
+
+func TestProgramsWithRules(t *testing.T) {
+	const rule = `v2.10|Action=Allow|Active=TRUE|Dir=In|Protocol=6|Profile=Public|App=%s|Name=vps-connect.exe|Desc=vps-connect.exe|Defer=User|`
+	const ours = `C:\users\me\appdata\roaming\vps control\vps-connect.exe`
+	rules := []string{
+		strings.ReplaceAll(rule, "%s", ours),
+		strings.ReplaceAll(rule, "%s", ours), // for UDP
+		strings.ReplaceAll(rule, "%s", `C:\users\other\appdata\roaming\vps control\vps-connect.exe`),
+		`v2.10|Action=Allow|Name=` + ours + "|", "", "x",
+	}
+	installed := `C:\Users\me\AppData\Roaming\VPS Control\vps-connect.exe`
+	if got := programsWithRules(rules, []string{installed, `C:\download\vps-connect.exe`}); !slices.Equal(got, []string{ours}) {
+		t.Errorf("%q", got)
+	}
+	if got := programsWithRules(rules, []string{`C:\download\vps-connect.exe`}); len(got) != 0 {
+		t.Errorf("%q", got)
+	}
+	if len(firewallRules()) == 0 {
+		t.Error("could not read the rules of this computer")
+	}
+}
+
+// Uses a key of its own: the real one may belong to the vps-connect of this computer.
+func TestDeleteValue(t *testing.T) {
+	path := `Software\vps-connect-test-` + rand.Text()
+	if err := deleteValue(path, valueName); err != nil {
+		t.Errorf("without the key: %v", err)
+	}
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, path, registry.ALL_ACCESS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.DeleteKey(registry.CURRENT_USER, path)
+	defer k.Close()
+	if err := errors.Join(k.SetStringValue(valueName, "x"), k.SetStringValue("other", "x")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := deleteValue(path, valueName); err != nil {
+			t.Error(err)
+		}
+	}
+	if names, err := k.ReadValueNames(-1); err != nil || !slices.Equal(names, []string{"other"}) {
+		t.Errorf("%q, %v", names, err)
 	}
 }

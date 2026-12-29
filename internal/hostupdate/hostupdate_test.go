@@ -306,7 +306,10 @@ func TestTwoStartsWithinTenMinutes(t *testing.T) {
 	if err := c.Run(t.Context(), false); err != nil || g.asked != 1 || c.state() != allOld {
 		t.Errorf("the start of the computer: %v, asked %d times", err, g.asked)
 	}
-	c.waited(betweenTries + time.Second) // the refused ones do not count, or a click every minute would block it for good
+	if info, err := os.Stat(c.at("work", "tried")); err != nil || time.Since(info.ModTime()) < 9*time.Minute {
+		t.Error("a refused one counts as a try, so a click every minute would block it for good")
+	}
+	c.waited(betweenTries + time.Second)
 	if err := c.Run(t.Context(), true); err != nil || c.state() != allNew || c.status().Stage != Done {
 		t.Errorf("%v, %s, %+v", err, c.state(), c.status())
 	}

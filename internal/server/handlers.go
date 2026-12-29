@@ -226,8 +226,12 @@ func (s *server) containerAction(_ http.ResponseWriter, r *http.Request) (any, e
 	err = s.logged(r, verbLabel[t.Verb]+" container "+t.Name, func(ctx context.Context) error {
 		return s.Machine.ContainerAction(ctx, t.Name, t.Verb)
 	})
-	if err != nil && t.Verb == "stop" {
+	switch {
+	case t.Verb != "stop":
+	case err != nil:
 		s.Monitor.ExpectContainer(t.Name, false)
+	default:
+		s.Monitor.ContainerStopped(t.Name)
 	}
 	return nil, err
 }

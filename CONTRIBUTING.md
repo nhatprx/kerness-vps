@@ -4,7 +4,7 @@ Report a vulnerability in private, as [SECURITY.md](SECURITY.md) describes, not 
 
 ## Tools
 
-Use Linux, or Windows with WSL 2 and Ubuntu: the dashboard only works on Linux, and the scripts in `deploy/` need a Linux shell. Install Git, Go 1.27.4 or newer and Node.js 24 or newer. [Develop](README.md#develop) in the README has the details, and shows how to run the dashboard without a VPS.
+Use Linux, or Windows with WSL 2 and Ubuntu: the dashboard only works on Linux, and the scripts in `deploy/` need a Linux shell. Install Git, Go 1.27.5 or newer and Node.js 24 or newer. [Develop](README.md#develop) in the README has the details, and shows how to run the dashboard without a VPS.
 
 ## Checks and tests
 

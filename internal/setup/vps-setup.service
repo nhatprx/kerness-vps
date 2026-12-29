@@ -1,0 +1,15 @@
+# Installs the software when the VPS starts for the first time, and goes on with it at the next start if the power went.
+# Later it only tells setup on Windows where the VPS is. See first-boot.sh.
+[Unit]
+Description=Setup of VPS Control
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/bin/sh /var/lib/vps-setup/first-boot.sh
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

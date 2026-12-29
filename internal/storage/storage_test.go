@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"vps-control/internal/project"
 	"vps-control/internal/system"
@@ -49,6 +50,7 @@ type fakeGarage struct {
 	buckets []*fakeBucket
 	keys    map[string]string // names by ID
 	fail    string            // the admin call that fails
+	broken  bool              // it does not answer at all
 }
 
 func (f *fakeGarage) bucket(id string) *fakeBucket {
@@ -75,7 +77,7 @@ func (f *fakeGarage) admin(w http.ResponseWriter, r *http.Request) {
 	case !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") || len(r.Header.Get("Authorization")) != 7+64:
 		refuse(403)
 		return
-	case call == f.fail:
+	case f.broken, call == f.fail:
 		refuse(500)
 		return
 	case call == "ListBucketsInfo":
@@ -253,7 +255,20 @@ func TestRunsOnlyWhenNeeded(t *testing.T) {
 		t.Error("turned off while there is a key")
 	}
 	must(t, f.DeleteKey(ctx, id))
-	if f.garage.isOn() || !slices.Equal(f.acts, []system.Verb{"start", "stop"}) {
+	must(t, f.check(ctx))
+	if !f.garage.isOn() || f.InUse() {
+		t.Error("Garage has to go on for a while, or the files of the bucket stay on the disk")
+	}
+	f.unusedSince = f.unusedSince.Add(-2 * idleFor)
+	must(t, f.CreateBucket(ctx, "photos", 10, nil)) // used again after all
+	must(t, f.check(ctx))
+	if !f.InUse() {
+		t.Error("turned off while there is a bucket")
+	}
+	must(t, f.DeleteBucket(ctx, "photos", false))
+	f.unusedSince = f.unusedSince.Add(-2 * idleFor)
+	must(t, f.check(ctx))
+	if f.garage.isOn() || !slices.Equal(f.acts, []system.Verb{"start", "start", "stop"}) {
 		t.Errorf("did %v", f.acts)
 	}
 	f.fake.fail = "UpdateBucket" // sets the limit
@@ -413,5 +428,71 @@ func TestRestoreNeverReplacesBuckets(t *testing.T) {
 	must(t, f.Restore(t.Context(), 1, []byte("{}"), fill))
 	if !filled {
 		t.Fatal("brought no files")
+	}
+}
+
+// A token that stays would make Storage count as in use, and nothing could start or restore it any more.
+func TestAFailedStartLeavesNoToken(t *testing.T) {
+	f := setup(t)
+	act := f.garage.Act
+	f.garage.Act = func(ctx context.Context, service string, verb system.Verb) error {
+		if verb == "start" {
+			return errors.New("no luck")
+		}
+		return act(ctx, service, verb)
+	}
+	if err := f.CreateBucket(t.Context(), "photos", 1, nil); err == nil || f.InUse() {
+		t.Fatalf("err = %v, in use: %v", err, f.InUse())
+	}
+	f.garage.Act, f.fake.broken = act, true
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := f.CreateBucket(ctx, "photos", 1, nil); err == nil || f.InUse() || !slices.Equal(f.acts, []system.Verb{"stop", "start", "stop"}) {
+		t.Fatalf("err = %v, in use: %v, did %v", err, f.InUse(), f.acts)
+	}
+	f.fake.broken = false
+	must(t, f.CreateBucket(t.Context(), "photos", 1, nil))
+}
+
+func TestACutOffRestoreIsNotUsed(t *testing.T) {
+	f := setup(t)
+	ctx, copied := t.Context(), []byte(`{"taken":[{"Key":"a","Bucket":"b"}]}`)
+	if f.Restore(ctx, 1, copied, func(context.Context) error { return errors.New("no luck") }) == nil {
+		t.Fatal("no error")
+	}
+	// The dashboard starts again.
+	again, err := New(f.store, f.projects, f.garage, f.notice)
+	must(t, err)
+	again.diskFree = f.diskFree
+	mustRefuse(t, "half of the files", again.CreateBucket(ctx, "photos", 1, nil))
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	if again.Run(stopped); len(f.notices) != 1 {
+		t.Errorf("the owner was told %q", f.notices)
+	}
+	must(t, again.Restore(ctx, 1, copied, func(context.Context) error { return nil }))
+	if now := again.current(); now.Restoring || len(now.Taken) != 1 {
+		t.Errorf("%+v", now)
+	}
+	must(t, again.CreateBucket(ctx, "photos", 1, nil))
+}
+
+func TestAnEmptyFolderCanBeUsedAfterAFailedRestore(t *testing.T) {
+	f := setup(t)
+	if f.Restore(t.Context(), 1, []byte("{}"), func(context.Context) error { return Emptied{errors.New("no luck")} }) == nil {
+		t.Fatal("no error")
+	}
+	must(t, f.CreateBucket(t.Context(), "photos", 1, nil))
+}
+
+func TestNothingIsPausedWithoutBuckets(t *testing.T) {
+	f := setup(t)
+	must(t, f.CreateBucket(t.Context(), "photos", 1, nil))
+	f.disk = 46 * gib
+	must(t, f.check(t.Context()))
+	must(t, f.DeleteBucket(t.Context(), "photos", false))
+	must(t, f.check(t.Context()))
+	if f.current().Paused || len(f.notices) != 1 {
+		t.Errorf("paused: %v, %q", f.current().Paused, f.notices)
 	}
 }

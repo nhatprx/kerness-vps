@@ -54,6 +54,7 @@ func main() {
 	var err error
 	switch flag.Arg(0) {
 	case "setup":
+		stop() // so that Ctrl+C ends it at any question
 		err = setup(*dir)
 	case "serve":
 		err = serve(ctx, *dir)

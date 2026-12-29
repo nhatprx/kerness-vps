@@ -1,6 +1,7 @@
 package backups
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -56,6 +57,8 @@ type status struct {
 	Total    uint64 `json:"total"`
 	Finished bool   `json:"finished"`
 	Error    string `json:"error"`
+	// Emptied is true when a folder that could not be brought back has nothing in it now.
+	Emptied bool `json:"emptied"`
 }
 
 var (
@@ -132,7 +135,7 @@ func Work(ctx context.Context) error {
 	}
 	now.Finished = true
 	if err != nil {
-		now.Error = err.Error()
+		now.Error, now.Emptied = err.Error(), errors.As(err, new(storage.Emptied))
 	}
 	report()
 	return err
@@ -204,7 +207,10 @@ func (j job) workOnStorage(ctx context.Context, r restic, line func([]byte)) err
 			err = giveToOwner(ctx, j.Path)
 		}
 		if err != nil { // half of the files are worse than none
-			return errors.Join(err, empty(j.Path))
+			if left := empty(j.Path); left != nil {
+				return errors.Join(err, left)
+			}
+			return storage.Emptied{Err: err}
 		}
 		return nil
 	}
@@ -289,6 +295,9 @@ func (w *unitWorker) systemctl(ctx context.Context, verb string) error {
 func (w *unitWorker) stop() { _ = w.systemctl(context.Background(), "stop") }
 
 func (w *unitWorker) run(ctx context.Context, j job, progress func(done, total uint64)) error {
+	if ctx.Err() != nil { // what was prepared before did not notice
+		return context.Cause(ctx)
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	path := filepath.Join(w.dir, jobFile)
@@ -301,18 +310,38 @@ func (w *unitWorker) run(ctx context.Context, j job, progress func(done, total u
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	cancelled := ctx.Done()
+	stopped := make(chan struct{}, 1)
+	isStopping := false
+	stop := func() {
+		if !isStopping {
+			isStopping = true
+			go func() { w.stop(); stopped <- struct{}{} }()
+		}
+	}
+	defer func() {
+		if isStopping { // or it could hit the next job
+			<-stopped
+		}
+	}()
 	for {
 		select {
 		case <-cancelled:
 			cancelled = nil
-			go w.stop()
+			stop()
+		case <-stopped:
+			isStopping = false
 		case <-tick.C:
+			if ctx.Err() != nil { // a stop that comes before systemd has started the unit does nothing
+				stop()
+			}
 			if s, ok := readStatus(j.ID); ok {
 				progress(s.Done, s.Total)
 			}
 		case err := <-ended:
 			s, ok := readStatus(j.ID)
 			switch {
+			case ok && s.Emptied:
+				return storage.Emptied{Err: cmp.Or(context.Cause(ctx), errors.New(s.Error))}
 			case ctx.Err() != nil:
 				return context.Cause(ctx)
 			case ok && s.Error != "":

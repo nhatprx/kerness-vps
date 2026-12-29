@@ -24,6 +24,15 @@ type fakeProjects struct {
 	done       []string
 	failure    error
 	unfinished []string
+	saved      project.Saved
+}
+
+func (f *fakeProjects) Read(ctx context.Context, name string, copy func(context.Context, project.Saved, string) error) error {
+	return copy(ctx, f.saved, name)
+}
+func (f *fakeProjects) Write(_ context.Context, name string, _ project.Saved, _ bool, _ func(context.Context, string) error) error {
+	f.done = append(f.done, "write "+name)
+	return nil
 }
 
 func (f *fakeProjects) Snapshots(context.Context) ([]project.Snapshots, error) { return f.list, nil }
@@ -37,12 +46,15 @@ func (f *fakeProjects) DeleteSnapshot(_ context.Context, name, snapshot string) 
 	return nil
 }
 
-type fakeWorker struct{ jobs []job }
+type fakeWorker struct {
+	jobs    []job
+	failure map[string]error // by subject
+}
 
 func (w *fakeWorker) stop() {}
 func (w *fakeWorker) run(_ context.Context, j job, _ func(done, total uint64)) error {
 	w.jobs = append(w.jobs, j)
-	return nil
+	return w.failure[j.Subject]
 }
 
 type fixture struct {
@@ -139,7 +151,7 @@ func TestSnapshotsAreTakenOnceAndRetriedLater(t *testing.T) {
 	if want := []string{"take shop"}; !slices.Equal(f.projects.done, want) {
 		t.Fatalf("Did %v, want %v", f.projects.done, want)
 	}
-	if message := f.alerts["backup:The snapshot of shop"]; !strings.Contains(message, "no luck") {
+	if message := f.alerts["backup:snapshot project:shop"]; !strings.Contains(message, "no luck") {
 		t.Fatalf("The alert is %q", message)
 	}
 	f.projects.failure = nil

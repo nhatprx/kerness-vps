@@ -407,6 +407,17 @@ func TestSSH(t *testing.T) {
 	}
 }
 
+// goneConn is a connection that was reset before it was accepted.
+type goneConn struct{ net.Conn }
+
+func (goneConn) RemoteAddr() net.Addr { return nil }
+
+func TestResetBeforeAccept(t *testing.T) {
+	if (&Server{state: &State{}}).isOwners(goneConn{}) {
+		t.Error("a connection from nowhere got to the SSH server")
+	}
+}
+
 // The VPS is not a router: a device that asks for the whole network still reaches only the VPS itself.
 func TestDevicesCannotReachEachOther(t *testing.T) {
 	port := freePort(t)

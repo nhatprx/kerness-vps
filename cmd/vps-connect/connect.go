@@ -81,9 +81,10 @@ func connect(ctx context.Context, keyFile string, ready func()) error {
 	ready()
 
 	watching, stop := context.WithCancel(ctx)
-	defer stop()
-	restarted := make(chan struct{})
+	restarted, ended := make(chan struct{}), make(chan struct{})
+	defer func() { stop(); <-ended }() // nothing goes on in the background afterwards
 	go func() {
+		defer close(ended)
 		if watch(watching, conn) {
 			close(restarted)
 		}

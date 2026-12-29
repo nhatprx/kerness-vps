@@ -19,11 +19,9 @@ const (
 	writeTimeout = 10 * time.Second
 	pingEvery    = 30 * time.Second
 	// Each terminal is a program on the VPS itself, outside of the limits of its project.
-	maxTerminals = 10 // of a person at a time
+	maxTerminals = 10               // of a person at a time
+	firstWithin  = 10 * time.Second // for a new terminal to send its size
 )
-
-// firstWithin is how long a new terminal waits for its size. The tests shorten it.
-var firstWithin = 10 * time.Second
 
 var errTooManyTerminals = failure{http.StatusTooManyRequests, fmt.Sprintf("You can have at most %d terminals open. Close one first", maxTerminals)}
 
@@ -131,7 +129,7 @@ func (s *server) terminal(w http.ResponseWriter, r *http.Request, where string, 
 	defer cancel()
 	defer conn.CloseNow()
 
-	firstCtx, done := context.WithTimeout(ctx, firstWithin)
+	firstCtx, done := context.WithTimeout(ctx, s.firstWithin)
 	first, err := readMessage(firstCtx, conn)
 	done()
 	if err != nil || first.Type != "size" {

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"vps-control/internal/project"
@@ -85,21 +84,69 @@ func (m *Manager) due(now time.Time) time.Time {
 	return at
 }
 
+// layer is one of the two kinds of backups. Its text is part of the keys of alerts.
+type layer string
+
+const (
+	ofSnapshots layer = "snapshot"
+	ofCopies    layer = "copy"
+)
+
+func (l layer) records(r *results) map[string]record {
+	if l == ofSnapshots {
+		return r.Snapshots
+	}
+	return r.Copies
+}
+
+// alertKey has the tag of the subject and not its name, because a folder and a project may have the same one.
+type alertKey struct {
+	about   string // backup or backup late
+	of      layer
+	subject string
+}
+
+func (m *Manager) alert(key alertKey, isBad bool, message string) {
+	m.mu.Lock()
+	if isBad {
+		m.raised[key] = true
+	} else {
+		delete(m.raised, key)
+	}
+	m.mu.Unlock()
+	m.Alert(key.about+":"+string(key.of)+" "+key.subject, isBad, message)
+}
+
+// endAlerts is for what is not backed up any more, because nothing else would end them.
+func (m *Manager) endAlerts(isOver func(alertKey) bool) {
+	m.mu.Lock()
+	var over []alertKey
+	for key := range m.raised {
+		if isOver(key) {
+			over = append(over, key)
+		}
+	}
+	m.mu.Unlock()
+	for _, key := range over {
+		m.alert(key, false, "")
+	}
+}
+
 func (r record) isDue(at, now time.Time) bool {
 	return r.OK < at.UnixMilli() && (r.Tried < at.UnixMilli() || now.Sub(time.UnixMilli(r.Tried)) >= retryAfter)
 }
 
 // note keeps how a backup went, and raises or ends the alert about it. what is a whole phrase, such as "The snapshot of shop".
-func (m *Manager) note(of func(*results) map[string]record, subject, what string, start time.Time, err error) {
+func (m *Manager) note(of layer, subject, what string, start time.Time, err error) {
 	m.mu.Lock()
-	r := of(&m.results)[subject]
+	r := of.records(&m.results)[subject]
 	if err == nil {
 		// What was asked for in the meantime is not in it.
 		r = record{OK: start.UnixMilli(), Tried: start.UnixMilli()}
 	} else {
 		r.Tried, r.Error = time.Now().UnixMilli(), err.Error()
 	}
-	of(&m.results)[subject] = r
+	of.records(&m.results)[subject] = r
 	saved := m.Store.SetBackupResults(m.results)
 	m.mu.Unlock()
 	if saved != nil {
@@ -109,26 +156,31 @@ func (m *Manager) note(of func(*results) map[string]record, subject, what string
 	if err != nil {
 		message += ": " + err.Error()
 	}
-	m.Alert("backup:"+what, err != nil, message)
+	m.alert(alertKey{"backup", of, subject}, err != nil, message)
 }
 
-func ofSnapshots(r *results) map[string]record { return r.Snapshots }
-func ofCopies(r *results) map[string]record    { return r.Copies }
-
 // late raises an alert when a backup is missing without having failed, for example because a project is always busy.
-func (m *Manager) late(of func(*results) map[string]record, subject, what string, at, now time.Time) {
+// Only a backup ends it, and not that the next one becomes due.
+func (m *Manager) late(of layer, s subject, at, now time.Time) {
 	m.mu.Lock()
-	r := of(&m.results)[subject]
+	r := of.records(&m.results)[s.tag]
+	before := m.settings.scheduled(at.Add(-time.Minute))
+	since := m.started
+	if of == ofCopies && m.placed.After(since) {
+		since = m.placed
+	}
 	m.mu.Unlock()
 	if r.Error != "" {
 		return // has an alert already
 	}
-	since := at
-	if m.started.After(since) {
-		since = m.started
+	if r.OK < before.UnixMilli() && !s.createdAt.After(before) {
+		at = before
+	}
+	if at.After(since) {
+		since = at
 	}
 	isLate := r.OK < at.UnixMilli() && now.Sub(since) > lateAfter
-	m.Alert("backup late:"+what, isLate, what+" is late. It was due on "+at.Format("2 Jan at 15:04 MST"))
+	m.alert(alertKey{"backup late", of, s.tag}, isLate, s.what+" is late. It was due on "+at.Format("2 Jan at 15:04 MST"))
 }
 
 func (m *Manager) snapshotRound(ctx context.Context) {
@@ -159,18 +211,18 @@ func (m *Manager) snapshotRound(ctx context.Context) {
 		if m.IsPaused() {
 			return
 		}
-		subject, what := projectTag+p.Project, "The snapshot of "+p.Project
+		s := subject{tag: projectTag + p.Project, what: "The snapshot of " + p.Project, createdAt: p.CreatedAt}
 		if !p.CreatedAt.After(at) {
-			if m.record(ofSnapshots, subject).isDue(at, now) {
+			if m.record(ofSnapshots, s.tag).isDue(at, now) {
 				taken := errLowSpace
 				if !isLow {
 					taken = m.Projects.TakeSnapshot(ctx, p.Project, true)
 				}
 				if !errors.Is(taken, project.ErrBusy) && !errors.Is(taken, project.ErrMissing) && ctx.Err() == nil {
-					m.note(ofSnapshots, subject, what, now, taken)
+					m.note(ofSnapshots, s.tag, s.what, now, taken)
 				}
 			}
-			m.late(ofSnapshots, subject, what, at, now)
+			m.late(ofSnapshots, s, at, now)
 		}
 		for _, s := range expired(p.List, now.AddDate(0, 0, -days)) {
 			_ = m.Projects.DeleteSnapshot(ctx, p.Project, s.Name) // tried again in a minute
@@ -180,9 +232,9 @@ func (m *Manager) snapshotRound(ctx context.Context) {
 		m.makeSpace(ctx, projects)
 	}
 
-	subject := folderTag + dashboardFolder
-	if m.record(ofSnapshots, subject).isDue(at, now) {
-		m.note(ofSnapshots, subject, "The snapshot of the dashboard settings", now, m.takeOwnSnapshot())
+	own := folderTag + dashboardFolder
+	if m.record(ofSnapshots, own).isDue(at, now) {
+		m.note(ofSnapshots, own, "The snapshot of the dashboard settings", now, m.takeOwnSnapshot())
 	}
 	for _, s := range expired(m.ownSnapshots(), now.AddDate(0, 0, -days)) {
 		_ = m.deleteOwnSnapshot(s.Name)
@@ -192,10 +244,10 @@ func (m *Manager) snapshotRound(ctx context.Context) {
 	}
 }
 
-func (m *Manager) record(of func(*results) map[string]record, subject string) record {
+func (m *Manager) record(of layer, subject string) record {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return of(&m.results)[subject]
+	return of.records(&m.results)[subject]
 }
 
 // expired are the automatic snapshots from before a moment. The last one always stays: old is better than none.
@@ -238,23 +290,15 @@ func (m *Manager) forgetMissing(projects []project.Snapshots) {
 		exists[projectTag+p.Project] = true
 	}
 	m.mu.Lock()
-	gone := map[string]bool{}
 	for _, records := range []map[string]record{m.results.Snapshots, m.results.Copies} {
 		for subject := range records {
 			if !exists[subject] {
-				gone[subject] = true
 				delete(records, subject)
 			}
 		}
 	}
 	m.mu.Unlock()
-	for subject := range gone {
-		_, name, _ := strings.Cut(subject, ":")
-		for _, what := range []string{"The snapshot of " + name, "The outside copy of " + name} {
-			m.Alert("backup:"+what, false, "")
-			m.Alert("backup late:"+what, false, "")
-		}
-	}
+	m.endAlerts(func(key alertKey) bool { return !exists[key.subject] })
 }
 
 // subject is one thing to copy to the place outside.
@@ -274,7 +318,7 @@ func (m *Manager) subjects(ctx context.Context) ([]subject, error) {
 		if !f.InUse() {
 			continue
 		}
-		what := "The outside copy of " + f.Name
+		what := "The outside copy of " + f.Label
 		if i == 0 {
 			what = "The outside copy of the dashboard settings"
 		}
@@ -299,6 +343,7 @@ func (m *Manager) copyRound(ctx context.Context) {
 	}
 	m.mu.Lock()
 	isResting, isListed := time.Now().Before(m.retryAt), m.isListed
+	isUnfreed := !t.Waiting && m.results.Unfreed && !time.Now().Before(m.freeAt)
 	m.mu.Unlock()
 	if isResting {
 		return
@@ -316,7 +361,7 @@ func (m *Manager) copyRound(ctx context.Context) {
 			due = append(due, s)
 		}
 	}
-	if isListed && len(due) == 0 && !isUpkeepDue {
+	if isListed && len(due) == 0 && !isUpkeepDue && !isUnfreed {
 		m.lateCopies(all, at, now)
 		return
 	}
@@ -354,6 +399,9 @@ func (m *Manager) copyRound(ctx context.Context) {
 		m.note(ofCopies, s.tag, s.what, start, err)
 		_ = m.turn.background(ctx, func(ctx context.Context) error { return m.refresh(ctx, false) })
 	}
+	if isUnfreed {
+		m.free(ctx, t)
+	}
 	if isUpkeepDue {
 		m.upkeep(ctx, t)
 	}
@@ -363,7 +411,7 @@ func (m *Manager) copyRound(ctx context.Context) {
 func (m *Manager) lateCopies(all []subject, at, now time.Time) {
 	for _, s := range all {
 		if !s.createdAt.After(at) {
-			m.late(ofCopies, s.tag, s.what, at, now)
+			m.late(ofCopies, s, at, now)
 		}
 	}
 }
@@ -372,6 +420,48 @@ func (m *Manager) upkeepRecord() record {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.results.Upkeep
+}
+
+// free deletes what only the copies needed that the owner has deleted. It deletes no copies.
+func (m *Manager) free(ctx context.Context, t target) {
+	err := m.turn.background(ctx, func(ctx context.Context) error {
+		defer m.setWorking(nil)
+		m.setWorking(&Working{What: "Freeing the space of deleted copies"})
+		ctx, cancel := context.WithTimeout(ctx, upkeepWithin)
+		defer cancel()
+		if now := m.current().Target; now == nil || now.repository != t.repository {
+			return errInterrupted
+		}
+		r := m.restic(t.repository)
+		if err := r.unlock(ctx, false); err != nil {
+			return err
+		}
+		prune := r
+		prune.tries = 20
+		// A rule at the place may protect files that are not old enough. They go with other copies later.
+		if err := prune.run(ctx, false, nil, "prune"); err != nil && !isProtected(err) {
+			return err
+		}
+		size, err := r.size(ctx)
+		if err != nil {
+			return err
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.results.Size, m.results.Unfreed = size, false
+		return m.Store.SetBackupResults(m.results)
+	})
+	if errors.Is(err, errInterrupted) || ctx.Err() != nil {
+		return
+	}
+	message := "Could not free the space of deleted copies"
+	if err != nil {
+		message += ": " + err.Error()
+		m.mu.Lock()
+		m.freeAt = time.Now().Add(retryAfter)
+		m.mu.Unlock()
+	}
+	m.Alert("backup:free", err != nil, message)
 }
 
 // upkeep deletes old copies and checks the rest.
@@ -387,24 +477,31 @@ func (m *Manager) upkeep(ctx context.Context, t target) {
 		}
 		forget := r
 		forget.tries = 20
+		m.mu.Lock()
+		days, now := m.settings.CopyDays, m.settings.Target
+		m.mu.Unlock()
+		if now == nil || now.repository != t.repository || now.Waiting { // the number of days is about another place
+			return errInterrupted
+		}
 		// Counted from the newest copy of each project, so the copies of a deleted project stay.
 		// A rule at the place may protect files that are not old enough, such as those of an interrupted copy. They go
 		// some other week.
-		if err := forget.run(ctx, false, nil, "forget", "--host", host, "--group-by", "host,tags",
-			"--keep-within", strconv.Itoa(m.current().CopyDays)+"d", "--keep-last", "1", "--prune"); err != nil && !isProtected(err) {
+		command := []string{"forget", "--host", host, "--group-by", "host,tags", "--keep-within", strconv.Itoa(days) + "d", "--keep-last", "1", "--prune"}
+		if now.KeepAll {
+			command = []string{"prune"} // only what no copy needs
+		}
+		if err := forget.run(ctx, false, nil, command...); err != nil && !isProtected(err) {
 			return fmt.Errorf("Could not delete old copies: %w", err)
 		}
 		if err := r.run(ctx, false, nil, "check", "--read-data-subset", checkedData); err != nil {
 			return fmt.Errorf("The copies are damaged or could not be checked: %w", err)
 		}
-		var stats struct {
-			Size uint64 `json:"total_size"`
-		}
-		if err := r.output(ctx, false, &stats, "stats", "--mode", "raw-data"); err != nil {
+		size, err := r.size(ctx)
+		if err != nil {
 			return err
 		}
 		m.mu.Lock()
-		m.results.Size = stats.Size
+		m.results.Size = size
 		m.mu.Unlock()
 		return m.refresh(ctx, false)
 	})

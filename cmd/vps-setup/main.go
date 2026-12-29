@@ -266,6 +266,9 @@ func (in installer) look(ctx context.Context, p plan) (f facts, drives []drive, 
 			if exists, err = in.exists(ctx, p.Name); err != nil || exists {
 				return err
 			}
+			if err := in.do(ctx, request{Action: "shared"}, &f.IsShared); err != nil {
+				return err
+			}
 		}
 		step.Detail("Looking at the drives")
 		return in.do(ctx, request{Action: "drives"}, &drives)
@@ -406,6 +409,7 @@ type facts struct {
 	HyperV         bool   `json:"hyperV"`
 	Cables         int    `json:"cables"`
 	OtherUser      bool   `json:"otherUser"`
+	IsShared       bool   `json:"-"` // a cable, by a switch of Hyper-V. Known only once that runs
 }
 
 func (f facts) memoryGB() int { return int((f.Memory + gigabyte/2) / gigabyte) }
@@ -433,6 +437,9 @@ func (f facts) fits(p plan) error {
 	if f.Cables == 0 && !p.isTrial() {
 		// Over Wi-Fi most access points refuse a second computer, and Hyper-V's own network changes with every restart.
 		return errors.New("This PC has no network cable. Connect it to your router with one, then try again")
+	}
+	if f.Cables > 1 && !f.IsShared && !p.isTrial() { // hyperv.ps1 cannot know which one to take
+		return fmt.Errorf("This PC has %d network cables connected, and setup cannot know which one leads to your router. Unplug the others until setup is done, then try again", f.Cables)
 	}
 	return nil
 }

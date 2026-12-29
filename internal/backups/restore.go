@@ -15,15 +15,24 @@ import (
 	"vps-control/internal/project"
 )
 
+// description is what is kept with the copy of a project.
+type description struct {
+	project.Saved
+	// Used is how much of the disk the files took, in bytes. Their sizes say something else when there are holes or hard
+	// links in them, and ZFS compresses. It is 0 in copies from before this was kept.
+	Used uint64 `json:"used"`
+}
+
 func (m *Manager) copyProject(ctx context.Context, t target, name string) error {
 	return m.Projects.Read(ctx, name, func(ctx context.Context, saved project.Saved, snapshot string) error {
-		description, err := json.Marshal(saved)
+		size, _ := m.used(ctx, snapshot) // a copy without it is better than none
+		about, err := json.Marshal(description{saved, size})
 		if err != nil {
 			return err
 		}
 		progress := m.progress("Copying " + name)
 		progress(0, 0)
-		return m.worker.run(ctx, job{ID: newID(), Subject: projectTag + name, Dataset: snapshot, Description: description, Repository: t.repository, UploadKBps: m.uploadKBps()}, progress)
+		return m.worker.run(ctx, job{ID: newID(), Subject: projectTag + name, Dataset: snapshot, Description: about, Repository: t.repository, UploadKBps: m.uploadKBps()}, progress)
 	})
 }
 
@@ -92,13 +101,6 @@ func (m *Manager) restoreCopy(ctx context.Context, name, id, as string) error {
 	if err != nil {
 		return err
 	}
-	free, _, err := m.Projects.Space(ctx)
-	if err != nil {
-		return err
-	}
-	if c.Size > free {
-		return refuse("This copy has %d GB, and only %d GB of the disk for projects is free", c.Size>>30+1, free>>30)
-	}
 	defer m.setWorking(nil)
 	progress := m.progress("Restoring " + as)
 	progress(0, c.Size)
@@ -106,12 +108,22 @@ func (m *Manager) restoreCopy(ctx context.Context, name, id, as string) error {
 	if err != nil {
 		return err
 	}
-	var saved project.Saved
+	var saved description
 	if err := json.Unmarshal(raw, &saved); err != nil {
 		return errors.New("The description of the project in this copy is damaged")
 	}
+	free, _, err := m.Projects.Space(ctx)
+	if err != nil {
+		return err
+	}
+	if saved.Used > free {
+		return refuse("This copy needs %d GB, and only %d GB of the disk for projects is free", saved.Used>>30+1, free>>30)
+	}
+	if saved.Used == 0 && c.Size > free { // it may fit all the same, and nobody else can find out
+		m.Event(fmt.Sprintf("The files of %s have %d GB, and only %d GB of the disk for projects is free. Restoring stops if they do not fit", name, c.Size>>30+1, free>>30), false)
+	}
 	isSame := as == name
-	err = m.Projects.Write(ctx, as, saved, isSame, func(ctx context.Context, dataset string) error {
+	err = m.Projects.Write(ctx, as, saved.Saved, isSame, func(ctx context.Context, dataset string) error {
 		return m.worker.run(ctx, job{ID: newID(), Subject: projectTag + name, Dataset: dataset, Restore: c.ID, From: path.Join(c.path, diskDir), Repository: t.repository}, progress)
 	})
 	if err != nil || !isSame {
@@ -143,7 +155,11 @@ func (m *Manager) RestoreFolder(ctx context.Context, name, snapshot, id string) 
 			return refuse("This snapshot does not exist")
 		}
 		err := f.Restore(ctx, 0, nil, func(context.Context) error {
-			return errors.Join(os.RemoveAll(f.Path), os.CopyFS(f.Path, os.DirFS(filepath.Join(m.ownDir(), snapshot))))
+			if err := errors.Join(os.RemoveAll(f.Path), os.CopyFS(f.Path, os.DirFS(filepath.Join(m.ownDir(), snapshot)))); err != nil {
+				return err
+			}
+			m.takeSchedule(f.Path, false)
+			return nil
 		})
 		if err != nil {
 			return err
@@ -169,7 +185,12 @@ func (m *Manager) restoreFolder(ctx context.Context, f Folder, id string) error 
 			if err := errors.Join(os.RemoveAll(f.Path), os.Mkdir(f.Path, 0o700)); err != nil {
 				return err
 			}
-			return m.restic(t.repository).run(ctx, true, nil, "restore", c.ID+":"+c.path, "--target", f.Path)
+			if err := m.restic(t.repository).run(ctx, true, nil, "restore", c.ID+":"+c.path, "--target", f.Path); err != nil {
+				return err
+			}
+			last, err := m.find(c.subject, "")
+			m.takeSchedule(f.Path, err == nil && last.ID == c.ID)
+			return nil
 		})
 		if err != nil {
 			return err
@@ -255,7 +276,13 @@ func (m *Manager) RestoreEverything(ctx context.Context) error {
 		if failed != nil { // the owner may want to try again, so new copies still wait
 			return failed
 		}
-		return m.stopWaiting(t.repository)
+		if err := m.stopWaiting(t.repository, false); err != nil {
+			return err
+		}
+		if t := m.current().Target; t != nil && t.KeepAll {
+			m.Event("It is not known for how long the old VPS kept its outside copies, so none of them are deleted. Choose the number of days on the Backups page", false)
+		}
+		return nil
 	})
 }
 
@@ -293,9 +320,12 @@ func (m *Manager) DeleteCopies(ctx context.Context, name string) error {
 		if err := program.run(ctx, true, nil, "forget", "--host", host, "--tag", projectTag+name, "--unsafe-allow-remove-all"); err != nil {
 			return fmt.Errorf("Could not delete the copies: %w", err)
 		}
+		// The space is freed soon, but not by the weekly check: that also deletes the old copies of everything else, and
+		// after StartHere the owner has a week before it does.
 		m.mu.Lock()
-		m.results.Upkeep.OK = 0 // frees the space soon
+		m.results.Unfreed, m.freeAt = true, time.Time{}
+		saved := m.Store.SetBackupResults(m.results)
 		m.mu.Unlock()
-		return m.refresh(ctx, true)
+		return errors.Join(saved, m.refresh(ctx, true))
 	})
 }

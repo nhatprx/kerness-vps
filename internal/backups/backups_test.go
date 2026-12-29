@@ -239,6 +239,22 @@ func TestNothingIsCopiedBeforeThePasswordIsSaved(t *testing.T) {
 	}
 }
 
+func TestDomainsOfSitesComeBackWithTheSettings(t *testing.T) {
+	f := newFixture(t)
+	f.projects.list = []project.Snapshots{{Project: "shop"}}
+	var asked []string
+	f.Reconnect = func(_ context.Context, name string) error { asked = append(asked, name); return nil }
+	if err := f.takeOwnSnapshot(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RestoreFolder(t.Context(), dashboardFolder, f.ownSnapshots()[0].Name, ""); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"", "shop"}; !slices.Equal(asked, want) { // "" is for sites and Storage
+		t.Errorf("Asked for the domains of %q, want %q", asked, want)
+	}
+}
+
 func must[T any](v T, err error) T {
 	if err != nil {
 		panic(err)

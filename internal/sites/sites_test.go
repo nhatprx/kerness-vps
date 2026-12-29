@@ -26,8 +26,9 @@ import (
 )
 
 type memory struct {
-	mu  sync.Mutex
-	raw []byte
+	mu     sync.Mutex
+	raw    []byte
+	refuse string // fails to save anything that contains this
 }
 
 func (m *memory) StaticSites(v any) error {
@@ -38,11 +39,15 @@ func (m *memory) StaticSites(v any) error {
 	}
 	return json.Unmarshal(m.raw, v)
 }
-func (m *memory) SetStaticSites(v any) (err error) {
+func (m *memory) SetStaticSites(v any) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.raw, err = json.Marshal(v)
-	return err
+	raw, err := json.Marshal(v)
+	if err != nil || m.refuse != "" && bytes.Contains(raw, []byte(m.refuse)) {
+		return errors.Join(err, errors.New("the disk is full"))
+	}
+	m.raw = raw
+	return nil
 }
 
 // fakeBuilder returns the code as the result, in the folder that is asked for.
@@ -129,6 +134,9 @@ func (f *fixture) restart() {
 	}
 	m.repository = func(Config) deploykey.Repository { return deploykey.Repository{Address: "file://" + f.repo} }
 	f.Manager = m
+	ended, cancel := context.WithCancel(f.t.Context())
+	cancel()
+	m.build(ended) // only what comes before the first build
 }
 
 func (f *fixture) step(name string) {
@@ -343,8 +351,19 @@ func TestPrivateRepositoryHasItsOwnKey(t *testing.T) {
 		t.Errorf("OpenSSH reads %q, %v", out, err)
 	}
 	c.Repository = "someone/other"
+	f.store.refuse = c.Repository
+	if err := f.Update(t.Context(), c, nil); err == nil {
+		t.Error("no word about the failure")
+	}
+	if key, err := deploykey.Open(f.keyFile("blog")); err != nil || key.Public != first || f.List()[0].Key != first {
+		t.Errorf("the key changed although the site did not: %v", err)
+	}
+	f.store.refuse = ""
 	if err := f.Update(t.Context(), c, nil); err != nil || f.List()[0].Key == first {
 		t.Errorf("the key stayed the same for another repository: %v", err)
+	}
+	if key, err := deploykey.Open(f.keyFile("blog")); err != nil || key.Public != f.List()[0].Key {
+		t.Errorf("the page shows another key than the one in use: %v", err)
 	}
 	c.Private = false
 	if err := f.Update(t.Context(), c, nil); err != nil || f.List()[0].Key != "" {
@@ -425,6 +444,82 @@ func TestRestartDuringABuild(t *testing.T) {
 	}
 	f.step("blog")
 	f.expect("/", "one")
+
+	// The power goes out when the new files are ready, but not yet known as live.
+	make := func(folder string) {
+		if err := errors.Join(os.MkdirAll(folder, 0o750), os.WriteFile(filepath.Join(folder, "part"), []byte("x"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = f.Deploy(t.Context(), "blog")
+	interrupt()
+	make(filepath.Join(f.private("blog"), "code-123"))
+	make(f.files("blog", 3))
+	make(f.files("blog", 3) + ".new")
+	if err := f.point(site{Config: c, Live: 3}); err != nil {
+		t.Fatal(err)
+	}
+	f.restart()
+	f.expect("/", "one")
+	for _, path := range []string{filepath.Join(f.private("blog"), "code-123"), f.files("blog", 3), f.files("blog", 3) + ".new"} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is left behind", path)
+		}
+	}
+	f.builder.err = errors.New("no")
+	f.step("blog")
+	f.expect("/", "one")
+}
+
+func TestNothingGoesLiveThatIsNotSaved(t *testing.T) {
+	f := setup(t)
+	if err := f.Create(t.Context(), blog, nil); err != nil {
+		t.Fatal(err)
+	}
+	for range keptDeployments {
+		_ = f.Deploy(t.Context(), "blog")
+		f.step("blog")
+	}
+	f.push(map[string]string{"index.html": "two"})
+	f.store.refuse = `"live":6`
+	f.step("blog")
+	f.expect("/", "one")
+	if s := f.List()[0]; s.Live != 5 || s.Deployments[0].State != Failed || !strings.Contains(s.Deployments[0].Error, "disk is full") {
+		t.Errorf("live %d, newest %+v", s.Live, s.Deployments[0])
+	}
+	if _, err := os.Stat(f.files("blog", 1)); err != nil {
+		t.Errorf("the oldest files are gone: %v", err)
+	}
+	if _, err := os.Stat(f.files("blog", 6)); err == nil {
+		t.Error("the files that nobody can use are still there")
+	}
+	f.restart()
+	f.expect("/", "one")
+	if d := f.List()[0].Deployments[0]; d.State != Failed {
+		t.Errorf("after a restart: %+v", d)
+	}
+
+	f.store.refuse = `"live":1`
+	if err := f.GoTo("blog", 1); err == nil {
+		t.Error("no word about the failure")
+	}
+	if raw, _ := os.ReadFile(filepath.Join(f.folder("blog"), liveFile)); !strings.Contains(string(raw), ":5") {
+		t.Errorf("visitors get %s", raw)
+	}
+
+	// The other way round: visitors cannot be led to the new files.
+	f.store.refuse = `"live":5` // and going back cannot be saved either
+	if err := os.Mkdir(filepath.Join(f.folder("blog"), liveFile+".new"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.GoTo("blog", 1); err == nil || f.List()[0].Live != 5 {
+		t.Errorf("%v, live %d", err, f.List()[0].Live)
+	}
+	f.store.refuse = ""
+	f.restart() // takes the obstacle away
+	if err := f.GoTo("blog", 1); err != nil || f.List()[0].Live != 1 {
+		t.Errorf("%v, live %d", err, f.List()[0].Live)
+	}
 }
 
 func TestDeletionStopsTheBuild(t *testing.T) {
@@ -581,7 +676,7 @@ func TestServing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	put("index.html", "about.html", "docs/index.html", "assets/index-B7f_x2Qa.js", "assets/holidays.jpg", "data.weird", "a b.txt")
+	put("index.html", "about.html", "docs.html", "docs/index.html", "guide/index.html", "assets/index-B7f_x2Qa.js", "assets/holidays.jpg", "data.weird", "a b.txt")
 	point := func(isSinglePage bool) {
 		raw, _ := json.Marshal(live{1, isSinglePage})
 		_ = os.WriteFile(filepath.Join(folder, liveFile), raw, 0o600)
@@ -607,7 +702,9 @@ func TestServing(t *testing.T) {
 		{"/about", 200, "about.html", "text/html; charset=utf-8", always},
 		{"/about.html", 200, "about.html", "text/html; charset=utf-8", always},
 		{"/docs/", 200, "docs/index.html", "text/html; charset=utf-8", always},
-		{"/docs?a=b", 301, "", "", ""},
+		{"/docs", 200, "docs.html", "text/html; charset=utf-8", always},
+		{"/about/", 200, "about.html", "text/html; charset=utf-8", always},
+		{"/guide?a=b", 301, "", "", ""},
 		{"/assets/index-B7f_x2Qa.js", 200, "assets/index-B7f_x2Qa.js", "text/javascript; charset=utf-8", forever},
 		{"/assets/holidays.jpg", 200, "assets/holidays.jpg", "image/jpeg", always},
 		{"/data.weird", 200, "data.weird", "application/octet-stream", always},
@@ -620,10 +717,10 @@ func TestServing(t *testing.T) {
 			t.Errorf("%s = %d %q %v", tc.path, w.Code, first, w.Header())
 		}
 	}
-	if to := get("/docs?a=b").Header().Get("Location"); to != "/docs/?a=b" {
+	if to := get("/guide?a=b").Header().Get("Location"); to != "/guide/?a=b" {
 		t.Errorf("redirect to %q", to)
 	}
-	if to := get("//docs").Header().Get("Location"); to != "/docs/" {
+	if to := get("//guide").Header().Get("Location"); to != "/guide/" {
 		t.Errorf("redirect to %q", to)
 	}
 
@@ -674,7 +771,7 @@ func TestCaching(t *testing.T) {
 	for name, forever := range map[string]bool{
 		"/assets/index-B7f_x2Qa.js": true, "/en/assets/index-D4f-_x9Z.css": true, "/_astro/hoisted.B7f.js": true, "/static/js/main.3f9a1c02.js": true, "/static/js/2.3f9a1c02.chunk.js": true,
 		"/index.html": false, "/index-B7f_x2Qa.js": false, "/assets/main-overview.css": false, "/assets/photo-20260101.jpg": false, "/assets/Overview.png": false,
-		"/report.20260101.pdf": false, "/x/_astro/a.js": false,
+		"/report.20260101.pdf": false, "/x/_astro/a.js": false, "/assets/hero-iPhone15.png": false, "/assets/hero-15iPhone.jpg": false, "/assets/player-Version2.js": false,
 	} {
 		if got := strings.Contains(caching(name), "immutable"); got != forever {
 			t.Errorf("%s is kept for ever: %v", name, got)

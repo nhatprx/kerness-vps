@@ -6,6 +6,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -136,18 +137,26 @@ func (u *Updater) use(next settings, ip netip.Addr) error {
 	return nil
 }
 
-// withName puts name first and takes out ip, which the name replaces.
+// withName puts name first, in the place of ip. The port stays, because the router may forward another one than usual.
 func withName(endpoints, name string, ip netip.Addr) string {
-	list := []string{name}
+	var named, others []string
 	for endpoint := range strings.SplitSeq(endpoints, ",") {
 		endpoint = strings.TrimSpace(endpoint)
-		host, _, err := net.SplitHostPort(endpoint)
-		if endpoint == "" || (err == nil && (host == name || host == ip.String())) {
-			continue
+		host, port, err := net.SplitHostPort(endpoint)
+		switch {
+		case endpoint == "":
+		case err == nil && (host == name || host == ip.String()):
+			if endpoint = net.JoinHostPort(name, port); !slices.Contains(named, endpoint) {
+				named = append(named, endpoint)
+			}
+		default:
+			others = append(others, endpoint)
 		}
-		list = append(list, endpoint)
 	}
-	return strings.Join(list, ", ")
+	if len(named) == 0 {
+		named = []string{name}
+	}
+	return strings.Join(append(named, others...), ", ")
 }
 
 // Run follows the address until ctx ends.
@@ -184,7 +193,12 @@ func (u *Updater) update(ctx context.Context) {
 			u.mu.Unlock()
 			return
 		}
-		err = u.cloud.point(ctx, settings.Token, settings.Name, ip)
+		if err = u.cloud.point(ctx, settings.Token, settings.Name, ip); err != nil {
+			// Perhaps only the answer got lost, so nobody knows where the name leads now. Look again next time.
+			u.mu.Lock()
+			u.updated = time.Time{}
+			u.mu.Unlock()
+		}
 	}
 	if stopping.Err() != nil {
 		return

@@ -40,11 +40,15 @@ func (m *memory) SetDomains(v any) (err error) { m.raw, err = json.Marshal(v); r
 // fakeProjects knows shop and blog.
 type fakeProjects struct {
 	open map[string][]int
+	err  error
 }
 
 func (f *fakeProjects) SetPorts(_ context.Context, name string, ports []int) error {
 	if _, ok := f.open[name]; !ok {
 		return project.ErrMissing
+	}
+	if f.err != nil {
+		return f.err
 	}
 	f.open[name] = ports
 	return nil
@@ -451,5 +455,57 @@ func TestStorage(t *testing.T) {
 	}
 	if err := f.Remove(t.Context(), "", "files.example.com"); err != nil || len(f.cloud.ingress) != 2 || slices.Contains(f.cloud.names(), "files.example.com") {
 		t.Errorf("%v, ingress %v", err, f.cloud.ingress)
+	}
+}
+
+// A backup has the settings, but neither the token of cloudflared nor what is at Cloudflare.
+func TestDomainsOfSitesAndStorageComeBack(t *testing.T) {
+	old := setup(t)
+	for _, d := range []Domain{{Name: "www2.example.com", Site: "blog"}, {Name: "files.example.com", Storage: true}} {
+		if err := old.Set(t.Context(), d, token); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := setup(t)
+	f.cloud.tunnel, f.store.raw = true, old.store.raw
+	if err := errors.Join(f.Reload(), f.Reconnect(t.Context(), "")); err != nil {
+		t.Fatal(err)
+	}
+	if f.connector.token != tunnelToken || len(f.cloud.ingress) != 3 || !slices.Equal(f.cloud.names(), []string{"files.example.com", "www2.example.com"}) {
+		t.Errorf("connector %q, rules %v, records %v", f.connector.token, f.cloud.ingress, f.cloud.names())
+	}
+}
+
+func TestAPortIsClosedAlsoWhenTheNameMovesOn(t *testing.T) {
+	f := setup(t)
+	f.set(t, "shop.example.com", "shop", 3000)
+	f.projects.err = errors.New("busy")
+	if err := f.Remove(t.Context(), "shop", "shop.example.com"); err == nil {
+		t.Error("no word about the failure")
+	}
+	f.projects.err = nil
+	f.set(t, "shop.example.com", "blog", 80)
+	f.check(t.Context())
+	if len(f.projects.open["shop"]) != 0 || !slices.Equal(f.projects.open["blog"], []int{80}) || len(f.settings.Leaving) != 0 {
+		t.Errorf("ports %v, leaving %v", f.projects.open, f.settings.Leaving)
+	}
+	if !slices.Equal(f.cloud.names(), []string{"shop.example.com"}) {
+		t.Errorf("records %v", f.cloud.names())
+	}
+}
+
+func TestDisconnectWithoutATunnel(t *testing.T) {
+	f := setup(t)
+	f.set(t, "shop.example.com", "shop", 3000)
+	f.set(t, "blog.example.com", "blog", 80)
+	f.cloud.tunnel = false // deleted by the owner at Cloudflare
+	if err := f.Remove(t.Context(), "blog", "blog.example.com"); err == nil || !strings.Contains(err.Error(), "deleted at Cloudflare") {
+		t.Errorf("with another domain that does not work: %v", err)
+	}
+	if err := errors.Join(f.Remove(t.Context(), "shop", "shop.example.com"), f.Disconnect(t.Context())); err != nil {
+		t.Error(err)
+	}
+	if len(f.cloud.names()) != 0 || f.State().HasToken {
+		t.Errorf("left behind: %v", f.cloud.names())
 	}
 }

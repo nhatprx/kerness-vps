@@ -153,3 +153,30 @@ func TestExplain(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestARepositoryThatIsTooLarge(t *testing.T) {
+	random := make([]byte, 3<<20)
+	rand.Read(random)
+	for name, content := range map[string][]byte{"while it is fetched": random, "only when it is unpacked": make([]byte, 3<<20)} {
+		work := t.TempDir()
+		if err := os.WriteFile(filepath.Join(work, "file"), content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "file"}, {"-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "x"}} {
+			if out, err := exec.Command("git", append([]string{"-C", work}, args...)...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v, %s", args, err, out)
+			}
+		}
+		r, folder := Repository{Address: "file://" + work}, filepath.Join(t.TempDir(), "code")
+		real := maxFile
+		maxFile = 1 << 20 / 512
+		err := r.Fetch(t.Context(), folder, "refs/heads/main")
+		if err == nil {
+			_, err = r.Git(t.Context(), "--git-dir="+folder, "archive", "--format=tar", "--output="+filepath.Join(folder, "code.tar"), "FETCH_HEAD")
+		}
+		maxFile = real
+		if err != ErrTooLarge {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

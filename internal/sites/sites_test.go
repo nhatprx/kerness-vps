@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"vps-control/internal/deploykey"
 	"vps-control/internal/project"
 )
 
@@ -124,7 +125,7 @@ func (f *fixture) restart() {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	m.address = func(c Config) string { return "file://" + f.repo }
+	m.repository = func(Config) deploykey.Repository { return deploykey.Repository{Address: "file://" + f.repo} }
 	f.Manager = m
 }
 
@@ -350,7 +351,7 @@ func TestPrivateRepositoryHasItsOwnKey(t *testing.T) {
 	if _, err := os.Stat(f.keyFile("blog")); err == nil {
 		t.Error("the key file stayed")
 	}
-	if a, b := address(Config{Repository: "a/b"}), address(Config{Repository: "a/b", Private: true}); a != "https://github.com/a/b.git" || b != "ssh://git@github.com/a/b.git" {
+	if a, b := f.atGitHub(Config{Repository: "a/b"}), f.atGitHub(Config{Name: "blog", Repository: "a/b", Private: true}); a != (deploykey.Repository{Address: "https://github.com/a/b.git"}) || b.Address != "ssh://git@github.com/a/b.git" || b.KeyFile != f.keyFile("blog") {
 		t.Errorf("%s, %s", a, b)
 	}
 }
@@ -360,6 +361,7 @@ func TestRefusals(t *testing.T) {
 	bad := map[string]func(*Config){
 		"no name": func(c *Config) { c.Name = "" }, "path as name": func(c *Config) { c.Name = "../x" }, "capital": func(c *Config) { c.Name = "Blog" },
 		"address": func(c *Config) { c.Repository = "https://evil.example/a/b" }, "option": func(c *Config) { c.Repository = "--upload-pack=x/y" },
+		"ssh address": func(c *Config) { c.Repository = "git@evil.example:a/b" }, "line": func(c *Config) { c.Repository = "a/b\n" },
 		"dots": func(c *Config) { c.Repository = "a/.." }, "deep": func(c *Config) { c.Repository = "a/b/c" }, "quote": func(c *Config) { c.Repository = "a/b'" },
 		"branch option": func(c *Config) { c.Branch = "-x" }, "branch range": func(c *Config) { c.Branch = "a..b" }, "branch line": func(c *Config) { c.Branch = "a\nb" },
 		"missing branch": func(c *Config) { c.Branch = "none" },
@@ -449,8 +451,8 @@ func TestFailedChecksSlowDownAndAreReportedOnce(t *testing.T) {
 	if err := f.Create(t.Context(), blog, nil); err != nil {
 		t.Fatal(err)
 	}
-	works := f.address
-	f.address = func(Config) string { return "file:///nowhere" }
+	works := f.repository
+	f.repository = func(Config) deploykey.Repository { return deploykey.Repository{Address: "file:///nowhere"} }
 	for i := range 8 {
 		f.checkSoon("blog")
 		f.look(t.Context(), "blog")
@@ -462,7 +464,7 @@ func TestFailedChecksSlowDownAndAreReportedOnce(t *testing.T) {
 	if len(f.notices) != 1 || f.List()[0].Error == "" {
 		t.Errorf("notices %q", f.notices)
 	}
-	f.address = works
+	f.repository = works
 	f.step("blog")
 	if len(f.notices) != 3 || f.List()[0].Error != "" { // it works again, and it is live
 		t.Errorf("notices %q", f.notices)

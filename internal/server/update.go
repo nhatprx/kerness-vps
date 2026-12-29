@@ -41,6 +41,9 @@ func (s *server) startUpdate(_ http.ResponseWriter, r *http.Request) (any, error
 	if s.StaticSites.IsBuilding() {
 		return nil, failure{http.StatusConflict, "The VPS is building a site. Wait until it is done, then update"}
 	}
+	if s.PoolSetup.State(r.Context()).Step != "" {
+		return nil, failure{http.StatusConflict, "The VPS is working on Agent Pool. Wait until it is done, then update"}
+	}
 	// Not logged when it is refused: the page shows the reason, and the version may be any text.
 	if err := s.Updates.Start(context.WithoutCancel(r.Context()), in.Version); err != nil {
 		return nil, err

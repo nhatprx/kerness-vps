@@ -127,22 +127,24 @@ Mỗi thiết bị thuộc về một người, và chỉ mở được tài kho
 Claude Code ── http://localhost:8789 ── vps-connect ── WireGuard ── vps-control ── Agent Pool ── Claude, Codex
 ```
 
-**Cài hoặc cập nhật**, trên Mac có sẵn code của Agent Pool (cần SSH vào VPS, xem phần Vận hành):
+**Cài:** mở trang *Agent Pool* và làm theo các bước ở đó. VPS tự tải Agent Pool từ GitHub, không cần máy Mac.
 
-1. Cập nhật dashboard: `deploy/deploy.sh vps@vps`, rồi `bin/vps-connect install` trên từng thiết bị.
-2. `deploy/agent-pool/deploy.sh vps@vps ~/Code/agent-pool`. Lệnh này gửi bản phát hành mới nhất có trong git, không gửi thư mục `data`. Tài khoản đã có trên VPS được giữ nguyên.
+1. Chép khóa của VPS hiện trên trang.
+2. Mở trang *Deploy keys* của kho Agent Pool trên GitHub, dán khóa vào, không chọn *Allow write access*.
+3. Bấm *Install*. Lần đầu mất vài phút vì phải cài thêm Node.js.
+
+**Cập nhật:** trang *Agent Pool* báo khi có bản mới, bấm *Update*. VPS tự xem mỗi 12 giờ, muốn xem ngay thì chọn *Check for updates* trong menu `…`. Tài khoản được giữ nguyên. Bản mới không chạy được, hoặc VPS mất điện giữa chừng, thì bản cũ chạy lại.
 
 **Dùng:**
 
 1. Trang *Agent Pool*, nút *Add account*. Với Claude: mở link, đăng nhập, dán mã vào. Với Codex: mở link, đăng nhập, trình duyệt dừng ở một trang không mở được, chép địa chỉ trang đó vào *Finish Codex sign-in* trong vòng 2 phút.
-2. Bấm nút nguồn để bật proxy. Từ đó proxy tự bật mỗi khi VPS khởi động.
-3. *Create key* cho từng máy, rồi chép cấu hình vào Claude Code, VS Code hoặc Codex trên máy đó. Mục CLI, IDE và Desktop app trong Settings, Connect của Agent Pool là cho chính VPS, không dùng cho máy của bạn.
+2. *Create key* cho từng máy, rồi chép cấu hình vào Claude Code, VS Code hoặc Codex trên máy đó. Mục CLI, IDE và Desktop app trong Settings, Connect của Agent Pool là cho chính VPS, không dùng cho máy của bạn.
 
 Đăng nhập mới trên VPS thay vì chép dữ liệu từ Mac: hai nơi giữ cùng một lần đăng nhập sẽ làm hỏng nhau.
 
-**Bảo mật:** Agent Pool chỉ nghe trên `127.0.0.1` của VPS. Trang của nó cần thiết bị có file khóa và phiên đăng nhập dashboard. API cần thiết bị có file khóa và khóa riêng của Agent Pool. Token nằm trong `/var/lib/agent-pool`, chỉ dịch vụ này và root đọc được. Chương trình chạy thẳng trên VPS, và container dùng `network_mode: host`, thì gọi được Agent Pool mà không cần khóa. Project và container thường thì không.
+**Bảo mật:** Agent Pool chỉ nghe trên `127.0.0.1` của VPS. Trang của nó cần thiết bị có file khóa và phiên đăng nhập dashboard. API cần thiết bị có file khóa và khóa riêng của Agent Pool. Token nằm trong `/var/lib/agent-pool`, chỉ dịch vụ này và root đọc được. Khóa để tải từ GitHub chỉ đọc được đúng một kho đó và không rời VPS. Chương trình chạy thẳng trên VPS, và container dùng `network_mode: host`, thì gọi được Agent Pool mà không cần khóa. Project và container thường thì không.
 
-**Gỡ:** `sudo systemctl disable --now agent-pool`, rồi `sudo rm -rf /opt/agent-pool /etc/systemd/system/agent-pool.service`. Xóa cả tài khoản: `sudo rm -rf /var/lib/agent-pool /var/lib/private/agent-pool`.
+**Gỡ:** menu `…`, *Remove*. Dashboard hỏi giữ hay xóa tài khoản. Sau đó xóa khóa cũ ở trang *Deploy keys* trên GitHub.
 
 ## Vận hành
 
@@ -196,7 +198,7 @@ File của kho S3 nằm trong `/var/lib/vps-control-storage`. Dữ liệu nằm 
 VPS tự xem có phiên bản mới không, 6 giờ một lần, và báo trong *Events*. Nó không tự cài. Khi bạn bấm *Update* ở trang *Settings*:
 
 - Dashboard ngừng, thường chưa tới một phút, rồi bạn đăng nhập lại. Terminal, SSH và Agent Pool đi qua dashboard bị ngắt. Project vẫn chạy. Web tĩnh và file của kho S3 không bị ngắt, hoặc chỉ một lát khi chính phần đó đổi.
-- Khi VPS đang tạo, đổi một project hoặc đang build web tĩnh thì phải chờ xong mới cập nhật được.
+- Khi VPS đang tạo hay đổi một project, đang build web tĩnh hoặc đang cài Agent Pool thì phải chờ xong mới cập nhật được.
 - VPS thử phiên bản mới khoảng 10 giây. Nếu nó không chạy, không trả lời, hoặc mất điện giữa chừng, VPS tự quay về phiên bản cũ cùng dữ liệu cũ. Từ khi bấm *Update* tới khi xong, dashboard không nhận thay đổi nào, nên không có gì bị mất. Chỉ số liệu và nhật ký trong lúc thử là không giữ lại.
 - Gói phần mềm Ubuntu mà phiên bản mới đã cài thêm thì không bị gỡ khi quay về.
 - `vps-agent` và `vps-connect` không được cập nhật theo cách này. Xem bảng ở phần Cài đặt.
@@ -248,16 +250,17 @@ go test ./...
 | `internal/setup` | Phần của bộ cài không cần Windows: ổ đĩa, đĩa cấu hình, lần khởi động đầu của VPS |
 | `internal/tunnel` | WireGuard và danh sách thiết bị |
 | `internal/pool` | Đường tới Agent Pool |
+| `internal/poolsetup` | Cài, cập nhật và gỡ Agent Pool: phần của dashboard, và phần chạy bằng root |
+| `internal/deploykey` | Đọc kho trên GitHub, kho riêng thì bằng khóa của VPS |
 | `internal/sites` | Web tĩnh từ GitHub: theo dõi, build, web server |
 | `internal/domains` | Tên miền của project, qua Cloudflare Tunnel |
 | `internal/storage` | Kho file S3, qua Garage |
 | `internal/cloudflare` | Phần API của Cloudflare dùng chung |
 | `internal/update`, `cmd/vps-release` | Cập nhật VPS và quay về khi hỏng; ký phiên bản mới. `install.sh` cài thêm file nào thì file đó phải có trong danh sách ở `apply.go` |
-| `internal/deploykey` | Đọc một kho trên GitHub, kho riêng tư thì bằng khóa của VPS |
 | `internal/dyndns` | Ghi IP mới vào tên miền trên Cloudflare |
 | `internal/system`, `internal/monitor`, `internal/store` | Đọc và điều khiển Linux, cảnh báo, SQLite |
 | `web/` | Giao diện React |
-| `deploy/` | Cập nhật VPS, cài Agent Pool, phát hành bộ cài. `deploy/public` là nội dung của kho công khai |
+| `deploy/` | Cập nhật VPS, phát hành bộ cài. `deploy/public` là nội dung của kho công khai |
 
 Test của các script Hyper-V chạy PowerShell thật với một Hyper-V giả lập, và tự bỏ qua nếu máy không có `pwsh`.
 

@@ -483,6 +483,9 @@ func (r root) watch(ctx context.Context, version string) error {
 			return fmt.Errorf("The web server for sites of version %s stops by itself. The log of %s says why", version, sitesUnit)
 		}
 		err := askHealth(ctx, healthSocket, version)
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = errors.New("it does not answer")
+		}
 		if err == nil && !isPortOpen() {
 			err = fmt.Errorf("the UDP port %d is closed", port)
 		}

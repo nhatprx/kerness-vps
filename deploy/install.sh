@@ -56,12 +56,12 @@ if ! command -v incus >/dev/null || ! command -v zpool >/dev/null; then
   apt-get update -qq
   apt-get -o DPkg::Lock::Timeout=300 install -y -qq incus zfsutils-linux iptables >/dev/null
 fi
-# These get new versions of the dashboard and the code of static sites from GitHub. The rest of the VPS works without them.
+# These get new versions of the dashboard, static sites and Agent Pool from GitHub. The rest of the VPS works without them.
 if ! command -v git >/dev/null || ! command -v ssh >/dev/null; then
   echo "Installing git…"
   export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
   { apt-get update -qq && apt-get -o DPkg::Lock::Timeout=300 install -y -qq git openssh-client >/dev/null; } ||
-    echo "Could not install git, so sites and updates from the dashboard do not work yet. Run this again later." >&2
+    echo "Could not install git, so updates from the dashboard, sites and Agent Pool cannot be downloaded yet. Run this again later." >&2
 fi
 # By default ZFS caches in up to half of the memory, and then Windows never gets it back.
 cache=$((1024 * 1024 * 1024))
@@ -105,6 +105,11 @@ printf 'nameserver 1.1.1.1\nnameserver 1.0.0.1\n' >$resolv.new
 cmp -s $resolv.new $resolv || changed=yes
 mv $resolv.new $resolv
 unit vps-control-web.service "$changed" || true
+
+# Installs Agent Pool when the dashboard asks for it.
+install -m 644 "$here/vps-control-pool.service" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable -q vps-control-pool
 
 # Garage is the S3 server of Storage. Its makers publish no checksums. These are of the files at garagehq.deuxfleurs.fr,
 # which are the same as in their image dxflrs/garage on Docker Hub. An update that fails brings the old Garage back, but not

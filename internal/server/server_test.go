@@ -153,6 +153,7 @@ type fakeMachine struct {
 	isUpdating bool
 	isBusy     bool // with a project
 	isBuilding bool // a site
+	poolStep   string
 }
 
 func (f *fakeMachine) record(parts ...any) error {
@@ -267,7 +268,7 @@ func newHandler(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.server = build(ctx, Parts{
-		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Storage: fakeStorage{f.machine}, Updates: fakeUpdates{f.machine},
+		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, PoolSetup: fakeSetup{f.machine}, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Storage: fakeStorage{f.machine}, Updates: fakeUpdates{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, UI: ui,
 	})
 	f.sites = f.server.sites()
@@ -804,6 +805,9 @@ func TestUpdate(t *testing.T) {
 		f.expect(409, "POST", "/api/update", `{"version":"2026.12.29-1030"}`)
 		*isBusy = false
 	}
+	f.machine.poolStep = "Downloading"
+	f.expect(409, "POST", "/api/update", `{"version":"2026.12.29-1030"}`)
+	f.machine.poolStep = ""
 	f.expect(200, "POST", "/api/update", `{"version":"2026.12.29-1030"}`)
 	if got, want := f.machine.recorded(), []string{"update 2026.12.29-1030\n"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("ran %q, want %q", got, want)

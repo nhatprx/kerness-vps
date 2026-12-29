@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode"
 
+	"vps-control/internal/deploykey"
 	"vps-control/internal/project"
 )
 
@@ -116,8 +117,8 @@ type Manager struct {
 	dir     string // private: keys and logs
 	public  string // what the web server reads
 	notice  func(message string, ok bool)
-	// address is where git finds a site. Tests replace it.
-	address func(Config) string
+	// repository is where git finds a site. Tests replace it.
+	repository func(Config) deploykey.Repository
 
 	busy sync.Mutex // one change by the owner at a time
 	work chan struct{}
@@ -142,7 +143,8 @@ type running struct {
 }
 
 func New(store Store, builder Builder, dir, public string, notice func(message string, ok bool)) (*Manager, error) {
-	m := &Manager{store: store, builder: builder, dir: dir, public: public, notice: notice, address: address, work: make(chan struct{}, 1), checks: map[string]check{}}
+	m := &Manager{store: store, builder: builder, dir: dir, public: public, notice: notice, work: make(chan struct{}, 1), checks: map[string]check{}}
+	m.repository = m.atGitHub
 	if err := store.StaticSites(&m.sites); err != nil {
 		return nil, err
 	}
@@ -228,7 +230,6 @@ func (m *Manager) save(sites []site) error {
 
 var (
 	validName = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,28}[a-z0-9])?$`)
-	validRepo = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
 	// Narrower than git, but wide enough for real branches. It never looks like an option.
 	validBranch   = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/@#+=-]{0,199}$`)
 	validVariable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,99}$`)
@@ -239,12 +240,11 @@ func isPrintable(s string) bool {
 }
 
 func (c Config) check() error {
-	_, repo, _ := strings.Cut(c.Repository, "/")
 	switch {
 	case !validName.MatchString(c.Name):
 		return project.InputError("A site name has lowercase letters, digits and hyphens, starts with a letter, and has at most 30 characters")
-	case !validRepo.MatchString(c.Repository) || strings.Trim(repo, ".") == "" || strings.HasSuffix(repo, ".git"):
-		return project.InputError("The repository must look like owner/name, as in its address at GitHub")
+	case deploykey.Check(c.Repository) != nil:
+		return project.InputError(deploykey.ErrBadRepository.Error())
 	case !validBranch.MatchString(c.Branch) || strings.Contains(c.Branch, "..") || strings.Contains(c.Branch, "//") || strings.HasSuffix(c.Branch, "/"):
 		return project.InputError("The branch name is not valid")
 	case len(c.Command) > 1000 || !isPrintable(c.Command):
@@ -309,9 +309,11 @@ func (m *Manager) Create(ctx context.Context, c Config, env map[string]*string) 
 		return err
 	}
 	if c.Private {
-		if s.Key, err = newKey(m.keyFile(c.Name)); err != nil {
+		secret, err := deploykey.Open(m.keyFile(c.Name)) // a new one, since the folder is
+		if err != nil {
 			return err
 		}
+		s.Key = secret.Public
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -346,9 +348,11 @@ func (m *Manager) Update(ctx context.Context, c Config, env map[string]*string) 
 			return err
 		}
 		if c.Private {
-			if key, err = newKey(m.keyFile(c.Name)); err != nil {
+			secret, err := deploykey.Open(m.keyFile(c.Name))
+			if err != nil {
 				return err
 			}
+			key = secret.Public
 		}
 	}
 	err = m.change(c.Name, func(s *site) error {

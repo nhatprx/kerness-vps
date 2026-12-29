@@ -142,7 +142,7 @@ func install(ctx context.Context, keyFile string) error {
 	if err := stopBackground(); err != nil {
 		return err
 	}
-	if answers(ctx, 0) {
+	if isTaken() {
 		return fmt.Errorf("Another program uses %s. Close the window in which vps-connect runs, then try again", tunnel.LocalHost)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {

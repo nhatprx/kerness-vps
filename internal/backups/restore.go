@@ -192,8 +192,11 @@ func (m *Manager) describe(ctx context.Context, t target, c Copy) (json.RawMessa
 	return raw, err
 }
 
-// reconnectAll is for when the domains are known again: the projects that are here get theirs back.
+// reconnectAll is for when the domains are known again: sites, Storage and the projects that are here get theirs back.
 func (m *Manager) reconnectAll(ctx context.Context) error {
+	if err := m.Reconnect(ctx, ""); err != nil {
+		m.Event("The domains of sites and Storage could not be set up again: "+err.Error(), false)
+	}
 	projects, err := m.Projects.Snapshots(ctx)
 	if err != nil {
 		return err

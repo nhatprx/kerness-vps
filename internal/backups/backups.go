@@ -73,7 +73,7 @@ type Parts struct {
 	IsPaused func() bool
 	// Import takes over the dashboard's settings from a directory with copies of its files.
 	Import func(dir string) error
-	// Reconnect leads the domains of a project to it again.
+	// Reconnect leads the domains of a project to it again, and with "" those of all sites and of Storage.
 	Reconnect func(ctx context.Context, project string) error
 }
 

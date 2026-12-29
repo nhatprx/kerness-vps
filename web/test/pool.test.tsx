@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, test, vi } from 'vitest'
 import { PoolPage } from '../src/pages/PoolPage.tsx'
 import type { PoolState } from '../src/types.ts'
@@ -104,7 +104,7 @@ test('everything is deleted only after "delete" is typed, and it is turned off b
   const ask = await dialog('Delete everything in Agent Pool?')
   within(ask).getByText(/deleted from this VPS, and agents\.example\.com no longer leads here/)
   // The copies outside still have everything, so nobody may take this for the end of a stolen sign-in.
-  within(ask).getByText(/Copies outside the VPS keep the sign-ins and device keys, and the last copy always stays\..*also end them at Anthropic and OpenAI\./s)
+  within(ask).getByText(/Copies outside the VPS keep the sign-ins and device keys, .*until you choose "Delete outside copies".*also end them at Anthropic and OpenAI\./s)
   for (const wrong of ['', 'delet', 'Delete']) {
     type('Type "delete" to confirm', wrong)
     expect(button('Delete', ask).disabled, wrong).toBe(true)
@@ -125,6 +125,18 @@ test('deleting from one that is off, and what went wrong with it', async () => {
   expect(await alerted()).toBe('Cloudflare does not answer')
   await dialog('Delete everything in Agent Pool?')
   expect(sent().map(({ path }) => path)).toEqual(['/pool/erase'])
+})
+
+test('a new key is not lost by closing the form while it is made', async () => {
+  const wait = held()
+  await poolPage({}, { 'POST /pool/keys': wait.answer })
+  const form = await addDevice()
+  type('Device name', 'MacBook')
+  click('Add', form)
+  expect([button('Close', form).disabled, button('Cancel', form).disabled]).toEqual([true, true])
+  expect(fireEvent(form, new Event('cancel', { cancelable: true }))).toBe(false) // Esc
+  wait.resolve({ key: 'apd-of-the-laptop' })
+  expect(button('Close', await dialog('Key for MacBook')).disabled).toBe(false)
 })
 
 const share = async () => { click('Share'); return dialog('Share Agent Pool with your devices') }

@@ -195,6 +195,26 @@ test('the outside copies of a deleted project go only after its name is typed', 
   expect(sent()).toEqual([{ method: 'DELETE', path: '/projects/gone/copies', body: { confirm: 'gone' } }])
 })
 
+test('the outside copies of Agent Pool can go once it is deleted here', async () => {
+  const items = state.items.map(item => item.name === 'pool' ? { ...item, exists: false } : item)
+  const sent = await open({ 'GET /backups': { ...state, items }, 'DELETE /backups/folders/pool/copies': { ok: true } })
+  for (const name of ['Dashboard', 'Storage']) expect(row(name).queryByRole('button', { name: 'Delete outside copies' })).toBeNull()
+  click('Delete outside copies', row('Agent Pool'))
+  const question = dialog('Delete the copies of Agent Pool?')
+  question.getByText(/All 3 copies .* also end them at Anthropic and OpenAI\./s)
+  click('Delete', question)
+  expect(sent()).toEqual([])
+  type('Type "delete" to confirm', 'delete')
+  click('Delete', question)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(sent()).toEqual([{ method: 'DELETE', path: '/backups/folders/pool/copies', body: { confirm: 'delete' } }])
+})
+
+test('the outside copies of Agent Pool stay while it is in use', async () => {
+  await open()
+  expect(row('Agent Pool').queryByRole('button', { name: 'Delete outside copies' })).toBeNull()
+})
+
 test('a snapshot is taken from the row of its project, and a failure is shown', async () => {
   const sent = await open({ 'POST /projects/shop/snapshots': refuse(507, 'The disk is full') })
   click('Take a snapshot', row('shop'))

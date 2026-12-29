@@ -82,7 +82,7 @@ export function AddKey({ domain, onClose }: { domain: string; onClose: () => voi
   if (key) return <KeyModal title={`Key for ${name.trim()}`} value={key} addresses={addressesOf(domain)} onClose={onClose}
     footnote="To take the key back later, open Settings, then Connect, in Agent Pool." />
   return (
-    <Modal title="Add device" submitLabel="Add" isPending={isPending} onSubmit={add} onClose={onClose}>
+    <Modal title="Add device" submitLabel="Add" isPending={isPending} isKept={isPending} onSubmit={add} onClose={onClose}>
       <p>For Claude Code or Codex on one of your own devices. Do not give a key to other people: that breaks the terms of Anthropic and OpenAI.</p>
       <LabelledField label="Device name" placeholder="MacBook" required maxLength={40} autoComplete="off" value={name} onChange={e => setName(e.target.value)} />
       <LabelledField label="Limit per week, USD" hint="What the use would cost at the prices of the API. Leave it empty for no limit." type="number" min={0.01} step="any" value={limit} onChange={e => setLimit(e.target.value)} />

@@ -39,7 +39,7 @@ export function UpdatePanel() {
       const found = await api<UpdateState>('/update/check', 'POST')
       await reload()
       // What went wrong stays on the page, and so does a newer version.
-      if (!found.offer && !found.error) toast('You have the newest version')
+      if (!found.offer && !found.error) toast(found.current ? 'You have the newest version' : 'A build for development gets no updates')
     })
     setIsChecking(false)
   }
@@ -59,7 +59,7 @@ export function UpdatePanel() {
         </>}>
         <Facts facts={[
           ['This VPS has', current || 'A build for development'],
-          ['Newest version', offer ? offer.version : checkedAt ? 'This is the newest one' : 'Not known yet'],
+          ['Newest version', offer ? offer.version : !checkedAt ? 'Not known yet' : current ? 'This is the newest one' : 'Not offered to a build for development'],
           ['Last checked', checkedAt ? dateTime(checkedAt) : '–'],
           ...(programs ? [['Programs on the host computer', describe(programs, current)] as [string, string]] : []),
         ]} />
@@ -87,9 +87,9 @@ const isOlder = (version: string, other: string) => {
 }
 /** They can also be newer than the VPS: the installer brings them up to date without it. A build for development has no version to compare with. */
 const isBehind = ({ version }: HostPrograms, current: string) => current !== '' && (version === '' || isOlder(version, current))
-/** One that says nothing more for longer than it may take was cut off. */
-const isOnTheWay = ({ isConnected, run }: HostPrograms) =>
-  isConnected && !!run && !['done', 'refused', 'undone'].includes(run.stage) && Date.now() - run.at < 20 * 60_000
+/** Also while they are not connected: they restart in the middle of it. One that says nothing more for longer than it may take was cut off. */
+const isOnTheWay = ({ run }: HostPrograms) =>
+  !!run && !['done', 'refused', 'undone'].includes(run.stage) && Date.now() - run.at < 20 * 60_000
 
 function describe(programs: HostPrograms, current: string) {
   const { version, isConnected } = programs

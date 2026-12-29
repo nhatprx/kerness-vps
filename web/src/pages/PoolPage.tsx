@@ -97,7 +97,7 @@ function Pool({ pool, onChanged }: { pool: PoolState; onChanged: () => Promise<v
         title: 'Delete everything in Agent Pool?', button: 'Delete', isDanger: true, typeName: 'delete',
         text: `All Claude and Codex sign-ins, device keys and settings of Agent Pool are deleted from this VPS${domain && `, and ${domain} no longer leads here`}. Devices and projects cannot use your accounts any more. Without a copy outside the VPS, this cannot be undone.\n\n`
           // Deleting looks like the way out when somebody got hold of the VPS or a device, and it is not.
-          + 'Copies outside the VPS keep the sign-ins and device keys, and the last copy always stays. "Restore everything" on the Backups page brings them back. '
+          + 'Copies outside the VPS keep the sign-ins and device keys, and "Restore everything" on the Backups page brings them back. The last copy stays until you choose "Delete outside copies" there. '
           + 'If the sign-ins must stop working, also end them at Anthropic and OpenAI.',
         action: async () => {
           try {

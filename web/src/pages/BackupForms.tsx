@@ -171,6 +171,7 @@ export function RestoreModal({ item: { kind, name, label, exists }, onStart, onD
       {name === 'storage' && !isProject && <p>All buckets, files and keys come back. This only works while Storage has no buckets, so that no files are lost.</p>}
       {name === 'pool' && !isProject && <>
         <p>Settings, device keys, API keys and 1-year tokens come back. This only works while Agent Pool has no accounts, so that none are lost.</p>
+        <p>Keys that you took back after this copy work again. Take them back once more in Agent Pool, under Settings, Connect.</p>
         <p>Ordinary sign-ins are renewed all the time, so some may be too old and ask you to sign in again. Do not restore them here while another VPS still uses them: that can end the sign-ins there.</p>
       </>}
     </Modal>

@@ -42,6 +42,8 @@ const OWNERS = [
   ['POST', 'people'], ['POST', 'devices'], ['DELETE', 'devices/first'], ['PUT', 'endpoint'], ['POST', 'vm/power'], ['POST', 'projects'], ['PUT', 'projects/shop'],
   ['DELETE', 'projects/shop'], ['PUT', 'projects/shop/domains/example.com'], ['POST', 'projects/shop/snapshots'], ['PUT', 'settings'], ['POST', 'update'],
   ...['sign-in', 'finish', 'token', 'repair', 'disconnect'].map(path => ['POST', `cloudflare/${path}`] as const), ['PUT', 'cloudflare/client'],
+  ...['on', 'off', 'erase', 'keys', 'open'].map(path => ['POST', `pool/${path}`] as const),
+  ['PUT', 'pool/domains/pool.example.com'], ['DELETE', 'pool/domains/pool.example.com'], ['DELETE', 'backups/folders/pool/copies'],
 ] as const
 
 /** What the browser of a member gets when it asks for more than the pages offer. */

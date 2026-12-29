@@ -51,6 +51,12 @@ export function BackupsPage() {
       text: `All ${num(item.copies)} copies outside the VPS are deleted for good. The project does not exist on this VPS any more, so its data is then gone.`,
       action: async () => { await api(`/projects/${item.name}/copies`, 'DELETE', { confirm: item.name }); await reload() },
     }) }] : []),
+    ...(item.kind === 'folder' && !item.exists && item.copies > 0 ? [{ name: 'Delete outside copies', onSelect: () => setConfirmation({
+      title: `Delete the copies of ${item.label}?`, button: 'Delete', isDanger: true, typeName: 'delete',
+      text: `All ${num(item.copies)} copies outside the VPS are deleted for good. ${item.label} has nothing on this VPS any more, so its data is then gone.`
+        + (item.name === 'pool' ? '\n\nThe sign-ins in them still work. If they must stop working, also end them at Anthropic and OpenAI.' : ''),
+      action: async () => { await api(`/backups/folders/${item.name}/copies`, 'DELETE', { confirm: 'delete' }); await reload() },
+    }) }] : []),
   ]
   // The size of a folder is never known, so it does not count here.
   const isSizeKnown = !items.some(({ kind, snapshots, snapshotSize }) => kind === 'project' && snapshots > 0 && snapshotSize === null)

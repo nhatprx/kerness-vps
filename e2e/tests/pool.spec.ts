@@ -17,7 +17,7 @@ async function servePool(page: Page, first: State) {
   await on('pool/on', () => become({ condition: 'running' }))
   await on('pool/off', () => become({ condition: 'off' }))
   await on('pool/erase', () => become(OFF))
-  await on('pool/keys', () => ({ key: 'apd-0123456789abcdefghijklmnopqrstuv' }))
+  await on('pool/keys', () => ({ key: 'apd-of-the-laptop' }))
   await on('pool/domains/pool.example.com', () => become({ domain: vps.state.domain ? '' : 'pool.example.com' }))
   await page.route('**/api/pool/open', route => route.fulfill({ json: { url: `http://localhost:8788/?pass=${++vps.passes}` } }))
   // Each pass opens the page once, as on the VPS.
@@ -80,13 +80,13 @@ for (const name of Object.keys(LOOKS)) {
     await ask.getByLabel('Limit per week, USD').fill('12.5')
     await check('add-device')
     await ask.getByRole('button', { name: 'Add', exact: true }).click()
-    await expect(ask.getByLabel('Settings to copy')).toContainText('apd-0123456789')
+    await expect(ask.getByLabel('Settings to copy')).toContainText('apd-of-the-laptop')
     await ask.getByLabel('Where the device is').selectOption('Any other device')
     await ask.getByRole('button', { name: 'Codex' }).click()
     await expect(ask.getByLabel('Settings to copy')).toContainText('base_url = "https://pool.example.com/backend-api/codex"')
     await check('key')
     await ask.getByRole('button', { name: 'Close' }).click()
-    await expect(owner.locator('body')).not.toContainText('apd-0123456789')
+    await expect(owner.locator('body')).not.toContainText('apd-of-the-laptop')
 
     vps.state = { ...vps.state, condition: 'failed' }
     await expect(main).toContainText('Agent Pool does not start')

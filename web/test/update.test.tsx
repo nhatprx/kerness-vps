@@ -72,6 +72,14 @@ test('says so when it looked and there is nothing new', async () => {
   expect((await screen.findByRole('status')).textContent).toBe('You have the newest version')
 })
 
+test('a build for development is never called the newest version', async () => {
+  const state = { ...nothing, current: '' }
+  const { text } = await show(state, { 'POST /update/check': state })
+  expect(text()).toContain('Not offered to a build for development')
+  fireEvent.click(button('Check for updates')!)
+  expect((await screen.findByRole('status')).textContent).toBe('A build for development gets no updates')
+})
+
 test('updates to the version that was offered, after asking', async () => {
   const { server, requests, text } = await show({ ...update, programs: null }, { 'POST /update': { ok: true } })
   fireEvent.click(button('Update')!)
@@ -201,6 +209,20 @@ describe('the programs on the host computer', () => {
     const before = requests.length
     await pass(59_000)
     expect(requests).toHaveLength(before)
+  })
+
+  test('are followed closely also while they restart in the middle of it', async () => {
+    vi.useFakeTimers()
+    const server: Answers = { 'GET /update': withPrograms({ ...old, isConnected: false, run: { ...run('installing'), at: Date.now() } }) }
+    serve(server)
+    const { container } = render(<ToastProvider><UpdatePanel /></ToastProvider>)
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+    await pass(0)
+    expect(container.textContent).toContain('are being updated. Installing the new programs…')
+    await pass(1500)
+    server['GET /update'] = withPrograms({ ...old, version: '1.1.0', run: run('done') })
+    await pass(1500)
+    expect(fact()).toBe('1.1.0, up to date')
   })
 
   test.for([

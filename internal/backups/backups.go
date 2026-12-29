@@ -34,6 +34,8 @@ type Projects interface {
 type Store interface {
 	Backups(value any) error
 	SetBackups(value any) error
+	// BackupsIn is what Backups was when the file was made by SaveCopy.
+	BackupsIn(path string, value any) error
 	BackupResults(value any) error
 	SetBackupResults(value any) error
 	SaveCopy(path string) error
@@ -93,6 +95,9 @@ type target struct {
 	// Waiting is true when the place already had backups, until the owner has restored them or chosen to go on without.
 	// A copy of an empty new VPS would be newer than those, so restoring would take it instead.
 	Waiting bool `json:"waiting"`
+	// KeepAll is true when the place already had backups, until it is known for how long to keep them: from the settings
+	// of the old VPS, or from the owner. The default could delete most of what is there.
+	KeepAll bool `json:"keepAll"`
 }
 
 type settings struct {
@@ -182,7 +187,7 @@ func (m *Manager) save(change func(*settings)) error {
 	return nil
 }
 
-func (m *Manager) SaveSettings(s Settings) error {
+func (s Settings) check() error {
 	_, badTime := time.Parse("15:04", s.Time)
 	_, badZone := time.LoadLocation(s.Zone)
 	switch {
@@ -197,7 +202,52 @@ func (m *Manager) SaveSettings(s Settings) error {
 	case s.UploadMbit < 0 || s.UploadMbit > 10000:
 		return refuse("The upload limit must be from 0 to 10000 Mbit/s")
 	}
-	return m.save(func(now *settings) { now.Settings = s })
+	return nil
+}
+
+func (m *Manager) SaveSettings(s Settings) error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	return m.save(func(now *settings) {
+		zoned := now.Settings
+		zoned.Zone = s.Zone
+		// The page tells the zone by itself, together with the rest as it is. That is no choice of the owner.
+		if isChoice := now.Zone != "" || s != zoned; isChoice && now.Target != nil {
+			chosen := *now.Target
+			chosen.KeepAll = false
+			now.Target = &chosen
+		}
+		now.Settings = s
+	})
+}
+
+// takeOver brings back the schedule from the dashboard settings in dir, but never the place. Going back must not delete
+// anything: backups are only kept for a shorter time than now when nobody has chosen that here yet, but somebody had there.
+func (m *Manager) takeOver(dir string) error {
+	var saved settings
+	if err := m.Store.BackupsIn(filepath.Join(dir, databaseFile), &saved); err != nil {
+		return err
+	}
+	old := saved.Settings
+	if old == (Settings{}) { // nothing was saved yet
+		return nil
+	}
+	if err := old.check(); err != nil {
+		return err
+	}
+	isAgeKnown := saved.Target != nil && !saved.Target.KeepAll
+	return m.save(func(now *settings) {
+		old.Zone = cmp.Or(old.Zone, now.Zone)
+		if t := now.Target; t != nil && t.KeepAll && isAgeKnown {
+			known := *t
+			known.KeepAll = false
+			now.Target = &known
+		} else {
+			old.SnapshotDays, old.CopyDays = max(old.SnapshotDays, now.SnapshotDays), max(old.CopyDays, now.CopyDays)
+		}
+		now.Settings = old
+	})
 }
 
 // scheduled is the last moment at which backups were due.

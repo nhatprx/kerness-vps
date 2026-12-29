@@ -3,6 +3,7 @@
 package backups
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"vps-control/internal/project"
+	"vps-control/internal/store"
 )
 
 // newVPS is connected to a place with the backups of a VPS that is gone. calls returns what restic was asked to restore or delete.
@@ -17,7 +19,8 @@ func newVPS(t *testing.T, list string) (f *fixture, calls func() string) {
 	t.Helper()
 	f = newFixture(t)
 	log := filepath.Join(f.Dir, "calls")
-	script := "#!/bin/sh\ncase \"$*\" in\n*config*) echo '{}' ;;\n*snapshots*) echo '" + list + "' ;;\n*forget*|*restore*) echo \"$*\" >>" + log + " ;;\n*stats*) echo '{}' ;;\nesac\n"
+	saveOld(t, f, settings{Settings: yearly, Target: &target{Confirmed: true}})
+	script := "#!/bin/sh\ncase \"$*\" in\n*config*) echo '{}' ;;\n*snapshots*) echo '" + list + "' ;;\n*restore*) echo \"$*\" >>" + log + "; for last; do :; done; cp " + f.Dir + "/old/* \"$last\" ;;\n*forget*|*prune*) echo \"$*\" >>" + log + " ;;\n*stats*) echo '{}' ;;\nesac\n"
 	if err := os.WriteFile(f.program, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -26,6 +29,26 @@ func newVPS(t *testing.T, list string) (f *fixture, calls func() string) {
 		t.Fatal(err)
 	}
 	return f, func() string { raw, _ := os.ReadFile(log); return string(raw) }
+}
+
+// yearly is what the owner of the lost VPS chose.
+var yearly = Settings{Time: "04:30", Zone: "Asia/Tokyo", SnapshotDays: 3, CopyDays: 365, UploadMbit: 20}
+
+// saveOld sets which dashboard settings are in the copy.
+func saveOld(t *testing.T, f *fixture, value any) {
+	t.Helper()
+	dir := filepath.Join(f.Dir, "old")
+	if err := errors.Join(os.RemoveAll(dir), os.Mkdir(dir, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	old, err := store.Open(filepath.Join(t.TempDir(), "old.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	if err := errors.Join(old.SetBackups(value), old.SaveCopy(filepath.Join(dir, databaseFile))); err != nil {
+		t.Fatal(err)
+	}
 }
 
 const oldCopy = `[{"id":"OLD","time":"2026-12-29T03:00:00Z","tags":["folder:dashboard"],"paths":["/old"]}]`
@@ -56,6 +79,72 @@ func TestANewVPSCopiesNothingBeforeItsOwnerHasRestored(t *testing.T) {
 		t.Fatalf("Restored %q, %v", calls(), err)
 	}
 	firstRoundKeepsOldCopies(t, f, calls)
+	if got := f.current(); got.Settings != yearly || got.Target.Password != "of the old VPS" || !strings.Contains(calls(), "--keep-within 365d") {
+		t.Fatalf("The schedule is %+v, and it ran %q", got.Settings, calls())
+	}
+}
+
+// The default would delete what the owner of the lost VPS wanted to keep.
+func TestNothingIsDeletedWhileItsAgeIsNotKnown(t *testing.T) {
+	const noSettings = `[{"id":"OLD","time":"2026-12-29T03:00:00Z","tags":["project:shop"],"paths":["/old"]}]`
+	for name, c := range map[string]struct {
+		list string
+		old  any
+	}{
+		"damaged":           {oldCopy, "damaged"},
+		"not valid":         {oldCopy, settings{Settings: Settings{Time: "3", CopyDays: 1}}},
+		"not known already": {oldCopy, settings{Settings: Settings{Time: "03:00", SnapshotDays: 7, CopyDays: 30}, Target: &target{KeepAll: true}}},
+		"nothing saved":     {oldCopy, settings{}},
+		"no settings":       {noSettings, settings{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, calls := newVPS(t, c.list)
+			var events []string
+			f.Event = func(message string, _ bool) { events = append(events, message) }
+			saveOld(t, f, c.old)
+			f.projects.list = []project.Snapshots{{Project: "shop"}}
+			if err := f.RestoreEverything(t.Context()); err != nil || f.current().Target.Waiting {
+				t.Fatalf("Restore returned %v, and the target is %+v", err, f.current().Target)
+			}
+			if len(events) == 0 || !strings.Contains(events[len(events)-1], "none of them are deleted") {
+				t.Errorf("The owner was told %q", events)
+			}
+			later := func() {
+				t.Helper()
+				f.results.Upkeep = record{OK: time.Now().AddDate(0, 0, -8).UnixMilli()}
+				f.copyRound(t.Context())
+			}
+			now := f.current().Settings
+			now.Zone = "Asia/Tokyo"
+			if err := errors.Join(f.StartHere(), f.SaveSettings(now)); err != nil { // the page tells the zone by itself
+				t.Fatal(err)
+			}
+			if later(); strings.Contains(calls(), "forget") || !strings.Contains(calls(), "prune") {
+				t.Fatalf("It ran %q", calls())
+			}
+			if err := f.SaveSettings(now); err != nil { // now it is a choice
+				t.Fatal(err)
+			}
+			if later(); !strings.Contains(calls(), "forget") {
+				t.Fatalf("After the choice it ran %q", calls())
+			}
+		})
+	}
+}
+
+func TestGoingBackNeverShortensHowLongBackupsStay(t *testing.T) {
+	f := newFixture(t)
+	early := Settings{Time: "05:00", Zone: "Asia/Tokyo", SnapshotDays: 7, CopyDays: 30, UploadMbit: 9}
+	if err := errors.Join(f.SaveSettings(early), f.takeOwnSnapshot(), f.SaveSettings(Settings{Time: "03:00", Zone: "Asia/Seoul", SnapshotDays: 60, CopyDays: 365})); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RestoreFolder(t.Context(), dashboardFolder, f.ownSnapshots()[0].Name, ""); err != nil {
+		t.Fatal(err)
+	}
+	early.SnapshotDays, early.CopyDays = 60, 365
+	if got := f.current().Settings; got != early {
+		t.Fatalf("The settings are %+v, want %+v", got, early)
+	}
 }
 
 // firstRoundKeepsOldCopies is for the moment after the wait. Next to a new copy, forget can delete all those of the lost VPS.

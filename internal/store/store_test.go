@@ -186,4 +186,10 @@ func TestImportTakesOnlyWhatFitsAnotherVPS(t *testing.T) {
 	if now.Import(filepath.Join(dir, "missing.db")) == nil {
 		t.Error("imported a missing file")
 	}
+	if err := now.BackupsIn(copied, &place); err != nil || place != "old" {
+		t.Errorf("the backups in the copy: %q, %v", place, err)
+	}
+	if now.BackupsIn(filepath.Join(dir, "missing.db"), &place) == nil {
+		t.Error("read a missing file")
+	}
 }

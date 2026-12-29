@@ -37,6 +37,10 @@ func (m *Manager) dashboard() Folder {
 			if err := fill(ctx); err != nil {
 				return err
 			}
+			// First, so that a failure below does not leave the new VPS with the default.
+			if err := m.takeOver(path); err != nil {
+				m.Event("The schedule of the backups could not be brought back. Check it on the Backups page: "+err.Error(), false)
+			}
 			return m.Import(path)
 		},
 	}

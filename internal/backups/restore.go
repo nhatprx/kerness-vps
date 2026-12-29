@@ -252,7 +252,13 @@ func (m *Manager) RestoreEverything(ctx context.Context) error {
 		if failed != nil { // the owner may want to try again, so new copies still wait
 			return failed
 		}
-		return m.stopWaiting(t.repository)
+		if err := m.stopWaiting(t.repository, false); err != nil {
+			return err
+		}
+		if t := m.current().Target; t != nil && t.KeepAll {
+			m.Event("It is not known for how long the old VPS kept its outside copies, so none of them are deleted. Choose the number of days on the Backups page", false)
+		}
+		return nil
 	})
 }
 

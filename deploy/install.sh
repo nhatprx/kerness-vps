@@ -169,7 +169,11 @@ if [ -e "$here/agent-pool.tar" ]; then
       place 755 "$program"
     else
       rm -f "$program.tar" "$program.new"
-      echo "Could not install Node.js, so Agent Pool cannot be turned on yet. Run this again later." >&2
+      if [ -e "$program" ]; then
+        echo "Could not install the new Node.js, so Agent Pool goes on with the one it has. Run this again later." >&2
+      else
+        echo "Could not install Node.js, so Agent Pool cannot be turned on yet. Run this again later." >&2
+      fi
     fi
   fi
   if ! cmp -s "$here/agent-pool.tar" $code; then

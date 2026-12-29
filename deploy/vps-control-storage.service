@@ -38,6 +38,11 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
+# The dashboard connects to the sockets, and may use Docker and Incus. With a link to one of theirs in the place of
+# ours, somebody who has taken over Garage would be root. io_uring, which is in @aio, can make links too.
+SystemCallFilter=~symlink symlinkat @aio
+# Without this line the program would be killed, and not only refused.
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=multi-user.target

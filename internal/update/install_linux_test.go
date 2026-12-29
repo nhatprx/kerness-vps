@@ -147,11 +147,26 @@ func (in installer) goBackTo(state map[string]string) {
 	}
 }
 
+func (in installer) check(log string, commands ...string) {
+	in.t.Helper()
+	for _, command := range commands {
+		if !strings.Contains("\n"+log, "\n"+command+"\n") {
+			in.t.Errorf("%q was not used:\n%s", command, log)
+		}
+	}
+}
+
 func TestInstallTwice(t *testing.T) {
 	in := newInstaller(t)
-	log, err := in.run("all")
+	log, err := in.run("all", "FAIL=getent passwd vps-control-pool") // so there is no such user yet
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The folder is there before the first start, for a backup that comes back, and the dashboard may open the page.
+	in.check(log, "useradd --system --user-group --no-create-home --shell /usr/sbin/nologin vps-control-pool",
+		"install -d -m 700 -o vps-control-pool -g vps-control-pool "+in.top+"/var/lib/vps-control-pool", "usermod -aG vps-control-pool vps")
+	if in.state()["/etc/systemd/system/vps-control-pool-erase.service"] == "" {
+		t.Error(`"Delete everything" has no unit`)
 	}
 	// Later than that, deploy.sh looks at the old version.
 	if !strings.Contains(log, "--timer-property=AccuracySec=100ms systemctl restart vps-control\n") {
@@ -363,22 +378,55 @@ func TestUnitsShareNoRuntimeDirectory(t *testing.T) {
 	}
 }
 
-// The dashboard follows a link in the place of a socket of Agent Pool, and it may open the socket of Docker. So the
-// service must not be able to make one.
-func TestAgentPoolCannotMakeLinks(t *testing.T) {
-	text, err := os.ReadFile("../../deploy/vps-control-pool.service")
-	if err != nil {
-		t.Fatal(err)
+// The dashboard follows a link in the place of a socket, and it may open the socket of Docker. So the services that have
+// a socket for it must not be able to make one.
+func TestServicesCannotMakeLinks(t *testing.T) {
+	for _, name := range []string{"pool", "sites", "storage"} {
+		text, err := os.ReadFile("../../deploy/vps-control-" + name + ".service")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The first line says what is allowed, and "~" takes something away from it. A later line without "~" could give it back.
+		lines := regexp.MustCompile(`(?m)^SystemCallFilter=(.*)$`).FindAllStringSubmatch(string(text), -1)
+		if len(lines) != 2 || lines[0][1] != "@system-service" || !strings.HasPrefix(lines[1][1], "~") {
+			t.Fatalf("%s: the filter is not a list of what is allowed and one of what is not: %q", name, lines)
+		}
+		refused := strings.Fields(lines[1][1][1:])
+		for _, call := range []string{"symlink", "symlinkat", "@aio"} { // @aio has io_uring, which does it without the other two
+			if !slices.Contains(refused, call) {
+				t.Errorf("%s: %s is allowed", name, call)
+			}
+		}
+		if !strings.Contains(string(text), "\nSystemCallErrorNumber=EPERM\n") {
+			t.Errorf("%s: a refused call kills the program", name)
+		}
 	}
-	// The first line says what is allowed, and "~" takes something away from it. A later line without "~" could give it back.
-	lines := regexp.MustCompile(`(?m)^SystemCallFilter=(.*)$`).FindAllStringSubmatch(string(text), -1)
-	if len(lines) != 2 || lines[0][1] != "@system-service" || !strings.HasPrefix(lines[1][1], "~") {
-		t.Fatalf("the filter is not a list of what is allowed and one of what is not: %q", lines)
-	}
-	refused := strings.Fields(lines[1][1][1:])
-	for _, call := range []string{"symlink", "symlinkat", "@aio"} { // @aio has io_uring, which does it without the other two
-		if !slices.Contains(refused, call) {
-			t.Errorf("%s is allowed", call)
+}
+
+// Agent Pool starts with the VPS, but only when it is on and can run. What deletes its data must fail while it is on,
+// because the dashboard reads the result: with a condition, systemd would say that all went well.
+func TestAgentPoolRunsOnlyWhenItIsOn(t *testing.T) {
+	for name, lines := range map[string][]string{
+		"vps-control-pool.service": {
+			"ConditionPathExists=/var/lib/vps-control/pool.on",
+			"ConditionFileIsExecutable=/usr/local/lib/vps-control/node",
+			"WantedBy=multi-user.target",
+		},
+		"vps-control-pool-erase.service": {
+			"AssertPathExists=!/var/lib/vps-control/pool.on",
+			"Conflicts=vps-control-pool.service",
+			"After=vps-control-pool.service",
+			"User=vps-control-pool",
+		},
+	} {
+		text, err := os.ReadFile("../../deploy/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range lines {
+			if !strings.Contains(string(text), "\n"+line+"\n") {
+				t.Errorf("%s has no line %s", name, line)
+			}
 		}
 	}
 }

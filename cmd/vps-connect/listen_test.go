@@ -72,3 +72,23 @@ func TestListenAtOneAddress(t *testing.T) {
 	}
 	closeAll(listeners)
 }
+
+// Installing has to notice this. The copy in the background would only write it into its log.
+func TestInstallNeedsBothAddresses(t *testing.T) {
+	inTemp(t)
+	port := portOfBoth(t)
+	localHost = "localhost:" + port
+	if isTaken() {
+		t.Fatal("nobody has it")
+	}
+	for _, host := range []string{"127.0.0.1", "::1"} {
+		other, err := net.Listen("tcp", net.JoinHostPort(host, port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !isTaken() {
+			t.Errorf("did not see the program at %s", host)
+		}
+		other.Close()
+	}
+}

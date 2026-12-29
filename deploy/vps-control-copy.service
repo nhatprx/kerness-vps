@@ -30,6 +30,7 @@ DeviceAllow=char-* m
 DeviceAllow=block-* m
 ReadWritePaths=-/var/lib/vps-control-storage -/var/lib/vps-control-pool
 ProtectHome=yes
+# Accounts of Agent Pool that come back wait in its /var/tmp. Whatever ends this, systemd deletes that.
 PrivateTmp=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

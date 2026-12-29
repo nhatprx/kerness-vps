@@ -24,6 +24,10 @@ const (
 	poolIncoming = "incoming"
 )
 
+// downloads is where the files come first. The unit has its own one, on the disk. Whatever ends the job, systemd deletes
+// what is there: when the unit ends, or after a power cut at the next start of the VPS.
+var downloads = "/var/tmp"
+
 const errAccounts = "Agent Pool has accounts, and restoring would replace them. Choose Delete everything on the Agent Pool page first"
 
 // AgentPool is what it takes to back up Agent Pool.
@@ -96,7 +100,7 @@ func (p AgentPool) restore(ctx context.Context, dir string, fill func(ctx contex
 // workOnPool is the root side. Agent Pool goes on working during a copy: it never changes a file that counts, but puts a
 // new one in its place. Its history of use is a database, for which that is not true, and is not worth stopping it.
 func (j job) workOnPool(ctx context.Context, r restic, line func([]byte)) error {
-	if err := confine(j.Path, r.cache); err != nil {
+	if err := confine(j.Path, r.cache, downloads); err != nil {
 		return err
 	}
 	incoming := filepath.Join(j.Path, poolIncoming)
@@ -109,14 +113,18 @@ func (j job) workOnPool(ctx context.Context, r restic, line func([]byte)) error 
 	if err := refuseAccounts(j.Path); err != nil {
 		return err
 	}
-	if err := os.Mkdir(incoming, 0o700); err != nil {
+	// Not into PoolDir, because restic writes as root. If the job was killed, the user of Agent Pool could not delete that,
+	// and "Delete everything" has only the rights of this user.
+	download, err := os.MkdirTemp(downloads, "pool-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(download)
+	if err := r.run(ctx, true, line, "restore", j.Restore+":"+j.From, "--target", download); err != nil {
 		return err
 	}
 	defer os.RemoveAll(incoming)
-	if err := r.run(ctx, true, line, "restore", j.Restore+":"+j.From, "--target", incoming); err != nil {
-		return err
-	}
-	if err := giveToOwner(ctx, j.Path, incoming); err != nil {
+	if err := bringIn(ctx, download, j.Path, poolIncoming); err != nil {
 		return err
 	}
 	// Until here nothing was replaced. The download may have taken a while, so look again.

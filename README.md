@@ -15,7 +15,7 @@ Windows chứa VPS: vps-agent ── WireGuard ───────────
 | `vps-setup` | Máy Windows | Bộ cài: tạo VPS và cài hai chương trình còn lại trên Windows |
 | `vps-agent` | Máy Windows chứa VPS | Gửi CPU, RAM, ổ đĩa, nhiệt độ của máy Windows; đổi vCPU và RAM của VPS qua Hyper-V |
 
-Dashboard làm được: tạo và quản lý project, kho file S3 riêng, dùng chung tài khoản Claude và Codex qua Agent Pool, đổi tài nguyên của VPS, xem số liệu và lịch sử 7 ngày, terminal, Docker, dịch vụ hệ thống, theo dõi web, cảnh báo Telegram, quản lý thiết bị, nhật ký thao tác.
+Dashboard làm được: tạo và quản lý project, kho file S3 riêng, dùng chung tài khoản Claude và Codex qua Agent Pool, đổi tài nguyên của VPS, xem số liệu và lịch sử 7 ngày, terminal, Docker, dịch vụ hệ thống, theo dõi web, cảnh báo Telegram, tài khoản cho người khác trong nhóm, quản lý thiết bị, nhật ký thao tác.
 
 ## Cài đặt
 
@@ -89,6 +89,24 @@ Từ đó chỉ cần mở http://localhost:8787. Gỡ bằng `bin/vps-connect u
 
 **Thêm thiết bị** ở trang *Devices*. Mỗi file khóa chỉ tải được một lần. File đúng chuẩn WireGuard, nên điện thoại có thể dùng ứng dụng WireGuard chính thức rồi mở `http://10.213.77.1`.
 
+### Thêm người
+
+Trang *People*, nút *Add person*. Đặt tên, rồi chọn quyền trên từng project:
+
+| Quyền | Được làm |
+|---|---|
+| *No access* | Không thấy project đó |
+| *View* | Xem trạng thái, mức dùng và tên miền |
+| *Manage* | Thêm: bật, tắt, khởi động lại, đổi tên miền, mở terminal có toàn quyền bên trong project đó |
+
+Mọi thứ khác chỉ dành cho bạn: tạo và xóa project, đổi tài nguyên, trang *Host*, *Docker*, *Services*, *Agent Pool*, terminal của VPS, SSH, thiết bị, nhật ký, cài đặt.
+
+1. Dashboard hiện mật khẩu tạm, rồi file khóa cho thiết bị đầu tiên. Mỗi thứ chỉ hiện một lần. Đưa chúng bằng hai đường khác nhau, ví dụ file qua USB và mật khẩu qua điện thoại.
+2. Người đó cài ứng dụng [WireGuard](https://www.wireguard.com/install/), nhập file khóa, bật kết nối rồi mở `http://10.213.77.1`. Dùng `vps-connect` cũng được.
+3. Đăng nhập bằng tên và mật khẩu tạm trong vòng 3 ngày, rồi phải chọn mật khẩu riêng.
+
+Mỗi thiết bị thuộc về một người, và chỉ mở được tài khoản của người đó. Các thiết bị có từ trước là của bạn. Bớt quyền, *Disable* hay *Remove* có tác dụng ngay, kể cả với terminal đang mở. Nhưng những gì người đó đã để lại trong project (chương trình chạy nền, khóa SSH, mật khẩu họ biết) thì vẫn còn, nên hãy kiểm tra project sau khi cho ai đó nghỉ.
+
 ## Agent Pool
 
 [Agent Pool](https://github.com/Rokotix/agent-pool) chạy trên VPS như một dịch vụ riêng, và hiện trong trang *Agent Pool* của dashboard. Các thiết bị của bạn dùng chung tài khoản Claude và Codex ở đó.
@@ -145,13 +163,17 @@ Host vps
   User vps
 ```
 
-**Đổi mật khẩu:** vào VPS bằng SSH với đúng user đã dùng khi cài. Không dùng terminal trong dashboard, vì nó đóng ngay khi dịch vụ dừng.
+**Đổi mật khẩu:** nút *Change password* ở góc dưới bên trái. Các thiết bị khác của bạn phải đăng nhập lại.
+
+**Quên mật khẩu:** vào VPS bằng SSH với đúng user đã dùng khi cài. Không dùng terminal trong dashboard, vì nó đóng ngay khi dịch vụ dừng.
 
 ```sh
 sudo systemctl stop vps-control
 vps-control setup
 sudo systemctl start vps-control
 ```
+
+Lệnh này đặt lại mật khẩu của chủ VPS. Nếu chủ không còn thiết bị nào, nó tạo thêm file khóa `/var/lib/vps-control/first-device.conf`. Thành viên quên mật khẩu thì dùng *Reset password* ở trang *People*.
 
 File của kho S3 nằm trong `/var/lib/vps-control-storage`. Dữ liệu nằm trong `/var/lib/vps-control`: hash mật khẩu, khóa WireGuard, token Telegram và Cloudflare, lịch sử. Không chia sẻ thư mục này.
 
@@ -161,14 +183,14 @@ Xóa VPS cùng toàn bộ dữ liệu: xem bảng ở phần Cài đặt, với 
 
 ## Bảo mật
 
-- **Hai lớp kiểm tra:** phải có file khóa của thiết bị, sau đó phải nhập mật khẩu. Sai mật khẩu 5 lần thì khóa đăng nhập 1 phút.
+- **Hai lớp kiểm tra:** phải có file khóa của thiết bị, sau đó phải nhập mật khẩu của đúng người sở hữu thiết bị đó. Sai mật khẩu 5 lần trong 1 phút thì thiết bị đó phải đợi 1 phút.
 - **Chỉ mở một cổng UDP.** WireGuard không trả lời gói tin không có khóa đúng. Trang web không nghe trên cổng nào của VPS, nên app và container trên VPS cũng không gọi tới được.
 - **Agent không mở cổng nào trên Windows.** Khóa của nó chỉ dùng được cho việc của agent, không vào được dashboard. Nó chỉ gửi số liệu của máy, và đổi tài nguyên của đúng một máy ảo trong trần đặt trên Windows. Dù VPS bị chiếm quyền cũng không vượt được trần đó.
 - **File khóa giống chìa khóa nhà:** không gửi qua chat hay đưa lên git. Mất thiết bị thì xóa nó ở trang *Devices*, khóa mất hiệu lực ngay.
 - **Web của project đi qua Cloudflare Tunnel.** `cloudflared` chỉ gọi ra ngoài, chạy bằng user riêng không có quyền gì, và không tới được VPS hay mạng trong nhà. Nó vào project qua một file socket cho từng cổng, nên tường lửa của project vẫn đóng. Ai chiếm được tài khoản Cloudflare của bạn thì đổi được web mà khách thấy, nhưng không vào được mạng nhà.
 - **Kho file chạy riêng, không có mạng.** [Garage](https://garagehq.deuxfleurs.fr) chạy bằng user riêng và chỉ mở hai file socket. Project được bật chỉ tới được socket S3, nơi mỗi lần gọi đều cần khóa. Socket quản trị chỉ dashboard mở được.
-- **Vào được dashboard gần như có quyền root:** user `vps` chạy dashboard dùng được `sudo` không cần mật khẩu, và nằm trong nhóm `incus-admin` và `docker`. Hãy dùng mật khẩu mạnh.
-- **Project dùng chung nhân Linux với VPS.** Root trong project không phải root của VPS, nhưng ngăn cách này yếu hơn máy ảo thật. Không cho người lạ chạy code trong project.
+- **Vào được dashboard bằng tài khoản của chủ gần như có quyền root:** user `vps` chạy dashboard dùng được `sudo` không cần mật khẩu, và nằm trong nhóm `incus-admin` và `docker`. Hãy dùng mật khẩu mạnh.
+- **Project dùng chung nhân Linux với VPS.** Root trong project không phải root của VPS, nhưng ngăn cách này yếu hơn máy ảo thật. Không cho người lạ chạy code trong project, và chỉ cho quyền *Manage* với người bạn tin.
 - Lỗ hổng trong thư viện chỉ được vá khi bạn cập nhật: `go get -u ./... && go mod tidy`, chạy test rồi cài lại. Riêng `cloudflared` và Garage thì đổi phiên bản và mã SHA-256 trong `deploy/install.sh`.
 
 ## Giới hạn
@@ -189,7 +211,8 @@ go test ./...
 | Thư mục | Nội dung |
 |---|---|
 | `cmd/` | Các chương trình ở bảng trên |
-| `internal/server` | API cho giao diện |
+| `internal/server` | API cho giao diện. Mỗi đường dẫn phải ghi ai được dùng, xem `access.go` |
+| `internal/accounts` | Người dùng, mật khẩu và quyền trên từng project |
 | `internal/project` | Project, qua API của Incus |
 | `internal/host`, `internal/agent` | Hai đầu của đường nói chuyện với máy Windows |
 | `internal/setup` | Phần của bộ cài không cần Windows: ổ đĩa, đĩa cấu hình, lần khởi động đầu của VPS |

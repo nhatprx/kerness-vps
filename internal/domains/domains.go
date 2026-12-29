@@ -196,7 +196,8 @@ func (m *Manager) Set(ctx context.Context, d Domain, token string) error {
 		return refuse("%s is already used here for something else. Remove it there first", d.Name)
 	}
 	if at >= 0 && next.Domains[at].Project != d.Project {
-		return refuse("%s already leads to the project %s. Remove it there first", d.Name, next.Domains[at].Project)
+		// Does not say which one: whoever asks may not know about that project.
+		return refuse("%s already leads to another project. Remove it there first", d.Name)
 	}
 	ctx, cancel := context.WithTimeout(ctx, callWithin)
 	defer cancel()
@@ -328,9 +329,13 @@ func (m *Manager) route(ctx context.Context, s settings) error {
 	return needs(tunnelRight, err)
 }
 
-// Remove takes a domain off the internet.
-func (m *Manager) Remove(ctx context.Context, name string) error {
-	return m.leave(ctx, func(d Domain) bool { return d.Name == name })
+// Remove takes a domain of a project off the internet.
+func (m *Manager) Remove(ctx context.Context, project, name string) error {
+	isIt := func(d Domain) bool { return d.Project == project && d.Name == name }
+	if !slices.ContainsFunc(m.current().Domains, isIt) {
+		return refuse("%s does not lead to this project", name)
+	}
+	return m.leave(ctx, isIt)
 }
 
 // RemoveProject is for a project that was deleted.

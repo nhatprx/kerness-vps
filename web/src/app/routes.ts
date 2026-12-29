@@ -1,11 +1,11 @@
-import { Boxes, Cog, Container, Database, LayoutDashboard, MonitorSmartphone, ScrollText, Server, Settings, SquareTerminal, UsersRound } from 'lucide-react'
+import { Boxes, Cog, Container, Database, LayoutDashboard, MonitorSmartphone, ScrollText, Server, Settings, SquareTerminal, Users, UsersRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-/** The sidebar, from top to bottom. */
-export const GROUPS = [
+/** The sidebar, from top to bottom. Pages are for the owner, unless they say `forMembers`. */
+const GROUPS = [
   { name: 'Resources', pages: [
     { id: 'overview', name: 'Overview', icon: LayoutDashboard },
-    { id: 'projects', name: 'Projects', icon: Boxes },
+    { id: 'projects', name: 'Projects', icon: Boxes, forMembers: true },
     { id: 'storage', name: 'Storage', icon: Database },
     { id: 'host', name: 'Host', icon: Server },
   ] },
@@ -16,31 +16,36 @@ export const GROUPS = [
     { id: 'pool', name: 'Agent Pool', icon: UsersRound },
   ] },
   { name: 'Manage', pages: [
+    { id: 'people', name: 'People', icon: Users },
     { id: 'devices', name: 'Devices', icon: MonitorSmartphone },
     { id: 'events', name: 'Events', icon: ScrollText },
     { id: 'settings', name: 'Settings', icon: Settings },
   ] },
 ] as const
 
-const PAGES = GROUPS.flatMap(({ pages }) => [...pages])
-export type Page = (typeof PAGES)[number]
+export type Page = (typeof GROUPS)[number]['pages'][number]
+
+export const groupsFor = (isOwner: boolean) =>
+  GROUPS.map(({ name, pages }) => ({ name, pages: (pages as readonly Page[]).filter(page => isOwner || 'forMembers' in page) })).filter(({ pages }) => pages.length > 0)
+
 /** `project` is set for the terminal of a project, at `#terminal/NAME`. */
 export interface Route { page: Page; project: string | null }
 
-function read(): Route {
-  const [id, project] = location.hash.slice(1).split('/')
-  const page = PAGES.find(one => one.id === id) ?? PAGES[0]!
-  return { page, project: page.id === 'terminal' && project && PROJECT_NAME.test(project) ? project : null }
+function read(isOwner: boolean): Route {
+  const [id, name] = location.hash.slice(1).split('/')
+  const project = id === 'terminal' && name && PROJECT_NAME.test(name) ? name : null
+  const pages = groupsFor(isOwner || project !== null).flatMap(group => group.pages)
+  return { page: pages.find(one => one.id === id) ?? pages[0]!, project }
 }
 
 export const PROJECT_NAME = /^[a-z](?:[a-z0-9-]{0,28}[a-z0-9])?$/
 
-export function useRoute() {
-  const [route, setRoute] = useState(read)
+export function useRoute(isOwner: boolean) {
+  const [route, setRoute] = useState(() => read(isOwner))
   useEffect(() => {
-    const follow = () => setRoute(read())
+    const follow = () => setRoute(read(isOwner))
     window.addEventListener('hashchange', follow)
     return () => window.removeEventListener('hashchange', follow)
-  }, [])
+  }, [isOwner])
   return route
 }

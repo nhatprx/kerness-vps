@@ -109,7 +109,7 @@ func (s *server) setProjectStorage(_ http.ResponseWriter, r *http.Request) (any,
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	name := r.PathValue("name")
+	name := r.PathValue("project")
 	label := "Disconnect project " + name + " from Storage"
 	if in.On {
 		label = "Connect project " + name + " to Storage"
@@ -124,8 +124,13 @@ func (s *server) setStorageDomain(_ http.ResponseWriter, r *http.Request) (any, 
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	d := domains.Domain{Name: r.PathValue("name"), Storage: true}
+	d := domains.Domain{Name: r.PathValue("domain"), Storage: true}
 	return nil, s.logged(r, "Connect "+d.Name+" to Storage", func(ctx context.Context) error {
 		return s.Domains.Set(ctx, d, in.Token)
 	})
+}
+
+func (s *server) removeStorageDomain(_ http.ResponseWriter, r *http.Request) (any, error) {
+	name := r.PathValue("domain")
+	return nil, s.logged(r, "Remove domain "+name+" of Storage", func(ctx context.Context) error { return s.Domains.Remove(ctx, "", name) })
 }

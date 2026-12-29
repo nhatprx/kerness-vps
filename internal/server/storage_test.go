@@ -34,13 +34,14 @@ func TestStorage(t *testing.T) {
 	f.expect(200, "POST", "/api/storage/buckets", `{"name":"photos","limitGB":5,"origins":["https://a.example"]}`)
 	f.expect(400, "DELETE", "/api/storage/buckets/photos", `{"confirm":"photo","withFiles":true}`)
 	f.expect(200, "DELETE", "/api/storage/buckets/photos", `{"confirm":"photos"}`)
-	f.expect(200, "PUT", "/api/storage/projects/shop", `{"on":true}`)
+	f.expect(200, "PUT", "/api/projects/shop/storage", `{"on":true}`)
 	f.expect(200, "PUT", "/api/storage/domains/files.example.com", `{}`)
+	f.expect(200, "DELETE", "/api/storage/domains/files.example.com", "")
 	if got := f.expect(200, "POST", "/api/storage/keys", `{"name":"app","rights":{"photos":"read"}}`); !strings.Contains(got, "the-secret") {
 		t.Errorf("the new key was not shown: %s", got)
 	}
 	want := []string{"create bucket photos 5 [https://a.example]\n", "delete bucket photos false\n", "storage of shop true\n",
-		"domain {files.example.com  0 true}\n", "create key app map[photos:read]\n"}
+		"domain {files.example.com  0 true}\n", "remove domain  files.example.com\n", "create key app map[photos:read]\n"}
 	if got := f.machine.recorded(); !slices.Equal(got, want) {
 		t.Errorf("did %q, want %q", got, want)
 	}

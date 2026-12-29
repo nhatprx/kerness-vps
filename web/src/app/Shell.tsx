@@ -1,17 +1,19 @@
 import { Menu, X } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
+import { usePoll } from '../lib.ts'
 import { DevicesPage } from '../pages/DevicesPage.tsx'
 import { DockerPage } from '../pages/DockerPage.tsx'
 import { EventsPage } from '../pages/EventsPage.tsx'
 import { HostPage } from '../pages/HostPage.tsx'
 import { OverviewPage } from '../pages/OverviewPage.tsx'
+import { PeoplePage } from '../pages/PeoplePage.tsx'
 import { PoolPage } from '../pages/PoolPage.tsx'
 import { ProjectsPage } from '../pages/ProjectsPage.tsx'
 import { ServicesPage } from '../pages/ServicesPage.tsx'
 import { SettingsPage } from '../pages/SettingsPage.tsx'
 import { StoragePage } from '../pages/StoragePage.tsx'
 import { TerminalPage } from '../pages/TerminalPage.tsx'
-import type { Snapshot } from '../types.ts'
+import type { Me, Snapshot } from '../types.ts'
 import { IconButton } from '../ui/IconButton.tsx'
 import { Loading, Notice } from '../ui/Notice.tsx'
 import type { Tone } from '../ui/Status.tsx'
@@ -25,33 +27,60 @@ function statusOf(snap: Snapshot | null, isOnline: boolean): { tone: Tone; text:
   return snap.guest ? { tone: 'success', text: 'Running' } : { tone: 'warning', text: 'Loading figures' }
 }
 
-function pageOf({ page, project }: Route, snap: Snapshot): ReactNode {
+function pageOf({ page, project }: Route, snap: Snapshot, me: Me): ReactNode {
   switch (page.id) {
     case 'overview': return <OverviewPage snap={snap} />
-    case 'projects': return <ProjectsPage />
+    case 'projects': return <ProjectsPage me={me} />
     case 'storage': return <StoragePage />
     case 'host': return <HostPage machine={snap.machine} />
     case 'terminal': return <TerminalPage key={project} project={project} />
     case 'docker': return <DockerPage />
     case 'services': return <ServicesPage />
     case 'pool': return <PoolPage />
+    case 'people': return <PeoplePage />
     case 'devices': return <DevicesPage />
     case 'events': return <EventsPage lastEventId={snap.lastEvent?.id} />
     case 'settings': return <SettingsPage />
   }
 }
 
-/** The frame of every page after signing in. On a wide screen a page fits the window, and only frames scroll. */
-export function Shell({ onSignOut }: { onSignOut: () => void }) {
-  const route = useRoute()
+interface ShellProps { me: Me; onSignOut: () => void }
+
+/** Members get nothing about the VPS itself, so theirs works without the live figures. */
+export const Shell = ({ me, onSignOut }: ShellProps) => (me.isOwner ? <OwnersShell me={me} onSignOut={onSignOut} /> : <MembersShell me={me} onSignOut={onSignOut} />)
+
+function OwnersShell({ me, onSignOut }: ShellProps) {
+  const route = useRoute(true)
   const { snap, isOnline } = useLive()
+  return (
+    <Frame me={me} route={route} vpsName={snap?.vmName ?? 'VPS Control'} status={statusOf(snap, isOnline)} isOnline={isOnline} onSignOut={onSignOut}>
+      {snap ? pageOf(route, snap, me) : <Loading error={null} />}
+    </Frame>
+  )
+}
+
+function MembersShell({ me: before, onSignOut }: ShellProps) {
+  const route = useRoute(false)
+  // Asked again and again, because the owner can change the rights at any time.
+  const { data, error } = usePoll<Me>('/me', 10_000)
+  const me = data ?? before
+  return (
+    <Frame me={me} route={route} vpsName="VPS Control" status={error ? { tone: 'danger', text: 'Connection lost' } : { tone: 'success', text: 'Connected' }} isOnline={!error} onSignOut={onSignOut}>
+      {route.project ? <TerminalPage key={route.project} project={route.project} /> : <ProjectsPage me={me} />}
+    </Frame>
+  )
+}
+
+interface FrameProps extends ShellProps { route: Route; vpsName: string; status: { tone: Tone; text: string }; isOnline: boolean; children: ReactNode }
+
+/** The frame of every page after signing in. On a wide screen a page fits the window, and only frames scroll. */
+function Frame({ me, route: { page, project }, vpsName, status, isOnline, onSignOut, children }: FrameProps) {
   const drawer = useRef<HTMLDialogElement>(null)
-  const { page, project } = route
   const trail = project ? <><a href="#projects" className="hover:text-text">Projects</a><span aria-hidden className="mx-2 text-text-faint">/</span>{project}
     <span aria-hidden className="mx-2 text-text-faint">/</span></> : null
   useEffect(() => { document.title = `${project ? `${project}: ` : ''}${page.name} | VPS Control` }, [page, project])
 
-  const sidebar = <Sidebar vpsName={snap?.vmName ?? 'VPS Control'} status={statusOf(snap, isOnline)} page={page} onSignOut={onSignOut} onNavigate={() => drawer.current?.close()} />
+  const sidebar = <Sidebar me={me} vpsName={vpsName} status={status} page={page} onSignOut={onSignOut} onNavigate={() => drawer.current?.close()} />
   return (
     <div className="flex h-dvh overflow-hidden">
       <aside className="w-60 shrink-0 border-r border-line bg-panel max-lg:hidden">{sidebar}</aside>
@@ -67,7 +96,7 @@ export function Shell({ onSignOut }: { onSignOut: () => void }) {
         </header>
         <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 lg:p-6">
           {!isOnline && <Notice tone="danger">Connection to the dashboard lost. Trying again. The figures below may be old.</Notice>}
-          {snap ? pageOf(route, snap) : <Loading error={null} />}
+          {children}
         </main>
       </div>
     </div>

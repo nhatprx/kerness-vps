@@ -50,6 +50,12 @@ func pipeOf(p plan) string { return `\\.\pipe\vps-setup-` + p.Name }
 // install makes the virtual machine. finish does the rest.
 func (in installer) install(ctx context.Context, p plan, f facts) error {
 	folder := in.folder(p)
+	// The keys are only there while an installation is not complete. Without them this disk is a VPS that somebody used.
+	if _, err := os.Stat(filepath.Join(folder, "disk.vhdx")); err == nil {
+		if _, err := os.Stat(in.key(p, "")); errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("Hyper-V không có máy ảo tên %s, nhưng ổ đĩa của nó vẫn còn ở %s. Bộ cài không ghi đè để tránh mất dữ liệu. Nếu bạn đã đổi tên máy ảo, hãy đổi lại. Nếu không cần dữ liệu đó nữa, hãy xóa thư mục này rồi chạy lại", p.Name, folder)
+		}
+	}
 	// Left over from a try that failed: there is no virtual machine with this name.
 	if err := errors.Join(os.RemoveAll(folder), os.RemoveAll(in.key(p, ""))); err != nil {
 		return err
@@ -72,7 +78,7 @@ func (in installer) install(ctx context.Context, p plan, f facts) error {
 	if err != nil {
 		return err
 	}
-	seed, err := setup.NewSeed(p.PasswordHash, programs)
+	seed, err := setup.NewSeed(in.dir, p.PasswordHash, programs)
 	if err != nil {
 		return err
 	}

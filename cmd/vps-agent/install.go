@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -121,8 +122,11 @@ func install(o options) error {
 	if err := changeGroups(procNetLocalGroupAddMembers, sid, windows.ERROR_MEMBER_IN_ALIAS); err != nil {
 		return fmt.Errorf("cấp quyền cho dịch vụ: %w", err)
 	}
-	// The service may use its key file, where it also notes new addresses of the VPS, and its log. Nobody else but administrators can open either.
-	if err := writePrivate(filepath.Join(dir, keyFile), key, sid, "FRFW"); err != nil {
+	// The service may read its key file, and note new addresses of the VPS in a file of their own. Nobody else but administrators can open them.
+	if err := writePrivate(filepath.Join(dir, keyFile), key, sid, "FR"); err != nil {
+		return err
+	}
+	if err := writePrivate(tunnel.AddressesFile(filepath.Join(dir, keyFile)), nil, sid, "FRFW"); err != nil {
 		return err
 	}
 	if err := writePrivate(filepath.Join(dir, logFile), nil, sid, "FRFW"); err != nil {
@@ -293,10 +297,14 @@ func changeGroup(call *windows.LazyProc, id windows.WELL_KNOWN_SID_TYPE, member 
 	return nil
 }
 
-// writePrivate locks the file before putting anything in it.
+// writePrivate locks the file before putting anything in it. A file that has this content already is not written again.
 func writePrivate(path string, content []byte, service *windows.SID, rights string) error {
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
-		return err
+	now, err := os.ReadFile(path)
+	isSame := err == nil && bytes.Equal(now, content)
+	if !isSame {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			return err
+		}
 	}
 	acl, err := windows.SecurityDescriptorFromString(fmt.Sprintf("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;%s;;;%s)", rights, service))
 	if err != nil {
@@ -307,7 +315,7 @@ func writePrivate(path string, content []byte, service *windows.SID, rights stri
 		return err
 	}
 	err = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
-	if err != nil {
+	if err != nil || isSame {
 		return err
 	}
 	return os.WriteFile(path, content, 0o600)

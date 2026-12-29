@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { api, dateTime, usePoll } from '../lib.ts'
-import type { Device, DynDNS } from '../types.ts'
+import type { Device, DynDNS, Person } from '../types.ts'
 import { Button } from '../ui/Button.tsx'
 import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
 import { KeyFileModal } from '../ui/KeyFileModal.tsx'
-import { LabelledField } from '../ui/LabelledField.tsx'
+import { LabelledField, LabelledSelect } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
 import { Loading } from '../ui/Notice.tsx'
 import { Status } from '../ui/Status.tsx'
@@ -12,7 +12,7 @@ import { Table, TwoLines } from '../ui/Table.tsx'
 import { useToast } from '../ui/toast.tsx'
 import { useAction } from '../ui/useAction.ts'
 
-interface NewKey { name: string; file: string }
+export interface NewKey { name: string; file: string }
 
 export function DevicesPage() {
   const { data, error, reload } = usePoll<Device[]>('/devices', 10_000)
@@ -43,6 +43,7 @@ export function DevicesPage() {
         actionsOf={device => (device.current ? [] : [{ name: 'Delete', onSelect: () => askRemove(device) }])}
         columns={[
           { name: 'Device', show: ({ name, agent, current, ip }) => <TwoLines main={name} sub={agent ? `Windows computer that runs the VPS · ${ip}` : current ? `This device · ${ip}` : ip} /> },
+          { name: 'Person', width: 'w-32', show: ({ person, agent }) => person || (agent ? '–' : 'Removed') },
           { name: 'Status', width: 'w-36', show: ({ online, lastSeen }) => <Status tone={online ? 'success' : 'neutral'}>{online ? 'Connected' : lastSeen ? 'Offline' : 'Never connected'}</Status> },
           { name: 'Last connected', width: 'w-44', isNumber: true, show: ({ lastSeen }) => (lastSeen ? dateTime(lastSeen) : '–') },
           { name: 'Added', width: 'w-44', isNumber: true, show: ({ createdAt }) => dateTime(createdAt) },
@@ -50,25 +51,35 @@ export function DevicesPage() {
       {isEditingAddress && <EditAddress onClose={() => setIsEditingAddress(false)} />}
       {isFollowing && <FollowAddress onClose={() => setIsFollowing(false)} />}
       {isAdding && <AddDevice onClose={() => setIsAdding(false)} onAdded={key => { setCreated(key); void reload() }} />}
-      {created && <KeyFileModal title={`Key file of ${created.name}`} file={created.file} fileName={`${created.name}.conf`} onClose={() => setCreated(null)}
-        text="This file is the key to your VPS and is shown only once. Download it, copy it to that device, then delete the copy on this computer." />}
+      {created && <DeviceKeyModal created={created} onClose={() => setCreated(null)} />}
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
     </>
   )
 }
 
-function AddDevice({ onClose, onAdded }: { onClose: () => void; onAdded: (key: NewKey) => void }) {
+export const DeviceKeyModal = ({ created: { name, file }, onClose }: { created: NewKey; onClose: () => void }) => (
+  <KeyFileModal title={`Key file of ${name}`} file={file} fileName={`${name}.conf`} onClose={onClose}
+    text="This file is a key to your VPS and is shown only once. Download it, bring it to that device, then delete the copy on this computer." />
+)
+
+/** Without `person` it lets the owner choose whose device it is. */
+export function AddDevice({ person, onClose, onAdded }: { person?: Person; onClose: () => void; onAdded: (key: NewKey) => void }) {
   const [name, setName] = useState('')
+  const [people, setPeople] = useState<Person[]>([])
+  const [whose, setWhose] = useState(person?.id ?? 'owner')
+  useEffect(() => { if (!person) api<Person[]>('/people').then(setPeople, () => {}) }, [person])
   const { isPending, run } = useAction()
   const add = () => run(async () => {
-    const { file } = await api<{ file: string }>('/devices', 'POST', { name })
+    const { file } = await api<{ file: string }>('/devices', 'POST', { name, person: whose })
     onAdded({ name, file })
     onClose()
   })
   return (
-    <Modal title="Add device" submitLabel="Add" isPending={isPending} onSubmit={add} onClose={onClose}>
+    <Modal title={person ? `Add device of ${person.name}` : 'Add device'} submitLabel="Add" isPending={isPending} onSubmit={add} onClose={onClose}>
       <LabelledField label="Device name" hint="Lowercase letters a to z, numbers and hyphens" placeholder="ipad" required maxLength={31} pattern="[a-z0-9][a-z0-9\-]*"
         autoComplete="off" autoCapitalize="none" spellCheck={false} value={name} onChange={e => setName(e.target.value)} />
+      {people.length > 1 && <LabelledSelect label="Person" options={people.map(({ id, name, isOwner }) => ({ value: id, name: isOwner ? `${name} (you)` : name }))} value={whose} onChange={setWhose} />}
+      <p>The device only opens the account of its person.</p>
     </Modal>
   )
 }

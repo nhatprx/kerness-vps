@@ -6,9 +6,9 @@ import { LabelledField } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
 import { useAction } from '../ui/useAction.ts'
 
-interface Props { project: string; state: DomainState; onChanged: () => Promise<void>; onClose: () => void }
+interface Props { isOwner: boolean; project: string; state: DomainState; onChanged: () => Promise<void>; onClose: () => void }
 
-export function DomainsModal({ project, state: { domains, hasToken, connected }, onChanged, onClose }: Props) {
+export function DomainsModal({ isOwner, project, state: { domains, hasToken, connected }, onChanged, onClose }: Props) {
   const [name, setName] = useState('')
   const [port, setPort] = useState('')
   const [token, setToken] = useState('')
@@ -21,10 +21,10 @@ export function DomainsModal({ project, state: { domains, hasToken, connected },
   }
   const add = async () => {
     const domain = hostOf(name)
-    const isDone = await change(() => api(`/domains/${encodeURIComponent(domain)}`, 'PUT', { project, port: Number(port), token: token.trim() }), `${domain} is set up. It can take a minute before it opens.`)
+    const isDone = await change(() => api(`/projects/${project}/domains/${encodeURIComponent(domain)}`, 'PUT', { port: Number(port), token: token.trim() }), `${domain} is set up. It can take a minute before it opens.`)
     if (isDone) { setName(''); setPort(''); setToken('') }
   }
-  const remove = (domain: string) => change(() => api(`/domains/${domain}`, 'DELETE'), `${domain} is removed`)
+  const remove = (domain: string) => change(() => api(`/projects/${project}/domains/${domain}`, 'DELETE'), `${domain} is removed`)
   const disconnect = () => change(() => api('/domains', 'DELETE'), 'Cloudflare is disconnected')
   return (
     <Modal title={`Domains of ${project}`} size="medium" submitLabel="Save" isPending={isPending} onSubmit={add} onClose={onClose}>
@@ -42,8 +42,9 @@ export function DomainsModal({ project, state: { domains, hasToken, connected },
           autoComplete="off" autoCapitalize="none" spellCheck={false} value={name} onChange={e => setName(e.target.value)} />
         <LabelledField label="Port" hint="Where your app listens in the project." placeholder="3000" type="number" required min={1} max={65535} step={1} value={port} onChange={e => setPort(e.target.value)} />
       </div>
-      <TokenField hasToken={hasToken} value={token} onChange={setToken} />
-      {hasToken && domains.length === 0 && <div>
+      {!isOwner && !hasToken && <p>The owner of the VPS has to connect Cloudflare first.</p>}
+      {isOwner && <TokenField hasToken={hasToken} value={token} onChange={setToken} />}
+      {isOwner && hasToken && domains.length === 0 && <div>
         <Button disabled={isPending} onClick={disconnect}>Disconnect Cloudflare</Button>
         <p className="mt-1.5 text-micro text-text-muted">Deletes the saved token here and the tunnel at Cloudflare.</p>
       </div>}

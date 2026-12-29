@@ -9,10 +9,12 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 
 	"vps-control/internal/host"
 	"vps-control/internal/store"
@@ -24,9 +26,15 @@ type fakeVM struct {
 	now     host.Status
 	calls   []bool // the restart argument of each change
 	failure error
+
+	asking, most atomic.Int32
 }
 
 func (f *fakeVM) Status(context.Context) (host.Status, bool, error) {
+	if n := f.asking.Add(1); n > f.most.Load() {
+		f.most.Store(n)
+	}
+	defer f.asking.Add(-1)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.now, true, nil
@@ -142,6 +150,47 @@ func TestChanges(t *testing.T) {
 	}
 	if !reflect.DeepEqual(f.vm.calls, []bool{true, false}) {
 		t.Errorf("changes: %v", f.vm.calls)
+	}
+}
+
+// A VPS that was taken over must not be able to start any number of PowerShells on Windows.
+func TestFlood(t *testing.T) {
+	const flood = 200
+	vm := &fakeVM{}
+	answers := make(chan int, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		var first host.Reply
+		_ = wsjson.Read(r.Context(), conn, &first)
+		vm.mu.Lock() // no answer can be finished
+		for i := range flood {
+			_ = wsjson.Write(r.Context(), conn, host.Request{ID: int64(i + 1)})
+		}
+		refused := 0
+		for refused < flood-maxRequests {
+			var reply host.Reply
+			if wsjson.Read(r.Context(), conn, &reply) != nil {
+				break
+			}
+			if reply.Error != "" {
+				refused++
+			}
+		}
+		vm.mu.Unlock()
+		answers <- refused
+	}))
+	defer srv.Close()
+	conn, _, err := websocket.Dial(t.Context(), srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = New(Settings{VMName: "vps"}, vm, fakeSensors{}).Serve(t.Context(), conn)
+	if refused := <-answers; refused != flood-maxRequests || vm.most.Load() > maxRequests {
+		t.Errorf("refused %d, %d at the same time", refused, vm.most.Load())
 	}
 }
 

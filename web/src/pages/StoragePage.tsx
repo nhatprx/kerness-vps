@@ -50,12 +50,12 @@ export function StoragePage() {
       action: async () => { await api(`/storage/keys/${key.id}`, 'DELETE'); await reload() },
     }) },
   ]
-  const connect = (name: string, on: boolean) => run(() => api(`/storage/projects/${name}`, 'PUT', { on }), on ? `${name} can use Storage now` : `${name} cannot use Storage any more`).then(reloadProjects)
+  const connect = (name: string, on: boolean) => run(() => api(`/projects/${name}/storage`, 'PUT', { on }), on ? `${name} can use Storage now` : `${name} cannot use Storage any more`).then(reloadProjects)
   const projectActions = ({ name, storage, busy }: Project): Action[] =>
     busy || isPending ? [] : [{ name: storage ? 'Disconnect' : 'Connect', onSelect: () => { void connect(name, !storage) } }]
   const domainActions = ({ name }: Domain): Action[] => [{ name: 'Remove', onSelect: () => setConfirmation({
     title: `Remove ${name}?`, button: 'Remove', text: 'Links to files at this address stop working. The files are kept.',
-    action: async () => { await api(`/domains/${name}`, 'DELETE').finally(reloadWeb) },
+    action: async () => { await api(`/storage/domains/${name}`, 'DELETE').finally(reloadWeb) },
   }) }]
 
   const createBucket = <Button look="primary" onClick={() => setOpen({ bucket: null })}>Create bucket</Button>

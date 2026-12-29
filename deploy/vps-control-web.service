@@ -15,9 +15,12 @@ Restart=always
 RestartSec=5
 
 # Where visitors are sent is a setting at Cloudflare. Whoever gets hold of that account must not reach the VPS or the
-# home network through it, so only the internet and the VPS's own DNS are open. Projects are reached by socket files.
-IPAddressAllow=127.0.0.53
-IPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
+# home network through it, so only Cloudflare's tunnel servers and public DNS are open. Projects are reached by socket
+# files. The addresses are from https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/
+IPAddressDeny=any
+IPAddressAllow=198.41.192.0/24 198.41.200.0/24 1.1.1.1 1.0.0.1
+BindReadOnlyPaths=/usr/local/lib/vps-control/web-resolv.conf:/etc/resolv.conf
+InaccessiblePaths=-/run/snapd.socket -/run/snapd-snap.socket -/run/dbus -/run/systemd/journal
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 NoNewPrivileges=yes
 CapabilityBoundingSet=

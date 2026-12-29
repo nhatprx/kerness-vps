@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"net/http"
+	"slices"
 
+	"vps-control/internal/accounts"
 	"vps-control/internal/project"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
@@ -22,7 +24,15 @@ type Projects interface {
 }
 
 func (s *server) listProjects(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return s.Projects.List(r.Context())
+	list, err := s.Projects.List(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	if p := visitor(r); !p.IsOwner() {
+		list.Projects = slices.DeleteFunc(list.Projects, func(one project.Project) bool { return !p.May(accounts.View, one.Name) })
+		list.Capacity = project.Capacity{} // is about the VPS
+	}
+	return list, nil
 }
 
 func (s *server) createProject(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -35,6 +45,9 @@ func (s *server) createProject(_ http.ResponseWriter, r *http.Request) (any, err
 		return nil, err
 	}
 	return nil, s.logged(r, "Create project "+in.Name, func(ctx context.Context) error {
+		if err := s.forgetMissing(ctx, in.Name); err != nil {
+			return err
+		}
 		return s.Projects.Create(ctx, in.Name, in.Image, in.Limits)
 	})
 }
@@ -44,7 +57,7 @@ func (s *server) configureProject(_ http.ResponseWriter, r *http.Request) (any, 
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	name := r.PathValue("name")
+	name := r.PathValue("project")
 	return nil, s.logged(r, "Change resources of project "+name, func(ctx context.Context) error {
 		return s.Projects.Configure(ctx, name, in)
 	})
@@ -63,7 +76,7 @@ func (s *server) setProjectState(_ http.ResponseWriter, r *http.Request) (any, e
 	if !ok {
 		return nil, badRequest("This action is not valid")
 	}
-	name := r.PathValue("name")
+	name := r.PathValue("project")
 	return nil, s.logged(r, verbLabel[in.Verb]+" project "+name, func(ctx context.Context) error { return act(ctx, name) })
 }
 
@@ -74,16 +87,30 @@ func (s *server) deleteProject(_ http.ResponseWriter, r *http.Request) (any, err
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	name := r.PathValue("name")
+	name := r.PathValue("project")
 	if in.Confirm != name {
 		return nil, badRequest("The project name you typed does not match")
 	}
 	if err := s.logged(r, "Delete project "+name, func(ctx context.Context) error { return s.Projects.Delete(ctx, name) }); err != nil {
 		return nil, err
 	}
+	if err := s.Accounts.ForgetProject(name); err != nil {
+		s.event(r, store.Alert, "Permissions on "+name+": "+err.Error(), false)
+	}
+	s.requests.checkAgain()
 	// The project is gone either way, so this is reported on its own.
 	if err := s.Domains.RemoveProject(context.WithoutCancel(r.Context()), name); err != nil {
-		s.Monitor.Event(store.Alert, "Domains of "+name+": "+err.Error(), false)
+		s.event(r, store.Alert, "Domains of "+name+": "+err.Error(), false)
 	}
 	return nil, nil
+}
+
+// forgetMissing makes sure that a new project does not start with the rights on a former one of the same name, for
+// example one that was deleted outside of the dashboard.
+func (s *server) forgetMissing(ctx context.Context, name string) error {
+	list, err := s.Projects.List(ctx)
+	if err != nil || list.Has(name) {
+		return err
+	}
+	return s.Accounts.ForgetProject(name)
 }

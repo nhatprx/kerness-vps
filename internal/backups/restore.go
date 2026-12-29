@@ -210,6 +210,10 @@ func (m *Manager) reconnectAll(ctx context.Context) error {
 // One that fails does not keep the others from coming back.
 func (m *Manager) RestoreEverything(ctx context.Context) error {
 	return m.turn.urgent(ctx, func() error {
+		t, err := m.place()
+		if err != nil {
+			return err
+		}
 		if err := m.refresh(ctx, true); err != nil {
 			return err
 		}
@@ -245,7 +249,10 @@ func (m *Manager) RestoreEverything(ctx context.Context) error {
 			m.tell("Restore project "+name, err)
 			failed = errors.Join(failed, err)
 		}
-		return failed
+		if failed != nil { // the owner may want to try again, so new copies still wait
+			return failed
+		}
+		return m.stopWaiting(t.repository)
 	})
 }
 

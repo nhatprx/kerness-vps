@@ -158,7 +158,7 @@ Snapshots need no setup: 03:00 every night, kept for 7 days. Open the page *Back
 2. On the tab *Outside the VPS*, choose *Set up* and enter them.
 3. The dashboard shows the **encryption password**. Keep it somewhere else than on this PC. **Nobody can restore the copies without it.** Copies only start after you have typed it in again.
 
-**After the loss of the whole PC:** install a new VPS, open *Backups*, *Set up*, enter the same bucket and folder and the password that you kept, and choose *Restore everything*. Projects, files, settings, domains, people and sites come back. By hand, you create new key files for your devices and sign in to Agent Pool again. Only do this when the old VPS is gone for good.
+**After the loss of the whole PC:** install a new VPS, open *Backups*, *Set up*, enter the same bucket and folder and the password that you kept, and choose *Restore everything*. Projects, files, settings, domains, people and sites come back. The new VPS makes no copies of its own until that worked, or until you choose *Start new backups here*. By hand, you create new key files for your devices and sign in to Agent Pool again. Only do this when the old VPS is gone for good.
 
 - A running database is saved as if the power had gone out. PostgreSQL, MySQL and SQLite recover from that.
 - Not in the backups: Agent Pool, built files of sites, Docker containers directly on the VPS, and the history of the charts.

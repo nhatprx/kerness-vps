@@ -90,6 +90,9 @@ type target struct {
 	repository
 	// Confirmed is true once the owner has shown that the password is kept elsewhere. Nothing is copied before.
 	Confirmed bool `json:"confirmed"`
+	// Waiting is true when the place already had backups, until the owner has restored them or chosen to go on without.
+	// A copy of an empty new VPS would be newer than those, so restoring would take it instead.
+	Waiting bool `json:"waiting"`
 }
 
 type settings struct {
@@ -237,6 +240,7 @@ type Place struct {
 	Bucket    string `json:"bucket"`
 	Folder    string `json:"folder"`
 	Confirmed bool   `json:"confirmed"`
+	Waiting   bool   `json:"waiting"` // nothing is copied until the owner decides about the backups that were there
 	Size      uint64 `json:"size"`
 	CheckedAt int64  `json:"checkedAt"`
 	Error     string `json:"error"`
@@ -304,7 +308,7 @@ func (m *Manager) State(ctx context.Context) (State, error) {
 		}
 	}
 	if t := m.settings.Target; t != nil {
-		s.Place = &Place{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, Folder: t.Folder, Confirmed: t.Confirmed,
+		s.Place = &Place{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, Folder: t.Folder, Confirmed: t.Confirmed, Waiting: t.Waiting,
 			Size: m.results.Size, CheckedAt: m.results.Upkeep.OK, Error: cmp.Or(m.problem, m.results.Upkeep.Error), Listed: m.isListed}
 	}
 	return s, nil

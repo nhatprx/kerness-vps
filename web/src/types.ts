@@ -246,6 +246,8 @@ export interface BackupPlace {
   folder: string
   /** The owner has the password. Nothing is copied before that. */
   confirmed: boolean
+  /** The place had backups already. Nothing is copied before the owner restores them or starts new ones. */
+  waiting?: boolean
   size: number
   checkedAt: number
   error: string

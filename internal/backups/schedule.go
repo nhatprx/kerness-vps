@@ -290,6 +290,8 @@ func (m *Manager) subjects(ctx context.Context) ([]subject, error) {
 	return all, nil
 }
 
+// copyRound does not copy while the target is waiting, but it still reads the list of what is there, and says after a
+// while that copies are late.
 func (m *Manager) copyRound(ctx context.Context) {
 	t, err := m.place()
 	if err != nil || m.IsPaused() {
@@ -307,10 +309,10 @@ func (m *Manager) copyRound(ctx context.Context) {
 	if err != nil {
 		return // the snapshots have the alert about this
 	}
-	isUpkeepDue := m.upkeepRecord().OK < now.Add(-upkeepEvery).UnixMilli() && m.upkeepRecord().Tried < now.Add(-retryAfter).UnixMilli()
+	isUpkeepDue := !t.Waiting && m.upkeepRecord().OK < now.Add(-upkeepEvery).UnixMilli() && m.upkeepRecord().Tried < now.Add(-retryAfter).UnixMilli()
 	var due []subject
 	for _, s := range all {
-		if !s.createdAt.After(at) && m.record(ofCopies, s.tag).isDue(at, now) {
+		if !t.Waiting && !s.createdAt.After(at) && m.record(ofCopies, s.tag).isDue(at, now) {
 			due = append(due, s)
 		}
 	}

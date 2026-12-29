@@ -24,6 +24,7 @@ type Backups interface {
 	DeleteCopies(ctx context.Context, project string) error
 	Connect(ctx context.Context, p backups.NewPlace) (password string, err error)
 	Confirm(ctx context.Context, password string) error
+	StartHere() error
 	Password() (string, error)
 	Test(ctx context.Context) error
 	Disconnect(ctx context.Context) error
@@ -167,6 +168,10 @@ func (s *server) confirmPassword(_ http.ResponseWriter, r *http.Request) (any, e
 		return nil, err
 	}
 	return nil, s.logged(r, "Confirm the backup password", func(ctx context.Context) error { return s.Backups.Confirm(ctx, in.Password) })
+}
+
+func (s *server) startCopies(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return nil, s.logged(r, "Start new backups at a place that has some", func(context.Context) error { return s.Backups.StartHere() })
 }
 
 func (s *server) showPassword(_ http.ResponseWriter, r *http.Request) (any, error) {

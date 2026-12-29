@@ -118,7 +118,8 @@ func (m *Manager) Reload() error {
 	return nil
 }
 
-// Reconnect leads the domains of a project to it again, after it was restored from a backup.
+// Reconnect leads the domains of a project to it again, after it was restored from a backup. Those of sites and of
+// Storage have no project, so "" stands for them.
 func (m *Manager) Reconnect(ctx context.Context, project string) error {
 	var failed error
 	for _, d := range m.State().Domains {
@@ -250,7 +251,8 @@ func (m *Manager) Set(ctx context.Context, d Domain, token string) error {
 	} else {
 		next.Domains = append(next.Domains, d)
 	}
-	next.Leaving = slices.DeleteFunc(next.Leaving, func(l Domain) bool { return l.Name == d.Name })
+	// If it is leaving another project, the port there still has to be closed.
+	next.Leaving = slices.DeleteFunc(next.Leaving, func(l Domain) bool { return l.Name == d.Name && l.Project == d.Project })
 	// Saved first, so that nothing is forgotten when the power goes out halfway.
 	if err := m.save(next); err != nil {
 		return err
@@ -340,6 +342,8 @@ func (m *Manager) setPorts(ctx context.Context, s settings, d Domain) error {
 	return m.projects.SetPorts(ctx, d.Project, s.ports(d.Project))
 }
 
+var errNoTunnel = errors.New("The tunnel of this VPS was deleted at Cloudflare. Remove all domains here, disconnect Cloudflare, then add them again")
+
 type rule struct {
 	Hostname string `json:"hostname,omitempty"`
 	Service  string `json:"service"`
@@ -355,7 +359,7 @@ func (m *Manager) route(ctx context.Context, s settings) error {
 	body := map[string]any{"config": map[string]any{"ingress": rules}}
 	err := m.client(s).Call(ctx, http.MethodPut, s.path()+"/configurations", body, nil)
 	if cloudflare.IsMissing(err) {
-		return errors.New("The tunnel of this VPS was deleted at Cloudflare. Remove all domains here, disconnect Cloudflare, then add them again")
+		return errNoTunnel
 	}
 	return needs(tunnelRight, err)
 }
@@ -429,7 +433,9 @@ func (m *Manager) tidy(ctx context.Context) error {
 			keep(err)
 		}
 	}
-	keep(m.route(ctx, s))
+	if err := m.route(ctx, s); !errors.Is(err, errNoTunnel) || len(s.Domains) > 0 { // without domains, nobody needs the tunnel
+		keep(err)
+	}
 	for _, d := range s.Leaving {
 		if s.index(d.Name) < 0 {
 			keep(m.deleteRecord(ctx, s, d.Name))

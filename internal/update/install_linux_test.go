@@ -32,6 +32,7 @@ fi
 if [ -n "${FAIL:-}" ]; then case "$name $*" in *"$FAIL"*) exit 1 ;; esac; fi
 case $name in
   cp | mv | chmod | rm | sed) exec "$name" "$@" ;;
+  tar) cat "$2" ;; # gives one file of it
   install)
     for value; do
       shift
@@ -49,7 +50,7 @@ case $name in
   systemctl)
     case $1 in
       daemon-reload) rm -rf "$TOP/loaded" && cp -r "$TOP/etc/systemd/system" "$TOP/loaded" ;;
-      stop) rm -f "$TOP/running/$last" ;;
+      stop | disable) rm -f "$TOP/running/$last" ;;
       start)
         [ ! -e "$TOP/running/$last" ] || exit 0
         cat "$TOP/loaded/$last" >"$TOP/running/$last"
@@ -71,7 +72,7 @@ func newInstaller(t *testing.T) installer {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range strings.Fields(`cp mv chmod rm sed install sync id curl bunzip2 sha256sum systemctl systemd-run flock apt-get
+	for _, name := range strings.Fields(`cp mv chmod rm sed install sync id curl tar bunzip2 sha256sum systemctl systemd-run flock apt-get
 		incus zpool git ssh modprobe getent useradd usermod runuser visudo ufw`) {
 		in.write("bin/"+name, standIn)
 	}
@@ -83,6 +84,7 @@ func newInstaller(t *testing.T) installer {
 	in.write("new/install.sh", "export SCRIPT=$$\n"+strings.NewReplacer(
 		"/etc/", here+"etc/", "/usr/local/", here+"usr/local/", "/var/lib/", here+"var/lib/", "/sys/", here+"sys/").Replace(string(script)))
 	in.write("new/vps-control", "new program\n")
+	in.write("new/agent-pool.tar", "code of Agent Pool\n")
 	units, err := filepath.Glob("../../deploy/*.service")
 	if err != nil || len(units) == 0 {
 		t.Fatal("no units", err)
@@ -168,7 +170,7 @@ func TestInstallTwice(t *testing.T) {
 			t.Errorf("an update cannot put %s back", name)
 		}
 	}
-	for _, unit := range []string{"firewall", "web", "storage", "sites"} {
+	for _, unit := range []string{"firewall", "web", "storage", "sites", "pool"} {
 		if first["/running/vps-control-"+unit+".service"] == "" {
 			t.Errorf("%s does not run", unit)
 		}
@@ -214,7 +216,7 @@ func TestInstallCutOffAnywhere(t *testing.T) {
 			}
 			cuts := 0
 			for i, where := range strings.Split(strings.TrimSpace(log), "\n") {
-				if name, _, _ := strings.Cut(where, " "); !strings.Contains(" cp mv chmod rm sed install curl systemctl ", " "+name+" ") {
+				if name, _, _ := strings.Cut(where, " "); !strings.Contains(" cp mv chmod rm sed install curl tar systemctl ", " "+name+" ") {
 					continue // changes nothing
 				}
 				if cuts++; cuts%(groups/2) != group/2 {
@@ -254,11 +256,87 @@ func TestInstallFailsWithoutAUnit(t *testing.T) {
 		"/new/vps-control-sites.service":          false,
 		"/new/vps-control-web.service":            false,
 		"/new/vps-control-storage.service":        false,
+		"/new/vps-control-pool.service":           false,
 		"systemctl start vps-control-web.service": true,
+		// For example with a damaged agent-pool.tar.
+		"systemctl start vps-control-pool.service": true,
 	} {
 		in.goBackTo(nil)
 		if _, err := in.run("all", "FAIL="+what); (err == nil) != works {
 			t.Errorf("%s: %v", what, err)
 		}
+	}
+}
+
+// Agent Pool is a part that can be missing: the download of its Node.js, or all of it.
+func TestInstallWithoutAgentPool(t *testing.T) {
+	const program, code, unit = "/usr/local/lib/vps-control/node", "/usr/local/lib/vps-control/agent-pool.tar", "/etc/systemd/system/vps-control-pool.service"
+	in := newInstaller(t)
+	for _, step := range []string{"curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1000 --speed-time 60 -o " + in.top + program, "tar -xOf"} {
+		in.goBackTo(nil)
+		if _, err := in.run("all", "FAIL="+step); err != nil {
+			t.Errorf("the VPS is not installed when %q fails: %v", step, err)
+		}
+		state := in.state()
+		for name := range state {
+			if strings.HasPrefix(name, program) {
+				t.Errorf("%s is there after %q failed", name, step)
+			}
+		}
+		if state[code] == "" || state[unit] == "" {
+			t.Error("the next run would have to do more than get Node.js")
+		}
+		if _, err := in.run("all"); err != nil || in.state()[program] == "" {
+			t.Errorf("Node.js is not there after the next run: %v", err)
+		}
+	}
+
+	// A release that was built without the folder takes it away from a VPS that has it, and a new VPS never gets it.
+	if err := os.Remove(filepath.Join(in.top, "new/agent-pool.tar")); err != nil {
+		t.Fatal(err)
+	}
+	for _, before := range []map[string]string{in.state(), nil} {
+		in.goBackTo(before)
+		log, err := in.run("all")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name := range in.state() {
+			if !strings.HasPrefix(name, "/loaded/") && (name == program || name == code || strings.Contains(name, "pool")) {
+				t.Errorf("%s is still there", name)
+			}
+		}
+		if strings.Contains(log, "nodejs.org") {
+			t.Errorf("it gets what nobody needs:\n%s", log)
+		}
+		if strings.Contains(log, "var/lib/vps-control-pool") {
+			t.Errorf("it touches the accounts:\n%s", log)
+		}
+	}
+}
+
+// systemd deletes the folder of a unit in /run when the unit stops, with everything that another one has in there.
+func TestUnitsShareNoRuntimeDirectory(t *testing.T) {
+	units, err := filepath.Glob("../../deploy/*.service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := map[string]string{}
+	for _, path := range units {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range regexp.MustCompile(`(?m)^RuntimeDirectory=(.*)$`).FindAllStringSubmatch(string(text), -1) {
+			for _, folder := range strings.Fields(line[1]) {
+				if owner[folder] != "" {
+					t.Errorf("%s and %s share /run/%s", owner[folder], filepath.Base(path), folder)
+				}
+				owner[folder] = filepath.Base(path)
+			}
+		}
+	}
+	if owner["vps-control-pool"] != "vps-control-pool.service" {
+		t.Errorf("the sockets of Agent Pool belong to %q", owner["vps-control-pool"])
 	}
 }

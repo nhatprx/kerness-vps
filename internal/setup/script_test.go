@@ -443,9 +443,21 @@ func TestScriptSwitches(t *testing.T) {
 		}
 	}
 
+	// Another VPS of ours keeps the switch. Both actions have to say so, or a deletion never gets to its end.
+	network := request{"action": "network"}
+	s.machines("web 1 Off X:\\VPS Control\\web\n")
+	t.Setenv("FAKE_CABLED", "web")
+	t.Setenv("FAKE_OLD", "")
+	var kept struct{ Ours, Shared []string }
+	if _, err := s.do(request{"action": "switches", "folders": []string{`X:\VPS Control\vps`}}, &kept); err != nil || len(kept.Ours) > 0 || strings.Join(kept.Shared, " ") != "LAN" {
+		t.Errorf("%v, %+v", err, kept)
+	}
+	if calls, err := s.do(network, nil); err != nil || calls != "" {
+		t.Errorf("took the network from another VPS: %v\n%s", err, calls)
+	}
+
 	// Without a way to the internet, it waits for a minute.
 	s.machines("")
-	network := request{"action": "network"}
 	for offline, want := range map[string]struct {
 		sleeps  int
 		adapter string
@@ -461,6 +473,9 @@ func TestScriptSwitches(t *testing.T) {
 	var got answer
 	if _, err := s.do(list, &got); err != nil || len(got.Ours)+len(got.Unsure) > 0 {
 		t.Errorf("without Hyper-V: %v, %+v", err, got)
+	}
+	if calls, err := s.do(network, nil); err != nil || calls != "" {
+		t.Errorf("without Hyper-V: %v\n%s", err, calls)
 	}
 }
 

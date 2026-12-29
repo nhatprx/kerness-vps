@@ -6,6 +6,7 @@ $failures = [int]$env:FAKE_FAILURES
 # The error is one that -ErrorAction can hide, like those of most commands.
 function Use-Fake($Name) { if ($Name -eq $env:FAKE_FAIL -and $script:failures-- -gt 0) { Write-Error "broken: $Name" } }
 function Note { param($Line) [IO.File]::AppendAllText($env:FAKE_CALLS, "$Line`n", $text) }
+# FAKE_CABLED names a machine at the switch LAN.
 # With FAKE_REMEMBERS, what a call has removed is gone afterwards.
 function Test-Gone($Line) { $env:FAKE_REMEMBERS -and [IO.File]::Exists($env:FAKE_CALLS) -and [IO.File]::ReadAllLines($env:FAKE_CALLS) -contains $Line }
 
@@ -35,7 +36,7 @@ function Set-VMProcessor { param($VM, $Count) Note "cpu $Count"; Use-Fake 'Set-V
 function Set-VMMemory { param($VM, $DynamicMemoryEnabled, $MinimumBytes, $MaximumBytes, $Buffer) Note "memory $($MinimumBytes / 1GB) to $($MaximumBytes / 1GB)"; Use-Fake 'Set-VMMemory' }
 function Set-VM { param($VM, $AutomaticStartAction, $AutomaticStopAction, $CheckpointType) Note "set $AutomaticStartAction $AutomaticStopAction $CheckpointType"; Use-Fake 'Set-VM' }
 function Set-VMFirmware { param($VM, $EnableSecureBoot, $SecureBootTemplate, $FirstBootDevice) Note "firmware $EnableSecureBoot $SecureBootTemplate $FirstBootDevice"; Use-Fake 'Set-VMFirmware' }
-function Get-VMNetworkAdapter { param([Parameter(ValueFromPipeline)]$VM) process { [pscustomobject]@{ MacAddress = $VM.MacAddress; SwitchName = $VM.Path } } }
+function Get-VMNetworkAdapter { param([Parameter(ValueFromPipeline)]$VM) process { [pscustomobject]@{ MacAddress = $VM.MacAddress; SwitchName = $(if ($VM.Name -eq $env:FAKE_CABLED) { 'LAN' } else { $VM.Path }) } } }
 function Set-VMNetworkAdapter { param($VMNetworkAdapter, $StaticMacAddress) Note "mac $StaticMacAddress"; Use-Fake 'Set-VMNetworkAdapter' }
 function Add-VMDvdDrive { param($VM, $Path) Note "cd $Path"; Use-Fake 'Add-VMDvdDrive' }
 function Get-VMDvdDrive { param($VM) "the CD of $($VM.Name)" }

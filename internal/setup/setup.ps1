@@ -98,7 +98,7 @@ function Test-Ours($path) {
 function Get-Machines { if (Get-Service vmms -ErrorAction SilentlyContinue) { Get-VM } }
 
 # The switch between the network cable and the VPS. New-VMSwitch in hyperv.ps1 leaves this note.
-function Get-OurSwitch($used) { Get-VMSwitch | Where-Object { $_.Notes -eq 'Made by VPS Control' -and $used -notcontains $_.Name } }
+function Get-OurSwitch { if (Get-Service vmms -ErrorAction SilentlyContinue) { Get-VMSwitch | Where-Object { $_.Notes -eq 'Made by VPS Control' } } }
 
 function Test-Route { [bool](Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue) }
 
@@ -168,18 +168,20 @@ try {
       Remove-VM -VM $vm -Force
     }
     'switches' {
+      # The folders are those of the machines that go. One that stays keeps its switch, also when it is another VPS of ours.
       $result = @{ ours = @(); shared = @(); unsure = @() }
       if (Get-Service vmms -ErrorAction SilentlyContinue) {
         $used = @(Get-VM | Where-Object { -not (Test-Ours $_.Path) } | Get-VMNetworkAdapter).SwitchName
-        $result.ours = @(Get-OurSwitch $used | ForEach-Object { $_.Name })
-        $result.shared = @(Get-OurSwitch @() | Where-Object { $used -contains $_.Name } | ForEach-Object { $_.Name })
+        $result.ours = @(Get-OurSwitch | Where-Object { $used -notcontains $_.Name } | ForEach-Object { $_.Name })
+        $result.shared = @(Get-OurSwitch | Where-Object { $used -contains $_.Name } | ForEach-Object { $_.Name })
         # The first versions left no note.
         $result.unsure = @(Get-VMSwitch | Where-Object { $_.Name -eq 'LAN' -and "$($_.SwitchType)" -eq 'External' -and -not $_.Notes } | ForEach-Object { $_.Name })
       }
     }
     'network' {
-      # Another virtual machine may use it by now. Then it stays.
-      $ours = @(Get-OurSwitch @(Get-VM | Get-VMNetworkAdapter).SwitchName)
+      # The machines that go are gone by now. Whatever still uses the switch keeps it, as 'switches' says.
+      $used = @(Get-Machines | Get-VMNetworkAdapter).SwitchName
+      $ours = @(Get-OurSwitch | Where-Object { $used -notcontains $_.Name })
       if ($ours.Count -eq 0) { break }
       $wasOnline = Test-Route
       $ours | Remove-VMSwitch -Force

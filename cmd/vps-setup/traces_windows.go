@@ -54,7 +54,7 @@ func (in installer) traces() []trace {
 		in.connectTrace(),
 		in.firewallTrace(),
 		{name: "Virtual machines", found: in.foundVPSs, remove: in.removeVPSs},
-		in.switchTrace(),
+		in.switchTrace(in.homes()),
 		{name: "Files", found: in.foundFiles, remove: in.removeFiles},
 		{name: "Entry in Apps", isLast: true, found: in.foundPrograms, remove: in.removePrograms},
 	}
@@ -83,7 +83,7 @@ func (in installer) tracesOf(v vps) []trace {
 		remove: func(ctx context.Context, step *terminal.Step) error { return in.removeVPS(ctx, v, step) },
 	}}
 	if v.IsMain { // the programs on Windows are for this one
-		traces = append(traces, in.agentTrace(), in.connectTrace(), in.firewallTrace(), in.switchTrace())
+		traces = append(traces, in.agentTrace(), in.connectTrace(), in.firewallTrace(), in.switchTrace([]string{v.Folder}))
 	}
 	return traces
 }
@@ -221,12 +221,13 @@ func (in installer) firewallTrace() trace {
 	}
 }
 
-func (in installer) switchTrace() trace {
+// switchTrace is about the switch that no machine needs after those in these folders are gone.
+func (in installer) switchTrace(folders []string) trace {
 	return trace{
 		name: "Network",
 		found: func(ctx context.Context) (list []finding, err error) {
 			var switches struct{ Ours, Shared, Unsure []string }
-			if err := in.do(ctx, request{Action: "switches", Folders: in.homes()}, &switches); err != nil {
+			if err := in.do(ctx, request{Action: "switches", Folders: folders}, &switches); err != nil {
 				return nil, err
 			}
 			for _, name := range switches.Ours {

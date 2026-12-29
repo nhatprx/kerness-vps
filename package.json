@@ -1,0 +1,35 @@
+{
+  "name": "vps-control",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "node scripts/setup.ts",
+    "build": "vite build web",
+    "start": "node server/main.ts",
+    "demo": "node server/main.ts --demo",
+    "check": "tsc --noEmit",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/static": "^11.0.0",
+    "@fastify/websocket": "^11.3.8",
+    "fastify": "^5.12.10",
+    "ssh2": "^2.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/ssh2": "^1.15.6",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.4.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

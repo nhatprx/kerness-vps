@@ -1,0 +1,264 @@
+package update
+
+import (
+	"errors"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// standIn takes the place of the commands that install.sh uses. It keeps a log of them, "starts" a unit by writing down
+// what it would run, and can turn off the power in the middle of command number CUT.
+const standIn = `#!/bin/sh
+name=${0##*/}
+PATH=$REAL_PATH
+echo "$name $*" >>"$TOP/log"
+for last; do :; done
+if [ "$(wc -l <"$TOP/log")" -eq "${CUT:-0}" ]; then
+  case "$name $1" in
+    "install -d") ;;
+    cp* | install*) # has made the file, but not written it yet
+      if [ -d "$last" ]; then for file; do [ ! -f "$file" ] || : >"$last/${file##*/}"; done; else : >"$last"; fi ;;
+  esac
+  kill -9 "$SCRIPT"
+  exit 1
+fi
+if [ -n "${FAIL:-}" ]; then case "$name $*" in *"$FAIL"*) exit 1 ;; esac; fi
+case $name in
+  cp | mv | chmod | rm | sed) exec "$name" "$@" ;;
+  install)
+    for value; do
+      shift
+      case ${skip:-}$value in -o | -g) skip=skip ;; skip*) skip= ;; *) set -- "$@" "$value" ;; esac
+    done
+    exec install "$@" ;;
+  id) [ "$1" != -u ] && echo vps || echo 0 ;;
+  curl)
+    while [ "$1" != -o ]; do shift; done
+    echo downloaded >"$2" ;;
+  bunzip2) cat "$2" ;;
+  sha256sum)
+    read -r sum file
+    [ "$(cat "$file")" = downloaded ] ;;
+  systemctl)
+    case $1 in
+      daemon-reload) rm -rf "$TOP/loaded" && cp -r "$TOP/etc/systemd/system" "$TOP/loaded" ;;
+      stop) rm -f "$TOP/running/$last" ;;
+      start)
+        [ ! -e "$TOP/running/$last" ] || exit 0
+        cat "$TOP/loaded/$last" >"$TOP/running/$last"
+        for file in $(grep -o '/usr/local/[a-z/.-]*' "$TOP/loaded/$last" | sort -u); do cat "$TOP$file"; done >>"$TOP/running/$last" ;;
+    esac ;;
+esac
+`
+
+// installer runs the real install.sh on a VPS that is a folder.
+type installer struct {
+	t   *testing.T
+	top string
+}
+
+func newInstaller(t *testing.T) installer {
+	in := installer{t, t.TempDir()}
+	for _, dir := range []string{"etc/systemd/system", "etc/sudoers.d", "etc/modprobe.d", "usr/local/bin", "sys/module/zfs/parameters", "var/lib", "running", "bin", "new"} {
+		if err := os.MkdirAll(filepath.Join(in.top, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range strings.Fields(`cp mv chmod rm sed install sync id curl bunzip2 sha256sum systemctl systemd-run flock apt-get
+		incus zpool git ssh modprobe getent useradd usermod runuser visudo ufw`) {
+		in.write("bin/"+name, standIn)
+	}
+	here := in.top + "/"
+	script, err := os.ReadFile("../../deploy/install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.write("new/install.sh", "export SCRIPT=$$\n"+strings.NewReplacer(
+		"/etc/", here+"etc/", "/usr/local/", here+"usr/local/", "/var/lib/", here+"var/lib/", "/sys/", here+"sys/").Replace(string(script)))
+	in.write("new/vps-control", "new program\n")
+	units, err := filepath.Glob("../../deploy/*.service")
+	if err != nil || len(units) == 0 {
+		t.Fatal("no units", err)
+	}
+	for _, path := range units {
+		unit, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.write("new/"+filepath.Base(path), string(unit))
+	}
+	return in
+}
+
+func (in installer) write(name, content string) {
+	in.t.Helper()
+	path := filepath.Join(in.top, name)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(content), 0o755)); err != nil {
+		in.t.Fatal(err)
+	}
+}
+
+// run gives the commands that the script has used.
+func (in installer) run(step string, env ...string) (commands string, err error) {
+	log := filepath.Join(in.top, "log")
+	os.Remove(log)
+	cmd := exec.Command("sh", filepath.Join(in.top, "new/install.sh"), "vps", step)
+	path := os.Getenv("PATH")
+	cmd.Env = append([]string{"TOP=" + in.top, "REAL_PATH=" + path, "PATH=" + in.top + "/bin:" + path, "TMPDIR=" + in.t.TempDir()}, env...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		err = errors.New(err.Error() + ": " + string(out))
+	}
+	used, _ := os.ReadFile(log)
+	return string(used), err
+}
+
+// state is every file on the VPS, and what runs there.
+func (in installer) state() map[string]string {
+	files := map[string]string{}
+	for _, dir := range []string{"etc", "usr", "loaded", "running"} {
+		filepath.WalkDir(filepath.Join(in.top, dir), func(path string, e fs.DirEntry, err error) error {
+			if err == nil && e.Type().IsRegular() {
+				content, _ := os.ReadFile(path)
+				files[strings.TrimPrefix(path, in.top)] = string(content)
+			}
+			return nil
+		})
+	}
+	return files
+}
+
+func (in installer) goBackTo(state map[string]string) {
+	for name := range in.state() {
+		os.Remove(in.top + name)
+	}
+	for name, content := range state {
+		in.write(name, content)
+	}
+}
+
+func TestInstallTwice(t *testing.T) {
+	in := newInstaller(t)
+	log, err := in.run("all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Later than that, deploy.sh looks at the old version.
+	if !strings.Contains(log, "--timer-property=AccuracySec=100ms systemctl restart vps-control\n") {
+		t.Errorf("the dashboard restarts late:\n%s", log)
+	}
+	first := in.state()
+	for name := range first {
+		if strings.HasPrefix(name, "/loaded/") || strings.HasPrefix(name, "/running/") {
+			continue
+		}
+		known := false
+		for _, pattern := range systemFiles {
+			ok, _ := filepath.Match(pattern, name)
+			known = known || ok
+		}
+		if !known || strings.HasSuffix(name, ".new") {
+			t.Errorf("an update cannot put %s back", name)
+		}
+	}
+	for _, unit := range []string{"firewall", "web", "storage", "sites"} {
+		if first["/running/vps-control-"+unit+".service"] == "" {
+			t.Errorf("%s does not run", unit)
+		}
+	}
+
+	log, err = in.run("all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(in.state(), first) {
+		t.Error("the second time has another result")
+	}
+	// Only the sites, because the dashboard is their program.
+	if got := regexp.MustCompile(`systemctl stop .*`).FindAllString(log, -1); len(got) != 1 || got[0] != "systemctl stop vps-control-sites.service" {
+		t.Errorf("visitors would notice: %q", got)
+	}
+}
+
+// Whenever the power goes out, no file is half written. Whenever the script is killed, running it again brings the new
+// version everywhere.
+func TestInstallCutOffAnywhere(t *testing.T) {
+	const groups = 8 // at the same time, because each command is a program that starts
+	for group := range groups {
+		onlyPrograms := group%2 == 1 // are old, and the units stay as they are
+		t.Run(strconv.Itoa(group), func(t *testing.T) {
+			t.Parallel()
+			in := newInstaller(t)
+			if _, err := in.run("all"); err != nil {
+				t.Fatal(err)
+			}
+			after, before := in.state(), map[string]string{}
+			for name, content := range after {
+				before[name] = "# old\n" + content
+				// The program of the firewall unit is a part of Linux.
+				if onlyPrograms && (strings.HasPrefix(name, "/etc/") || strings.HasPrefix(name, "/loaded/") || strings.Contains(name, "firewall")) {
+					before[name] = content
+				}
+			}
+			in.goBackTo(before)
+			log, err := in.run("all")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cuts := 0
+			for i, where := range strings.Split(strings.TrimSpace(log), "\n") {
+				if name, _, _ := strings.Cut(where, " "); !strings.Contains(" cp mv chmod rm sed install curl systemctl ", " "+name+" ") {
+					continue // changes nothing
+				}
+				if cuts++; cuts%(groups/2) != group/2 {
+					continue
+				}
+				in.goBackTo(before)
+				if _, err := in.run("all", "CUT="+strconv.Itoa(i+1)); err == nil {
+					t.Fatalf("%q was not cut off", where)
+				}
+				now := in.state()
+				for name := range after {
+					if !strings.HasPrefix(name, "/loaded/") && !strings.HasPrefix(name, "/running/") && now[name] != before[name] && now[name] != after[name] {
+						t.Errorf("cut off at %q: %s is damaged: %.40q", where, name, now[name])
+					}
+				}
+				if _, err := in.run("all"); err != nil {
+					t.Fatalf("again after %q: %v", where, err)
+				}
+				now = in.state()
+				for name := range after {
+					if now[name] != after[name] {
+						t.Errorf("again after %q: %s is still %.40q", where, name, now[name])
+					}
+				}
+			}
+			if cuts < 40 {
+				t.Errorf("only %d places to cut:\n%s", cuts, log)
+			}
+		})
+	}
+}
+
+// An update goes back when the script fails. A unit that does not start is something else: the rest works without it.
+func TestInstallFailsWithoutAUnit(t *testing.T) {
+	in := newInstaller(t)
+	for what, works := range map[string]bool{
+		"/new/vps-control-sites.service":          false,
+		"/new/vps-control-web.service":            false,
+		"/new/vps-control-storage.service":        false,
+		"systemctl start vps-control-web.service": true,
+	} {
+		in.goBackTo(nil)
+		if _, err := in.run("all", "FAIL="+what); (err == nil) != works {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+}

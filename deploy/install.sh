@@ -12,26 +12,39 @@ here=$(dirname "$0")
 [ "$user" != root ] || { echo "Use an ordinary user, not root" >&2; exit 1; }
 id "$user" >/dev/null
 
-# Puts a unit in place: unit NAME [CHANGED]. It restarts only when it is new, or when CHANGED says that its program is:
-# visitors of websites feel that. The old unit stops first, because only it knows what it has set up.
+# Puts FILE.new in the place of FILE in one go, so that a power cut leaves the old or the new one: place MODE FILE.
+# The functions here say "exit", because after "unit ... || true" the shell does not end at an error by itself.
+place() {
+  chmod "$1" "$2.new" && sync "$2.new" && mv "$2.new" "$2" || exit 1
+}
+copy_unit() {
+  cp "$here/$1" "/etc/systemd/system/$1.new" || exit 1
+  place 644 "/etc/systemd/system/$1"
+}
+# Stops a unit before its program or settings change. If this script is cut off after that, the next run starts the new ones.
+stop() { systemctl stop "$1" 2>/dev/null || true; }
+# Puts a unit in place and starts it. One that runs restarts only when it has changed, because visitors of websites feel
+# that. The old unit stops first, because only it knows what it has set up.
 unit() {
-  if [ -n "${2:-}" ] || ! cmp -s "$here/$1" "/etc/systemd/system/$1"; then
-    systemctl stop "$1" 2>/dev/null || true
-    install -m 644 "$here/$1" /etc/systemd/system/
-    systemctl daemon-reload
+  if ! cmp -s "$here/$1" "/etc/systemd/system/$1"; then
+    stop "$1"
+    copy_unit "$1"
+    systemctl daemon-reload || exit 1
   fi
   systemctl enable -q "$1"
   systemctl start "$1"
 }
 
 dashboard() {
-  sed "s/@USER@/$user/" "$here/vps-control.service" >/etc/systemd/system/vps-control.service
+  sed "s/@USER@/$user/" "$here/vps-control.service" >/etc/systemd/system/vps-control.service.new
+  place 644 /etc/systemd/system/vps-control.service
   systemctl daemon-reload
-  install -m 755 "$here/vps-control" /usr/local/bin/vps-control.new
-  mv /usr/local/bin/vps-control.new /usr/local/bin/vps-control
+  cp "$here/vps-control" /usr/local/bin/vps-control.new
+  place 755 /usr/local/bin/vps-control
   install -d -m 700 -o "$user" -g "$(id -gn "$user")" /var/lib/vps-control
   systemctl enable -q vps-control
-  unit vps-control-sites.service changed || true # after its program, so the sites are away for a moment only
+  stop vps-control-sites.service # after its program is there, so the sites are away for a moment only
+  unit vps-control-sites.service || true
   sync # or a power cut in the next half minute leaves empty files behind
 }
 if [ "$step" = dashboard ]; then
@@ -45,7 +58,8 @@ if [ "$step" = all ]; then
   flock -n 9 || { echo "The dashboard is being updated. Try again in a few minutes" >&2; exit 1; }
   rm -rf /var/lib/vps-control-update/previous # of an update that was cut off, and must not be put back over this
 fi
-install -m 644 "$here/vps-control-update@.service" "$here/vps-control-recover.service" /etc/systemd/system/
+copy_unit vps-control-update@.service
+copy_unit vps-control-recover.service
 systemctl daemon-reload
 systemctl enable -q vps-control-recover
 
@@ -65,7 +79,8 @@ if ! command -v git >/dev/null || ! command -v ssh >/dev/null; then
 fi
 # By default ZFS caches in up to half of the memory, and then Windows never gets it back.
 cache=$((1024 * 1024 * 1024))
-echo "options zfs zfs_arc_max=$cache" >/etc/modprobe.d/vps-control.conf
+echo "options zfs zfs_arc_max=$cache" >/etc/modprobe.d/vps-control.conf.new
+place 644 /etc/modprobe.d/vps-control.conf
 modprobe zfs
 echo "$cache" >/sys/module/zfs/parameters/zfs_arc_max
 # Right after its first start Incus may not answer, or start and never finish. So this waits, and tries again.
@@ -91,15 +106,13 @@ getent passwd vps-control-web >/dev/null || useradd --system --user-group --no-c
 install -d -m 750 -o root -g vps-control-web /var/lib/vps-control-web
 install -d -m 755 /usr/local/lib/vps-control
 program=/usr/local/lib/vps-control/cloudflared
-changed=
 if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
   echo "Downloading cloudflared…"
   # The rest of the VPS works without it, so a failure here does not end the installation.
   if curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1000 --speed-time 60 -o "$program.new" "https://github.com/cloudflare/cloudflared/releases/download/$version/cloudflared-linux-$arch" &&
     echo "$sum  $program.new" | sha256sum -c --status; then
-    chmod 755 "$program.new"
-    mv "$program.new" "$program"
-    changed=yes
+    stop vps-control-web.service
+    place 755 "$program"
   else
     rm -f "$program.new"
     echo "Could not install cloudflared, so domains for projects do not work yet. Run this again later." >&2
@@ -107,9 +120,9 @@ if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
 fi
 resolv=/usr/local/lib/vps-control/web-resolv.conf
 printf 'nameserver 1.1.1.1\nnameserver 1.0.0.1\n' >$resolv.new
-cmp -s $resolv.new $resolv || changed=yes
-mv $resolv.new $resolv
-unit vps-control-web.service "$changed" || true
+cmp -s $resolv.new $resolv || stop vps-control-web.service
+place 644 $resolv
+unit vps-control-web.service || true
 
 # restic encrypts the backups and brings them to a place outside the VPS. Its releases come packed. The checksums are
 # of the unpacked program, taken from files that match SHA256SUMS at https://github.com/restic/restic/releases
@@ -124,17 +137,16 @@ if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
   command -v bunzip2 >/dev/null || apt-get -o DPkg::Lock::Timeout=300 install -y -qq bzip2 >/dev/null || true
   if curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1000 --speed-time 60 -o "$program.bz2" "https://github.com/restic/restic/releases/download/v$version/restic_${version}_linux_$arch.bz2" &&
     bunzip2 -c "$program.bz2" >"$program.new" && echo "$sum  $program.new" | sha256sum -c --status; then
-    chmod 755 "$program.new"
-    mv "$program.new" "$program"
+    place 755 "$program"
   else
     echo "Could not install restic, so backups outside the VPS do not work yet. Run this again later." >&2
   fi
   rm -f "$program.bz2" "$program.new"
 fi
-install -m 644 "$here/vps-control-copy.service" /etc/systemd/system/
+copy_unit vps-control-copy.service
 
 # Installs Agent Pool when the dashboard asks for it.
-install -m 644 "$here/vps-control-pool.service" /etc/systemd/system/
+copy_unit vps-control-pool.service
 systemctl daemon-reload
 systemctl enable -q vps-control-pool
 
@@ -149,14 +161,12 @@ esac
 getent passwd vps-control-storage >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin vps-control-storage
 install -d -m 700 -o vps-control-storage -g vps-control-storage /var/lib/vps-control-storage
 program=/usr/local/lib/vps-control/garage
-changed=
 if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
   echo "Downloading Garage…"
   if curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1000 --speed-time 60 -o "$program.new" "https://garagehq.deuxfleurs.fr/_releases/v$version/$arch-unknown-linux-musl/garage" &&
     echo "$sum  $program.new" | sha256sum -c --status; then
-    chmod 755 "$program.new"
-    mv "$program.new" "$program"
-    changed=yes
+    stop vps-control-storage.service
+    place 755 "$program"
   else
     rm -f "$program.new"
     echo "Could not install Garage, so Storage does not work yet. Run this again later." >&2
@@ -184,10 +194,9 @@ api_bind_addr = "/run/vps-control-storage/s3.sock"
 [admin]
 api_bind_addr = "/run/vps-control-storage/admin.sock"
 CONFIG
-chmod 644 $config.new
-cmp -s $config.new $config || changed=yes
-mv $config.new $config
-unit vps-control-storage.service "$changed" || true
+cmp -s $config.new $config || stop vps-control-storage.service
+place 644 $config
+unit vps-control-storage.service || true
 
 if ufw status 2>/dev/null | grep -q "^Status: active"; then ufw allow 51820/udp >/dev/null; fi
 
@@ -211,9 +220,11 @@ cat >"$rule" <<RULE
 $user ALL=(root) NOPASSWD: /usr/bin/systemctl start *, /usr/bin/systemctl stop *, /usr/bin/systemctl restart *, /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff
 RULE
 visudo -cqf "$rule" >/dev/null
-install -m 440 -o root -g root "$rule" /etc/sudoers.d/vps-control
+cp "$rule" /etc/sudoers.d/vps-control.new # sudo ignores names with a dot
+place 440 /etc/sudoers.d/vps-control
 
 if [ "$step" = parts ]; then exit; fi
 dashboard
-# A little later, because this very session may come in through the dashboard's own tunnel. deploy.sh checks the result.
-systemd-run --quiet --collect --on-active=2 systemctl restart vps-control
+# A little later, because this very session may come in through the dashboard's own tunnel. deploy.sh checks the result
+# after 6 seconds, and without the accuracy systemd may take a minute longer: then deploy.sh would look at the old version.
+systemd-run --quiet --collect --on-active=2 --timer-property=AccuracySec=100ms systemctl restart vps-control

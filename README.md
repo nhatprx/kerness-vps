@@ -360,7 +360,6 @@ Every release is signed with `~/.vps-control/release.key`. **Bring this file fro
 
 **Known problems:**
 
-- Once, after a restart of the dashboard, a request through a running `vps-connect` hung for more than two minutes. The likely cause is an old TCP connection in the tunnel. Restarting `vps-connect` helps.
 - After an update you have to sign in again, because sessions are only in memory.
 
 **Ideas for later:**

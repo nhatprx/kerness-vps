@@ -22,6 +22,8 @@ func service() string { return fmt.Sprintf("gui/%d/%s", os.Getuid(), label) }
 
 func isRunning() bool { return exec.Command("launchctl", "print", service()).Run() == nil }
 
+func checkBackground() error { return nil }
+
 func startBackground(program, key, logFile string) error {
 	file, err := agentFile()
 	if err != nil {

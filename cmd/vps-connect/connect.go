@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -18,7 +20,15 @@ import (
 
 const (
 	pidFile = "vps-connect.pid"
+	// idleWithin is after how long the dashboard hangs up on a connection that is not in use.
+	idleWithin = 2 * time.Minute
+)
 
+var errLost = errors.New("The connection to the VPS is lost")
+
+// Tests change these. They cannot wait that long, and a real vps-connect may be running on the same computer.
+var (
+	localHost  = tunnel.LocalHost
 	checkEvery = 15 * time.Second
 	retryEvery = 5 * time.Second
 	// A single lost packet is no reason to start over.
@@ -36,7 +46,7 @@ func connect(ctx context.Context, keyFile string, ready func()) error {
 		return err
 	}
 	defer conn.Close()
-	listener, err := net.Listen("tcp", tunnel.LocalHost)
+	listener, err := net.Listen("tcp", localHost)
 	if err != nil {
 		return err
 	}
@@ -66,6 +76,14 @@ func connect(ctx context.Context, keyFile string, ready func()) error {
 	log.Printf("Connected to the VPS through %s", conn.Endpoint)
 	ready()
 
+	watching, stop := context.WithCancel(ctx)
+	defer stop()
+	restarted := make(chan struct{})
+	go func() {
+		if watch(watching, conn) {
+			close(restarted)
+		}
+	}()
 	tick := time.NewTicker(checkEvery)
 	defer tick.Stop()
 	for failures := 0; failures < failuresAllowed; {
@@ -74,6 +92,8 @@ func connect(ctx context.Context, keyFile string, ready func()) error {
 			return nil
 		case err := <-served:
 			return err
+		case <-restarted:
+			return errLost
 		case <-tick.C:
 		}
 		if conn.Check(ctx) == nil {
@@ -82,7 +102,53 @@ func connect(ctx context.Context, keyFile string, ready func()) error {
 			failures++
 		}
 	}
-	return errors.New("The connection to the VPS is lost")
+	return errLost
+}
+
+// watch returns true when the dashboard has started again. That can go so fast that Check always finds one that answers.
+// But the new one knows nothing of the connections to the old one, and what waits for an answer there waits for ever.
+func watch(ctx context.Context, conn *tunnel.Connection) (restarted bool) {
+	for ctx.Err() == nil {
+		// By the clock on the wall, which goes on while the computer sleeps.
+		if last := ask(ctx, conn); !last.IsZero() && ctx.Err() == nil && time.Since(last) < idleWithin {
+			return true
+		}
+		pause(ctx, checkEvery)
+	}
+	return false
+}
+
+// ask sends small requests over one connection until that breaks, and returns when the last answer came.
+func ask(ctx context.Context, conn *tunnel.Connection) (last time.Time) {
+	link, err := conn.Dial(ctx, "", "")
+	if err != nil {
+		return last
+	}
+	defer link.Close()
+	defer context.AfterFunc(ctx, func() { link.Close() })()
+	answers := bufio.NewReader(link)
+	for {
+		if _, err := io.WriteString(link, "GET "+tunnel.AddressesPath+" HTTP/1.1\r\nHost: "+tunnel.ServerIP.String()+"\r\n\r\n"); err != nil {
+			return last
+		}
+		res, err := http.ReadResponse(answers, nil)
+		if err != nil {
+			return last
+		}
+		_, err = io.Copy(io.Discard, res.Body)
+		if err != nil || res.Close {
+			return time.Time{} // it does not want to be asked like this
+		}
+		last = time.Now().Round(0) // without the clock that stops
+		pause(ctx, checkEvery)
+	}
+}
+
+func pause(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
 }
 
 func forward(ctx context.Context, listener net.Listener, conn *tunnel.Connection, f tunnel.Forward) {
@@ -117,10 +183,7 @@ func background(ctx context.Context, keyFile string) error {
 			last = err.Error()
 			log.Print(last)
 		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(retryEvery):
-		}
+		pause(ctx, retryEvery)
 	}
 	return nil
 }

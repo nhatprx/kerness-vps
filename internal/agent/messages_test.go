@@ -265,6 +265,24 @@ func TestNoNewsUnderHyperV(t *testing.T) {
 	}
 }
 
+// News must not start one PowerShell after the other while Hyper-V does not work.
+func TestNewsWithoutAVirtualMachine(t *testing.T) {
+	quick(t)
+	vm := &fakeVM{broken: true}
+	a := New(Settings{}, vm, fakeSensors{})
+	a.Updater = &fakeUpdater{}
+	_, told := talk(t, a)
+	if r := next(t, told); r["error"] == nil {
+		t.Errorf("greeting %v", r)
+	}
+	time.Sleep(100 * time.Millisecond)
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	if vm.asked != 2 { // the greeting and the news
+		t.Errorf("asked %d times", vm.asked)
+	}
+}
+
 func TestFixedMemory(t *testing.T) {
 	now := host.Status{CPU: 4, MinGB: 8, MaxGB: 8, FixedMemory: true}
 	for _, tc := range []struct {

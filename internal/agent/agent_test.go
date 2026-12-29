@@ -26,10 +26,12 @@ type fakeVM struct {
 	now     host.Status
 	calls   []bool // the restart argument of each change
 	failure error
+	broken  bool // it does not even tell its status
 	// answered holds a restart back until the dashboard has its answer. The real one takes many seconds.
 	answered chan struct{}
 
 	asking, most atomic.Int32
+	asked        int
 }
 
 func (f *fakeVM) Status(context.Context) (host.Status, bool, error) {
@@ -39,6 +41,10 @@ func (f *fakeVM) Status(context.Context) (host.Status, bool, error) {
 	defer f.asking.Add(-1)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.asked++
+	if f.broken {
+		return host.Status{}, false, errors.New("Hyper-V does not answer")
+	}
 	return f.now, true, nil
 }
 

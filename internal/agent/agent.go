@@ -181,6 +181,7 @@ func (a *Agent) report(ctx context.Context, conn *websocket.Conn, told news) {
 	tick := time.NewTicker(readEvery)
 	defer tick.Stop()
 	hasSensors := true
+	var pause time.Time
 	for {
 		if hasSensors {
 			m, err := a.sensors.Read()
@@ -191,11 +192,12 @@ func (a *Agent) report(ctx context.Context, conn *websocket.Conn, told news) {
 				return
 			}
 		}
-		if !reflect.DeepEqual(a.news(), told) {
-			if r := a.status(ctx); r.Status != nil {
-				if write(ctx, conn, r) != nil {
-					return
-				}
+		if time.Now().After(pause) && !reflect.DeepEqual(a.news(), told) {
+			if r := a.status(ctx); r.Status == nil { // while Hyper-V does not work, this must not start PowerShell all the time
+				pause = time.Now().Add(statusWithin)
+			} else if write(ctx, conn, r) != nil {
+				return
+			} else {
 				told = newsIn(r.Status)
 			}
 		}

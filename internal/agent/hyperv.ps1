@@ -54,7 +54,10 @@ function Join-HomeNetwork($vm) {
     # setup.ps1 knows by the note that it may remove this one again.
     $outside = @(New-VMSwitch -Name 'LAN' -Notes 'Made by VPS Control' -NetAdapterName $wired[0].Name -AllowManagementOS $true)
   }
-  Connect-VMNetworkAdapter -VMNetworkAdapter @(Get-VMNetworkAdapter -VM $vm)[0] -SwitchName $outside[0].Name
+  # One without a cable would leave the machine without a network, so it only counts when there is nothing better.
+  $up = @(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' }).InterfaceDescription
+  $best = @($outside | Where-Object { $up -contains $_.NetAdapterInterfaceDescription }) + $outside
+  Connect-VMNetworkAdapter -VMNetworkAdapter @(Get-VMNetworkAdapter -VM $vm)[0] -SwitchName $best[0].Name
   $before
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -23,6 +24,10 @@ import (
 
 // The tests start copies of this program, which then stand for the installed vps-connect.
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == "version" {
+		fmt.Println(copiedVersion())
+		return
+	}
 	if len(os.Args) > 2 && os.Getenv(copyFile) != "" {
 		actAsVersion(os.Args[1], os.Args[2])
 		return

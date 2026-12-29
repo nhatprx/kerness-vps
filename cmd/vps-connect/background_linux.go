@@ -23,6 +23,9 @@ func unitFile() (string, error) {
 
 func systemctl(args ...string) (string, error) {
 	cmd := exec.Command("systemctl", append([]string{"--user"}, args...)...)
+	// Ctrl+C is for this program, which then still has to start the service again. In a group of its own, systemctl does
+	// not end with it.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if os.Getenv("XDG_RUNTIME_DIR") == "" { // after su, for example
 		cmd.Env = append(os.Environ(), fmt.Sprintf("XDG_RUNTIME_DIR=/run/user/%d", os.Getuid()))
 	}

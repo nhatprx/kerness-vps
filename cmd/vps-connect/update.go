@@ -73,7 +73,7 @@ func (l *lookout) watch(ctx context.Context, conn *tunnel.Connection) *newVersio
 			return nil
 		}
 		wait = lookEvery
-		clean(l.program, ".old")
+		clean(l.program, ".old", ".new")
 		version, err := askVersion(ctx, conn)
 		if err != nil || version == "" { // an older VPS, or one that is still trying its own update
 			wait = lookAgain
@@ -321,15 +321,33 @@ func randomName(ending string) string { return leftoverPrefix + rand.Text() + en
 const leftoverPrefix = "vps-connect-"
 
 // clean deletes what earlier updates left behind. Windows does not delete a program that still runs, so this comes again.
+// A new file may be one that an update by hand is just downloading, so only one that nobody writes to any more goes.
 func clean(program string, endings ...string) {
 	files, _ := os.ReadDir(filepath.Dir(program))
 	for _, file := range files {
 		for _, ending := range endings {
-			if program != "" && strings.HasPrefix(file.Name(), leftoverPrefix) && strings.HasSuffix(file.Name(), ending) {
+			if program == "" || !strings.HasPrefix(file.Name(), leftoverPrefix) || !strings.HasSuffix(file.Name(), ending) {
+				continue
+			}
+			if info, err := file.Info(); err == nil && (ending != ".new" || time.Since(info.ModTime()) > time.Hour) {
 				_ = os.Remove(beside(program, file.Name()))
 			}
 		}
 	}
+}
+
+// installedVersion asks the installed program. It is empty when that has none, or does not work.
+func installedVersion(ctx context.Context, program string) string {
+	if isInTry(program) { // it has not passed yet
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, program, "version").Output()
+	if version := strings.TrimSpace(string(out)); release.Valid(version) {
+		return version
+	}
+	return ""
 }
 
 // update does at once, and by hand, what the copy in the background does by itself.
@@ -357,6 +375,12 @@ func update(ctx context.Context, screen *terminal.Screen) error {
 		return err
 	}
 	steps.End()
+	// This program may be an older download, and somebody who can hide releases at GitHub could show it an old list. That
+	// must not take the installed one back.
+	if has := installedVersion(ctx, program); has != "" && !release.IsNewer(newest.Version, has) && !release.IsNewer(release.Version, has) && has != release.Version {
+		screen.Success("The installed version is the newest", terminal.Row{Name: "Version", Text: has})
+		return nil
+	}
 	if !release.IsNewer(newest.Version, release.Version) {
 		// The installed one may be older than this one, or this one is installed but has not passed its try.
 		if self, err := os.Executable(); err != nil || !isSameFile(self, program) || isInTry(program) {

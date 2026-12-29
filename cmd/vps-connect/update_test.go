@@ -57,16 +57,25 @@ type copySettings struct {
 	HasTunnel                 bool // without one, on Windows, only the connection is left out
 }
 
+// copiedVersion is what programOf wrote behind this program.
+func copiedVersion() string {
+	self, err1 := os.Executable()
+	program, err2 := os.ReadFile(self)
+	if err := errors.Join(err1, err2); err != nil {
+		log.Fatal(err)
+	}
+	return string(program[bytes.LastIndex(program, []byte(versionMark))+len(versionMark):])
+}
+
 // actAsVersion is what a program of programOf does.
 func actAsVersion(word, keyFile string) {
 	var settings copySettings
 	raw, err1 := os.ReadFile(os.Getenv(copyFile))
 	self, err2 := os.Executable()
-	program, err3 := os.ReadFile(self)
-	if err := errors.Join(err1, err2, err3, json.Unmarshal(raw, &settings)); err != nil {
+	if err := errors.Join(err1, err2, json.Unmarshal(raw, &settings)); err != nil {
 		log.Fatal(err)
 	}
-	version, fault, _ := strings.Cut(string(program[bytes.LastIndex(program, []byte(versionMark))+len(versionMark):]), " ")
+	version, fault, _ := strings.Cut(copiedVersion(), " ")
 	runs, err := os.OpenFile(os.Getenv(copyFile)+".runs", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		log.Fatal(err)
@@ -392,6 +401,17 @@ func TestClean(t *testing.T) {
 	clean(program, ".old")
 	if n := len(filesIn(dir)); n != len(stays)+1 {
 		t.Errorf("%d files stay", n)
+	}
+	// An update by hand may just be downloading, when the copy in the background starts again.
+	clean(program, ".old", ".new")
+	if n := len(filesIn(dir)); n != len(stays)+1 {
+		t.Errorf("deleted a download: %d files stay", n)
+	}
+	longAgo := time.Now().Add(-2 * time.Hour)
+	for _, name := range filesIn(dir) {
+		if err := os.Chtimes(filepath.Join(dir, name), longAgo, longAgo); err != nil {
+			t.Fatal(err)
+		}
 	}
 	clean(program, ".old", ".new")
 	if got := filesIn(dir); !slices.Equal(got, stays) {
@@ -744,6 +764,14 @@ func TestUpdateByHand(t *testing.T) {
 			t.Errorf("opened the browser %d times", opened)
 		}
 	})
+	for name, list := range map[string]string{"its own": "1.0.0", "a list in between": "1.1.0", "the newest": "1.2.0"} {
+		t.Run("an old download, and "+name, func(t *testing.T) {
+			installed := programOf(t, "1.2.0")
+			dir, steps := setUp(t, installed)
+			offer(t, list, programOf(t, list))
+			check(t, t.Context(), exitDone, "", "", steps, dir, installed)
+		})
+	}
 	t.Run("the installed one is the newest", func(t *testing.T) {
 		dir, steps := setUp(t, old)
 		offer(t, "1.0.0", []byte("x"))

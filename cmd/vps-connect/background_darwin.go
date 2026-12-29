@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -20,7 +21,14 @@ func agentFile() (string, error) {
 
 func service() string { return fmt.Sprintf("gui/%d/%s", os.Getuid(), label) }
 
-func isRunning() bool { return exec.Command("launchctl", "print", service()).Run() == nil }
+// launchctl does not end with Ctrl+C, which is for this program: it still has to start the service again.
+func launchctl(args ...string) *exec.Cmd {
+	cmd := exec.Command("launchctl", args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	return cmd
+}
+
+func isRunning() bool { return launchctl("print", service()).Run() == nil }
 
 func checkBackground() error { return nil }
 
@@ -47,7 +55,7 @@ func startBackground(program, key, logFile string) error {
 	if err := os.WriteFile(file, []byte(text.String()), 0o644); err != nil {
 		return err
 	}
-	if out, err := exec.Command("launchctl", "bootstrap", fmt.Sprintf("gui/%d", os.Getuid()), file).CombinedOutput(); err != nil {
+	if out, err := launchctl("bootstrap", fmt.Sprintf("gui/%d", os.Getuid()), file).CombinedOutput(); err != nil {
 		return fmt.Errorf("launchctl: %w %s", err, out)
 	}
 	return nil
@@ -69,7 +77,7 @@ func stopBackground() error {
 	if !isRunning() {
 		return nil
 	}
-	_ = exec.Command("launchctl", "bootout", service()).Run()
+	_ = launchctl("bootout", service()).Run()
 	for range 50 { // launchctl returns before the program has ended
 		if !isRunning() {
 			return nil

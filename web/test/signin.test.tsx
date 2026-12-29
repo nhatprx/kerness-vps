@@ -1,0 +1,95 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { expect, test, vi } from 'vitest'
+import { Login } from '../src/app/Login.tsx'
+import { ChoosePassword } from '../src/app/Password.tsx'
+import { answers, member, projects } from './samples.ts'
+import { refuse, serve, type Answers } from './server.ts'
+
+const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
+
+test('a device of the owner is only asked for the password', async () => {
+  const onDone = vi.fn()
+  const requests = serve({ 'GET /login': { asksName: false }, 'POST /login': { ok: true } })
+  render(<Login onDone={onDone} />)
+  await screen.findByRole('heading', { name: 'Sign in' })
+  expect(screen.queryByLabelText('Name')).toBeNull()
+  expect(button('Sign in').disabled).toBe(true)
+  type('Password', 'right password')
+  fireEvent.click(button('Sign in'))
+  await waitFor(() => expect(onDone).toHaveBeenCalledOnce())
+  expect(requests.at(-1)).toEqual({ method: 'POST', path: '/login', body: { name: '', password: 'right password' } })
+})
+
+test('a wrong password is said, and has to be typed again', async () => {
+  const onDone = vi.fn()
+  serve({ 'GET /login': { asksName: true }, 'POST /login': refuse(401, 'Wrong name or password') })
+  render(<Login onDone={onDone} />)
+  await screen.findByLabelText('Name')
+  type('Password', 'wrong')
+  type('Name', ' ')
+  expect(button('Sign in').disabled).toBe(true)
+  type('Name', 'lan')
+  fireEvent.click(button('Sign in'))
+  expect((await screen.findByRole('alert')).textContent).toBe('Wrong name or password')
+  expect(screen.getByLabelText<HTMLInputElement>('Password').value).toBe('')
+  expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('lan')
+  expect(button('Sign in').disabled).toBe(true)
+  expect(onDone).not.toHaveBeenCalled()
+})
+
+test('the form is there even when the server cannot say what to ask', async () => {
+  serve({ 'GET /login': refuse(500, 'Broken') })
+  render(<Login onDone={() => {}} />)
+  expect((await screen.findByRole('alert')).textContent).toBe('Broken')
+  expect(screen.getByLabelText('Password')).toBeTruthy()
+})
+
+test('a new password is only sent when it was typed the same twice', async () => {
+  const onDone = vi.fn()
+  const requests = serve({ 'PUT /me/password': { ok: true } })
+  render(<ChoosePassword onDone={onDone} />)
+  type('Temporary password', 'temporary')
+  type('New password', 'long enough 1')
+  type('New password again', 'long enough 2')
+  fireEvent.click(button('Save'))
+  expect((await screen.findByRole('alert')).textContent).toBe('The two new passwords are not the same')
+  expect(requests).toEqual([])
+  type('New password again', 'long enough 1')
+  fireEvent.click(button('Save'))
+  await waitFor(() => expect(onDone).toHaveBeenCalledOnce())
+  expect(requests).toEqual([{ method: 'PUT', path: '/me/password', body: { current: 'temporary', password: 'long enough 1' } }])
+})
+
+// The whole way through main.tsx: no session, sign in, choose a password, use the dashboard, and lose the session.
+test('from the sign-in to the dashboard and back', async () => {
+  document.body.innerHTML = '<div id="root"></div>'
+  const server: Answers = {
+    'GET /domains': answers['GET /domains']!, 'GET /projects': { ...projects, capacity: { cpu: 0, memoryGB: 0, diskGB: 0, diskFreeGB: 0 } },
+    'GET /me': refuse(401, 'Sign in first'), 'GET /login': { asksName: true }, 'POST /login': { ok: true }, 'PUT /me/password': { ok: true },
+  }
+  serve(server)
+  await act(() => import('../src/main.tsx'))
+  await screen.findByRole('heading', { name: 'Sign in' })
+  type('Name', 'lan')
+  type('Password', 'temporary')
+  server['GET /me'] = { ...member, mustChoosePassword: true }
+  fireEvent.click(button('Sign in'))
+
+  await screen.findByRole('heading', { name: 'Choose your password' })
+  for (const label of ['Temporary password', 'New password', 'New password again']) type(label, 'long enough 1')
+  server['GET /me'] = member
+  fireEvent.click(button('Save'))
+
+  await screen.findByRole('table', { name: 'Project' })
+  expect(screen.getByRole('button', { name: 'Sign out lan' })).toBeTruthy()
+
+  server['PUT /me/password'] = refuse(401, 'Sign in first')
+  fireEvent.click(button('Change password'))
+  type('Current password', 'long enough 1')
+  type('New password', 'long enough 2')
+  type('New password again', 'long enough 2')
+  fireEvent.click(button('Save'))
+  await screen.findByRole('heading', { name: 'Sign in' })
+  expect(screen.queryByRole('table')).toBeNull()
+})

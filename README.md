@@ -252,7 +252,7 @@ Then, inside Ubuntu, install Git, the [GitHub CLI](https://cli.github.com), Go 1
 
 ```sh
 gh auth login
-gh repo clone nhatprx/nhatprx-vps -- --branch vps-agent
+gh repo clone nhatprx/nhatprx-vps
 cd nhatprx-vps
 npm ci
 npm run build     # first, because Go embeds web/dist
@@ -330,7 +330,7 @@ Every release is signed with `~/.vps-control/release.key`. **Bring this file fro
 
 | Repository | Content |
 |---|---|
-| `nhatprx/nhatprx-vps` | The code. Work happens on the branch `vps-agent`. `main` only has the first version |
+| `nhatprx/nhatprx-vps` | The code, all of it on `main` |
 | `nhatprx/vps-setup` | Releases: the installer, and the signed updates that VPSs fetch. Keep it private until the project is ready for others |
 
 **Tested:**

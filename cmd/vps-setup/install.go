@@ -160,7 +160,7 @@ func (in installer) finish(ctx context.Context, p plan) error {
 		return fmt.Errorf("%w\n\nVPS đã cài xong và khóa vẫn được giữ. Chạy lại dòng lệnh cài đặt để làm tiếp", err)
 	}
 	fmt.Println("\nXong. Dashboard ở http://" + tunnel.LocalHost)
-	fmt.Println("Thêm máy Mac hoặc điện thoại: trang Thiết bị, nút Thêm thiết bị.")
+	fmt.Println("Thêm máy Mac hoặc điện thoại: trang Devices, nút Add device.")
 	fmt.Printf("Muốn vào từ ngoài: modem giữ IP %s cho VPS và chuyển cổng UDP %d tới đó.\n", address, tunnel.Port)
 	return os.RemoveAll(in.key(p, ""))
 }
@@ -205,7 +205,7 @@ func writeDisk(image, disk string) error {
 
 func programsForVPS() (map[string][]byte, error) {
 	files := map[string][]byte{}
-	for _, name := range []string{"vps-control", "install.sh", "vps-control.service", "vps-control-firewall.service"} {
+	for _, name := range []string{"vps-control", "install.sh", "vps-control.service", "vps-control-firewall.service", "vps-control-web.service"} {
 		raw, err := payload.ReadFile("payload/" + name)
 		if err != nil {
 			return nil, err

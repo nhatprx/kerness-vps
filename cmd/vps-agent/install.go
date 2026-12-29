@@ -143,7 +143,7 @@ func install(o options) error {
 		fmt.Println("\nChưa đưa được VPS ra mạng nhà, VPS vẫn dùng mạng cũ:", err)
 	}
 	_ = os.Remove(newKey) // the installed copy is the only one needed
-	fmt.Printf("\nXong. Dashboard được phép cấp cho máy ảo %s tối đa %d vCPU và %d GB RAM.\nMở trang Máy chủ trên dashboard để chỉnh.\n",
+	fmt.Printf("\nXong. Dashboard được phép cấp cho máy ảo %s tối đa %d vCPU và %d GB RAM.\nMở trang Host trên dashboard để chỉnh.\n",
 		settings.VMName, settings.LimitCPU, settings.LimitMemoryGB)
 	return nil
 }

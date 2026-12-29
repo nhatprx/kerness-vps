@@ -59,7 +59,7 @@ func (c *incus) call(ctx context.Context, method, path string, body, into any) e
 			Err        string `json:"err"`
 		}
 		if err := json.Unmarshal(answer.Metadata, &op); err != nil {
-			return fmt.Errorf("đọc trả lời của Incus: %w", err)
+			return fmt.Errorf("Could not read the answer of Incus: %w", err)
 		}
 		if op.StatusCode != http.StatusOK {
 			return incusError{op.StatusCode, op.Err}
@@ -85,15 +85,15 @@ func (c *incus) send(ctx context.Context, method, path string, body any) (envelo
 	res, err := c.http.Do(req)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return answer, errors.New("VPS chưa cài Incus. Hãy chạy lại deploy/deploy.sh")
+		return answer, errors.New("Incus is not installed on the VPS. Run deploy/deploy.sh again")
 	case errors.Is(err, os.ErrPermission):
-		return answer, errors.New("dashboard chưa có quyền dùng Incus. Hãy chạy lại deploy/deploy.sh")
+		return answer, errors.New("The dashboard has no permission to use Incus. Run deploy/deploy.sh again")
 	case err != nil:
-		return answer, fmt.Errorf("không gọi được Incus: %w", err)
+		return answer, fmt.Errorf("Could not reach Incus: %w", err)
 	}
 	defer res.Body.Close()
 	if err := json.NewDecoder(res.Body).Decode(&answer); err != nil {
-		return answer, fmt.Errorf("đọc trả lời của Incus: %w", err)
+		return answer, fmt.Errorf("Could not read the answer of Incus: %w", err)
 	}
 	if answer.Type == "error" {
 		return answer, incusError{answer.ErrorCode, answer.Error}

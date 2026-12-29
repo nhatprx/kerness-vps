@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"vps-control/internal/cloudflare"
 )
 
 const token = "abcdefghijklmnopqrstuvwxyz"
@@ -30,7 +32,7 @@ func (n *network) SetEndpoint(s string) error { n.list = s; return nil }
 type fakeCloud struct {
 	mu      sync.Mutex
 	ip      string
-	records []record
+	records []cloudflare.Record
 	writes  int
 }
 
@@ -47,7 +49,7 @@ func (f *fakeCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"success":false,"errors":[{"message":"Invalid access token"}],"result":null}`))
 		return
 	}
-	var in record
+	var in cloudflare.Record
 	if r.Method != "GET" {
 		f.writes++
 		json.NewDecoder(r.Body).Decode(&in)
@@ -60,7 +62,7 @@ func (f *fakeCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			send([]any{})
 		}
 	case "GET /zones/z1/dns_records":
-		found := []record{}
+		found := []cloudflare.Record{}
 		for _, rec := range f.records {
 			if rec.Name == r.URL.Query().Get("name") {
 				found = append(found, rec)
@@ -85,7 +87,7 @@ func (f *fakeCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func setup(t *testing.T) (*Updater, *fakeCloud, *network, *memory, *[]string) {
-	cloud := &fakeCloud{ip: "203.0.113.5", records: []record{{ID: "web", Type: "CNAME", Name: "www.example.com", Content: "x", Comment: ""}}}
+	cloud := &fakeCloud{ip: "203.0.113.5", records: []cloudflare.Record{{ID: "web", Type: "CNAME", Name: "www.example.com", Content: "x", Comment: ""}}}
 	srv := httptest.NewServer(cloud)
 	t.Cleanup(srv.Close)
 	net, store, notices := &network{"203.0.113.5:51820, 100.64.0.9:51820"}, &memory{}, &[]string{}
@@ -93,7 +95,7 @@ func setup(t *testing.T) (*Updater, *fakeCloud, *network, *memory, *[]string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.cloud = cloudflare{api: srv.URL, trace: srv.URL + "/trace"}
+	u.cloud = endpoints{api: srv.URL, trace: srv.URL + "/trace"}
 	return u, cloud, net, store, notices
 }
 

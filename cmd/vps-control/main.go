@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"vps-control/internal/config"
+	"vps-control/internal/domains"
 	"vps-control/internal/dyndns"
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
@@ -166,14 +167,20 @@ func serve(ctx context.Context, dir string) error {
 		return err
 	}
 	machine := system.New(windows.MemoryCeiling)
+	projects := project.New(project.Socket, machine.MemoryTotal)
+	webs, err := domains.New(st, projects, domains.Cloudflared{Path: filepath.Join(dir, domains.TokenFile), Program: domains.Program, Act: machine.ServiceAction}, notice)
+	if err != nil {
+		return err
+	}
 	mon = monitor.New(name, st, machine, windows)
 	sites := server.New(ctx, server.Parts{
-		Network: tun, Machine: machine, Projects: project.New(project.Socket, machine.MemoryTotal), Windows: windows, DynDNS: names,
+		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs,
 		Pool: pool.New(pool.UIAddress, pool.APIAddress), Store: st, Monitor: mon, PasswordHash: cfg.PasswordHash, UI: ui,
 	})
 	monitoring := make(chan struct{})
 	go func() { defer close(monitoring); mon.Run(ctx) }()
 	go names.Run(ctx)
+	go webs.Run(ctx)
 	go func() {
 		if err := tun.ServeSSH("127.0.0.1:22"); ctx.Err() == nil {
 			log.Printf("SSH qua WireGuard dừng: %v", err)

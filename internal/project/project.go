@@ -82,11 +82,11 @@ type InputError string
 func (e InputError) Error() string { return string(e) }
 
 const (
-	ErrBadName = InputError("tên project gồm chữ thường không dấu, số và dấu gạch ngang, bắt đầu bằng chữ, tối đa 30 ký tự")
-	errTaken   = InputError("đã có project trùng tên")
-	errMissing = InputError("không tìm thấy project")
-	errBusy    = InputError("project đang bận, hãy đợi xong rồi thử lại")
-	errStopped = InputError("project đang tắt")
+	ErrBadName = InputError("A project name has lowercase letters, digits and hyphens, starts with a letter, and has at most 30 characters")
+	errTaken   = InputError("A project with this name already exists")
+	ErrMissing = InputError("This project does not exist")
+	errBusy    = InputError("The project is busy. Wait until it is done, then try again")
+	errStopped = InputError("The project is stopped")
 )
 
 var validName = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,28}[a-z0-9])?$`)
@@ -96,6 +96,7 @@ type Manager struct {
 	incus *incus
 	// memoryBytes is the most memory that the VPS can have.
 	memoryBytes func() uint64
+	webGroup    func() (id string, err error)
 
 	mu      sync.Mutex
 	jobs    map[string]job
@@ -116,7 +117,7 @@ type sample struct {
 }
 
 func New(socket string, memoryBytes func() uint64) *Manager {
-	return &Manager{incus: newIncus(socket), memoryBytes: memoryBytes, jobs: map[string]job{}, samples: map[string]sample{}}
+	return &Manager{incus: newIncus(socket), memoryBytes: memoryBytes, webGroup: webGroup, jobs: map[string]job{}, samples: map[string]sample{}}
 }
 
 // begin reserves a project for one action. The returned function ends it.
@@ -269,11 +270,11 @@ func (m *Manager) check(ctx context.Context, l Limits) error {
 	}
 	switch {
 	case l.CPU < 1 || l.CPU > most.CPU:
-		return InputError(fmt.Sprintf("CPU phải từ 1 đến %d", most.CPU))
+		return InputError(fmt.Sprintf("CPU must be from 1 to %d", most.CPU))
 	case l.MemoryGB < 1 || l.MemoryGB > most.MemoryGB:
-		return InputError(fmt.Sprintf("RAM phải từ 1 đến %d GB", most.MemoryGB))
+		return InputError(fmt.Sprintf("RAM must be from 1 to %d GB", most.MemoryGB))
 	case l.DiskGB < minDiskGB || l.DiskGB > most.DiskGB:
-		return InputError(fmt.Sprintf("ổ đĩa phải từ %d đến %d GB", minDiskGB, most.DiskGB))
+		return InputError(fmt.Sprintf("The disk must be from %d to %d GB", minDiskGB, most.DiskGB))
 	}
 	return nil
 }
@@ -310,13 +311,13 @@ func (m *Manager) Create(ctx context.Context, name, image string, limits Limits)
 		return ErrBadName
 	}
 	if !slices.ContainsFunc(images, func(i Image) bool { return i.ID == image }) {
-		return InputError("hệ điều hành không hợp lệ")
+		return InputError("This operating system is not available")
 	}
 	if err := m.check(ctx, limits); err != nil {
 		return err
 	}
 	draft := &Project{Name: name, State: "other", Image: imageLabel(image), CreatedAt: time.Now().UnixMilli(), Limits: limits}
-	end, err := m.begin(name, job{"Đang tạo", draft})
+	end, err := m.begin(name, job{"Creating", draft})
 	if err != nil {
 		return err
 	}
@@ -388,11 +389,11 @@ func (m *Manager) ensureACL(ctx context.Context) error {
 func (m *Manager) own(ctx context.Context, name string) (instance, error) {
 	var i instance
 	if !validName.MatchString(name) {
-		return i, errMissing
+		return i, ErrMissing
 	}
 	err := m.incus.call(ctx, http.MethodGet, instancePath(name)+"?recursion=1", nil, &i)
 	if isStatus(err, http.StatusNotFound) || (err == nil && i.Config[imageKey] == "") {
-		return i, errMissing
+		return i, ErrMissing
 	}
 	return i, err
 }
@@ -408,10 +409,10 @@ func (m *Manager) Configure(ctx context.Context, name string, limits Limits) err
 	}
 	if i.State != nil {
 		if used := i.State.Disk["root"].Usage; used > uint64(limits.DiskGB)*gib {
-			return InputError(fmt.Sprintf("project đang dùng %.1f GB ổ đĩa, không thể giảm xuống %d GB", float64(used)/gib, limits.DiskGB))
+			return InputError(fmt.Sprintf("The project uses %.1f GB of its disk, so it cannot shrink to %d GB", float64(used)/gib, limits.DiskGB))
 		}
 	}
-	end, err := m.begin(name, job{label: "Đang đổi tài nguyên"})
+	end, err := m.begin(name, job{label: "Changing resources"})
 	if err != nil {
 		return err
 	}
@@ -422,13 +423,13 @@ func (m *Manager) Configure(ctx context.Context, name string, limits Limits) err
 }
 
 func (m *Manager) Start(ctx context.Context, name string) error {
-	return m.act(ctx, name, "Đang bật", func() error { return m.setState(ctx, name, "start", false) })
+	return m.act(ctx, name, "Starting", func() error { return m.setState(ctx, name, "start", false) })
 }
 func (m *Manager) Stop(ctx context.Context, name string) error {
-	return m.act(ctx, name, "Đang dừng", func() error { return m.shutDown(ctx, name) })
+	return m.act(ctx, name, "Stopping", func() error { return m.shutDown(ctx, name) })
 }
 func (m *Manager) Restart(ctx context.Context, name string) error {
-	return m.act(ctx, name, "Đang khởi động lại", func() error {
+	return m.act(ctx, name, "Restarting", func() error {
 		if err := m.shutDown(ctx, name); err != nil {
 			return err
 		}
@@ -438,7 +439,7 @@ func (m *Manager) Restart(ctx context.Context, name string) error {
 
 // Delete removes a project with all its data.
 func (m *Manager) Delete(ctx context.Context, name string) error {
-	return m.act(ctx, name, "Đang xóa", func() error { return m.remove(ctx, name) })
+	return m.act(ctx, name, "Deleting", func() error { return m.remove(ctx, name) })
 }
 
 func (m *Manager) act(ctx context.Context, name, label string, work func() error) error {

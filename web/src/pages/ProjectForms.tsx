@@ -17,10 +17,10 @@ const limitsOf = ({ cpu, memoryGB, diskGB }: Draft): ProjectLimits => ({ cpu: Nu
 
 function LimitFields({ draft, capacity, onChange }: { draft: Draft; capacity: Capacity; onChange: (draft: Draft) => void }) {
   const field = (key: keyof ProjectLimits, label: string, min: number) => (
-    <LabelledField label={label} hint={`${min} đến ${capacity[key]}`} type="number" required min={min} max={capacity[key]} step={1}
+    <LabelledField label={label} hint={`${min} to ${capacity[key]}`} type="number" required min={min} max={capacity[key]} step={1}
       value={draft[key]} onChange={e => onChange({ ...draft, [key]: e.target.value })} />
   )
-  return <div className="grid grid-cols-3 gap-4">{field('cpu', 'CPU', 1)}{field('memoryGB', 'RAM, GB', 1)}{field('diskGB', 'Ổ đĩa, GB', MIN_DISK)}</div>
+  return <div className="grid grid-cols-3 gap-4">{field('cpu', 'CPU', 1)}{field('memoryGB', 'RAM, GB', 1)}{field('diskGB', 'Disk, GB', MIN_DISK)}</div>
 }
 
 interface NewProps { list: ProjectList; onCreate: (project: { name: string; image: string; limits: ProjectLimits }) => void; onClose: () => void }
@@ -31,17 +31,17 @@ export function NewProjectModal({ list: { projects, capacity, images }, onCreate
   const [draft, setDraft] = useState(() => draftOf({ cpu: Math.min(2, capacity.cpu), memoryGB: Math.min(2, capacity.memoryGB), diskGB: Math.min(20, capacity.diskGB) }))
   const toast = useToast()
   const submit = () => {
-    if (!PROJECT_NAME.test(name)) toast('Tên phải bắt đầu bằng chữ thường không dấu, chỉ gồm chữ, số, gạch ngang và không kết thúc bằng gạch ngang.', true)
-    else if (projects.some(project => project.name === name)) toast(`Đã có project tên ${name}.`, true)
+    if (!PROJECT_NAME.test(name)) toast('The name must start with a lowercase letter, use only lowercase letters, digits and hyphens, and not end with a hyphen.', true)
+    else if (projects.some(project => project.name === name)) toast(`A project named ${name} already exists.`, true)
     else onCreate({ name, image, limits: limitsOf(draft) })
   }
   return (
-    <Modal title="Tạo project" size="medium" submitLabel="Tạo" onSubmit={submit} onClose={onClose}>
-      <LabelledField label="Tên" hint="Chữ thường không dấu, số và dấu gạch ngang" placeholder="shop" required maxLength={30} autoComplete="off" autoCapitalize="none" spellCheck={false}
+    <Modal title="Create project" size="medium" submitLabel="Create" onSubmit={submit} onClose={onClose}>
+      <LabelledField label="Name" hint="Lowercase letters, digits and hyphens" placeholder="shop" required maxLength={30} autoComplete="off" autoCapitalize="none" spellCheck={false}
         value={name} onChange={e => setName(e.target.value)} />
-      <LabelledSelect label="Hệ điều hành" options={images.map(({ id, label }) => ({ value: id, name: label }))} value={image} onChange={setImage} />
+      <LabelledSelect label="Operating system" options={images.map(({ id, label }) => ({ value: id, name: label }))} value={image} onChange={setImage} />
       <LimitFields draft={draft} capacity={capacity} onChange={setDraft} />
-      <p>Đổi lại được sau này. Lần đầu dùng một hệ điều hành sẽ mất vài phút để tải về.</p>
+      <p>You can change the resources later. The first use of an operating system takes a few minutes to download it.</p>
     </Modal>
   )
 }
@@ -57,8 +57,8 @@ export function LimitsModal({ project: { name, limits }, capacity, onSaved, onCl
     onClose()
   }
   return (
-    <Modal title={`Đổi tài nguyên của ${name}`} size="medium" submitLabel="Lưu" isPending={isPending} onSubmit={save} onClose={onClose}>
-      <p>Áp dụng ngay, không cần khởi động lại. Ổ đĩa không thể nhỏ hơn phần đang dùng.</p>
+    <Modal title={`Resources of ${name}`} size="medium" submitLabel="Save" isPending={isPending} onSubmit={save} onClose={onClose}>
+      <p>Takes effect at once, without a restart. The disk cannot be smaller than what is in use.</p>
       <LimitFields draft={draft} capacity={capacity} onChange={setDraft} />
     </Modal>
   )

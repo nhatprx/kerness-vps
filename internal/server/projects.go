@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"vps-control/internal/project"
+	"vps-control/internal/store"
 	"vps-control/internal/system"
 )
 
@@ -76,5 +77,12 @@ func (s *server) deleteProject(_ http.ResponseWriter, r *http.Request) (any, err
 	if in.Confirm != name {
 		return nil, badRequest("The project name you typed does not match")
 	}
-	return nil, s.logged(r, "Delete project "+name, func(ctx context.Context) error { return s.Projects.Delete(ctx, name) })
+	if err := s.logged(r, "Delete project "+name, func(ctx context.Context) error { return s.Projects.Delete(ctx, name) }); err != nil {
+		return nil, err
+	}
+	// The project is gone either way, so this is reported on its own.
+	if err := s.Domains.RemoveProject(context.WithoutCancel(r.Context()), name); err != nil {
+		s.Monitor.Event(store.Alert, "Domains of "+name+": "+err.Error(), false)
+	}
+	return nil, nil
 }

@@ -22,7 +22,9 @@ import (
 
 	"github.com/coder/websocket"
 
+	"vps-control/internal/cloudflare"
 	"vps-control/internal/config"
+	"vps-control/internal/domains"
 	"vps-control/internal/dyndns"
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
@@ -57,6 +59,10 @@ var routes = []struct{ method, path string }{
 	{"PUT", "/api/projects/shop"},
 	{"POST", "/api/projects/shop/state"},
 	{"DELETE", "/api/projects/shop"},
+	{"GET", "/api/domains"},
+	{"PUT", "/api/domains/shop.example.com"},
+	{"DELETE", "/api/domains/shop.example.com"},
+	{"DELETE", "/api/domains"},
 	{"GET", "/api/host"},
 	{"PUT", "/api/host"},
 	{"POST", "/api/host/agent"},
@@ -106,10 +112,24 @@ type fakeNames struct{}
 func (fakeNames) State() dyndns.State { return dyndns.State{Name: "vps.example.com", HasToken: true} }
 func (fakeNames) Configure(_ context.Context, name, _ string) error {
 	if name == "bad" {
-		return dyndns.ErrBadName
+		return cloudflare.ErrBadName
 	}
 	return nil
 }
+
+type fakeDomains struct{ *fakeMachine }
+
+func (fakeDomains) State() domains.State { return domains.State{HasToken: true} }
+func (f fakeDomains) Set(_ context.Context, d domains.Domain, _ string) error {
+	return f.record("domain", d)
+}
+func (f fakeDomains) Remove(_ context.Context, name string) error {
+	return f.record("remove domain", name)
+}
+func (f fakeDomains) RemoveProject(_ context.Context, name string) error {
+	return f.record("remove domains of", name)
+}
+func (f fakeDomains) Disconnect(context.Context) error { return f.record("disconnect") }
 
 // fakeMachine records actions instead of running them. Only OpenTerminal is real.
 type fakeMachine struct {
@@ -219,7 +239,7 @@ func newHandler(t *testing.T) *fixture {
 	f := &fixture{t: t, network: &fakeNetwork{host: "vps.test"}, machine: &fakeMachine{}, store: st, pool: fakePool{make(chan struct{})}}
 	ui := fstest.MapFS{"index.html": {Data: []byte("the page")}}
 	f.sites = New(ctx, Parts{
-		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool,
+		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), PasswordHash: passwordHash(), UI: ui,
 	})
 	f.handler = f.sites.Dashboard
@@ -727,7 +747,7 @@ func TestProjects(t *testing.T) {
 	f.expect(400, "POST", "/api/projects/shop/state", `{"verb":"explode"}`)
 	f.expect(400, "DELETE", "/api/projects/shop", `{"confirm":"shoe"}`)
 	f.expect(200, "DELETE", "/api/projects/shop", `{"confirm":"shop"}`)
-	want := []string{"create shop debian/13 {2 3 10}\n", "configure shop {1 2 20}\n", "restart shop\n", "delete shop\n"}
+	want := []string{"create shop debian/13 {2 3 10}\n", "configure shop {1 2 20}\n", "restart shop\n", "delete shop\n", "remove domains of shop\n"}
 	if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
 		t.Errorf("ran %q, want %q", got, want)
 	}
@@ -759,5 +779,19 @@ func TestDynDNS(t *testing.T) {
 	f.expect(200, "PUT", "/api/dyndns", `{"name":"vps.example.com","token":"a-secret-token"}`)
 	if body := f.expect(200, "GET", "/api/events", ""); strings.Contains(body, "a-secret-token") {
 		t.Errorf("the log contains the token: %s", body)
+	}
+}
+
+func TestDomains(t *testing.T) {
+	f := newLoggedInServer(t)
+	f.expect(200, "PUT", "/api/domains/shop.example.com", `{"project":"shop","port":3000,"token":"a-secret-token"}`)
+	f.expect(200, "DELETE", "/api/domains/shop.example.com", "")
+	f.expect(200, "DELETE", "/api/domains", "")
+	want := []string{"domain {shop.example.com shop 3000}\n", "remove domain shop.example.com\n", "disconnect\n"}
+	if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
+		t.Errorf("did %q, want %q", got, want)
+	}
+	if body := f.expect(200, "GET", "/api/events", "") + f.expect(200, "GET", "/api/domains", ""); strings.Contains(body, "a-secret-token") {
+		t.Errorf("an answer contains the token: %s", body)
 	}
 }

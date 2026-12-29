@@ -4,13 +4,13 @@ package dyndns
 
 import (
 	"context"
-	"errors"
 	"net"
 	"net/netip"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"vps-control/internal/cloudflare"
 )
 
 const (
@@ -18,14 +18,6 @@ const (
 	// Also when the address is the same: someone may have changed the record.
 	refreshEvery = 6 * time.Hour
 	callWithin   = 30 * time.Second
-)
-
-var (
-	ErrBadName  = errors.New("This domain name is not valid. A valid example: vps.example.com")
-	ErrBadToken = errors.New("The Cloudflare token is not valid")
-
-	validName  = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
-	validToken = regexp.MustCompile(`^[A-Za-z0-9_-]{20,200}$`)
 )
 
 type Store interface {
@@ -56,7 +48,7 @@ type Updater struct {
 	store   Store
 	network Network
 	notice  func(message string, ok bool)
-	cloud   cloudflare
+	cloud   endpoints
 
 	busy sync.Mutex // one update at a time
 
@@ -69,7 +61,7 @@ type Updater struct {
 
 func New(store Store, network Network, notice func(message string, ok bool)) (*Updater, error) {
 	u := &Updater{store: store, network: network, notice: notice,
-		cloud: cloudflare{api: "https://api.cloudflare.com/client/v4", trace: "https://1.1.1.1/cdn-cgi/trace"}}
+		cloud: endpoints{api: cloudflare.API, trace: "https://1.1.1.1/cdn-cgi/trace"}}
 	return u, store.DynDNS(&u.settings)
 }
 
@@ -102,11 +94,8 @@ func (u *Updater) Configure(ctx context.Context, name, token string) error {
 		next.Token = u.settings.Token
 		u.mu.Unlock()
 	}
-	if !validName.MatchString(name) {
-		return ErrBadName
-	}
-	if !validToken.MatchString(next.Token) {
-		return ErrBadToken
+	if err := cloudflare.Check(name, next.Token); err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, callWithin)
 	defer cancel()

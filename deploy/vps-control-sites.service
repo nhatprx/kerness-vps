@@ -1,0 +1,45 @@
+# The web server for static sites. cloudflared and the dashboard reach it through one socket file per site.
+[Unit]
+Description=Web server for the static sites of VPS Control
+StartLimitIntervalSec=0
+
+[Service]
+User=vps-control-sites
+# The sockets get this group, so that cloudflared can open them. The other one is for reading the sites.
+Group=vps-control-web
+SupplementaryGroups=vps-control-sites
+ExecStart=/usr/local/bin/vps-control serve-sites
+Restart=always
+RestartSec=5
+MemoryMax=512M
+
+# It reads files and answers on its sockets. There is no network, it may write to nothing else, and it does not see the
+# sockets of the projects.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+TemporaryFileSystem=/var/lib/vps-control-web:ro
+BindPaths=/var/lib/vps-control-web/sites
+InaccessiblePaths=-/var/lib/vps-control -/var/lib/incus
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

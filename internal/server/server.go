@@ -56,28 +56,31 @@ type Machine interface {
 
 // Parts is what the dashboard is made of.
 type Parts struct {
-	Network  Network
-	Accounts *accounts.Manager
-	Machine  Machine
-	Projects Projects
-	Windows  Windows
-	DynDNS   DynDNS
-	Pool     Pool
-	Domains  Domains
-	Updates  Updates
-	Store    *store.Store
-	Monitor  *monitor.Monitor
-	UI       fs.FS
+	Network     Network
+	Accounts    *accounts.Manager
+	Machine     Machine
+	Projects    Projects
+	Windows     Windows
+	DynDNS      DynDNS
+	Pool        Pool
+	Domains     Domains
+	StaticSites StaticSites
+	Storage     Storage
+	Updates     Updates
+	Store       *store.Store
+	Monitor     *monitor.Monitor
+	UI          fs.FS
 }
 
 type server struct {
 	Parts
 	sessions *sessions
 	requests requests
+	previews previews
 }
 
 // Sites are the handlers of the tunnel's ports.
-type Sites struct{ Dashboard, PoolUI, PoolAPI http.Handler }
+type Sites struct{ Dashboard, PoolUI, PoolAPI, Previews http.Handler }
 
 // New builds the handlers. Sessions and open sockets end when ctx does.
 func New(ctx context.Context, parts Parts) Sites { return build(ctx, parts).sites() }
@@ -102,6 +105,7 @@ func (s *server) sites() Sites {
 		Dashboard: s.guard(http.NewCrossOriginProtection().Handler(public)),
 		PoolUI:    s.poolUI(),
 		PoolAPI:   s.whileAllowed(s.ownersDevice, s.Pool.API()),
+		Previews:  s.whileAllowed(s.ownersDevice, http.HandlerFunc(s.preview)),
 	}
 }
 
@@ -135,9 +139,29 @@ func (s *server) routes() *router {
 	private.handle("POST /api/projects/{project}/state", onProject(accounts.Manage), api(s.setProjectState))
 	private.handle("DELETE /api/projects/{project}", ownerOnly, api(s.deleteProject))
 	private.handle("GET /api/domains", anyMember, api(s.domains))
-	private.handle("PUT /api/projects/{project}/domains/{domain}", onProject(accounts.Manage), api(s.setDomain))
-	private.handle("DELETE /api/projects/{project}/domains/{domain}", onProject(accounts.Manage), api(s.removeDomain))
+	private.handle("PUT /api/projects/{project}/domains/{domain}", ownerOnly, api(s.setDomain)) // a name of the owner's in wrong hands could host a fake page
+	private.handle("DELETE /api/projects/{project}/domains/{domain}", ownerOnly, api(s.removeDomain))
 	private.handle("DELETE /api/domains", ownerOnly, api(s.disconnectDomains))
+	private.handle("GET /api/sites", ownerOnly, api(s.listSites))
+	private.handle("POST /api/sites", ownerOnly, api(s.createSite))
+	private.handle("PUT /api/sites/{name}", ownerOnly, api(s.updateSite))
+	private.handle("DELETE /api/sites/{name}", ownerOnly, api(s.deleteSite))
+	private.handle("POST /api/sites/{name}/deploy", ownerOnly, api(s.deploySite))
+	private.handle("POST /api/sites/{name}/live", ownerOnly, api(s.goToDeployment))
+	private.handle("GET /api/sites/{name}/log", ownerOnly, api(s.siteLog))
+	private.handle("GET /api/sites/{name}/open", ownerOnly, http.HandlerFunc(s.openSite))
+	private.handle("PUT /api/sites/{name}/domains/{domain}", ownerOnly, api(s.setSiteDomain))
+	private.handle("DELETE /api/sites/{name}/domains/{domain}", ownerOnly, api(s.removeSiteDomain))
+	private.handle("GET /api/storage", ownerOnly, api(s.storage))
+	private.handle("POST /api/storage/buckets", ownerOnly, api(s.createBucket))
+	private.handle("PUT /api/storage/buckets/{name}", ownerOnly, api(s.configureBucket))
+	private.handle("DELETE /api/storage/buckets/{name}", ownerOnly, api(s.deleteBucket))
+	private.handle("POST /api/storage/keys", ownerOnly, api(s.createStorageKey))
+	private.handle("PUT /api/storage/keys/{id}", ownerOnly, api(s.setStorageRights))
+	private.handle("DELETE /api/storage/keys/{id}", ownerOnly, api(s.deleteStorageKey))
+	private.handle("PUT /api/storage/domains/{domain}", ownerOnly, api(s.setStorageDomain))
+	private.handle("DELETE /api/storage/domains/{domain}", ownerOnly, api(s.removeStorageDomain))
+	private.handle("PUT /api/projects/{project}/storage", ownerOnly, api(s.setProjectStorage))
 	private.handle("GET /api/host", ownerOnly, api(s.hostState))
 	private.handle("PUT /api/host", ownerOnly, api(s.configureHost))
 	private.handle("POST /api/host/agent", ownerOnly, api(s.replaceAgent))

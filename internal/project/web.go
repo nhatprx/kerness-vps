@@ -36,21 +36,11 @@ func webGroup() (string, error) {
 // only cloudflared may open the file.
 func (m *Manager) SetPorts(ctx context.Context, name string, ports []int) error {
 	return m.act(ctx, name, "Changing domains", func() error {
-		var now struct {
-			Architecture string                       `json:"architecture"`
-			Config       map[string]string            `json:"config"`
-			Description  string                       `json:"description"`
-			Devices      map[string]map[string]string `json:"devices"`
-			Ephemeral    bool                         `json:"ephemeral"`
-			Profiles     []string                     `json:"profiles"`
-			Stateful     bool                         `json:"stateful"`
-		}
-		if err := m.incus.call(ctx, http.MethodGet, instancePath(name), nil, &now); err != nil {
-			return err
-		}
-		devices := maps.Clone(now.Devices)
-		maps.DeleteFunc(devices, func(device string, _ map[string]string) bool { return strings.HasPrefix(device, webDevice) })
-		if len(ports) > 0 {
+		return m.changeDevices(ctx, name, func(devices map[string]map[string]string) error {
+			maps.DeleteFunc(devices, func(device string, _ map[string]string) bool { return strings.HasPrefix(device, webDevice) })
+			if len(ports) == 0 {
+				return nil
+			}
 			group, err := m.webGroup()
 			if err != nil {
 				return err
@@ -62,12 +52,33 @@ func (m *Manager) SetPorts(ctx context.Context, name string, ports []int) error 
 					"uid": "0", "gid": group, "mode": "0660",
 				}
 			}
-		}
-		if maps.EqualFunc(devices, now.Devices, maps.Equal) {
 			return nil
-		}
-		now.Devices = devices
-		// PATCH cannot take a device away.
-		return m.incus.call(ctx, http.MethodPut, instancePath(name), now, nil)
+		})
 	})
+}
+
+// changeDevices keeps everything else about a project as it is.
+func (m *Manager) changeDevices(ctx context.Context, name string, change func(devices map[string]map[string]string) error) error {
+	var now struct {
+		Architecture string                       `json:"architecture"`
+		Config       map[string]string            `json:"config"`
+		Description  string                       `json:"description"`
+		Devices      map[string]map[string]string `json:"devices"`
+		Ephemeral    bool                         `json:"ephemeral"`
+		Profiles     []string                     `json:"profiles"`
+		Stateful     bool                         `json:"stateful"`
+	}
+	if err := m.incus.call(ctx, http.MethodGet, instancePath(name), nil, &now); err != nil {
+		return err
+	}
+	devices := maps.Clone(now.Devices)
+	if err := change(devices); err != nil {
+		return err
+	}
+	if maps.EqualFunc(devices, now.Devices, maps.Equal) {
+		return nil
+	}
+	now.Devices = devices
+	// PATCH cannot take a device away.
+	return m.incus.call(ctx, http.MethodPut, instancePath(name), now, nil)
 }

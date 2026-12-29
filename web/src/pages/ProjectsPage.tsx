@@ -47,17 +47,16 @@ export function ProjectsPage({ me: { isOwner, rights } }: { me: Me }) {
       title: `Delete project ${name}?`, button: 'Delete', isDanger: true, typeName: name,
       text: 'This Linux machine and all data in it are deleted for good. This cannot be undone.',
     }, () => start(`/projects/${name}`, 'DELETE', { confirm: name })) }
-    if (state === 'stopped') return [...(isOwner ? [limits] : []), domains, { name: 'Start', onSelect: () => setState(name, 'start') }, ...(isOwner ? [remove] : [])]
+    if (state === 'stopped') return [...(isOwner ? [limits, domains] : []), { name: 'Start', onSelect: () => setState(name, 'start') }, ...(isOwner ? [remove] : [])]
     return [
       ...(state === 'running' ? [{ name: 'Terminal', onSelect: () => { location.hash = `terminal/${name}` } }] : []),
-      ...(isOwner ? [limits] : []),
-      domains,
+      ...(isOwner ? [limits, domains] : []),
       { name: 'Restart', onSelect: () => ask({ title: `Restart ${name}?`, text: 'All apps in this project are interrupted for a moment.', button: 'Restart' }, () => setState(name, 'restart')) },
       { name: 'Stop', onSelect: () => ask({ title: `Stop ${name}?`, text: 'All apps in this project stop until you start it again. The data is kept.', button: 'Stop' }, () => setState(name, 'stop')) },
       ...(isOwner ? [remove] : []),
     ]
   }
-  const lost = web?.domains.filter(({ project }) => !data.projects.some(({ name }) => name === project)) ?? []
+  const lost = web?.domains.filter(({ project }) => project && !data.projects.some(({ name }) => name === project)) ?? []
   const create = <Button look="primary" onClick={() => setIsCreating(true)}>Create project</Button>
   return (
     <>
@@ -94,7 +93,7 @@ export function ProjectsPage({ me: { isOwner, rights } }: { me: Me }) {
         ]} />
       {isCreating && <NewProjectModal list={data} onClose={() => setIsCreating(false)} onCreate={project => { setIsCreating(false); start('/projects', 'POST', project) }} />}
       {changing && <LimitsModal project={changing} capacity={data.capacity} onClose={() => setChanging(null)} onSaved={reload} />}
-      {publishing && web && <DomainsModal isOwner={isOwner} project={publishing} state={web} onChanged={reloadWeb} onClose={() => setPublishing(null)} />}
+      {publishing && web && <DomainsModal target={{ project: publishing }} state={web} onChanged={reloadWeb} onClose={() => setPublishing(null)} />}
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
     </>
   )

@@ -43,7 +43,7 @@ func (s *server) newRouter() *router {
 
 func (rt *router) handle(pattern string, allowed rule, handler http.Handler) {
 	rt.routes[pattern] = allowed
-	rt.mux.Handle(pattern, rt.server.whileAllowed(rt.server.signedIn(allowed), rt.server.unlessOnTrial(handler)))
+	rt.mux.Handle(pattern, rt.server.whileAllowed(rt.server.signedIn(allowed), rt.server.unlessUpdating(handler)))
 }
 
 var (

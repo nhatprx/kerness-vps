@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"vps-control/internal/github"
+	"vps-control/internal/deploykey"
 )
 
 const (
@@ -78,9 +78,13 @@ func New(dir string, store Store, begin func(ctx context.Context, unit string) e
 }
 
 func (u *Updater) State() (State, error) {
-	public, err := github.PublicKey(u.keyFile())
-	if err != nil {
-		return State{}, err
+	public := ""
+	if exists(u.keyFile()) {
+		key, err := deploykey.Open(u.keyFile())
+		if err != nil {
+			return State{}, err
+		}
+		public = key.Public
 	}
 	run, isRunning, err := u.progress()
 	if err != nil {
@@ -118,11 +122,22 @@ func (u *Updater) progress() (run *Status, isRunning bool, err error) {
 	return run, run != nil && !run.ended() && time.Since(time.UnixMilli(run.At)) < endsWithin, nil
 }
 
-// IsOnTrial says that this version still has to prove itself. If it goes, the data goes back too, so changes have to wait:
-// a device that was just deleted would be let in again.
-func (u *Updater) IsOnTrial() bool {
-	run, isRunning, err := u.progress()
-	return err == nil && isRunning && (run.Stage == Switching || run.Stage == Checking)
+// IsRunning says that changes have to wait. Work that has begun would be cut off when the dashboard stops. And if the new
+// version does not work, the data goes back too: a device that was just deleted would be let in again.
+func (u *Updater) IsRunning() bool {
+	_, isRunning, err := u.progress()
+	return err == nil && isRunning
+}
+
+// WaitForEnd returns when no update is running, or when ctx ends.
+func (u *Updater) WaitForEnd(ctx context.Context) {
+	for u.IsRunning() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(followEvery):
+		}
+	}
 }
 
 // Check looks for a new version now.
@@ -132,9 +147,6 @@ func (u *Updater) Check(ctx context.Context) error {
 	release, err := u.fetch.latest(ctx)
 	if ctx.Err() != nil {
 		return ctx.Err()
-	}
-	if errors.Is(err, github.ErrNoAccess) {
-		err = errors.New("GitHub does not let the VPS read " + repository + ". While this repository is private, it needs the deploy key of the VPS")
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -197,10 +209,10 @@ func (u *Updater) keyFile() string { return filepath.Join(u.dir, keyFile) }
 func (u *Updater) CreateKey() error {
 	u.checking.Lock()
 	defer u.checking.Unlock()
-	if _, err := os.Lstat(u.keyFile()); err == nil {
+	if exists(u.keyFile()) {
 		return ErrHasKey
 	}
-	_, err := github.NewKey(u.keyFile())
+	_, err := deploykey.Open(u.keyFile())
 	return err
 }
 

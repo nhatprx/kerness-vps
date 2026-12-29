@@ -11,7 +11,7 @@ import (
 // Updates brings the VPS to a new version. All of this is for the owner only.
 type Updates interface {
 	State() (update.State, error)
-	IsOnTrial() bool
+	IsRunning() bool
 	Check(ctx context.Context) error
 	Start(ctx context.Context, version string) error
 	CreateKey() error
@@ -34,6 +34,12 @@ func (s *server) startUpdate(_ http.ResponseWriter, r *http.Request) (any, error
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
+	}
+	if s.Projects.IsBusy() {
+		return nil, failure{http.StatusConflict, "The VPS is working on a project. Wait until it is done, then update"}
+	}
+	if s.StaticSites.IsBuilding() {
+		return nil, failure{http.StatusConflict, "The VPS is building a site. Wait until it is done, then update"}
 	}
 	// Not logged when it is refused: the page shows the reason, and the version may be any text.
 	if err := s.Updates.Start(context.WithoutCancel(r.Context()), in.Version); err != nil {
@@ -59,11 +65,10 @@ func (s *server) deleteUpdateKey(_ http.ResponseWriter, r *http.Request) (any, e
 	return s.Updates.State()
 }
 
-// unlessOnTrial holds changes back until this version has proved itself. When it does not, all data goes back to how it
-// was before the update, and a device or a right that was taken away in the meantime would be there again.
-func (s *server) unlessOnTrial(next http.Handler) http.Handler {
+// unlessUpdating holds changes back until the update has ended, see Updater.IsRunning.
+func (s *server) unlessUpdating(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.URL.Path != "/api/logout" && s.Updates.IsOnTrial() {
+		if r.Method != http.MethodGet && r.URL.Path != "/api/logout" && s.Updates.IsRunning() {
 			fail(w, failure{http.StatusServiceUnavailable, "The update is not finished yet. Try again in a minute"})
 			return
 		}

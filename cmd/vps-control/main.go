@@ -27,6 +27,8 @@ import (
 	"vps-control/internal/pool"
 	"vps-control/internal/project"
 	"vps-control/internal/server"
+	"vps-control/internal/sites"
+	"vps-control/internal/storage"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
 	"vps-control/internal/tunnel"
@@ -38,7 +40,7 @@ func main() {
 	log.SetFlags(0) // journald adds timestamps
 	dir := flag.String("data", "/var/lib/vps-control", "thư mục dữ liệu")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "Cách dùng: %s [tùy chọn] setup|serve\n", os.Args[0])
+		fmt.Fprintf(flag.CommandLine.Output(), "Cách dùng: %s [tùy chọn] setup|serve|serve-sites\n", os.Args[0])
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -62,6 +64,8 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case "serve-sites": // a service of its own, see deploy/vps-control-sites.service
+		err = sites.Serve(ctx, sites.Public, sites.Sockets)
 	default:
 		flag.Usage()
 		os.Exit(2)
@@ -157,7 +161,8 @@ func serve(ctx context.Context, dir string) error {
 	listener, err1 := tun.HTTP()
 	poolListener, err2 := tun.Pool()
 	apiListener, err3 := tun.PoolAPI()
-	if err := errors.Join(err1, err2, err3); err != nil {
+	previewListener, err4 := tun.Sites()
+	if err := errors.Join(err1, err2, err3, err4); err != nil {
 		return err
 	}
 
@@ -189,6 +194,12 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	files, err := storage.New(st, projects, storage.Garage{
+		Token: filepath.Join(dir, storage.TokenFile), Program: storage.Program, Admin: storage.AdminSocket, Act: machine.ServiceAction,
+	}, notice)
+	if err != nil {
+		return err
+	}
 	people, err := accounts.New(st, cfg.PasswordHash, func(hash string) error {
 		cfg.PasswordHash = hash
 		return config.Save(dir, cfg)
@@ -196,16 +207,26 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	static, err := sites.New(st, projects, filepath.Join(dir, "sites"), sites.Public, notice)
+	if err != nil {
+		return err
+	}
 	mon = monitor.New(name, st, machine, windows)
-	sites := server.New(ctx, server.Parts{
-		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs, Updates: updates,
+	handlers := server.New(ctx, server.Parts{
+		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs, StaticSites: static, Storage: files, Updates: updates,
 		Pool: pool.New(pool.UIAddress, pool.APIAddress), Store: st, Monitor: mon, Accounts: people, UI: ui,
 	})
 	monitoring := make(chan struct{})
 	go func() { defer close(monitoring); mon.Run(ctx) }()
-	go names.Run(ctx)
-	go webs.Run(ctx)
 	go updates.Run(ctx)
+	go func() {
+		// What these change is outside of the data, so it would not go back if this version has to.
+		updates.WaitForEnd(ctx)
+		go names.Run(ctx)
+		go webs.Run(ctx)
+		go static.Run(ctx)
+		go files.Run(ctx)
+	}()
 	if dir := os.Getenv("RUNTIME_DIRECTORY"); dir != "" { // only as a service
 		go func() {
 			err := update.ServeHealth(ctx, dir, func(ctx context.Context) error {
@@ -222,10 +243,11 @@ func serve(ctx context.Context, dir string) error {
 			log.Printf("SSH qua WireGuard dừng: %v", err)
 		}
 	}()
-	go serveHTTP(ctx, poolListener, sites.PoolUI)
-	go serveHTTP(ctx, apiListener, sites.PoolAPI)
+	go serveHTTP(ctx, poolListener, handlers.PoolUI)
+	go serveHTTP(ctx, apiListener, handlers.PoolAPI)
+	go serveHTTP(ctx, previewListener, handlers.Previews)
 	log.Printf("Đang chờ thiết bị ở cổng UDP %d", tunnel.Port)
-	err = serveHTTP(ctx, listener, sites.Dashboard)
+	err = serveHTTP(ctx, listener, handlers.Dashboard)
 	stop()
 	<-monitoring
 	if errors.Is(err, http.ErrServerClosed) {

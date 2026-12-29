@@ -14,12 +14,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"vps-control/internal/deploykey"
 )
 
 const (
@@ -229,6 +232,7 @@ func newVPS(t *testing.T, release Release, archive []byte, key ed25519.PrivateKe
 			v.cut()
 			v.write(unitFolder+"vps-control-more.service", "more")
 			v.write("/usr/local/lib/vps-control/tool", "new tool")
+			_ = os.Remove(v.path(unitFolder + "vps-control-gone.service"))
 		case name == "sh":
 			v.write(unitFolder+dashboardUnit, "new unit")
 			v.cut()
@@ -253,6 +257,7 @@ func newVPS(t *testing.T, release Release, archive []byte, key ed25519.PrivateKe
 	}
 	for path, text := range map[string]string{
 		unitFolder + dashboardUnit: "old unit /usr/local/bin/vps-control", unitFolder + "vps-control-web.service": "old web", unitFolder + "vps-control-firewall.service": "firewall",
+		unitFolder + sitesUnit: "sites /usr/local/bin/vps-control", unitFolder + "vps-control-gone.service": "gone",
 		unitFolder + recoverUnit: "recover", program: oldVersion, "/usr/local/lib/vps-control/tool": "old tool",
 		"/etc/sudoers.d/vps-control": "rule", dataFolder + "/dashboard.db": "old data", folder + "/x": "",
 	} {
@@ -334,9 +339,15 @@ func TestUpdateAndGoingBack(t *testing.T) {
 		if !v.started || exists(v.previous()) {
 			t.Error("not finished")
 		}
-		for _, call := range v.calls {
-			if strings.Contains(call, "stop vps-control-firewall") {
-				t.Errorf("stopped a unit that did not change: %s", call)
+		all := strings.Join(v.calls, "\n")
+		for _, unit := range []string{"vps-control-firewall.service", sitesUnit} {
+			if strings.Contains(all, "stop "+unit) || strings.Contains(all, "restart --no-block vps-control-firewall") {
+				t.Errorf("a unit that did not change was away: %s", all)
+			}
+		}
+		for _, call := range []string{"systemctl restart --no-block " + sitesUnit, "systemctl enable vps-control-gone.service", "systemctl disable --now vps-control-more.service"} {
+			if strings.Contains(all, call) != broken {
+				t.Errorf("broken %v, %s: %s", broken, call, all)
 			}
 		}
 	}
@@ -558,17 +569,17 @@ func TestDeployKey(t *testing.T) {
 	}
 }
 
-// What install.sh needs has to be in the installer too, and in the list of files that an update can put back.
-func TestUnitsAreShippedAndCanBePutBack(t *testing.T) {
-	installer, err := os.ReadFile("../../cmd/vps-setup/install.go")
+// Every unit is shipped, but install.sh has to install it, and its name decides whether an update can put it back.
+func TestUnitsAreInstalledAndCanBePutBack(t *testing.T) {
+	script, err := os.ReadFile("../../deploy/install.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
 	units, _ := filepath.Glob("../../deploy/*.service")
 	for _, path := range units {
 		name := filepath.Base(path)
-		if !strings.Contains(string(installer), `"`+name+`"`) {
-			t.Errorf("%s is not in the list in cmd/vps-setup/install.go", name)
+		if !strings.Contains(string(script), name) {
+			t.Errorf("install.sh does not install %s", name)
 		}
 		if !strings.HasPrefix(name, "vps-control") {
 			t.Errorf("%s has to start with vps-control", name)
@@ -576,5 +587,31 @@ func TestUnitsAreShippedAndCanBePutBack(t *testing.T) {
 	}
 	if len(units) == 0 {
 		t.Error("no units")
+	}
+}
+
+func TestReadGetsOneFileOfABranch(t *testing.T) {
+	origin := t.TempDir()
+	want := "\x00 not text \n\n"
+	for name, text := range map[string]string{ManifestFile: want, ".gitattributes": ManifestFile + " export-ignore\n"} {
+		if err := os.WriteFile(filepath.Join(origin, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "vps-latest"}, {"add", "."}, {"-c", "user.name=x", "-c", "user.email=x@example.com", "commit", "-qm", "x"}} {
+		if out, err := exec.Command("git", append([]string{"-C", origin}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	source := deploykey.Repository{Address: "file://" + origin}
+	var got bytes.Buffer
+	if err := read(t.Context(), source, "refs/heads/vps-latest", ManifestFile, &got); err != nil || got.String() != want {
+		t.Errorf("%q, %v", got.String(), err)
+	}
+	if err := read(t.Context(), source, "refs/heads/vps-latest", ManifestFile, &limited{&got, 5}); err == nil {
+		t.Error("took more than allowed")
+	}
+	if err := read(t.Context(), source, "refs/heads/vps-latest", "missing", &got); err == nil {
+		t.Error("found a file that is not there")
 	}
 }

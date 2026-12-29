@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"time"
 	"unsafe"
@@ -211,13 +212,16 @@ func writeDisk(image, disk string) error {
 
 func programsForVPS() (map[string][]byte, error) {
 	files := map[string][]byte{}
-	for _, name := range []string{"vps-control", "install.sh", "vps-control.service", "vps-control-firewall.service", "vps-control-web.service",
-		"vps-control-update@.service", "vps-control-recover.service"} {
-		raw, err := payload.ReadFile("payload/" + name)
+	units, err := fs.Glob(payload, "payload/*.service")
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range append([]string{"payload/vps-control", "payload/install.sh"}, units...) {
+		raw, err := payload.ReadFile(name)
 		if err != nil {
 			return nil, err
 		}
-		files[name] = raw
+		files[path.Base(name)] = raw
 	}
 	return files, nil
 }

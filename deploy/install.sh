@@ -31,6 +31,7 @@ dashboard() {
   mv /usr/local/bin/vps-control.new /usr/local/bin/vps-control
   install -d -m 700 -o "$user" -g "$(id -gn "$user")" /var/lib/vps-control
   systemctl enable -q vps-control
+  unit vps-control-sites.service changed || true # after its program, so the sites are away for a moment only
   sync # or a power cut in the next half minute leaves empty files behind
 }
 if [ "$step" = dashboard ]; then
@@ -55,12 +56,12 @@ if ! command -v incus >/dev/null || ! command -v zpool >/dev/null; then
   apt-get update -qq
   apt-get -o DPkg::Lock::Timeout=300 install -y -qq incus zfsutils-linux iptables >/dev/null
 fi
-# These get new versions from GitHub. The rest of the VPS works without them.
+# These get new versions of the dashboard and the code of static sites from GitHub. The rest of the VPS works without them.
 if ! command -v git >/dev/null || ! command -v ssh >/dev/null; then
   echo "Installing git…"
   export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
   { apt-get update -qq && apt-get -o DPkg::Lock::Timeout=300 install -y -qq git openssh-client >/dev/null; } ||
-    echo "Could not install git, so the dashboard cannot update itself yet. Run this again later." >&2
+    echo "Could not install git, so sites and updates from the dashboard do not work yet. Run this again later." >&2
 fi
 # By default ZFS caches in up to half of the memory, and then Windows never gets it back.
 cache=$((1024 * 1024 * 1024))
@@ -105,9 +106,66 @@ cmp -s $resolv.new $resolv || changed=yes
 mv $resolv.new $resolv
 unit vps-control-web.service "$changed" || true
 
+# Garage is the S3 server of Storage. Its makers publish no checksums. These are of the files at garagehq.deuxfleurs.fr,
+# which are the same as in their image dxflrs/garage on Docker Hub. An update that fails brings the old Garage back, but not
+# the old form of what it stores: before a new one, check that the old one still reads that.
+version=2.6.0
+case $(uname -m) in
+  x86_64) arch=x86_64 sum=c270bd65431ca32f0b0d5df23bab71e3b64a08517fdf9037968f146ed17c51c7 ;;
+  *) arch=aarch64 sum=529903efab83da4a0284e66891edcec6491af26e2dacca148f860245d39e7ff4 ;;
+esac
+getent passwd vps-control-storage >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin vps-control-storage
+install -d -m 700 -o vps-control-storage -g vps-control-storage /var/lib/vps-control-storage
+program=/usr/local/lib/vps-control/garage
+changed=
+if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
+  echo "Downloading Garage…"
+  if curl -fsSL --retry 3 --connect-timeout 20 --speed-limit 1000 --speed-time 60 -o "$program.new" "https://garagehq.deuxfleurs.fr/_releases/v$version/$arch-unknown-linux-musl/garage" &&
+    echo "$sum  $program.new" | sha256sum -c --status; then
+    chmod 755 "$program.new"
+    mv "$program.new" "$program"
+    changed=yes
+  else
+    rm -f "$program.new"
+    echo "Could not install Garage, so Storage does not work yet. Run this again later." >&2
+  fi
+fi
+# The fsync settings and SQLite are what makes it survive a power cut. Everybody on the VPS may open the S3 socket, where
+# each request needs a key. The admin socket is for the dashboard, through its group.
+config=/usr/local/lib/vps-control/garage.toml
+cat >$config.new <<'CONFIG'
+metadata_dir = "/var/lib/vps-control-storage/meta"
+data_dir = "/var/lib/vps-control-storage/data"
+db_engine = "sqlite"
+metadata_fsync = true
+data_fsync = true
+compression_level = "none"
+block_ram_buffer_max = "64MiB"
+replication_factor = 1
+rpc_bind_addr = "127.0.0.1:3901"
+rpc_public_addr = "127.0.0.1:3901"
+
+[s3_api]
+s3_region = "garage"
+api_bind_addr = "/run/vps-control-storage/s3.sock"
+
+[admin]
+api_bind_addr = "/run/vps-control-storage/admin.sock"
+CONFIG
+chmod 644 $config.new
+cmp -s $config.new $config || changed=yes
+mv $config.new $config
+unit vps-control-storage.service "$changed" || true
+
 if ufw status 2>/dev/null | grep -q "^Status: active"; then ufw allow 51820/udp >/dev/null; fi
 
-for group in docker incus-admin systemd-journal; do
+# The dashboard writes the static sites, and a user without any rights serves them.
+getent passwd vps-control-sites >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin vps-control-sites
+install -d -m 2750 -o "$user" -g vps-control-sites /var/lib/vps-control-sites
+install -d -m 750 -o vps-control-sites -g vps-control-web /var/lib/vps-control-web/sites
+
+# vps-control-web lets the dashboard show a site that has no domain yet.
+for group in docker incus-admin systemd-journal vps-control-storage vps-control-web; do
   if getent group "$group" >/dev/null; then usermod -aG "$group" "$user"; fi
 done
 

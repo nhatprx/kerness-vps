@@ -120,11 +120,17 @@ func (f fakeDomains) Remove(_ context.Context, project, name string) error {
 func (f fakeDomains) RemoveProject(_ context.Context, name string) error {
 	return f.record("remove domains of", name)
 }
+func (f fakeDomains) RemoveOfSite(_ context.Context, site, name string) error {
+	return f.record("remove domain of site", site, name)
+}
+func (f fakeDomains) RemoveSite(_ context.Context, name string) error {
+	return f.record("remove domains of site", name)
+}
 func (f fakeDomains) Disconnect(context.Context) error { return f.record("disconnect") }
 
 type fakeUpdates struct{ *fakeMachine }
 
-func (f fakeUpdates) IsOnTrial() bool { return f.onTrial }
+func (f fakeUpdates) IsRunning() bool { return f.isUpdating }
 
 func (fakeUpdates) State() (update.State, error) {
 	return update.State{Current: "2026.12.01-0000", DeployKey: "ssh-ed25519 public"}, nil
@@ -141,10 +147,12 @@ func (fakeUpdates) DeleteKey() error { return nil }
 
 // fakeMachine records actions instead of running them. Only OpenTerminal is real.
 type fakeMachine struct {
-	real    system.Machine
-	mu      sync.Mutex
-	actions []string
-	onTrial bool
+	real       system.Machine
+	mu         sync.Mutex
+	actions    []string
+	isUpdating bool
+	isBusy     bool // with a project
+	isBuilding bool // a site
 }
 
 func (f *fakeMachine) record(parts ...any) error {
@@ -193,6 +201,7 @@ type fakeProjects struct{ *fakeMachine }
 func (fakeProjects) List(context.Context) (project.List, error) {
 	return project.List{Projects: []project.Project{{Name: "bank"}, {Name: "blog"}, {Name: "shop"}}, Capacity: project.Capacity{CPU: 77}}, nil
 }
+func (f fakeProjects) IsBusy() bool { return f.isBusy }
 func (f fakeProjects) Create(_ context.Context, name, image string, l project.Limits) error {
 	if name == "" {
 		return project.ErrBadName
@@ -206,6 +215,9 @@ func (f fakeProjects) Start(_ context.Context, name string) error   { return f.r
 func (f fakeProjects) Stop(_ context.Context, name string) error    { return f.record("stop", name) }
 func (f fakeProjects) Restart(_ context.Context, name string) error { return f.record("restart", name) }
 func (f fakeProjects) Delete(_ context.Context, name string) error  { return f.record("delete", name) }
+func (f fakeProjects) SetStorage(_ context.Context, name string, on bool) error {
+	return f.record("storage of", name, on)
+}
 func (f fakeProjects) Shell(_ context.Context, name string) ([]string, error) {
 	return []string{"sh", "-c", "echo shell of " + name + "; cat"}, nil
 }
@@ -255,7 +267,7 @@ func newHandler(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.server = build(ctx, Parts{
-		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, Updates: fakeUpdates{f.machine},
+		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Storage: fakeStorage{f.machine}, Updates: fakeUpdates{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, UI: ui,
 	})
 	f.sites = f.server.sites()
@@ -773,7 +785,7 @@ func TestDomains(t *testing.T) {
 	f.expect(200, "PUT", "/api/projects/shop/domains/shop.example.com", `{"port":3000,"token":"a-secret-token"}`)
 	f.expect(200, "DELETE", "/api/projects/shop/domains/shop.example.com", "")
 	f.expect(200, "DELETE", "/api/domains", "")
-	want := []string{"domain {shop.example.com shop 3000}\n", "remove domain shop shop.example.com\n", "disconnect\n"}
+	want := []string{"domain {shop.example.com shop 3000 false }\n", "remove domain shop shop.example.com\n", "disconnect\n"}
 	if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
 		t.Errorf("did %q, want %q", got, want)
 	}
@@ -787,6 +799,11 @@ func TestUpdate(t *testing.T) {
 	f.expect(400, "POST", "/api/update", `{"version":"2026.12.28-0000"}`)
 	f.expect(400, "POST", "/api/update/key", "")
 	f.expect(200, "POST", "/api/update/check", "") // a failed check is part of the state
+	for _, isBusy := range []*bool{&f.machine.isBusy, &f.machine.isBuilding} {
+		*isBusy = true
+		f.expect(409, "POST", "/api/update", `{"version":"2026.12.29-1030"}`)
+		*isBusy = false
+	}
 	f.expect(200, "POST", "/api/update", `{"version":"2026.12.29-1030"}`)
 	if got, want := f.machine.recorded(), []string{"update 2026.12.29-1030\n"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("ran %q, want %q", got, want)
@@ -794,9 +811,9 @@ func TestUpdate(t *testing.T) {
 }
 
 // Going back to the old version would undo these, such as the removal of a device.
-func TestNoChangesWhileAnUpdateIsOnTrial(t *testing.T) {
+func TestNoChangesWhileAnUpdateIsRunning(t *testing.T) {
 	f := newLoggedInServer(t)
-	f.machine.onTrial = true
+	f.machine.isUpdating = true
 	for _, r := range f.routes() {
 		if r.method != "GET" && r.path != "/api/logout" {
 			f.expect(503, r.method, r.path, "{}")

@@ -2,7 +2,8 @@
 [Unit]
 Description=Recovery after an interrupted update of VPS Control
 StartLimitIntervalSec=0
-Before=vps-control.service vps-control-web.service vps-control-firewall.service
+# All other units. It does not matter when one of them is not there.
+Before=vps-control.service vps-control-firewall.service vps-control-web.service vps-control-sites.service vps-control-storage.service vps-control-pool.service
 
 [Service]
 Type=oneshot

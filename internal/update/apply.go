@@ -34,6 +34,7 @@ const (
 	dataFolder    = "/var/lib/vps-control"
 	program       = "/usr/local/bin/vps-control"
 	dashboardUnit = "vps-control.service"
+	sitesUnit     = "vps-control-sites.service" // the same program
 	recoverUnit   = "vps-control-recover.service"
 	unitFolder    = "/etc/systemd/system/"
 
@@ -146,6 +147,7 @@ func (r root) apply(ctx context.Context, version string) error {
 		if err := r.undo(ctx, s); err != nil {
 			return err
 		}
+		unlock() // the owner may try again already
 		if err := r.works(ctx, r.installed); err != nil {
 			return fmt.Errorf("The old version is back, but does not work: %w", err)
 		}
@@ -372,7 +374,9 @@ func (r root) undo(ctx context.Context, s Status) error {
 		}
 	}
 
-	// The new units stop before they are replaced: only they know what they have set up.
+	// The new units stop before they are replaced: only they know what they have set up. A unit that stays as it is, with
+	// another program, only restarts at the end, so that sites and domains are away for a moment and not for all of this.
+	var restart []string
 	hasData := exists(r.previous("data"))
 	for _, path := range now {
 		unit, ok := r.unit(path)
@@ -380,8 +384,10 @@ func (r root) undo(ctx context.Context, s Status) error {
 		case !ok:
 		case !slices.Contains(before, path):
 			_ = r.systemctl(ctx, "disable", "--now", unit)
-		case unit == dashboardUnit && hasData, r.isAffected(path, changed):
+		case unit == dashboardUnit && hasData, slices.Contains(changed, path):
 			_ = r.systemctl(ctx, "stop", unit)
+		case r.isAffected(path, changed):
+			restart = append(restart, unit)
 		}
 	}
 	var errs []error
@@ -416,8 +422,15 @@ func (r root) undo(ctx context.Context, s Status) error {
 	// At the start of the VPS the dashboard waits for this program, so this program must not wait for the dashboard.
 	for _, path := range before {
 		if unit, ok := r.unit(path); ok {
+			if !slices.Contains(now, path) { // the new version did not have it any more
+				_ = r.systemctl(ctx, "enable", unit)
+			}
+			verb := "start"
+			if slices.Contains(restart, unit) {
+				verb = "restart"
+			}
 			if state, _ := r.run(ctx, "systemctl", "is-enabled", unit); strings.TrimSpace(state) == "enabled" {
-				err = errors.Join(err, r.systemctl(ctx, "start", "--no-block", unit))
+				err = errors.Join(err, r.systemctl(ctx, verb, "--no-block", unit))
 			}
 		}
 	}
@@ -443,24 +456,33 @@ func (r root) systemctl(ctx context.Context, args ...string) error {
 	return err
 }
 
+func (r root) show(ctx context.Context, unit string) (map[string]string, error) {
+	out, err := r.run(ctx, "systemctl", "show", "-p", "NRestarts", "-p", "MainPID", "-p", "ActiveState", unit)
+	state := map[string]string{}
+	for line := range strings.Lines(out) {
+		name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+		state[name] = value
+	}
+	return state, err
+}
+
 // watch waits until the dashboard works, and then for a while longer.
 func (r root) watch(ctx context.Context, version string) error {
 	var steadySince time.Time
 	pid := ""
 	for start := time.Now(); ; time.Sleep(time.Second) {
-		out, err := r.run(ctx, "systemctl", "show", "-p", "NRestarts", "-p", "MainPID", "-p", "ActiveState", dashboardUnit)
-		if err != nil {
+		state, err1 := r.show(ctx, dashboardUnit)
+		sites, err2 := r.show(ctx, sitesUnit)
+		if err := errors.Join(err1, err2); err != nil {
 			return err
-		}
-		state := map[string]string{}
-		for line := range strings.Lines(out) {
-			name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
-			state[name] = value
 		}
 		if state["NRestarts"] != "0" || state["ActiveState"] == "failed" || (pid != "" && pid != state["MainPID"]) {
 			return fmt.Errorf("Version %s stops by itself. The log of %s says why", version, dashboardUnit)
 		}
-		err = askHealth(ctx, healthSocket, version)
+		if sites["NRestarts"] != "0" || sites["ActiveState"] == "failed" {
+			return fmt.Errorf("The web server for sites of version %s stops by itself. The log of %s says why", version, sitesUnit)
+		}
+		err := askHealth(ctx, healthSocket, version)
 		if err == nil && !isPortOpen() {
 			err = fmt.Errorf("the UDP port %d is closed", port)
 		}

@@ -1,4 +1,4 @@
-import { Boxes, Cog, Container, LayoutDashboard, MonitorSmartphone, ScrollText, Server, Settings, SquareTerminal, Users, UsersRound } from 'lucide-react'
+import { Boxes, Cog, Container, Database, Globe, LayoutDashboard, MonitorSmartphone, ScrollText, Server, Settings, SquareTerminal, Users, UsersRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 /** The sidebar, from top to bottom. Pages are for the owner, unless they say `forMembers`. */
@@ -6,6 +6,8 @@ const GROUPS = [
   { name: 'Resources', pages: [
     { id: 'overview', name: 'Overview', icon: LayoutDashboard },
     { id: 'projects', name: 'Projects', icon: Boxes, forMembers: true },
+    { id: 'sites', name: 'Sites', icon: Globe },
+    { id: 'storage', name: 'Storage', icon: Database },
     { id: 'host', name: 'Host', icon: Server },
   ] },
   { name: 'Inside the VPS', pages: [
@@ -27,16 +29,19 @@ export type Page = (typeof GROUPS)[number]['pages'][number]
 export const groupsFor = (isOwner: boolean) =>
   GROUPS.map(({ name, pages }) => ({ name, pages: (pages as readonly Page[]).filter(page => isOwner || 'forMembers' in page) })).filter(({ pages }) => pages.length > 0)
 
-/** `project` is set for the terminal of a project, at `#terminal/NAME`. */
-export interface Route { page: Page; project: string | null }
+/** `project` is set for the terminal of a project, at `#terminal/NAME`, and `site` for one site, at `#sites/NAME`. */
+export interface Route { page: Page; project: string | null; site: string | null }
 
 function read(isOwner: boolean): Route {
-  const [id, name] = location.hash.slice(1).split('/')
-  const project = id === 'terminal' && name && PROJECT_NAME.test(name) ? name : null
+  const [id, part] = location.hash.slice(1).split('/')
+  const name = part && PROJECT_NAME.test(part) ? part : null
+  const project = id === 'terminal' ? name : null
   const pages = groupsFor(isOwner || project !== null).flatMap(group => group.pages)
-  return { page: pages.find(one => one.id === id) ?? pages[0]!, project }
+  const page = pages.find(one => one.id === id) ?? pages[0]!
+  return { page, project, site: page.id === 'sites' ? name : null }
 }
 
+/** Sites follow the same rule. */
 export const PROJECT_NAME = /^[a-z](?:[a-z0-9-]{0,28}[a-z0-9])?$/
 
 export function useRoute(isOwner: boolean) {

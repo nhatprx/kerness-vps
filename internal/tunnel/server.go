@@ -26,6 +26,7 @@ const (
 	// PoolPort is for the page of Agent Pool, and the next one for its API.
 	PoolPort    = 8788
 	poolAPIPort = 8789
+	sitesPort   = 8791
 	// WireGuard renews its keys every two minutes while in use, so silence for longer means offline.
 	onlineWithin = 3 * time.Minute
 )
@@ -95,6 +96,11 @@ func (s *Server) Pool() (net.Listener, error) {
 }
 func (s *Server) PoolAPI() (net.Listener, error) {
 	return s.stack.ListenTCP(&net.TCPAddr{Port: poolAPIPort})
+}
+
+// Sites is HTTP for the static sites, as their owner sees them before they have a domain.
+func (s *Server) Sites() (net.Listener, error) {
+	return s.stack.ListenTCP(&net.TCPAddr{Port: sitesPort})
 }
 
 // ServeSSH passes connections to port 22 on to the SSH server of the VPS, so that SSH needs no open port either.

@@ -1,0 +1,286 @@
+package sites
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"vps-control/internal/project"
+)
+
+const (
+	lookEvery  = 5 * time.Second
+	checkEvery = time.Minute
+	// After failures the pause doubles, up to 32 minutes.
+	maxDoublings = 5
+	// A short interruption is not worth a message.
+	toleratedFailures = 5
+)
+
+// Run looks for new commits and builds them, one after the other, until ctx ends.
+func (m *Manager) Run(ctx context.Context) {
+	go m.build(ctx)
+	tick := time.NewTicker(lookEvery)
+	defer tick.Stop()
+	for {
+		for _, s := range m.List() {
+			m.look(ctx, s.Name)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (m *Manager) checkSoon(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := m.checks[name]
+	c.next = time.Time{}
+	m.checks[name] = c
+}
+
+// look asks GitHub for the newest commit of a site, if it is time to.
+func (m *Manager) look(ctx context.Context, name string) {
+	m.mu.Lock()
+	before := m.checks[name]
+	m.mu.Unlock()
+	if time.Now().Before(before.next) {
+		return
+	}
+	s, err := m.get(name)
+	if err != nil {
+		return
+	}
+	commit, err := m.head(ctx, s.Config)
+	if ctx.Err() != nil {
+		return
+	}
+	after := check{err: err}
+	if err != nil {
+		after.failures = before.failures + 1
+	}
+	after.next = time.Now().Add(checkEvery << min(after.failures, maxDoublings))
+	m.mu.Lock()
+	i := m.index(name)
+	if i < 0 || m.sites[i].Config != s.Config { // changed meanwhile, so this answer is about something else
+		m.mu.Unlock()
+		return
+	}
+	m.checks[name] = after
+	m.mu.Unlock()
+	switch {
+	case after.failures == toleratedFailures:
+		m.notice(fmt.Sprintf("Site %s: could not look for new commits: %v", name, err), false)
+	case err == nil && before.failures >= toleratedFailures:
+		m.notice(fmt.Sprintf("Site %s: looking for new commits works again", name), true)
+	}
+	if err == nil {
+		if err := m.queue(name, commit, false); err != nil && !errors.Is(err, ErrMissing) {
+			m.notice(fmt.Sprintf("Site %s: could not start a deployment: %v", name, err), false)
+		}
+	}
+}
+
+func (m *Manager) build(ctx context.Context) {
+	_ = m.builder.CleanBuilds(ctx) // tried again before each build
+	for {
+		for m.buildNext(ctx) {
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-m.work:
+		}
+	}
+}
+
+// buildNext builds what has waited longest. It returns false when nothing waits.
+func (m *Manager) buildNext(ctx context.Context) bool {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	m.mu.Lock()
+	var s site
+	var next *Deployment
+	for _, one := range m.sites {
+		for i, d := range one.Deployments {
+			if d.State == Waiting && (next == nil || d.CreatedAt < next.CreatedAt) {
+				s, next = one.clone(), &one.Deployments[i]
+			}
+		}
+	}
+	if next == nil || ctx.Err() != nil {
+		m.mu.Unlock()
+		return false
+	}
+	number := next.Number
+	done := make(chan struct{})
+	m.now = running{s.Name, stop, done}
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.now = running{}
+		m.mu.Unlock()
+		close(done)
+	}()
+
+	err := m.change(s.Name, func(s *site) error {
+		d := s.deployment(number)
+		d.State, d.StartedAt = Building, time.Now().UnixMilli()
+		return nil
+	})
+	if err != nil {
+		if !errors.Is(err, ErrMissing) {
+			m.notice(fmt.Sprintf("Site %s: could not start a deployment: %v", s.Name, err), false)
+			select { // the database does not work, so do not try this in a tight loop
+			case <-ctx.Done():
+			case <-time.After(checkEvery):
+			}
+		}
+		return true
+	}
+	err = m.deploy(ctx, s, number)
+	if ctx.Err() != nil { // the dashboard stops, or the site was deleted
+		return false
+	}
+	m.finish(s.Name, number, err)
+	return true
+}
+
+// deploy makes the files of a deployment ready to be served.
+func (m *Manager) deploy(ctx context.Context, s site, number int) error {
+	log, err := newBuildLog(m.logFile(s.Name, number), s.Env)
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	target := m.files(s.Name, number)
+	unfinished := target + ".new"
+	defer os.RemoveAll(unfinished)
+	if err := errors.Join(os.RemoveAll(unfinished), os.RemoveAll(target)); err != nil {
+		return err
+	}
+	receive := func(tar io.Reader) error { return unpack(tar, unfinished, log) }
+
+	fmt.Fprintf(log, "Getting branch %s of %s\n", s.Branch, s.Repository)
+	code, err := m.fetch(ctx, s)
+	if err == nil {
+		defer code.tar.Close()
+		fmt.Fprintf(log, "Commit %.7s: %s\n", code.commit, code.message)
+		err = m.change(s.Name, func(s *site) error {
+			d := s.deployment(number)
+			d.Commit, d.Message = code.commit, code.message
+			if s.Seen != "" { // "" asks for another deployment
+				s.Seen = code.commit
+			}
+			return nil
+		})
+	}
+	switch {
+	case err != nil:
+	case s.Command == "":
+		err = receive(code.tar)
+	default:
+		_ = m.builder.CleanBuilds(ctx)
+		err = m.builder.Build(ctx, project.Build{Source: code.tar, Script: script(s), Output: s.Output, Log: log, Receive: receive})
+	}
+	if err == nil {
+		if _, missing := os.Stat(unfinished + "/" + filesFolder + "/index.html"); missing != nil {
+			err = errors.New("There is no index.html in the output folder, so the site would have no first page")
+		}
+	}
+	if err == nil {
+		syscall.Sync() // or a power cut in the next half minute leaves empty files behind
+		err = os.Rename(unfinished, target)
+	}
+	if err != nil {
+		fmt.Fprintf(log, "\nFailed: %v\n", err)
+		return err
+	}
+	fmt.Fprintln(log, "\nDone")
+	return nil
+}
+
+// script is what runs in the container. The variables come last, so that the owner has the last word.
+func script(s site) string {
+	var b strings.Builder
+	b.WriteString("set -e\nexport CI=true NO_COLOR=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 npm_config_update_notifier=false npm_config_fund=false npm_config_audit=false\n")
+	for name, value := range s.Env {
+		fmt.Fprintf(&b, "export %s=%s\n", name, quote(value))
+	}
+	b.WriteString(`run() { echo; echo "> $*"; "$@"; }
+if [ -f pnpm-lock.yaml ]; then run pnpm install --frozen-lockfile
+elif [ -f yarn.lock ]; then run yarn install
+elif [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then run npm ci
+elif [ -f package.json ]; then run npm install
+fi
+`)
+	fmt.Fprintf(&b, "echo; echo %s\n%s\n", quote("> "+s.Command), s.Command)
+	return b.String()
+}
+
+func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// finish makes a deployment live if it worked. If not, visitors keep what they have.
+func (m *Manager) finish(name string, number int, failed error) {
+	var gone []Deployment
+	err := m.change(name, func(s *site) error {
+		d := s.deployment(number)
+		d.FinishedAt = time.Now().UnixMilli()
+		if failed != nil {
+			d.State, d.Error = Failed, failed.Error()
+		} else {
+			d.State, d.Kept = Ready, true
+			s.Live = number
+			if err := m.point(*s); err != nil {
+				return err
+			}
+		}
+		gone = s.prune()
+		return nil
+	})
+	for _, d := range gone {
+		_ = os.RemoveAll(m.files(name, d.Number)) // what stays behind goes with the site
+		if !d.Kept {
+			_ = os.Remove(m.logFile(name, d.Number))
+		}
+	}
+	if errors.Is(err, ErrMissing) {
+		return
+	}
+	if failed = errors.Join(failed, err); failed != nil {
+		m.notice(fmt.Sprintf("Site %s: deployment %d failed: %v", name, number, failed), false)
+		return
+	}
+	m.notice(fmt.Sprintf("Site %s: deployment %d is live", name, number), true)
+}
+
+// prune forgets old deployments. It returns those that lose their files, and with Kept false also their log.
+func (s *site) prune() (gone []Deployment) {
+	kept := 0
+	for i := range s.Deployments {
+		d := &s.Deployments[i]
+		if !d.Kept {
+			continue
+		}
+		if kept++; kept > keptDeployments && d.Number != s.Live {
+			gone = append(gone, *d)
+			d.Kept = false
+		}
+	}
+	for i := len(s.Deployments) - 1; i >= keptHistory; i-- {
+		if d := s.Deployments[i]; !d.Kept {
+			gone = append(gone, d)
+			s.Deployments = slices.Delete(s.Deployments, i, i+1)
+		}
+	}
+	return gone
+}

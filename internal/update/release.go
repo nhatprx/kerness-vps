@@ -3,6 +3,7 @@
 package update
 
 import (
+	"archive/tar"
 	"bytes"
 	"cmp"
 	"context"
@@ -13,6 +14,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,7 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"vps-control/internal/github"
+	"vps-control/internal/deploykey"
 )
 
 // Version of this program, which deploy/release.sh and deploy/deploy.sh set. It is empty in a build for development.
@@ -131,7 +133,49 @@ func Fetch(ctx context.Context, dir, version string, out io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
-	return github.Read(ctx, repository, filepath.Join(dir, keyFile), ref, file, limit, out)
+	source := deploykey.Public(repository)
+	if key := filepath.Join(dir, keyFile); exists(key) {
+		source = deploykey.Private(repository, key)
+	}
+	err := read(ctx, source, ref, file, &limited{out, limit})
+	switch {
+	case errors.Is(err, deploykey.ErrDenied), errors.Is(err, deploykey.ErrNotPublic):
+		return errors.New("GitHub does not let the VPS read " + repository + ". While this repository is private, it needs the deploy key of the VPS")
+	case err != nil && strings.Contains(err.Error(), "couldn't find remote ref"):
+		return errors.New("There is no version for the VPS at GitHub yet")
+	}
+	return err
+}
+
+// read writes one file of a repository to out.
+func read(ctx context.Context, source deploykey.Repository, ref, file string, out io.Writer) error {
+	folder, err := os.MkdirTemp("/var/tmp", "vps-control-update-") // on the disk, and not in memory as /tmp may be
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(folder)
+	code, packed := filepath.Join(folder, "code"), filepath.Join(folder, "file.tar")
+	if err := source.Fetch(ctx, code, ref); err != nil {
+		return err
+	}
+	if _, err := source.Git(ctx, "--git-dir="+code, "archive", "--format=tar", "--output="+packed, "FETCH_HEAD", "--", file); err != nil {
+		return err
+	}
+	tarFile, err := os.Open(packed)
+	if err != nil {
+		return err
+	}
+	defer tarFile.Close()
+	for entries := tar.NewReader(tarFile); ; {
+		h, err := entries.Next()
+		if err != nil {
+			return fmt.Errorf("The file %s at GitHub cannot be read: %w", file, err)
+		}
+		if h.Typeflag == tar.TypeReg && h.Name == file {
+			_, err := io.Copy(out, entries)
+			return err
+		}
+	}
 }
 
 // limited refuses what is longer than it should be.

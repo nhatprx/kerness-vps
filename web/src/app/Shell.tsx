@@ -11,6 +11,9 @@ import { PoolPage } from '../pages/PoolPage.tsx'
 import { ProjectsPage } from '../pages/ProjectsPage.tsx'
 import { ServicesPage } from '../pages/ServicesPage.tsx'
 import { SettingsPage } from '../pages/SettingsPage.tsx'
+import { SitePage } from '../pages/SitePage.tsx'
+import { SitesPage } from '../pages/SitesPage.tsx'
+import { StoragePage } from '../pages/StoragePage.tsx'
 import { TerminalPage } from '../pages/TerminalPage.tsx'
 import type { Me, Snapshot } from '../types.ts'
 import { IconButton } from '../ui/IconButton.tsx'
@@ -26,10 +29,12 @@ function statusOf(snap: Snapshot | null, isOnline: boolean): { tone: Tone; text:
   return snap.guest ? { tone: 'success', text: 'Running' } : { tone: 'warning', text: 'Loading figures' }
 }
 
-function pageOf({ page, project }: Route, snap: Snapshot, me: Me): ReactNode {
+function pageOf({ page, project, site }: Route, snap: Snapshot, me: Me): ReactNode {
   switch (page.id) {
     case 'overview': return <OverviewPage snap={snap} />
     case 'projects': return <ProjectsPage me={me} />
+    case 'sites': return site ? <SitePage key={site} name={site} /> : <SitesPage />
+    case 'storage': return <StoragePage />
     case 'host': return <HostPage machine={snap.machine} />
     case 'terminal': return <TerminalPage key={project} project={project} />
     case 'docker': return <DockerPage />
@@ -72,11 +77,13 @@ function MembersShell({ me: before, onSignOut }: ShellProps) {
 interface FrameProps extends ShellProps { route: Route; vpsName: string; status: { tone: Tone; text: string }; isOnline: boolean; children: ReactNode }
 
 /** The frame of every page after signing in. On a wide screen a page fits the window, and only frames scroll. */
-function Frame({ me, route: { page, project }, vpsName, status, isOnline, onSignOut, children }: FrameProps) {
+function Frame({ me, route: { page, project, site }, vpsName, status, isOnline, onSignOut, children }: FrameProps) {
   const drawer = useRef<HTMLDialogElement>(null)
   const trail = project ? <><a href="#projects" className="hover:text-text">Projects</a><span aria-hidden className="mx-2 text-text-faint">/</span>{project}
-    <span aria-hidden className="mx-2 text-text-faint">/</span></> : null
-  useEffect(() => { document.title = `${project ? `${project}: ` : ''}${page.name} | VPS Control` }, [page, project])
+    <span aria-hidden className="mx-2 text-text-faint">/</span></>
+    : site ? <><a href="#sites" className="hover:text-text">Sites</a><span aria-hidden className="mx-2 text-text-faint">/</span></> : null
+  const part = project ?? site
+  useEffect(() => { document.title = `${part ? `${part}: ` : ''}${page.name} | VPS Control` }, [page, part])
 
   const sidebar = <Sidebar me={me} vpsName={vpsName} status={status} page={page} onSignOut={onSignOut} onNavigate={() => drawer.current?.close()} />
   return (
@@ -90,7 +97,7 @@ function Frame({ me, route: { page, project }, vpsName, status, isOnline, onSign
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-4 lg:px-6">
           <IconButton label="Open menu" icon={Menu} onClick={() => drawer.current?.showModal()} className="-ml-1 lg:hidden" />
-          <h1 className="flex min-w-0 items-center text-small whitespace-nowrap text-text-muted">{trail}<span className="truncate text-text">{page.name}</span></h1>
+          <h1 className="flex min-w-0 items-center text-small whitespace-nowrap text-text-muted">{trail}<span className="truncate text-text">{site ?? page.name}</span></h1>
         </header>
         <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 lg:p-6">
           {!isOnline && <Notice tone="danger">Connection to the dashboard lost. Trying again. The figures below may be old.</Notice>}

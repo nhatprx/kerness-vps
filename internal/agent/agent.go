@@ -1,4 +1,4 @@
-// Package agent runs on the Windows machine. It calls the VPS, and changes the VPS's share of the machine when asked.
+// Package agent runs on the computer that runs the VPS. It calls the VPS, and changes the VPS's share of the computer when asked.
 // It opens no port, touches no other virtual machine, and never goes beyond the limits set at installation.
 package agent
 
@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"reflect"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,6 +17,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"vps-control/internal/host"
+	"vps-control/internal/release"
 	"vps-control/internal/tunnel"
 )
 
@@ -22,23 +26,35 @@ type Settings struct {
 	VMName        string `json:"vmName"`
 	LimitCPU      int    `json:"limitCPU"`
 	LimitMemoryGB int    `json:"limitMemoryGB"`
+	// Port is the UDP port of this computer that leads to the VPS. It is 0 when the VPS is in the home network itself.
+	Port uint16 `json:"port,omitempty"`
 }
 
 // VM is the one virtual machine that the agent looks after.
 type VM interface {
-	// Status leaves the limits empty.
+	// Status fills in what belongs to the virtual machine. The agent adds the limits and what it knows of this computer.
 	Status(ctx context.Context) (status host.Status, running bool, err error)
 	// Configure applies c. With restart it shuts the machine down first and starts it afterwards, whatever happens:
 	// with what it had before, if it cannot start with c.
 	Configure(ctx context.Context, c host.Config, restart bool) error
 }
 
-// Sensors read how busy the Windows machine is.
+// Sensors read how busy this computer is.
 type Sensors interface {
 	Read() (host.Machine, error)
 }
 
+// Updater is the part of this computer that may replace its programs. The agent has no rights to do that. It can only start
+// it, and has nothing to tell it: the updater finds and checks new versions by itself.
+type Updater interface {
+	Start(ctx context.Context) error
+	// Status is how the last update went, nil when there was none. isReady is false when there is nothing to start.
+	Status() (last *host.UpdateStatus, isReady bool)
+}
+
 type Agent struct {
+	Updater Updater // set before Run, or nil
+
 	settings Settings
 	vm       VM
 	sensors  Sensors
@@ -48,6 +64,7 @@ type Agent struct {
 	mu     sync.Mutex
 	hangUp func()      // ends the current connection
 	unsent *host.Reply // the result of a restart, told on the next connection
+	home   string      // the last known address of this computer
 }
 
 func New(settings Settings, vm VM, sensors Sensors) *Agent {
@@ -61,10 +78,12 @@ const (
 	retryEvery    = 5 * time.Second
 	connectWithin = 20 * time.Second
 	writeWithin   = 10 * time.Second
-	readEvery     = 4 * time.Second
-	// Every request starts PowerShell, so a VPS that was taken over could overload Windows with them.
+	startWithin   = 30 * time.Second
+	// Every request starts PowerShell, so a VPS that was taken over could overload the computer with them.
 	maxRequests = 4
 )
+
+var readEvery = 4 * time.Second // a test can change it
 
 // Run keeps the agent connected until ctx ends, then waits for a change in progress.
 func (a *Agent) Run(ctx context.Context, key *tunnel.KeyFile) {
@@ -132,7 +151,7 @@ func (a *Agent) Serve(ctx context.Context, conn *websocket.Conn) error {
 	}
 	go host.KeepAlive(ctx, conn)
 	reading := make(chan struct{})
-	go func() { defer close(reading); a.report(ctx, conn) }()
+	go func() { defer close(reading); a.report(ctx, conn, newsIn(hello.Status)) }()
 	defer func() { cancel(); <-reading }() // the sensors are for one goroutine at a time
 	places := make(chan struct{}, maxRequests)
 	for {
@@ -157,18 +176,28 @@ func (a *Agent) Serve(ctx context.Context, conn *websocket.Conn) error {
 	}
 }
 
-// report sends readings of the machine until ctx ends.
-func (a *Agent) report(ctx context.Context, conn *websocket.Conn) {
+// report sends readings of this computer until ctx ends, and the status when there is news. told is what the VPS knows.
+func (a *Agent) report(ctx context.Context, conn *websocket.Conn, told news) {
 	tick := time.NewTicker(readEvery)
 	defer tick.Stop()
+	hasSensors := true
 	for {
-		m, err := a.sensors.Read()
-		if err != nil {
-			log.Printf("Could not read the numbers of this PC: %v", err)
-			return
+		if hasSensors {
+			m, err := a.sensors.Read()
+			if err != nil {
+				log.Printf("Could not read the numbers of this PC: %v", err)
+				hasSensors = false
+			} else if write(ctx, conn, host.Reply{Machine: &m}) != nil {
+				return
+			}
 		}
-		if write(ctx, conn, host.Reply{Machine: &m}) != nil {
-			return
+		if !reflect.DeepEqual(a.news(), told) {
+			if r := a.status(ctx); r.Status != nil {
+				if write(ctx, conn, r) != nil {
+					return
+				}
+				told = newsIn(r.Status)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -184,16 +213,85 @@ func write(ctx context.Context, conn *websocket.Conn, r host.Reply) error {
 	return wsjson.Write(ctx, conn, r)
 }
 
+// news are the parts of a status that change without the VPS. It is told at once: a new address goes into the next key
+// file, and nobody has to ask how an update went. Looking for it is cheap, unlike asking Hyper-V for a status.
+type news struct {
+	addresses []string
+	canUpdate bool
+	update    *host.UpdateStatus
+}
+
+func newsIn(s *host.Status) news {
+	if s == nil {
+		return news{}
+	}
+	return news{s.Addresses, s.CanUpdate, s.Update}
+}
+
+func (a *Agent) news() news {
+	n := news{addresses: a.addresses()}
+	if a.Updater != nil {
+		n.update, n.canUpdate = a.Updater.Status()
+	}
+	return n
+}
+
+var ownAddress = tunnel.OwnAddress // a test can change it
+
+// addresses are where the VPS answers in the home network, when that is an address of this computer.
+func (a *Agent) addresses() []string {
+	if a.settings.Port == 0 {
+		return nil
+	}
+	now := ownAddress(a.settings.Port)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if now != "" { // without a network, the last one is still the best guess
+		a.home = now
+	}
+	return tunnel.HomeAddresses([]string{a.home})
+}
+
 func (a *Agent) status(ctx context.Context) host.Reply {
 	s, _, err := a.vm.Status(ctx)
 	if err != nil {
 		return host.Reply{Error: err.Error()}
 	}
+	n := a.news()
 	s.LimitCPU, s.LimitMemoryGB = a.settings.LimitCPU, a.settings.LimitMemoryGB
+	s.OS, s.Version = strings.Replace(runtime.GOOS, "darwin", "macos", 1), release.Version
+	s.Addresses, s.CanUpdate, s.Update = n.addresses, n.canUpdate, n.update
 	return host.Reply{Status: &s}
 }
 
+// update starts the updater, and passes nothing of the request on. Without one it answers like an agent that does not know
+// this request.
+func (a *Agent) update(ctx context.Context) host.Reply {
+	if a.Updater == nil {
+		return a.status(ctx)
+	}
+	if _, isReady := a.Updater.Status(); !isReady {
+		return a.status(ctx)
+	}
+	if !a.busy.TryLock() {
+		return host.Reply{Error: errBusy}
+	}
+	defer a.busy.Unlock()
+	log.Print("The VPS asks for an update of the programs on this computer")
+	ctx, cancel := context.WithTimeout(ctx, startWithin)
+	defer cancel()
+	if err := a.Updater.Start(ctx); err != nil {
+		return host.Reply{Error: "Could not start the update of the programs on this computer: " + err.Error()}
+	}
+	return host.Reply{Updating: true}
+}
+
+const errBusy = "Another change is in progress. Wait until it is done, then try again"
+
 func (a *Agent) answer(ctx context.Context, r host.Request) host.Reply {
+	if r.Update {
+		return a.update(ctx)
+	}
 	if r.Config == nil {
 		return a.status(ctx)
 	}
@@ -205,12 +303,16 @@ func (a *Agent) answer(ctx context.Context, r host.Request) host.Reply {
 		return host.Reply{Error: fmt.Sprintf("RAM must be from 1 to %d GB, and the minimum cannot be higher than the maximum", a.settings.LimitMemoryGB)}
 	}
 	if !a.busy.TryLock() {
-		return host.Reply{Error: "Another change is in progress. Wait until it is done, then try again"}
+		return host.Reply{Error: errBusy}
 	}
 	now, running, err := a.vm.Status(ctx)
 	if err != nil {
 		a.busy.Unlock()
 		return host.Reply{Error: err.Error()}
+	}
+	if now.FixedMemory && c.MinGB != c.MaxGB {
+		a.busy.Unlock()
+		return host.Reply{Error: "On this computer the VPS always has all of its RAM, so the minimum and the maximum must be the same"}
 	}
 	if running && needsRestart(now, c) {
 		if !r.Restart {
@@ -222,21 +324,32 @@ func (a *Agent) answer(ctx context.Context, r host.Request) host.Reply {
 		return host.Reply{Restarting: true}
 	}
 	defer a.busy.Unlock()
+	if running && now.FixedMemory { // it has all of this already, and these systems restart it for every change
+		return a.status(ctx)
+	}
 	if err := a.vm.Configure(ctx, c, false); err != nil {
 		return host.Reply{Error: err.Error()}
 	}
 	return a.status(ctx)
 }
 
-// needsRestart: Hyper-V lets a running machine's memory range grow but not shrink, and fixes everything else.
+// needsRestart: Hyper-V lets a running machine's memory range grow but not shrink, and fixes everything else. Other systems
+// can change nothing while the machine runs.
 func needsRestart(now host.Status, c host.Config) bool {
+	if now.FixedMemory {
+		return c.CPU != now.CPU || float64(c.MaxGB) != now.MaxGB
+	}
 	return c.CPU != now.CPU || !now.DynamicMemory || float64(c.MinGB) > now.MinGB || float64(c.MaxGB) < now.MaxGB
 }
 
 func (a *Agent) restart(ctx context.Context, c host.Config) {
 	defer a.busy.Unlock()
-	log.Printf("Stopping the virtual machine to change it to %d vCPU and %d to %d GB of memory", c.CPU, c.MinGB, c.MaxGB)
-	result := host.Reply{Notice: fmt.Sprintf("Changed the VPS to %d vCPU and %d to %d GB RAM", c.CPU, c.MinGB, c.MaxGB)}
+	share := fmt.Sprintf("%d vCPU and %d to %d GB RAM", c.CPU, c.MinGB, c.MaxGB)
+	if c.MinGB == c.MaxGB {
+		share = fmt.Sprintf("%d vCPU and %d GB RAM", c.CPU, c.MaxGB)
+	}
+	log.Print("Stopping the virtual machine to change it to " + share)
+	result := host.Reply{Notice: "Changed the VPS to " + share}
 	if err := a.vm.Configure(ctx, c, true); err != nil {
 		result = host.Reply{Notice: "Could not change the resources of the VPS: " + err.Error(), Error: err.Error()}
 	}

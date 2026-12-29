@@ -207,7 +207,7 @@ func (s *Server) AddDevice(person, name string) (file string, err error) {
 	return s.add(func() (string, error) { return s.state.AddDeviceOf(person, name) })
 }
 
-// ReplaceAgent returns a new configuration file for the Windows agent. The previous one stops working.
+// ReplaceAgent returns a new configuration file for the agent. The previous one stops working.
 func (s *Server) ReplaceAgent() (file string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -291,6 +291,14 @@ func handshakes(report string) map[string]time.Time {
 		}
 	}
 	return seen
+}
+
+// UseHome makes the tunnel give out these addresses for the home network, in place of the VPS's own one while there are any.
+// They have to come from HomeAddresses.
+func (s *Server) UseHome(addresses func() []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state.home = addresses
 }
 
 // Addresses tells devices where to call from now on.

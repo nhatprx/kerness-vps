@@ -1,11 +1,11 @@
 package host
 
-// Machine is how busy the Windows machine itself is. The agent sends it every few seconds.
+// Machine is how busy the computer that runs the VPS is. The agent sends it every few seconds.
 type Machine struct {
 	CPU         float64  `json:"cpu"` // percent
 	MemTotal    uint64   `json:"memTotal"`
 	MemUsed     uint64   `json:"memUsed"`     // includes what the VPS holds
-	Temperature *float64 `json:"temperature"` // degrees Celsius; null when Windows does not know
+	Temperature *float64 `json:"temperature"` // degrees Celsius; null when the system does not know
 	Disks       []Disk   `json:"disks"`
 }
 

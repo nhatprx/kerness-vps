@@ -68,7 +68,7 @@ type fixture struct {
 }
 
 // connect runs a real agent against a real hub, without the tunnel, and reconnects like Run does.
-func connect(t *testing.T) fixture {
+func connect(t *testing.T, prepare ...func(*Agent)) fixture {
 	t.Helper()
 	f := fixture{vm: &fakeVM{now: host.Status{VMName: "vps", CPU: 4, MinGB: 16, MaxGB: 16}, answered: make(chan struct{})}, notices: make(chan string, 1)}
 	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
@@ -92,6 +92,9 @@ func connect(t *testing.T) fixture {
 	var running sync.WaitGroup
 	t.Cleanup(func() { cancel(); running.Wait(); srv.Close() })
 	a := New(Settings{VMName: "vps", LimitCPU: 8, LimitMemoryGB: 24}, f.vm, fakeSensors{})
+	for _, set := range prepare {
+		set(a)
+	}
 	running.Go(func() {
 		for ctx.Err() == nil {
 			if conn, _, err := websocket.Dial(ctx, srv.URL, nil); err == nil {

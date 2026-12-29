@@ -38,7 +38,7 @@ func TestHyperVRestart(t *testing.T) {
 	}
 	// Fixed memory is a range of one value.
 	want := host.Status{VMName: vm.VMName, CPU: 4, MinGB: 16, MaxGB: 16, MemoryAssigned: 16 << 30, HostCPU: 20, HostMemory: 32 << 30}
-	if got, running, err := vm.Status(ctx); err != nil || !running || got != want {
+	if got, running, err := vm.Status(ctx); err != nil || !running || !reflect.DeepEqual(got, want) {
 		t.Errorf("status %+v, %v, %v", got, running, err)
 	}
 	if err := vm.Configure(ctx, host.Config{CPU: 8, MinGB: 2, MaxGB: 16}, false); err == nil {
@@ -90,7 +90,7 @@ func TestHyperVFailures(t *testing.T) {
 			if got := calls(); !reflect.DeepEqual(got, c.calls) {
 				t.Errorf("calls %q, want %q", got, c.calls)
 			}
-			if after, running, err := vm.Status(ctx); err != nil || !running || after != before {
+			if after, running, err := vm.Status(ctx); err != nil || !running || !reflect.DeepEqual(after, before) {
 				t.Errorf("was %+v, is %+v, %v, %v", before, after, running, err)
 			}
 		})

@@ -1,22 +1,97 @@
 #!/bin/sh
-# Builds the installer for Windows from this folder: bin/release/vps-setup.exe
-# It has everything inside that a VPS and its Windows computer need. It is not signed, and there is no update to it: for a
-# newer version, get the newer code and build again.
+# Builds the files of a release: deploy/build.sh [VERSION FOLDER [FILE...]]
+# It needs web/dist from "npm run build", and node_modules for the font of Agent Pool. The same source and Go always give
+# the same files. The workflow "Release" runs it, signs the files and publishes them.
+# Without a version it does everything for your own use, into bin/release. Those files are not signed, and there is no
+# update to them: for a newer version, get the newer code and build again. With FILEs it only makes these.
 set -eu
-cd "$(dirname "$0")/.."
+export LC_ALL=C CGO_ENABLED=0
+if [ $# -ge 2 ]; then
+  version=$1
+  mkdir -p "$2"
+  out=$(cd "$2" && pwd)
+  cd "$(dirname "$0")/.."
+  shift 2
+elif [ $# = 0 ]; then
+  cd "$(dirname "$0")/.."
+  npm ci --ignore-scripts --silent
+  npm run build
+  version=$(deploy/version.sh)
+  mkdir -p bin/release
+  out=$PWD/bin/release
+else
+  echo "Usage: deploy/build.sh [VERSION FOLDER [FILE...]]" >&2
+  exit 2
+fi
+only=$*
+[ -f web/dist/index.html ] || { echo "There is no web/dist. Run: npm ci --ignore-scripts && npm run build" >&2; exit 1; }
 payload=cmd/vps-setup/payload
-# Older than the version that it leads to. In UTC, so that it never goes back.
-version=$(node -p 'JSON.parse(fs.readFileSync("package.json")).version')-dev.$(date -u +%Y%m%d%H%M)
+work=$(mktemp -d)
+clean() { find $payload -type f ! -name README -delete; }
+trap 'clean; rm -rf "$work"' EXIT
+
+wanted() {
+  case " ${only:-$1} " in *" $1 "*) ;; *) return 1 ;; esac
+}
+# build PROGRAM OS ARCH FILE
 build() {
-  go build -trimpath -ldflags="-s -w -X vps-control/internal/update.Version=$version -X vps-control/internal/release.Version=$version -X main.version=$version" "$@"
+  GOOS=$2 GOARCH=$3 go build -trimpath -buildvcs=false -ldflags="-s -w -X vps-control/internal/release.Version=$version" -o "$4" "./cmd/$1"
+  # The licences of others want to be told with the program. One that is missing here is a new library.
+  for module in $(go version -m "$4" | awk '$1 == "dep" { print $2 }'); do
+    grep -qxF "## $module" THIRD_PARTY_NOTICES.md || { echo "$module is not in THIRD_PARTY_NOTICES.md" >&2; exit 1; }
+  done
+}
+# pack FILE FOLDER: nothing about this computer or the time gets into it. Windows has no modes, so all are the same.
+pack() {
+  (cd "$2" && tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=755 -cf - -- *) >"$1"
+}
+# vps ARCH: everything that a VPS gets, in $work/ARCH
+vps() {
+  [ ! -d "$work/$1" ] || return 0
+  mkdir "$work/$1"
+  build vps-control linux "$1" "$work/$1/vps-control"
+  cp deploy/install.sh deploy/*.service "$work/$1/"
+  [ ! -f "$work/agent-pool.tar" ] || cp "$work/agent-pool.tar" "$work/$1/"
 }
 
-npm ci --silent
-npm run build
-find $payload -type f ! -name README -delete
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 build -o $payload/vps-control ./cmd/vps-control
-cp deploy/install.sh deploy/*.service $payload/
-for program in vps-agent vps-connect; do GOOS=windows GOARCH=amd64 build -o $payload/$program.exe ./cmd/$program; done
-mkdir -p bin/release
-GOOS=windows GOARCH=amd64 build -o bin/release/vps-setup.exe ./cmd/vps-setup
-echo "Made version $version: bin/release/vps-setup.exe"
+if [ -d agent-pool ]; then
+  agent-pool/stage.sh "$work/agent-pool" "$version"
+  pack "$work/agent-pool.tar" "$work/agent-pool"
+else
+  echo "There is no folder agent-pool, so this version comes without Agent Pool."
+fi
+
+for arch in amd64 arm64; do
+  file=vps-linux-$arch.tar.gz
+  wanted "$file" || continue
+  vps "$arch"
+  pack "$work/packed" "$work/$arch"
+  gzip -9n <"$work/packed" >"$out/$file"
+done
+
+for system in windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+  os=${system%/*} arch=${system#*/} end=
+  [ "$os" != windows ] || end=.exe
+  file=vps-connect-$os-$arch$end
+  ! wanted "$file" || build vps-connect "$os" "$arch" "$out/$file"
+  file=vps-setup-$os-$arch$end
+  [ $system != windows/arm64 ] || continue # nobody could try Hyper-V there
+  wanted "$file" || continue
+  if ! GOOS=$os GOARCH=$arch go list ./cmd/vps-setup ./cmd/vps-agent >/dev/null 2>&1; then
+    echo "There is no vps-setup for $system yet."
+    continue
+  fi
+  # The installer has the VPS and the programs for this computer in it.
+  vps "$arch"
+  clean
+  cp "$work/$arch"/* $payload/
+  build vps-agent "$os" "$arch" $payload/vps-agent$end
+  build vps-connect "$os" "$arch" $payload/vps-connect$end
+  build vps-setup "$os" "$arch" "$out/$file"
+done
+
+! wanted THIRD_PARTY_NOTICES.md || cp THIRD_PARTY_NOTICES.md "$out/"
+for file in $only; do
+  [ -f "$out/$file" ] || { echo "There is no $file in a release" >&2; exit 1; }
+done
+echo "Version $version is in $out"

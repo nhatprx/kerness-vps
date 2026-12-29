@@ -1,6 +1,6 @@
 #!/bin/sh
 # Updates the dashboard on the VPS, and vps-connect for this computer: deploy/deploy.sh vps, see README.md
-# A new VPS comes from the installer for Windows instead; see build.sh.
+# A new VPS comes from the installer instead; see build.sh.
 set -eu
 target=${1:?Usage: deploy/deploy.sh user@vps}
 cd "$(dirname "$0")/.."
@@ -10,19 +10,21 @@ case $(ssh "$target" uname -m) in
   aarch64) arch=arm64 ;;
   *) echo "This CPU architecture is not supported" >&2; exit 1 ;;
 esac
-npm ci --silent
+npm ci --ignore-scripts --silent
 npm run build
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-# Counts as newer than every release until now, so that the dashboard does not offer one of those. In UTC, so that it never goes back.
-version=$(date -u +%Y.%m.%d-%H%M)
-CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags="-s -w -X vps-control/internal/update.Version=$version" -o "$out/vps-control" ./cmd/vps-control
-go build -trimpath -ldflags='-s -w' -o bin/vps-connect ./cmd/vps-connect
-cp deploy/install.sh deploy/*.service "$out/"
+version=$(deploy/version.sh)
+end=$(go env GOEXE)
+files=vps-linux-$arch.tar.gz
+connect=vps-connect-$(go env GOOS)-$(go env GOARCH)$end
+deploy/build.sh "$version" "$out" "$files" "$connect"
+mkdir -p bin
+mv "$out/$connect" "bin/vps-connect$end"
 
 # A private directory: a fixed path in /tmp could be tampered with before sudo runs it.
 remote=$(ssh "$target" mktemp -d)
-scp -q "$out"/* "$target:$remote/"
+ssh "$target" "tar -xzf - -C '$remote'" <"$out/$files"
 # -t lets sudo ask for a password.
 ssh -t "$target" "sudo sh '$remote/install.sh' \"\$(id -un)\"; code=\$?; rm -rf '$remote'; exit \$code"
 
@@ -38,4 +40,4 @@ until ssh -o ConnectTimeout=5 "$target" 'systemctl is-active --quiet vps-control
   fi
   sleep 5
 done
-echo "The dashboard runs version $version. If vps-connect has changed too: bin/vps-connect install"
+echo "The dashboard runs version $version. To update vps-connect on this computer too: bin/vps-connect$end connect"

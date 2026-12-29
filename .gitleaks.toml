@@ -1,0 +1,13 @@
+# What gitleaks looks for in the whole history, besides its own rules. The findings that are fine are in .gitleaksignore.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "release-key"
+description = "The file with the key that signs releases"
+path = '''(^|[/\\])[^/\\]*release[^/\\]*\.key$'''
+
+[[rules]]
+id = "wireguard-key"
+description = "The key file of a device"
+regex = '''(?m)^\s*PrivateKey\s*=\s*([A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=)'''

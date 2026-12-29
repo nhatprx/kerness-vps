@@ -1,0 +1,184 @@
+#!/bin/bash
+# Turns this computer into a VPS, and tries what an owner does with it: install, install again, Agent Pool on and off,
+# update, a broken update, an exchanged one, an older one, and one that is cut off.
+#
+#   deploy/test-vps.sh make FOLDER   builds the versions for that. Needs web/dist and node_modules, and changes nothing else
+#   deploy/test-vps.sh try FOLDER    installs them. Only for a computer that is thrown away afterwards, with Ubuntu 26.04
+#
+# The versions trust a key that is made for them, and get their updates from this computer. The real key and the real
+# releases have no part in it.
+set -euo pipefail
+export LC_ALL=C
+command=${1:-} work=${2:-}
+[ $# = 2 ] && [[ $command =~ ^(make|try)$ ]] || { echo "Usage: deploy/test-vps.sh make|try FOLDER" >&2; exit 2; }
+port=8099
+say() { printf '\n=== %s\n' "$*"; }
+fail() { echo "FAILED: $*" >&2; exit 1; }
+
+if [ "$command" = make ]; then
+  mkdir -p "$work"
+  work=$(cd "$work" && pwd)
+  releases=$work/releases
+  arch=$(go env GOARCH)
+  file=vps-linux-$arch.tar.gz
+  cd "$(dirname "$0")/.."
+  mkdir "$work/code" "$releases"
+  parts=(cmd deploy internal npm web go.mod go.sum package.json THIRD_PARTY_NOTICES.md)
+  [ ! -d agent-pool ] || parts+=(agent-pool)
+  cp -R "${parts[@]}" "$work/code/"
+  mkdir -p "$work/code/node_modules/@fontsource"
+  cp -R node_modules/@fontsource/questrial "$work/code/node_modules/@fontsource/"
+  cd "$work/code"
+  go run ./cmd/vps-release -key "$work/key" key >/dev/null
+  sed -i "s|^var base = .*|var base = \"http://127.0.0.1:$port\"|" internal/release/fetch.go
+  grep -q "127.0.0.1:$port" internal/release/fetch.go
+
+  for version in 0.0.1 0.0.2 0.0.3 0.0.4 0.0.5; do
+    out=$releases/download/v$version
+    deploy/build.sh $version "$out" "$file"
+    if [ $version = 0.0.3 ]; then
+      say "$version has a dashboard that ends at once"
+      mkdir "$work/broken"
+      tar -xzf "$out/$file" -C "$work/broken"
+      printf '#!/bin/sh\nexit 1\n' >"$work/broken/vps-control"
+      (cd "$work/broken" && tar -czf "$out/$file" -- *)
+    fi
+    echo "Version $version" >"$work/notes"
+    go run ./cmd/vps-release -key "$work/key" sign $version "$work/notes" "$out"
+    if [ $version = 0.0.4 ]; then
+      say "$version is exchanged after it was signed"
+      printf x | dd of="$out/$file" bs=1 seek=100 conv=notrunc status=none
+    fi
+  done
+  mkdir "$work/first"
+  tar -xzf "$releases/download/v0.0.1/$file" -C "$work/first"
+  exit
+fi
+
+[ "${CI:-}" = true ] || fail "This changes the whole system. It is only for a computer that is thrown away (then set CI=true)"
+work=$(cd "$work" && pwd)
+releases=$work/releases
+user=$(id -un)
+
+status() { jq -r ".$1 // \"\"" /var/lib/vps-control-update/status.json; }
+is() { [ "$2" = "$3" ] || fail "$1 is \"$2\", and should be \"$3\""; }
+# within SECONDS COMMAND...: until the command succeeds
+within() {
+  local left=$1
+  shift
+  until "$@" >/dev/null 2>&1; do
+    [ "$((left -= 1))" -gt 0 ] || fail "This did not happen in time: $*"
+    sleep 1
+  done
+}
+answers() { [ "$(sudo curl -sf -m 5 --unix-socket /run/vps-control/health.sock http://x/health | jq -r .version)" = "$1" ]; }
+runs() { within 90 answers "$1"; }
+# offer VERSION: what "latest" is at GitHub
+offer() { rm -rf "$releases/latest"; mkdir "$releases/latest"; ln -s "../download/v$1" "$releases/latest/download"; }
+# update VERSION: as the dashboard starts it. The unit fails when the update does not end well.
+update() { sudo systemctl start "vps-control-update@$1.service" || true; }
+# after VERSION STAGE NOW: how the update to VERSION ended, and what runs now
+after() {
+  is "The version of the update" "$(status version)" "$1"
+  is "The end of the update ($(status error))" "$(status stage)" "$2"
+  runs "$3"
+  sudo test ! -e /var/lib/vps-control-update/previous || fail "The update left /var/lib/vps-control-update/previous behind"
+}
+
+say "ZFS, which the kernel of this computer may come without"
+export DEBIAN_FRONTEND=noninteractive
+sudo apt-get update -qq
+sudo modprobe zfs || {
+  sudo -E apt-get install -y -qq "linux-main-modules-zfs-$(uname -r)" >/dev/null ||
+    sudo -E apt-get install -y -qq "linux-headers-$(uname -r)" zfs-dkms >/dev/null
+  sudo modprobe zfs
+}
+cat /sys/module/zfs/version
+
+(cd "$releases" && exec python3 -m http.server --bind 127.0.0.1 $port) >"$work/http.log" 2>&1 &
+server=$!
+trap 'kill $server' EXIT
+
+say "Install"
+touch "$work/before"
+sudo install -d -m 700 -o "$user" /var/lib/vps-control
+printf 'password-for-ci\npassword-for-ci\n127.0.0.1\n' | "$work/first/vps-control" setup
+sudo sh "$work/first/install.sh" "$user"
+runs 0.0.1
+sudo incus storage show projects >/dev/null
+
+say "Install again"
+sudo sh "$work/first/install.sh" "$user"
+sleep 5
+runs 0.0.1
+for unit in $(cd "$work/first" && find . -name 'vps-control*.service' ! -name '*@*' -printf '%f\n'); do
+  ! systemctl is-failed --quiet "$unit" || fail "$unit has failed"
+done
+
+say "Every file that install.sh makes can be put back"
+# These are systemFiles in internal/update/apply.go.
+back='^(/etc/systemd/system/vps-control[^/]*|/usr/local/bin/vps-control|/usr/local/lib/vps-control/[^/]+|/etc/sudoers\.d/vps-control|/etc/modprobe\.d/vps-control\.conf|/etc/ssh/sshd_config\.d/vps-control\.conf)$'
+# These come from the packages of Ubuntu while they are installed, from useradd, and from the first use of incus.
+ubuntu='^(/etc/(passwd|shadow|group|gshadow|subuid|subgid)-?|/etc/(hostid|ld\.so\.cache|zfs/zpool\.cache)|/etc/apparmor\.d/local/.*|/root/\.config/incus/.*|/usr/(lib|src)/.*(\.cache|\.pyc|/modules/.*|/zfs-.*)|/usr/share/.*(\.cache|\.compiled|\.pyc))$'
+sudo find /etc /opt /root /usr -xdev -type f -newer "$work/before" | sort >"$work/changed"
+sudo cat /var/lib/dpkg/info/*.list | sort >"$work/packages"
+grep -q '^/etc/systemd/system/vps-control.service$' "$work/changed" # or this looks at the wrong files
+if comm -23 "$work/changed" "$work/packages" | grep -vE "$back" | grep -vE "$ubuntu"; then
+  fail "An update could not put these files back. See systemFiles in internal/update/apply.go"
+fi
+
+if [ -e "$work/first/agent-pool.tar" ]; then
+  page() { sudo curl -s -m 5 -o /dev/null --unix-socket /run/vps-control-pool/page.sock http://localhost/; }
+  say "Agent Pool runs when it is on, and only then"
+  sudo systemctl start vps-control-pool
+  ! systemctl is-active --quiet vps-control-pool || fail "Agent Pool runs although it is off"
+  touch /var/lib/vps-control/pool.on
+  sudo systemctl start vps-control-pool
+  within 30 page
+  curl -s -m 5 -o /dev/null --unix-socket /run/vps-control-pool/share.sock http://localhost/ || fail "Not everybody can ask at share.sock"
+  ! sudo -u nobody curl -s -m 5 -o /dev/null --unix-socket /run/vps-control-pool/page.sock http://localhost/ || fail "Everybody can open page.sock"
+fi
+
+say "Update"
+before=$(sudo sha256sum /var/lib/vps-control/tunnel.json)
+offer 0.0.2
+update 0.0.2
+after 0.0.2 "done" 0.0.2
+is "The key of the VPS" "$(sudo sha256sum /var/lib/vps-control/tunnel.json)" "$before"
+
+say "A version that does not work goes back"
+offer 0.0.3
+update 0.0.3
+after 0.0.3 undone 0.0.2
+is "The key of the VPS" "$(sudo sha256sum /var/lib/vps-control/tunnel.json)" "$before"
+
+say "A file that was exchanged is refused"
+offer 0.0.4
+update 0.0.4
+after 0.0.4 refused 0.0.2
+
+say "An older version is refused"
+offer 0.0.1
+update 0.0.1
+after 0.0.1 refused 0.0.2
+
+say "An update that is cut off goes back"
+offer 0.0.5
+sudo systemctl start --no-block vps-control-update@0.0.5.service
+checking() { [ "$(status version) $(status stage)" = "0.0.5 checking" ]; }
+within 300 checking
+sudo systemctl kill -s KILL vps-control-update@0.0.5.service
+undone() { [ "$(status stage)" = undone ]; }
+within 300 undone
+within 60 sudo test ! -e /var/lib/vps-control-update/previous
+after 0.0.5 undone 0.0.2
+
+if [ -e "$work/first/agent-pool.tar" ]; then
+  say "Agent Pool still runs after all of this, and ends when it is off"
+  within 30 page
+  rm /var/lib/vps-control/pool.on
+  sudo systemctl stop vps-control-pool
+  sudo systemctl start vps-control-pool
+  ! systemctl is-active --quiet vps-control-pool || fail "Agent Pool runs although it is off"
+fi
+say "All of it works"

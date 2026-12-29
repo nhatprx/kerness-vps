@@ -1,0 +1,46 @@
+# "Release" and "npm" ask here first whether the owner still has to approve what they are going to do. GitHub itself makes
+# a missing environment as soon as a job names it, without any rule, and then nobody would be asked.
+name: Approval
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+    outputs:
+      ready:
+        description: false while there is no such environment, so the owner has not set this up yet
+        value: ${{ jobs.look.outputs.ready }}
+
+permissions: {}
+
+jobs:
+  look:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: read # to read the rules of the environment
+    outputs:
+      ready: ${{ steps.look.outputs.ready }}
+    steps:
+      - id: look
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ inputs.environment }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/environments?per_page=100" >environments.json
+          environment=$(jq -c --arg name "$NAME" '.environments[] | select(.name == $name)' environments.json)
+          if [ -z "$environment" ]; then
+            echo "::notice::There is no environment \"$NAME\" yet, so nothing happens. README.md says how to make it."
+            echo "ready=false" >>"$GITHUB_OUTPUT"
+            exit
+          fi
+          wants() {
+            jq -e "$1" <<<"$environment" >/dev/null || { echo "::error::The environment \"$NAME\" $2"; exit 1; }
+          }
+          wants '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length > 0' 'does not ask anybody for an approval'
+          wants '.can_admins_bypass == false' 'lets administrators go on without an approval'
+          wants '.deployment_branch_policy != null' 'can be used from every branch, and not only from main'
+          echo "ready=true" >>"$GITHUB_OUTPUT"

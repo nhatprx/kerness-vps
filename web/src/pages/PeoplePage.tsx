@@ -141,7 +141,7 @@ function RightFields({ rights, onChange }: { rights: Record<string, Right>; onCh
   }
   return (
     <>
-      <p>View shows the state, the usage and the domains of a project. Manage also starts, stops and restarts it, changes its domains, and opens a terminal inside with full rights in that project.</p>
+      <p>View shows the state, the usage and the domains of a project. Manage also starts, stops and restarts it, and opens a terminal inside with full rights in that project. Only you can add or remove domains.</p>
       {error && <Notice tone="danger">{error}</Notice>}
       {data && names.length === 0 && <p>There are no projects yet. You can share them later.</p>}
       {names.length > 0 && <div className="grid grid-cols-2 gap-4 max-sm:grid-cols-1">

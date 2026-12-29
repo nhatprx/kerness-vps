@@ -38,9 +38,6 @@ func (s *server) setDomain(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if in.Token != "" && !visitor(r).IsOwner() { // it is the same one for all projects
-		return nil, errNotAllowed
-	}
 	d := domains.Domain{Name: r.PathValue("domain"), Project: r.PathValue("project"), Port: in.Port}
 	return nil, s.logged(r, fmt.Sprintf("Connect %s to port %d of project %s", d.Name, d.Port, d.Project), func(ctx context.Context) error {
 		return s.Domains.Set(ctx, d, in.Token)

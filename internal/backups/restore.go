@@ -225,7 +225,10 @@ func (m *Manager) RestoreEverything(ctx context.Context) error {
 		copies := slices.Clone(m.copies)
 		m.mu.Unlock()
 		var failed error
-		for _, f := range m.Folders {
+		for i, f := range m.Folders {
+			if i > 0 && f.InUse() { // is here, perhaps from an earlier try
+				continue
+			}
 			if slices.ContainsFunc(copies, func(c Copy) bool { return c.subject == folderTag+f.Name }) {
 				err := m.restoreFolder(ctx, f, "")
 				m.tell("Restore "+strings.ToLower(f.Label), err)

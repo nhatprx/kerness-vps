@@ -39,7 +39,7 @@ const (
 const (
 	windowsKey  = "windows.conf"
 	agentKey    = "agent.conf"
-	addressFile = "address"
+	addressFile = setup.AddressFile
 )
 
 func (in installer) folder(p plan) string { return filepath.Join(in.home(p), p.Name) }
@@ -296,7 +296,7 @@ func follow(pipe string, step *terminal.Step) (netip.Addr, error) {
 
 // runAgent runs the agent's own installer. Without a key it updates the agent that is there.
 func (in installer) runAgent(p plan, key string, step *terminal.Step) error {
-	dir, err := os.MkdirTemp(in.dir, "agent-")
+	dir, err := os.MkdirTemp(in.dir, setup.AgentFolder)
 	if err != nil {
 		return err
 	}
@@ -369,11 +369,11 @@ func openConnect(ctx context.Context, key string, step *terminal.Step) error {
 		}
 	}
 	_ = exec.Command("explorer.exe", program).Run() // reports failure even when it worked
-	installed, err := os.UserConfigDir()
+	installed, err := connectDir()
 	if err != nil {
 		return err
 	}
-	installed = filepath.Join(installed, "VPS Control", "vps-connect.exe")
+	installed = filepath.Join(installed, "vps-connect.exe")
 	client := http.Client{Timeout: 2 * time.Second}
 	for deadline := time.Now().Add(connectWithin); time.Now().Before(deadline); time.Sleep(time.Second) {
 		if !sameFile(program, installed) { // an older one may still be answering
@@ -388,6 +388,12 @@ func openConnect(ctx context.Context, key string, step *terminal.Step) error {
 		}
 	}
 	return errors.New("The VPS runs, but this PC could not connect to it yet")
+}
+
+// connectDir is where vps-connect puts itself, for the person who runs setup.
+func connectDir() (string, error) {
+	base, err := os.UserConfigDir()
+	return filepath.Join(base, "VPS Control"), err
 }
 
 func sameFile(a, b string) bool {

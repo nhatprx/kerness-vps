@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
+	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
 )
 
@@ -85,13 +86,12 @@ func (in installer) remove(ctx context.Context, p plan) error {
 	}
 	steps := in.screen.Steps(names...)
 	defer steps.End()
-	hasHyperV := false
+	var f facts
 	err := steps.Run(vm, func(step *terminal.Step) error {
-		var f facts
 		if err := in.do(ctx, request{Action: "facts"}, &f); err != nil {
 			return err
 		}
-		if hasHyperV = f.HyperV; hasHyperV {
+		if f.HyperV {
 			exists, err := in.exists(ctx, p.Name)
 			if err != nil {
 				return err
@@ -117,12 +117,13 @@ func (in installer) remove(ctx context.Context, p plan) error {
 		in.screen.Success("The VPS " + p.Name + " is gone")
 		return nil
 	}
+	isConnectHere := hasConnect() && !f.OtherUser
 	// One failing is no reason to leave out the others.
 	err = errors.Join(
 		steps.Run(programs, func(*terminal.Step) error { return errors.Join(removeAgent(), removeConnect()) }),
 		steps.Run(rest, func(step *terminal.Step) error {
 			err := in.forget(ctx)
-			if hasHyperV {
+			if f.HyperV {
 				step.Detail("Giving the network cable back to Windows. This PC may be offline for a few seconds")
 				err = errors.Join(err, in.do(ctx, request{Action: "network"}, nil))
 			}
@@ -132,9 +133,21 @@ func (in installer) remove(ctx context.Context, p plan) error {
 	if err != nil {
 		return fmt.Errorf("The VPS is gone, but not everything else:\n%w", err)
 	}
-	in.screen.Success("VPS Control is gone from this PC",
-		terminal.Row{Name: "Still there", Text: "Hyper-V is a part of Windows and stays on. Windows also does not go to sleep by itself. You can change both in the settings of Windows."},
-		terminal.Row{Name: "Elsewhere", Text: "Remove the forwarded UDP port in your router, and VPS Connect on your other computers."})
+	title := "VPS Control is gone from this PC"
+	rows := []terminal.Row{{Name: "Still there", Text: "Hyper-V is a part of Windows and stays on. Windows also does not go to sleep by itself. You can change both in the settings of Windows."}}
+	if _, err := os.Lstat(in.dir); err == nil {
+		rows = append(rows, terminal.Row{Name: "Not empty", Text: "The folder " + in.dir + " still has something in it, such as a VPS for trying out."})
+	}
+	if !isConnectHere {
+		title = "The VPS is gone from this PC"
+	}
+	in.screen.Success(title, append(rows,
+		terminal.Row{Name: "Elsewhere", Text: "Remove the forwarded UDP port in your router, and VPS Connect on your other computers."})...)
+	if !isConnectHere {
+		in.screen.Say("VPS Connect may still be on this PC", "It belongs to the person who uses the dashboard here, and setup can only remove it for the person who runs setup. "+
+			"If that is somebody else, they still have the program and its key file. In their Windows account, run this in PowerShell:\n"+`  & "$env:APPDATA\VPS Control\vps-connect.exe" uninstall`+
+			"\nVersion 1611 and older cannot delete their own file. If that folder is still there afterwards, delete it.")
+	}
 	return nil
 }
 
@@ -160,8 +173,17 @@ func removeAgent() error {
 	return runUnpacked("vps-agent.exe", "-no-wait", "-uninstall")
 }
 
-// removeConnect is for the person who uses this PC, who is the administrator, see check.
+// removeConnect only reaches the person who runs setup. That may be another one than who installed it.
 func removeConnect() error { return runUnpacked("vps-connect.exe", "uninstall") }
+
+func hasConnect() bool {
+	folder, err := connectDir()
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(folder)
+	return err == nil
+}
 
 // runUnpacked runs one of our programs from a new folder, because a program cannot delete its own file.
 func runUnpacked(name string, args ...string) error {
@@ -201,6 +223,7 @@ func (in installer) removeOwnFiles() error {
 	if err != nil {
 		return err
 	}
+	err = setup.ClearTemporary(in.dir)
 	for _, file := range files {
 		if strings.EqualFold(file, self) {
 			err = errors.Join(err, removeRunning(file, filepath.Dir(folder)))

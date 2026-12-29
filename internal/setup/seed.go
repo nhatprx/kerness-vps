@@ -92,7 +92,7 @@ func NewSeed(parent string, server Server, programs map[string][]byte) (Seed, er
 	if !validHash.MatchString(server.RootHash) {
 		return s, errors.New("The password of root is not valid")
 	}
-	dir, err := os.MkdirTemp(parent, "seed-")
+	dir, err := os.MkdirTemp(parent, seedFolder)
 	if err != nil {
 		return s, err
 	}

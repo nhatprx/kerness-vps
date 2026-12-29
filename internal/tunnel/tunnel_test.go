@@ -290,6 +290,68 @@ func TestDeviceFollowsTheVPS(t *testing.T) {
 	}
 }
 
+// A VPS in wrong hands must not give its devices so many addresses that they are busy for hours.
+func TestDeviceLearnsOnlyAFewAddresses(t *testing.T) {
+	port := freePort(t)
+	works := (&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}).String()
+	state := newState(t, works)
+	file, err := state.AddDevice("mac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := Listen(state, port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	listener, err := server.HTTP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []string // what the VPS says
+	go http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(list) }))
+	client, _ := ParseClient(file)
+	client.Endpoints = []string{works} // leaves out the address of this machine
+	path := filepath.Join(t.TempDir(), "key.conf")
+	if err := os.WriteFile(path, []byte(client.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	many := make([]string, 500)
+	for i := range many {
+		many[i] = fmt.Sprintf("vps%d.example.com:51820", i)
+	}
+	key, err := OpenKeyFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list = many
+	conn, err := key.Connect(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	for _, tc := range []struct {
+		says, learns []string
+	}{
+		{many, nil},
+		{many[:maxEndpoints+2], nil},
+		{many[:maxEndpoints+1], append(slices.Clone(many[:maxEndpoints+1]), works)}, // the most that a real one says
+	} {
+		list = tc.says
+		key.learn(t.Context(), conn)
+		if saved, err := OpenKeyFile(path); err != nil || !slices.Equal(saved.learned, tc.learns) {
+			t.Errorf("after %d addresses it has %v, %v", len(tc.says), saved.learned, err)
+		}
+	}
+	// A file from before there was a limit. The address that worked is its last one.
+	if err := os.WriteFile(AddressesFile(path), []byte(strings.Join(append(many, "moved.example.com:51820"), ", ")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := OpenKeyFile(path); err != nil || len(saved.learned) != maxLearned || saved.learned[maxLearned-1] != "moved.example.com:51820" {
+		t.Errorf("from a long file: %v, %v", saved.learned, err)
+	}
+}
+
 // SSH goes through the tunnel for the owner's devices, and for nobody else's.
 func TestSSH(t *testing.T) {
 	port := freePort(t)

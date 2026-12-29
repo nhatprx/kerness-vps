@@ -36,7 +36,7 @@ func connect(ctx context.Context, keyFile string, ready func()) error {
 		return err
 	}
 	defer conn.Close()
-	listener, err := net.Listen("tcp", tunnel.LocalHost)
+	listeners, err := listen(tunnel.LocalHost)
 	if err != nil {
 		return err
 	}
@@ -52,16 +52,20 @@ func connect(ctx context.Context, keyFile string, ready func()) error {
 	}
 	srv := &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
 	defer srv.Close()
-	served := make(chan error, 1)
-	go func() { served <- srv.Serve(listener) }()
+	served := make(chan error, len(listeners))
+	for _, listener := range listeners {
+		go func() { served <- srv.Serve(listener) }()
+	}
 	for _, f := range tunnel.Forwards {
-		local, err := net.Listen("tcp", f.Local)
+		listeners, err := listen(f.Local)
 		if err != nil {
 			log.Printf("%s does not work yet: %v", f.Name, err) // the dashboard is what matters
 			continue
 		}
-		defer local.Close()
-		go forward(ctx, local, conn, f)
+		defer closeAll(listeners)
+		for _, listener := range listeners {
+			go forward(ctx, listener, conn, f)
+		}
 	}
 	log.Printf("Connected to the VPS through %s", conn.Endpoint)
 	ready()

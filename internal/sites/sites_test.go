@@ -22,6 +22,7 @@ import (
 
 	"vps-control/internal/deploykey"
 	"vps-control/internal/project"
+	"vps-control/internal/unixtest"
 )
 
 type memory struct {
@@ -101,6 +102,7 @@ func (f *fixture) push(files map[string]string) {
 }
 
 func setup(t *testing.T) *fixture {
+	unixtest.Needs(t, "ulimit, for git")
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("needs git")
 	}
@@ -293,7 +295,7 @@ func TestSecretsStayInside(t *testing.T) {
 		t.Errorf("log %q", raw)
 	}
 	info, _ := os.Stat(log.file.Name())
-	if info.Mode().Perm() != 0o600 {
+	if !unixtest.HasMode(info, 0o600) {
 		t.Errorf("log %v", info.Mode())
 	}
 
@@ -334,7 +336,7 @@ func TestPrivateRepositoryHasItsOwnKey(t *testing.T) {
 	}
 	first := f.List()[0].Key
 	info, err := os.Stat(f.keyFile("blog"))
-	if err != nil || info.Mode().Perm() != 0o600 || !strings.HasPrefix(first, "ssh-ed25519 ") {
+	if err != nil || !unixtest.HasMode(info, 0o600) || !strings.HasPrefix(first, "ssh-ed25519 ") {
 		t.Errorf("key %q, %v, %v", first, info, err)
 	}
 	if out, err := exec.Command("ssh-keygen", "-y", "-f", f.keyFile("blog")).Output(); err != nil || strings.TrimSpace(string(out)) != first {
@@ -490,6 +492,7 @@ func archive(t *testing.T, headers ...tar.Header) io.Reader {
 }
 
 func TestUnpackTakesOnlyOrdinaryFiles(t *testing.T) {
+	unixtest.Needs(t, "modes of files")
 	target := filepath.Join(t.TempDir(), "x")
 	file := func(name string) tar.Header { return tar.Header{Name: name, Typeflag: tar.TypeReg} }
 	link := func(name, to string, kind byte) tar.Header {
@@ -707,7 +710,7 @@ func TestServerFollowsTheFolders(t *testing.T) {
 	}
 	_ = os.Mkdir(filepath.Join(public, "blog"), 0o750)
 	wait(true)
-	if info, err := os.Stat(socket); err != nil || info.Mode().Perm() != 0o660 {
+	if info, err := os.Stat(socket); err != nil || !unixtest.HasMode(info, 0o660) {
 		t.Errorf("%v, %v", info, err)
 	}
 	_ = os.Remove(filepath.Join(public, "blog"))

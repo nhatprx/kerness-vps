@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"vps-control/internal/deploykey"
+	"vps-control/internal/unixtest"
 )
 
 const (
@@ -179,6 +180,7 @@ func TestUnpackTakesPlainFilesOnly(t *testing.T) {
 
 // The user of the dashboard must not make root read or write another file.
 func TestCopyFolderFollowsNoLinks(t *testing.T) {
+	unixtest.Needs(t, "owners of files")
 	secret := filepath.Join(t.TempDir(), "secret")
 	os.WriteFile(secret, []byte("secret"), 0o600)
 	data, kept := t.TempDir(), t.TempDir()
@@ -220,6 +222,7 @@ type vps struct {
 type powerCut struct{}
 
 func newVPS(t *testing.T, release Release, archive []byte, key ed25519.PrivateKey) *vps {
+	unixtest.Needs(t, "flock and owners of files")
 	v := &vps{t: t}
 	v.root = root{top: t.TempDir(), installed: oldVersion, sync: v.cut}
 	v.fetch = func(string) fetcher { return serve(seal(t, release, key), archive) }
@@ -553,7 +556,7 @@ func TestDeployKey(t *testing.T) {
 		t.Errorf("replaced a key: %v", err)
 	}
 	info, err := os.Stat(filepath.Join(dir, keyFile))
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || !unixtest.HasMode(info, 0o600) {
 		t.Errorf("%v %v", info, err)
 	}
 	s, err := u.State()
@@ -591,6 +594,7 @@ func TestUnitsAreInstalledAndCanBePutBack(t *testing.T) {
 }
 
 func TestReadGetsOneFileOfABranch(t *testing.T) {
+	unixtest.Needs(t, "ulimit, for git")
 	origin := t.TempDir()
 	want := "\x00 not text \n\n"
 	for name, text := range map[string]string{ManifestFile: want, ".gitattributes": ManifestFile + " export-ignore\n"} {

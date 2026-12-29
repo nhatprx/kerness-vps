@@ -8,9 +8,9 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
+	"vps-control/internal/disk"
 	"vps-control/internal/project"
 )
 
@@ -198,7 +198,9 @@ func (m *Manager) deploy(ctx context.Context, s site, number int) error {
 		}
 	}
 	if err == nil {
-		syscall.Sync() // or a power cut in the next half minute leaves empty files behind
+		err = disk.Sync() // or a power cut in the next half minute leaves empty files behind
+	}
+	if err == nil {
 		err = os.Rename(unfinished, target)
 	}
 	if err != nil {

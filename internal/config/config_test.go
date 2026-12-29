@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"vps-control/internal/unixtest"
 )
 
 func TestPasswordHash(t *testing.T) {
@@ -56,7 +58,7 @@ func TestSaveAndLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if mode := info.Mode().Perm(); mode != 0o600 {
-		t.Errorf("mode = %o, want 600", mode)
+	if !unixtest.HasMode(info, 0o600) {
+		t.Errorf("mode = %v, want 600", info.Mode())
 	}
 }

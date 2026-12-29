@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/unixtest"
 )
 
 func newState(t *testing.T, endpoint string) *State {
@@ -166,7 +167,7 @@ func TestTunnel(t *testing.T) {
 	if strings.Contains(string(raw), macKey.PrivateKey.String()) {
 		t.Error("a device's private key was stored on the server")
 	}
-	if info, err := os.Stat(state.path); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(state.path); err != nil || !unixtest.HasMode(info, 0o600) {
 		t.Errorf("mode = %v, %v; want 600", info.Mode(), err)
 	}
 }

@@ -14,6 +14,7 @@ import (
 
 	"vps-control/internal/project"
 	"vps-control/internal/store"
+	"vps-control/internal/unixtest"
 )
 
 type fakeProjects struct {
@@ -195,6 +196,7 @@ func TestAFullDiskGetsNoMoreSnapshots(t *testing.T) {
 }
 
 func TestNothingIsCopiedBeforeThePasswordIsSaved(t *testing.T) {
+	unixtest.Needs(t, "a shell script in place of restic")
 	f := newFixture(t)
 	place := NewPlace{Endpoint: "https://s3.example.com", Bucket: "backups", Folder: "vps", AccessKey: "access", SecretKey: "secret"}
 	password, err := f.Connect(t.Context(), place)
@@ -275,6 +277,7 @@ func TestBadPlacesAreRefused(t *testing.T) {
 func must2(_ repository, err error) error { return err }
 
 func TestRootRefusesOtherJobs(t *testing.T) {
+	unixtest.Needs(t, "the paths of the VPS")
 	id := strings.Repeat("a", 64)
 	good := []job{
 		{Subject: "project:shop", Dataset: "projects/containers/shop@snapshot-copy-1"},
@@ -334,6 +337,7 @@ func TestTheOwnerDoesNotWaitForTheBackground(t *testing.T) {
 }
 
 func TestResticSaysWhyThePlaceDoesNotWork(t *testing.T) {
+	unixtest.Needs(t, "a shell script in place of restic")
 	f := newFixture(t)
 	line := `Stat(<config/>) returned error, retrying after 1.03s: Stat: The specified bucket does not exist`
 	script := "#!/bin/sh\nfor i in 1 2 3 4; do echo '" + line + "' >&2; done\nexec sleep 30\n"

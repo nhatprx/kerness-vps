@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun/netstack"
 
@@ -74,7 +73,7 @@ func start(ip netip.Addr, settings string) (*device.Device, *netstack.Net, error
 	if err != nil {
 		return nil, nil, err
 	}
-	dev := device.NewDevice(tun, conn.NewDefaultBind(), device.NewLogger(device.LogLevelError, "WireGuard: "))
+	dev := device.NewDevice(tun, newBind(), device.NewLogger(device.LogLevelError, "WireGuard: "))
 	if err := errors.Join(dev.IpcSet(settings), dev.Up()); err != nil {
 		dev.Close()
 		return nil, nil, fmt.Errorf("Could not start WireGuard: %w", err)

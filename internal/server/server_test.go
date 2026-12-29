@@ -34,6 +34,7 @@ import (
 	"vps-control/internal/store"
 	"vps-control/internal/system"
 	"vps-control/internal/tunnel"
+	"vps-control/internal/unixtest"
 	"vps-control/internal/update"
 )
 
@@ -588,6 +589,7 @@ func TestInvalidSettingsAreRefused(t *testing.T) {
 }
 
 func useShell(t *testing.T) {
+	unixtest.Needs(t, "a pseudo terminal")
 	t.Setenv("SHELL", "/bin/sh")
 	t.Setenv("HOME", t.TempDir()) // no personal profile
 }

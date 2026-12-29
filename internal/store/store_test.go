@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"vps-control/internal/unixtest"
 )
 
 var now = time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
@@ -99,8 +101,8 @@ func TestDatabaseFilesArePrivate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if mode := info.Mode().Perm(); mode != 0o600 {
-			t.Errorf("%s: mode = %o, want 600", filepath.Base(file), mode)
+		if !unixtest.HasMode(info, 0o600) {
+			t.Errorf("%s: mode = %v, want 600", filepath.Base(file), info.Mode())
 		}
 	}
 }
@@ -171,7 +173,7 @@ func TestImportTakesOnlyWhatFitsAnotherVPS(t *testing.T) {
 		old.SaveCopy(copied), now.Import(copied)); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Stat(copied); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(copied); err != nil || !unixtest.HasMode(info, 0o600) {
 		t.Errorf("the copy: %v, %v", info, err)
 	}
 	var people []string

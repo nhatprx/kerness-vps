@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"vps-control/internal/unixtest"
 )
 
 type entry struct {
@@ -60,6 +62,7 @@ type vps struct {
 }
 
 func newVPS(t *testing.T) *vps {
+	unixtest.Needs(t, "disk.Sync and the exchange of two folders")
 	dir := t.TempDir()
 	v := &vps{t: t, dir: dir, starts: true}
 	for _, name := range []string{"inbox/" + Folder, "opt", "data"} {

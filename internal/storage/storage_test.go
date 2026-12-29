@@ -18,6 +18,7 @@ import (
 
 	"vps-control/internal/project"
 	"vps-control/internal/system"
+	"vps-control/internal/unixtest"
 )
 
 type memory struct{ raw []byte }
@@ -242,7 +243,7 @@ func TestRunsOnlyWhenNeeded(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 	must(t, f.CreateBucket(ctx, "photos", 10, nil))
-	if info, err := os.Stat(f.garage.Token); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(f.garage.Token); err != nil || !unixtest.HasMode(info, 0o600) {
 		t.Errorf("token file: %v, %v", info, err)
 	}
 	id, _, err := f.CreateKey(ctx, "app", map[string]Right{"photos": Read})

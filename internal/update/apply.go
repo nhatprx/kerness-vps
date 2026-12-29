@@ -15,8 +15,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
+
+	"vps-control/internal/disk"
 )
 
 // An update can end at any moment, also in a power cut, and still leaves a VPS that works:
@@ -65,7 +66,7 @@ func newRoot() (root, error) {
 	if os.Getuid() != 0 {
 		return root{}, errors.New("This needs root")
 	}
-	r := root{top: "/", installed: Version, fetch: fetchAs, run: run, sync: func() { syscall.Sync() }}
+	r := root{top: "/", installed: Version, fetch: fetchAs, run: run, sync: func() { _ = disk.Sync() }}
 	r.works = r.watch
 	return r, nil
 }
@@ -97,20 +98,20 @@ func Recover(ctx context.Context) error {
 }
 
 // lock is also taken by deploy/install.sh.
-func (r root) lock(how int) (unlock func(), err error) {
+func (r root) lock(wait bool) (unlock func(), err error) {
 	file, err := os.OpenFile(r.folder("lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(file.Fd()), how); err != nil {
+	if err := lockFile(file, wait); err != nil {
 		file.Close()
-		return nil, errors.New("Another update is running")
+		return nil, err
 	}
 	return func() { file.Close() }, nil
 }
 
 func (r root) apply(ctx context.Context, version string) error {
-	unlock, err := r.lock(syscall.LOCK_EX | syscall.LOCK_NB)
+	unlock, err := r.lock(false)
 	if err != nil {
 		return err
 	}
@@ -242,7 +243,9 @@ func fetchAs(name string) fetcher {
 		var stderr bytes.Buffer
 		cmd := exec.CommandContext(ctx, program, "-data", dataFolder, "fetch-release", version)
 		cmd.Dir, cmd.Env = "/", []string{"PATH=" + os.Getenv("PATH")}
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+		if err := runAs(cmd, uint32(uid), uint32(gid)); err != nil {
+			return err
+		}
 		cmd.Stdout, cmd.Stderr, cmd.WaitDelay = out, &stderr, 2*time.Second
 		if err := cmd.Run(); err != nil {
 			return reason(stderr.String(), err)
@@ -313,7 +316,7 @@ func (r root) clean() error {
 }
 
 func (r root) recover(ctx context.Context) error {
-	unlock, err := r.lock(syscall.LOCK_EX)
+	unlock, err := r.lock(true)
 	if err != nil {
 		return err
 	}

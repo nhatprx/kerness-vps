@@ -30,9 +30,9 @@ export function DevicesPage() {
   })
   return (
     <>
-      <div className="flex shrink-0 items-center justify-between gap-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <p className="text-mini text-text-secondary">Only the devices below can connect to the dashboard. If you lose a device or stop using it, delete it right away.</p>
-        <div className="flex shrink-0 gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button onClick={() => setIsEditingAddress(true)}>VPS address</Button>
           <Button onClick={() => setIsFollowing(true)}>Auto-update IP</Button>
           <Button look="primary" onClick={() => setIsAdding(true)}>Add device</Button>

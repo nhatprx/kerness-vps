@@ -11,7 +11,8 @@ export async function api<T = { ok: true }>(path: string, method = 'GET', data?:
   } catch { throw new ApiError(0, 'Connection to the dashboard lost') }
   const json = await res.json().catch(() => ({}))
   if (!res.ok) {
-    if (res.status === 401 && path !== '/login') window.dispatchEvent(new Event('signed-out'))
+    // Everybody may ask for themselves, so a 403 to that means that the owner has disabled the person.
+    if ((res.status === 401 && path !== '/login') || (res.status === 403 && path === '/me')) window.dispatchEvent(new Event('signed-out'))
     throw new ApiError(res.status, json.error ?? `Error ${res.status}`)
   }
   return json as T

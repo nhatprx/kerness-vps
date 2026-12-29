@@ -49,6 +49,7 @@ var systemFiles = []string{
 	"/usr/local/lib/vps-control/*",
 	"/etc/sudoers.d/vps-control",
 	"/etc/modprobe.d/vps-control.conf",
+	"/etc/ssh/sshd_config.d/vps-control.conf",
 }
 
 // root does the work. The fields are what tests replace.

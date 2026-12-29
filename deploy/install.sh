@@ -204,6 +204,25 @@ done
 # The first use of the incus command prints advice for beginners. Get that over with, or it shows up in a terminal.
 runuser -u "$user" -- incus list >/dev/null 2>&1 || true
 
+# Nothing tells the SSH server that a device in the tunnel is gone, for example a laptop that sleeps, and its session
+# would stay until the next restart. So the server asks the device. The tunnel comes from this address; other sessions
+# stay as they are. Sessions that are open now do not notice the restart.
+config=/etc/ssh/sshd_config.d/vps-control.conf
+if [ -d "${config%/*}" ]; then
+  cat >$config.new <<'CONFIG'
+Match Address 127.0.0.1
+  ClientAliveInterval 60
+  ClientAliveCountMax 3
+CONFIG
+  chmod 644 $config.new
+  if cmp -s $config.new $config; then
+    rm $config.new
+  else
+    mv $config.new $config
+    systemctl try-restart ssh || true
+  fi
+fi
+
 # Validate the rule before it goes live: a broken file in sudoers.d can disable sudo.
 rule=$(mktemp)
 trap 'rm -f "$rule"' EXIT

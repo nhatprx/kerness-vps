@@ -590,6 +590,46 @@ func TestUnitsAreInstalledAndCanBePutBack(t *testing.T) {
 	}
 }
 
+// SSH sessions through the tunnel end when their device is gone. The settings of all others stay as they are, also those
+// that come later in the file of Ubuntu.
+func TestSSHSettings(t *testing.T) {
+	sshd, err := exec.LookPath("sshd")
+	if err != nil {
+		t.Skip("needs an SSH server")
+	}
+	script, err := os.ReadFile("../../deploy/install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const file = "/etc/ssh/sshd_config.d/vps-control.conf"
+	_, rest, _ := strings.Cut(string(script), "config="+file+"\n")
+	_, rest, _ = strings.Cut(rest, "<<'CONFIG'\n")
+	ours, _, ok := strings.Cut(rest, "CONFIG\n")
+	if !ok || !slices.Contains(systemFiles, file) {
+		t.Fatal("install.sh does not write the settings, or an update cannot put them back")
+	}
+	dir := t.TempDir()
+	key, main := filepath.Join(dir, "key"), filepath.Join(dir, "sshd_config")
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if err := errors.Join(os.WriteFile(filepath.Join(dir, "vps-control.conf"), []byte(ours), 0o600),
+		os.WriteFile(main, []byte("Include "+dir+"/*.conf\nHostKey "+key+"\nPrintMotd no\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	for from, interval := range map[string]string{"127.0.0.1": "60", "192.0.2.7": "0"} {
+		out, err := exec.Command(sshd, "-T", "-f", main, "-C", "user=vps,host=x,addr="+from).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		for _, want := range []string{"clientaliveinterval " + interval, "clientalivecountmax 3", "printmotd no"} {
+			if !strings.Contains(string(out), want+"\n") {
+				t.Errorf("from %s: no %q", from, want)
+			}
+		}
+	}
+}
+
 func TestReadGetsOneFileOfABranch(t *testing.T) {
 	origin := t.TempDir()
 	want := "\x00 not text \n\n"

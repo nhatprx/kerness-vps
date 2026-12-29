@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -38,6 +39,8 @@ type pc struct {
 	goesAtRestart func(file string) (bool, error)
 	sleep         sleepSettings
 	restart       func() error // of Windows, in a moment
+	connectTo     func(ctx context.Context, keyFile string) (connection, error)
+	openProgram   func(path string) error // without administrator rights
 }
 
 // hive is a part of the registry.
@@ -125,7 +128,7 @@ func newPC() (pc, error) {
 		machine: hive{key: registry.LOCAL_MACHINE}, users: hive{key: registry.USERS},
 		isElevated: func() bool { return !elevate.IsNeeded() },
 		root:       func(letter string) string { return letter + `:\` },
-		privateDir: privateDir, isOurs: isOurs, service: serviceState, isInGroups: isAgentInGroups, atRestart: deleteAtRestart, goesAtRestart: isDeletedAtRestart, sleep: windowsSleep,
+		privateDir: privateDir, isOurs: isOurs, service: serviceState, isInGroups: isAgentInGroups, atRestart: deleteAtRestart, goesAtRestart: isDeletedAtRestart, sleep: windowsSleep, connectTo: connectTo, openProgram: openInExplorer,
 		restart: func() error { return exec.Command("shutdown.exe", "/r", "/t", "3").Run() },
 	}
 	p.isPresent = func(letter string) bool {

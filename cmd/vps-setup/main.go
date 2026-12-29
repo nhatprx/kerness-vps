@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"sync/atomic"
 
+	"golang.org/x/term"
+
 	"vps-control/internal/elevate"
 	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
@@ -40,14 +42,19 @@ func main() {
 	screen := terminal.Open(product)
 	a := &app{
 		screen: screen, machine: newMachine(screen), dashboard: "http://" + tunnel.LocalHost,
-		lacksRights: elevate.IsNeeded, withRights: elevate.AndWait, runConnect: runConnect,
+		lacksRights: elevate.IsNeeded, withRights: elevate.AndWait, runConnect: runConnect, askPassword: askPassword,
 	}
+	keyboard := int(os.Stdin.Fd())
+	before, noKeyboard := term.GetState(keyboard)
 	go func() {
 		interrupts := make(chan os.Signal, 1)
 		signal.Notify(interrupts, os.Interrupt)
 		for range interrupts {
 			if !isChildRunning.Load() { // it got Ctrl+C as well, and ends by itself
 				screen.Close()
+				if noKeyboard == nil { // it shows nothing while somebody types a password
+					_ = term.Restore(keyboard, before)
+				}
 				os.Exit(exitInterrupted)
 			}
 		}

@@ -128,8 +128,8 @@ func (in installer) create(ctx context.Context, p plan, f facts, d drive, image 
 		return undo(fmt.Errorf("Could not connect the VPS to your home network: %w", err))
 	}
 	err = errors.Join(
-		os.WriteFile(in.key(p, agentKey), []byte(seed.Agent.String()), 0o600),
-		os.WriteFile(in.key(p, windowsKey), []byte(seed.Windows.String()), 0o600))
+		replaceFile(in.key(p, agentKey), []byte(seed.Agent.String())),
+		replaceFile(in.key(p, windowsKey), []byte(seed.Windows.String())))
 	if err != nil {
 		return undo(err)
 	}
@@ -203,7 +203,8 @@ func (in installer) finish(ctx context.Context, p plan, steps *terminal.Steps) e
 		terminal.Row{Name: "Mac or phone", Text: "On the page Devices, press Add device."},
 		terminal.Row{Name: "From outside", Text: fmt.Sprintf("In your router, reserve %s for the VPS and forward UDP port %d to it.", address, tunnel.Port)},
 		terminal.Row{Name: "To remove it", Text: "In Windows, open Settings, Apps, VPS Control. Or run: " + npx + " uninstall"})
-	return errors.Join(os.RemoveAll(in.key(p, "")), in.markFinished())
+	// The key of Windows goes first: without it, nothing is unfinished any more, also when the power goes right now.
+	return errors.Join(removeFile(in.key(p, windowsKey)), os.RemoveAll(in.key(p, "")), in.markFinished())
 }
 
 // address waits until the VPS is ready. If an earlier try got that far, the router may have given the VPS another address

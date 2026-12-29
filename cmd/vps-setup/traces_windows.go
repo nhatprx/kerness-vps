@@ -33,10 +33,8 @@ const (
 )
 
 func (in installer) warning() string {
-	return "This cannot be undone. A VPS goes with ALL data in it: projects, files, settings, and the backups that are on this PC.\n" + allKeysGo + "\n" + cloudflareStays
+	return "This cannot be undone. A VPS goes with ALL data in it: projects, files, settings, and the backups that are on this PC.\n" + allKeysGo
 }
-
-const cloudflareStays = "Domains and the tunnel at Cloudflare stay. It is easier to remove them in the dashboard first than at Cloudflare afterwards."
 
 func (in installer) elsewhere() []terminal.Row {
 	return []terminal.Row{
@@ -158,6 +156,7 @@ func (in installer) firewallTrace(mayStay bool) trace {
 					first, _, isFolder := strings.Cut(rel, `\`)
 					return err == nil && isFolder && strings.HasPrefix(strings.ToLower(first), "vps-connect-")
 				})
+			isFromUs = isFromUs || strings.EqualFold(program, in.pc.self) // see leaveCloudflare
 			if mayStay && exists(program) && slices.ContainsFunc(people, func(p person) bool { return isBelow(program, p.roaming) }) {
 				continue
 			}

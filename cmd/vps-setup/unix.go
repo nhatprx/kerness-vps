@@ -35,19 +35,22 @@ var (
 	errNone = errors.New("There is no VPS on this computer")
 )
 
-func (g guest) isHere() bool                                  { return exists(g.config) || exists(g.unit) }
-func (g guest) isUnfinished() bool                            { return false }
-func (g guest) needsRights() bool                             { return false }
-func (g guest) list(context.Context) ([]vps, error)           { return nil, nil }
-func (g guest) add(context.Context, options) error            { return errNotYet }
-func (g guest) resume(context.Context) error                  { return errNotYet }
-func (g guest) installPrograms(context.Context) error         { return errNotYet }
-func (g guest) start(context.Context, vps) error              { return errNone }
-func (g guest) stop(context.Context, vps) error               { return errNone }
-func (g guest) console(context.Context, vps) error            { return errNone }
-func (g guest) tracesOf(vps) [][]trace                        { return nil }
-func (g guest) former(name string) vps                        { return vps{Name: name} }
-func (g guest) obstacles(context.Context, string) error       { return nil }
+func (g guest) isHere() bool                            { return exists(g.config) || exists(g.unit) }
+func (g guest) isUnfinished() bool                      { return false }
+func (g guest) needsRights() bool                       { return false }
+func (g guest) list(context.Context) ([]vps, error)     { return nil, nil }
+func (g guest) add(context.Context, options) error      { return errNotYet }
+func (g guest) resume(context.Context) error            { return errNotYet }
+func (g guest) installPrograms(context.Context) error   { return errNotYet }
+func (g guest) start(context.Context, vps) error        { return errNone }
+func (g guest) stop(context.Context, vps) error         { return errNone }
+func (g guest) console(context.Context, vps) error      { return errNone }
+func (g guest) tracesOf(vps) [][]trace                  { return nil }
+func (g guest) former(name string) vps                  { return vps{Name: name} }
+func (g guest) obstacles(context.Context, string) error { return nil }
+func (g guest) reach(context.Context, vps) (connection, func(), error) {
+	return connection{}, nil, errNoKey
+}
 func (g guest) connect(context.Context, string) (bool, error) { return false, nil }
 
 func (g guest) questions(context.Context, bool) ([]trace, []terminal.Row, error) {

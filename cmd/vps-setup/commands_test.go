@@ -125,8 +125,11 @@ func (guestless) installPrograms(context.Context) error         { return nil }
 func (guestless) console(context.Context, vps) error            { return nil }
 func (guestless) open(string) error                             { return nil }
 func (guestless) connect(context.Context, string) (bool, error) { return false, nil }
-func (guestless) mayUninstall() error                           { return nil }
-func (guestless) warning() string                               { return "All of it goes." }
+func (guestless) reach(context.Context, vps) (connection, func(), error) {
+	return connection{}, nil, errNoKey
+}
+func (guestless) mayUninstall() error { return nil }
+func (guestless) warning() string     { return "All of it goes." }
 func (guestless) elsewhere() []terminal.Row {
 	return []terminal.Row{{Name: "Elsewhere", Text: "the router"}}
 }
@@ -215,8 +218,9 @@ func (c *computerOf) tracesOf(v vps) [][]trace {
 
 func appOn(m machine, s *terminal.Screen) *app {
 	return &app{screen: s, machine: m, dashboard: "http://127.0.0.1:1", lacksRights: func() bool { return false },
-		withRights: func(...string) (int, error) { return 0, errors.New("not expected") },
-		runConnect: func(...string) (int, error) { return 0, errors.New("not expected") }}
+		askPassword: func() (string, error) { return "", nil },
+		withRights:  func(...string) (int, error) { return 0, errors.New("not expected") },
+		runConnect:  func(...string) (int, error) { return 0, errors.New("not expected") }}
 }
 
 const agree = "Type delete to agree"

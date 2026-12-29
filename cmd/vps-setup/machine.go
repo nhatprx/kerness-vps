@@ -41,6 +41,10 @@ type machine interface {
 	// connect installs VPS Connect without the rights that this program has. When it does not need to, isDone is false.
 	connect(ctx context.Context, keyFile string) (isDone bool, err error)
 
+	// reach connects to the dashboard of a VPS, or returns errNoKey. goBack undoes what it changed for that. It can be nil,
+	// and is also there with an error.
+	reach(ctx context.Context, v vps) (conn connection, goBack func(), err error)
+
 	// obstacles stop a removal before anything is deleted. Without a folder it is about everything.
 	obstacles(ctx context.Context, folder string) error
 	warning() string           // what somebody has to know before he agrees to remove everything

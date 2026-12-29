@@ -25,6 +25,7 @@ type app struct {
 	lacksRights  func() bool
 	withRights   func(args ...string) (int, error) // this program again
 	runConnect   func(args ...string) (int, error)
+	askPassword  func() (string, error)
 	slash        string // commands begin with it in the prompt
 	wasElsewhere bool   // another window has shown the end
 }

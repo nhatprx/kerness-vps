@@ -73,8 +73,15 @@ func everything(p person) (connect, error) { return connect{goes: []string{p.roa
 // keysFor finds what VPS Connect has for this VPS. A person can also have keys for VPSs on other computers, and such a file
 // may be the only copy. Each VPS has another public key, and the agent and an unfinished installation know the one of v.
 func (in installer) keysFor(v vps) func(person) (connect, error) {
-	var ofVPS []tunnel.Client
-	files := []string{filepath.Join(in.agentDir(), agentKey)}
+	ofVPS := in.clientsOf(v)
+	return func(p person) (connect, error) { return p.connectFor(ofVPS) }
+}
+
+func (in installer) clientsOf(v vps) (ofVPS []tunnel.Client) {
+	var files []string
+	if v.IsMain { // the agent is only for this one
+		files = append(files, filepath.Join(in.agentDir(), agentKey))
+	}
 	if !in.isForeign(in.dir) {
 		p := plan{Name: filepath.Base(v.Folder)}
 		files = append(files, in.key(p, agentKey), in.key(p, windowsKey))
@@ -85,7 +92,7 @@ func (in installer) keysFor(v vps) func(person) (connect, error) {
 			ofVPS = append(ofVPS, client)
 		}
 	}
-	return func(p person) (connect, error) { return p.connectFor(ofVPS) }
+	return ofVPS
 }
 
 // These names are from cmd/vps-connect.

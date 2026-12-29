@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -115,6 +117,13 @@ func answerFrom(file string, r request) string {
 	return string(answer)
 }
 
+// noDashboard is for the many tests in which nobody types the password.
+type noDashboard struct{}
+
+func (noDashboard) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("not expected")
+}
+
 const mySID, otherSID = "S-1-5-21-1-2-3-1001", "S-1-5-21-1-2-3-1002"
 
 // installerIn has a computer of its own: drives, people and registry are below dir and a key for this test. A service, the
@@ -138,10 +147,12 @@ func installerIn(t *testing.T, dir string) installer {
 			this, err := os.Lstat(folder)
 			return this, err == nil, err
 		},
-		service:    func(string) (string, error) { return "", nil },
-		isInGroups: func() (bool, error) { return false, nil },
-		runOwn:     func(string, ...string) error { return errors.New("not expected") },
-		restart:    func() error { return errors.New("not expected") },
+		service:     func(string) (string, error) { return "", nil },
+		isInGroups:  func() (bool, error) { return false, nil },
+		runOwn:      func(string, ...string) error { return errors.New("not expected") },
+		connectTo:   func(context.Context, string) (connection, error) { return connection{noDashboard{}, func() {}}, nil },
+		openProgram: func(string) error { return errors.New("not expected") },
+		restart:     func() error { return errors.New("not expected") },
 	}
 	p.isPresent = func(letter string) bool { return exists(p.root(letter)) }
 	p.people = func() ([]person, error) { return peopleIn(p.machine) }

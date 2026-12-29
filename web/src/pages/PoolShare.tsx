@@ -80,7 +80,7 @@ export function AddKey({ domain, onClose }: { domain: string; onClose: () => voi
   const { isPending, run } = useAction()
   const add = () => run(async () => setKey((await api<{ key: string }>('/pool/keys', 'POST', { name: name.trim(), weeklyUsd: limit === '' ? null : Number(limit) })).key))
   if (key) return <KeyModal title={`Key for ${name.trim()}`} value={key} addresses={addressesOf(domain)} onClose={onClose}
-    footnote="To take it back later, open Settings, then Connect, in Agent Pool." />
+    footnote="To take the key back later, open Settings, then Connect, in Agent Pool." />
   return (
     <Modal title="Add device" submitLabel="Add" isPending={isPending} onSubmit={add} onClose={onClose}>
       <p>For Claude Code or Codex on one of your own devices. Do not give a key to other people: that breaks the terms of Anthropic and OpenAI.</p>

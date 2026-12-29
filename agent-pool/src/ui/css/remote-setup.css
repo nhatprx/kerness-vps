@@ -1,0 +1,28 @@
+/* Settings, Connect: setting up remote access, step by step. */
+
+.rm-step { grid-template-columns: 24px minmax(0, 1fr) auto; }
+#rmStep3 { align-items: start; }
+.rm-step:has(.acts:empty) { grid-template-columns: 24px minmax(0, 1fr); }
+.rm-step .acts:empty { display: none; }
+.rm-step small:empty { display: none; }
+.rm-step .acts { display: flex; gap: 8px; }
+.rm-n {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  font-size: var(--text-micro);
+  line-height: 1;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-full);
+  color: var(--color-text-secondary);
+}
+.rm-n.done { border-color: var(--color-success-line); background: var(--color-success-soft); color: var(--color-success); }
+.rm-row { display: flex; align-items: center; gap: 8px; }
+.rm-step .rm-row { margin-top: 8px; }
+.rm-row input { flex: 1; }
+.rm-sect > .shead { padding: 12px 0; border-top: 1px solid var(--color-line); }
+
+/* What it does now: also used by Telegram */
+.rm-status { display: flex; font-size: var(--text-mini); }
+.rm-status code { overflow-wrap: anywhere; }

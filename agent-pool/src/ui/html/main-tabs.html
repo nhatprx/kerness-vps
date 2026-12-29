@@ -1,0 +1,43 @@
+<nav class="maintabs" role="tablist" aria-label="Sections">
+  <button data-m="overview" role="tab" aria-controls="tabOverview">Overview</button>
+  <button data-m="accounts" role="tab" aria-controls="tabAccounts">Accounts<span id="acctCount"></span></button>
+</nav>
+<div class="shell">
+  <section class="pane" id="tabOverview" role="tabpanel" hidden>
+    <div id="overviewBox"></div>
+    <div class="sect" id="activity">
+      <h4>Activity <small id="actSub">requests per minute, last hour</small></h4>
+      <div class="chart" id="actChart" tabindex="0" role="img" aria-label="Requests per minute over the last hour">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <path class="grid" d="M0 0H100M0 50H100M0 100H100"/>
+          <path class="line" id="actLine"/>
+        </svg>
+        <span class="yt" id="actMax" style="top:0"></span>
+        <span class="yt" id="actMid" style="top:50%"></span>
+        <span class="yt" style="top:100%">0</span>
+        <i class="dot" id="actEnd" hidden></i>
+        <i class="cross" id="actCross" hidden></i><i class="dot" id="actDot" hidden></i>
+        <div class="tip" id="actTip" hidden><b></b> <span></span></div>
+        <div class="sempty" id="actEmpty" hidden></div>
+      </div>
+      <div class="xt"><span id="actX0"></span><span id="actX1"></span><span id="actX2"></span></div>
+    </div>
+  </section>
+
+  <section class="pane" id="tabAccounts" role="tabpanel" hidden>
+    <div id="acctHead" class="pane-head">
+      <h2 id="orderHint">Drag to set the order</h2>
+      <label class="autosw"
+        title="Quota that resets within 30 minutes goes first, then the weekly quota most at risk of being left unused. Checked every minute. API keys stay last. Turning it off brings your own order back.">Auto order
+        <span class="switch"><input type="checkbox" id="autoOrder"><span></span></span></label>
+      <button class="ghost iconbtn" id="btnRefresh" title="Refresh" aria-label="Refresh">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12a9 9 0 1 1-2.6-6.4"/>
+          <path d="M21 3v6h-6"/>
+        </svg>
+      </button>
+    </div>
+    <div id="acctList"></div>
+  </section>
+
+</div>

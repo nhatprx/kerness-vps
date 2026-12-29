@@ -1,0 +1,42 @@
+/* Quota bars. Neutral until an account needs attention; the figure beside a bar says the same. */
+
+.bar {
+  overflow: hidden;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-control-hover);
+}
+.bar i {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--color-text-muted);
+}
+.bar i.warn { background: var(--color-warning-mark); }
+.bar i.bad { background: var(--color-danger-mark); }
+
+/* In the list of accounts: label, bar, percentage, time to reset */
+.qrow {
+  display: grid;
+  grid-template-columns: 32px minmax(24px, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-muted);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+}
+.qrow .bar { height: 4px; }
+.qrow .pct { min-width: 40px; text-align: right; color: var(--color-text); }
+.qrow .rst { min-width: 48px; text-align: right; white-space: nowrap; }
+
+/* On a card of its own: label and figures above the bar */
+.qbig + .qbig { margin-top: 10px; }
+.qbig .lbl {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+  font-size: var(--text-mini);
+  color: var(--color-text-secondary);
+}
+.qbig .lbl span:last-child { color: var(--color-text-muted); font-variant-numeric: tabular-nums; }

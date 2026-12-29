@@ -1,0 +1,66 @@
+/* The Overview tab, without its chart. */
+
+#overviewBox { padding-top: 12px; }
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+/* The name above, the figure below */
+.tile {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  padding: 10px 16px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-frame);
+  background: var(--color-panel);
+}
+.tile b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-display);
+  line-height: 28px;
+  font-variant-numeric: tabular-nums;
+}
+.tile b.sm { font-size: var(--text-regular); }
+.tile b .of { font-size: var(--text-small); color: var(--color-text-muted); }
+.tile > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+  font-size: var(--text-micro);
+}
+.tile > span::first-letter { text-transform: uppercase; }
+.serving { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.cur-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-bottom: 8px;
+}
+.cur-top .cur-name, .cur-top .cur-name:hover {
+  max-width: 100%;
+  height: auto;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--text-regular);
+  line-height: 1.5;
+  border: 0;
+  border-radius: var(--radius-check);
+  background: none;
+}
+.cur-top .cur-name:hover { text-decoration: underline; text-underline-offset: 4px; }
+.cur-top small { margin-left: auto; color: var(--color-text-muted); font-size: var(--text-micro); }
+.stopped { margin-bottom: 12px; }
+
+@media (max-width: 600px) {
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

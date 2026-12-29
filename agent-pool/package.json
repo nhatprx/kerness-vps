@@ -1,0 +1,17 @@
+{
+  "name": "agent-pool",
+  "productName": "Agent Pool",
+  "private": true,
+  "version": "0.4.1",
+  "description": "Claude and Codex accounts of one person behind one proxy, managed from a web page. Part of VPS Control.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server/server.mjs",
+    "demo": "node -e \"process.env.DEMO='1';import('./src/server/server.mjs')\"",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

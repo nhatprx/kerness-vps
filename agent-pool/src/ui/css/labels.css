@@ -1,0 +1,115 @@
+/* Small shared pieces: frames, headings, dots, tags and notes. */
+
+/* A dot is filled when it works or is wrong, and a ring when it is off. Words beside it or its title say it too */
+.sdot, .statusdot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border: 1.5px solid var(--color-text-muted);
+  border-radius: var(--radius-full);
+}
+.sdot.ok, .statusdot.up { border-color: var(--color-success-mark); background: var(--color-success-mark); }
+.sdot.warn { border-color: var(--color-warning-mark); background: var(--color-warning-mark); }
+.sdot.bad { border-color: var(--color-danger-mark); background: var(--color-danger-mark); }
+.sdot.active { box-shadow: 0 0 0 3px var(--color-success-line); }
+
+/* The state of one thing, in words. The colour only helps to find it */
+.tag, .mchip, .badge, .demo-badge {
+  display: inline-block;
+  height: 18px;
+  padding: 0 6px;
+  white-space: nowrap;
+  font: var(--text-micro)/16px var(--font-sans);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-check);
+  background: var(--color-neutral-soft);
+  color: var(--color-text-secondary);
+}
+.tag::first-letter, .badge::first-letter { text-transform: uppercase; }
+.mchip { background: transparent; }
+.tag.ok, .badge.ok, .tx.ok {
+  border-color: var(--color-success-line);
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+.tag.warn, .demo-badge {
+  border-color: var(--color-warning-line);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+.tag.bad, .badge.fail, .tx.fail {
+  border-color: var(--color-danger-line);
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+.badge.run { border-color: var(--color-info-line); background: var(--color-info-soft); color: var(--color-info); }
+
+/* A card of figures */
+.sect {
+  padding: 10px 16px 14px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-frame);
+  background: var(--color-panel);
+}
+.sect h4 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: var(--text-small);
+}
+.sect h4 small { font-size: var(--text-micro); color: var(--color-text-muted); }
+
+/* A frame with a head and rows */
+.csect {
+  overflow: hidden;
+  padding: 0 16px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-frame);
+}
+.csect + .csect { margin-top: 12px; }
+.shead { margin: 0; font-size: var(--text-small); }
+.csect > .shead, .chead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+  margin: 0 -16px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-panel);
+}
+
+/* Nothing to show, and why */
+.rempty, .sempty { color: var(--color-text-muted); font-size: var(--text-mini); }
+.rempty { padding: 12px 0; }
+.rempty.err { color: var(--color-danger); }
+.empty { padding: 40px 20px; text-align: center; color: var(--color-text-muted); }
+
+.callout {
+  padding: 10px 12px;
+  font-size: var(--text-mini);
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-panel);
+}
+.callout.warn {
+  border-color: var(--color-warning-line);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+.shint { margin: 0; color: var(--color-text-muted); font-size: var(--text-micro); }
+.spin {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 2px solid var(--color-line-strong);
+  border-top-color: var(--color-text);
+  border-radius: var(--radius-full);
+  animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.spacer { flex: 1; }

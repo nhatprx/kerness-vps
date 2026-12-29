@@ -1,0 +1,63 @@
+/* Tabs: of the window, of a page, and the smaller ones inside it. The one that is open lies on the track as a button. */
+
+.maintabs, .stabs, .seg, .themes {
+  display: flex;
+  flex-wrap: wrap;
+  width: fit-content;
+  padding: 2px;
+  border-radius: var(--radius-menu);
+  background: var(--color-track);
+}
+.maintabs button, .stabs button, .seg button, .themes button {
+  height: 28px;
+  min-width: 80px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-text-secondary);
+}
+:is(.maintabs, .stabs, .seg, .themes) button:hover:enabled { border-color: transparent; background: transparent; color: var(--color-text); }
+:is(.maintabs, .stabs, .seg, .themes) button:is(.on, .on:hover) {
+  border-color: var(--color-line);
+  background: var(--color-page);
+  color: var(--color-text);
+}
+
+/* In the column of the panel below, across all of it where the window is narrow */
+.maintabs { margin: 12px var(--edge) 0; }
+.maintabs button span { margin-left: 6px; color: var(--color-text-muted); }
+.maintabs button span:empty { display: none; }
+
+/* Remote access is on, or starting */
+.stabs button:is(.remote-on, .remote-wait)::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border: 1.5px solid var(--color-success-mark);
+  border-radius: var(--radius-full);
+}
+.stabs button.remote-on::after { background: var(--color-success-mark); }
+.stabs button.remote-wait::after { border-color: var(--color-warning-mark); }
+
+/* The theme: icons only */
+.themes { border-radius: var(--radius-control); }
+.themes button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  width: 32px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--radius-mark);
+  color: var(--color-text-muted);
+}
+.themes svg { width: 16px; height: 16px; stroke-width: var(--icon-stroke); }
+
+@media (max-width: 600px) {
+  .maintabs { width: auto; }
+  .maintabs button { flex: 1; }
+  #settingsTabs { width: auto; }
+  #settingsTabs button { flex: 1; min-width: 0; }
+}

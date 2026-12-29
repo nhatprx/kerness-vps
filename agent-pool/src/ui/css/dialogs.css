@@ -1,0 +1,121 @@
+/* What lies over the window: dialogs, pages, and the short message. */
+
+/* Closed it cannot be reached by keyboard either */
+.drawer {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 41;
+  display: flex;
+  flex-direction: column;
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  visibility: hidden;
+  opacity: 0;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-modal);
+  background: var(--color-raised);
+  box-shadow: var(--shadow-raised);
+  transform: translate(-50%, -50%);
+  transition: opacity var(--motion), visibility 0s 160ms;
+}
+.drawer.on { visibility: visible; opacity: 1; transition: opacity var(--motion); }
+.drawer.wide { width: min(560px, calc(100vw - 32px)); }
+.backdrop, .dlg-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  opacity: 0;
+  pointer-events: none;
+  background: var(--color-scrim);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  transition: opacity var(--motion);
+}
+.backdrop.on, .dlg-backdrop.on { opacity: 1; pointer-events: auto; }
+.drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-height: 48px;
+  padding: 0 11px 0 20px;
+  border-bottom: 1px solid var(--color-line);
+}
+.drawer-head h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-regular);
+}
+.drawer-body { flex: 1; overflow: auto; padding: 16px 20px; }
+.drawer-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-height: 48px;
+  padding: 7px 20px;
+  border-top: 1px solid var(--color-line);
+}
+.drawer-foot button { min-width: 80px; }
+
+/* The short message at the bottom */
+.toast {
+  position: fixed;
+  bottom: 68px;           /* over the bar with Save, and away from the switches at the top, whose change it tells */
+  left: 50%;
+  z-index: 70;            /* over the pages and every dialog */
+  width: max-content;
+  max-width: min(360px, calc(100vw - 40px));
+  padding: 12px;
+  overflow-wrap: anywhere;
+  opacity: 0;
+  pointer-events: none;
+  font-size: var(--text-mini);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-menu);
+  background: var(--color-overlay);
+  box-shadow: var(--shadow-overlay);
+  transform: translateX(-50%);
+  transition: opacity var(--motion);
+}
+.toast.show { opacity: 1; }
+
+/* Settings, account details and Add account are pages under the header, below any dialog and its backdrop.
+   On a wide window their content stays in a column of 640 px */
+.drawer.page {
+  --side: max(20px, calc(50vw - 320px));
+
+  inset: var(--head) 0 0;
+  z-index: 39;
+  width: auto;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  background: var(--color-page);
+  box-shadow: none;
+  transform: none;
+  transition: none;
+}
+
+/* Opens over the other two pages */
+.drawer.page#drawer { z-index: 40; }
+.page .drawer-head {
+  min-height: 56px;
+  padding: 0 calc(var(--side) - 8px) 0 var(--side);
+  border-bottom: 0;
+}
+.page .drawer-head h3 { font-size: var(--text-title); }
+.drawer-head h3 small {
+  margin-left: 8px;
+  color: var(--color-text-muted);
+  font-size: var(--text-micro);
+  font-weight: normal;
+}
+.page .stabs { flex: none; margin: 0 var(--side); }
+.page .drawer-body { padding: 16px calc(var(--side) - var(--scrollbar)) 16px var(--side); scrollbar-gutter: stable; }
+.page .drawer-foot { padding: 11px var(--side); }

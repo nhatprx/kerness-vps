@@ -1,0 +1,24 @@
+<div class="spanel" data-panel="routes" hidden>
+  <div class="csect" id="routeList"></div>
+  <section class="csect radd">
+    <h4 class="shead">New route</h4>
+    <div class="radd-row">
+      <input id="rtName" placeholder="Route name, e.g. opus" autocomplete="off">
+      <input id="rtMatch" placeholder="Model pattern, e.g. *opus*" autocomplete="off">
+    </div>
+    <div class="picker">
+      <div class="picker-head">
+        <input id="rtSearch" type="search" placeholder="Search" aria-label="Search accounts" autocomplete="off">
+        <span class="picker-count" id="rtCount">0 selected</span>
+        <button class="ghost" id="rtAll">Select shown</button>
+        <button class="ghost" id="rtNone">Clear</button>
+      </div>
+      <div class="picker-list" id="rtChips"></div>
+    </div>
+    <div class="radd-row">
+      <small id="rtHint">None selected = all accounts</small>
+      <span class="spacer"></span>
+      <button class="primary" id="rtAdd">Add route</button>
+    </div>
+  </section>
+</div>

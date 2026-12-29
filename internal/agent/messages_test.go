@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -158,12 +161,56 @@ func TestUpdateRefused(t *testing.T) {
 		t.Errorf("started: %+v", got)
 	}
 	updater.during, updater.failure = nil, errors.New("access denied")
+	a.started = time.Now().Add(-startEvery) // a minute later
 	if got := a.answer(t.Context(), want); got.Updating || !strings.Contains(got.Error, "access denied") {
 		t.Errorf("failed: %+v", got)
 	}
 	if got := a.answer(t.Context(), host.Request{Config: &host.Config{CPU: 4, MinGB: 1, MaxGB: 8}}); got.Error != "" {
 		t.Errorf("a change afterwards: %+v", got)
 	}
+}
+
+// A VPS that was taken over must not fill the disk of the computer with log lines, or start the updater all the time. A start
+// that fails counts too, and a new connection does not help.
+func TestUpdateFlood(t *testing.T) {
+	var logged strings.Builder
+	log.SetOutput(&logged) // the log package lets one goroutine write at a time
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	updater := &fakeUpdater{failure: errors.New("already running")}
+	a := New(Settings{LimitCPU: 8, LimitMemoryGB: 32}, &fakeVM{now: host.Status{CPU: 4}}, fakeSensors{})
+	a.Updater = updater
+	flood := func(first string) {
+		t.Helper()
+		t.Run("connection", func(t *testing.T) { // its end is the end of the connection
+			ask, told := talk(t, a)
+			next(t, told)
+			for i := range 200 {
+				ask(`{"id":1,"update":true}`)
+				want := errTooSoon
+				if i == 0 {
+					want = first
+				}
+				if got := next(t, told); got["updating"] != nil || !strings.Contains(fmt.Sprint(got["error"]), want) {
+					t.Fatalf("request %d: %v", i, got)
+				}
+			}
+		})
+	}
+	check := func(want int) {
+		t.Helper()
+		if n := strings.Count(logged.String(), "asks for an update"); updater.starts != want || n != want {
+			t.Errorf("%d starts and %d log lines, want %d", updater.starts, n, want)
+		}
+		if n := strings.Count(logged.String(), "\n"); n > 10 { // with the lines of the connections
+			t.Errorf("%d log lines:\n%s", n, logged.String())
+		}
+	}
+	flood("already running")
+	flood(errTooSoon)
+	check(1)
+	a.started = time.Now().Add(-startEvery) // a minute later
+	flood("already running")
+	check(2)
 }
 
 // A dashboard from before the new fields sends these, word for word.
@@ -315,6 +362,9 @@ func TestFixedMemory(t *testing.T) {
 
 // The real agent and the real hub, with an updater.
 func TestUpdateFromTheDashboard(t *testing.T) {
+	every := startEvery
+	startEvery = 0
+	t.Cleanup(func() { startEvery = every }) // runs after the agent of the test has stopped
 	updater := &fakeUpdater{last: &host.UpdateStatus{Stage: "done", Version: "1.0.0"}}
 	f := connect(t, func(a *Agent) { a.Updater = updater })
 	if p := f.hub.Programs(); p == nil || !p.IsConnected || !p.CanUpdate || p.Run == nil || p.Run.Stage != "done" {

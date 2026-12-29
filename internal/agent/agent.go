@@ -59,7 +59,8 @@ type Agent struct {
 	vm       VM
 	sensors  Sensors
 
-	busy sync.Mutex // held during a change
+	busy    sync.Mutex // held during a change
+	started time.Time  // when the updater was last started, or could not start. Only for who holds busy
 
 	mu     sync.Mutex
 	hangUp func()      // ends the current connection
@@ -84,6 +85,10 @@ const (
 )
 
 var readEvery = 4 * time.Second // a test can change it
+
+// startEvery is the shortest time between two starts of the updater. Each one writes to the log and starts a program with all
+// rights, so a VPS that was taken over could fill the disk of this computer by asking all the time. A test can change it.
+var startEvery = time.Minute
 
 // Run keeps the agent connected until ctx ends, then waits for a change in progress.
 func (a *Agent) Run(ctx context.Context, key *tunnel.KeyFile) {
@@ -279,6 +284,10 @@ func (a *Agent) update(ctx context.Context) host.Reply {
 		return host.Reply{Error: errBusy}
 	}
 	defer a.busy.Unlock()
+	if time.Since(a.started) < startEvery { // not even a line in the log
+		return host.Reply{Error: errTooSoon}
+	}
+	a.started = time.Now()
 	log.Print("The VPS asks for an update of the programs on this computer")
 	ctx, cancel := context.WithTimeout(ctx, startWithin)
 	defer cancel()
@@ -288,7 +297,10 @@ func (a *Agent) update(ctx context.Context) host.Reply {
 	return host.Reply{Updating: true}
 }
 
-const errBusy = "Another change is in progress. Wait until it is done, then try again"
+const (
+	errBusy    = "Another change is in progress. Wait until it is done, then try again"
+	errTooSoon = "The last update of the programs on this computer was started less than a minute ago. Wait a minute, then try again"
+)
 
 func (a *Agent) answer(ctx context.Context, r host.Request) host.Reply {
 	if r.Update {

@@ -2,10 +2,11 @@ import { useState } from 'react'
 import { api } from '../lib.ts'
 import type { Bucket, StorageKey, StorageRight, StorageRights } from '../types.ts'
 import { Button } from '../ui/Button.tsx'
+import { ConfirmModal } from '../ui/ConfirmModal.tsx'
 import { LabelledField, LabelledSelect } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
 import { useAction, useCopy, useWhileShown } from '../ui/useAction.ts'
-import { hostOf, TokenField } from './ProjectDomains.tsx'
+import { CloudflareNotice, DomainField, hostOf, useCloudflare, useSetDomain } from './DomainParts.tsx'
 
 interface BucketProps { bucket: Bucket | null; roomGB: number; onSaved: () => Promise<void>; onClose: () => void }
 
@@ -89,23 +90,23 @@ export function AppSettingsModal({ created, region, addresses, onClose }: { crea
   )
 }
 
-export function AddressModal({ hasToken, onChanged, onClose }: { hasToken: boolean; onChanged: () => Promise<void>; onClose: () => void }) {
+export function AddressModal({ onChanged, onClose }: { onChanged: () => Promise<void>; onClose: () => void }) {
   const [name, setName] = useState('')
-  const [token, setToken] = useState('')
-  const { isPending, run } = useAction()
+  const cloudflare = useCloudflare()
+  const { isPending, set, question, answer } = useSetDomain()
   const close = useWhileShown(onClose)
   const add = async () => {
     const domain = hostOf(name)
-    const isDone = await run(() => api(`/storage/domains/${encodeURIComponent(domain)}`, 'PUT', { token: token.trim() }), `${domain} is set up. It can take a minute before it works.`)
+    await set({ name: domain, path: `/storage/domains/${encodeURIComponent(domain)}`, success: `${domain} is set up. It can take a minute before it works.`, then: close })
+    // Also after an error: a part may be done.
     await onChanged()
-    if (isDone) close()
   }
+  if (question) return <ConfirmModal confirmation={question} onClose={() => { answer(); void onChanged() }} />
   return (
-    <Modal title="Add public address" size="medium" submitLabel="Add" isPending={isPending} onSubmit={add} onClose={onClose}>
+    <Modal title="Add public address" size="medium" submitLabel={cloudflare.isMissing ? undefined : 'Add'} isPending={isPending} onSubmit={add} onClose={onClose}>
       <p>Storage can then be reached from the internet, through Cloudflare. Nobody can open a file without a key or a link that your app has signed. Cloudflare's free plan accepts at most 100 MB in one request, so apps send larger files in parts.</p>
-      <LabelledField label="Domain" hint="A name you do not use yet. Its main domain must be at Cloudflare." placeholder="files.example.com" required
-        autoComplete="off" autoCapitalize="none" spellCheck={false} value={name} onChange={e => setName(e.target.value)} />
-      <TokenField hasToken={hasToken} value={token} onChange={setToken} />
+      <CloudflareNotice cloudflare={cloudflare} />
+      {!cloudflare.isMissing && <DomainField label="Domain" hint="A name you do not use yet. Its main domain must be at Cloudflare." placeholder="files.example.com" required zones={cloudflare.zones} value={name} onChange={setName} />}
     </Modal>
   )
 }

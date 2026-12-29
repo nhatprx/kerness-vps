@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
-import { expect, test } from 'vitest'
-import { groupsFor, PROJECT_NAME, useRoute } from '../src/app/routes.ts'
+import { expect, test, vi } from 'vitest'
+import { goToCloudflare, groupsFor, placeBefore, PROJECT_NAME, useRoute } from '../src/app/routes.ts'
 
 function routeAt(hash: string, isOwner = true) {
   location.hash = hash
@@ -12,7 +12,7 @@ function routeAt(hash: string, isOwner = true) {
 
 test('the owner gets every page, and a member only the projects', () => {
   expect(groupsFor(true).flatMap(({ pages }) => pages.map(({ id }) => id))).toEqual(
-    ['overview', 'projects', 'sites', 'storage', 'backups', 'host', 'terminal', 'docker', 'services', 'pool', 'people', 'devices', 'events', 'settings'])
+    ['overview', 'projects', 'sites', 'storage', 'backups', 'host', 'terminal', 'docker', 'services', 'pool', 'people', 'devices', 'events', 'cloudflare', 'settings'])
   expect(groupsFor(false)).toMatchObject([{ name: 'Resources', pages: [{ id: 'projects' }] }])
 })
 
@@ -24,6 +24,16 @@ test('addresses of the owner', () => {
   expect(routeAt('#terminal/shop')).toEqual(['terminal', 'shop', null])
   expect(routeAt('#sites/docs')).toEqual(['sites', null, 'docs'])
   expect(routeAt('#projects/shop')).toEqual(['projects', null, null])
+  expect(routeAt('#cloudflare/return?code=a/b&state=c')).toEqual(['cloudflare', null, null])
+})
+
+test('the way to Cloudflare and back, once and only to pages of the dashboard', () => {
+  const backFrom = (hash: string) => { location.hash = hash; goToCloudflare(); expect(location.hash).toBe('#cloudflare'); return placeBefore() }
+  expect(backFrom('#sites/docs')).toBe('#sites/docs')
+  expect(placeBefore()).toBeNull()
+  for (const hash of ['', '#cloudflare', '#nothing']) expect(backFrom(hash), hash).toBeNull()
+  vi.stubGlobal('sessionStorage', { setItem() { throw new Error('Forbidden') }, getItem() { throw new Error('Forbidden') } })
+  expect(backFrom('#sites')).toBeNull()
 })
 
 test('a member gets to the terminal of a project, and to nothing of the VPS', () => {

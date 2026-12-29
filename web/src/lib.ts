@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) { super(message); this.status = status }
+  /** What else came with the error. */
+  body: Record<string, unknown>
+  constructor(status: number, message: string, body: Record<string, unknown> = {}) { super(message); this.status = status; this.body = body }
 }
 /** Longer than the slowest answer of the server, which waits up to 90 seconds for the Windows computer. */
 const GET_TIMEOUT = 100_000
@@ -20,7 +22,7 @@ export async function api<T = { ok: true }>(path: string, method = 'GET', data?:
   if (!res.ok) {
     // Everybody may ask for themselves, so a 403 to that means that the owner has disabled the person.
     if ((res.status === 401 && path !== '/login') || (res.status === 403 && path === '/me')) window.dispatchEvent(new Event('signed-out'))
-    throw new ApiError(res.status, json.error ?? `Error ${res.status}`)
+    throw new ApiError(res.status, json.error ?? `Error ${res.status}`, json)
   }
   return json as T
 }

@@ -101,6 +101,7 @@ const DIALOGS: [hash: string, button: string, row: string | null, title: string]
   ['devices', 'VPS address', null, 'VPS address'],
   ['devices', 'Auto-update IP', null, 'Auto-update IP'],
   ['devices', 'Delete', 'phone', 'Delete phone?'],
+  ['cloudflare', 'Disconnect', null, 'Disconnect Cloudflare?'],
   ['settings', 'Update', null, 'Update to 2026.12.30-900?'],
   ['settings', 'Delete key', null, 'Delete the deploy key?'],
 ]

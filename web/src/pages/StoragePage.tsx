@@ -10,7 +10,7 @@ import { Status } from '../ui/Status.tsx'
 import { Table, TwoLines } from '../ui/Table.tsx'
 import { Tabs } from '../ui/Tabs.tsx'
 import { useAction } from '../ui/useAction.ts'
-import { DomainLink } from './ProjectDomains.tsx'
+import { DomainLink } from './DomainParts.tsx'
 import { AddressModal, AppSettingsModal, BucketModal, KeyModal, type NewKey } from './StorageForms.tsx'
 
 const GB = 1024 ** 3
@@ -106,7 +106,7 @@ export function StoragePage() {
           { name: 'State', width: 'w-1/2', show: () => <Status tone={web?.connected ? 'success' : 'info'}>{web?.connected ? 'Connected' : 'Connecting…'}</Status> },
         ]} />}
 
-      {open === 'address' && web && <AddressModal hasToken={web.hasToken} onChanged={reloadWeb} onClose={() => setOpen(null)} />}
+      {open === 'address' && <AddressModal onChanged={reloadWeb} onClose={() => setOpen(null)} />}
       {open && open !== 'address' && 'bucket' in open && <BucketModal bucket={open.bucket} roomGB={roomGB} onSaved={reload} onClose={() => setOpen(null)} />}
       {open && open !== 'address' && 'key' in open && <KeyModal current={open.key} buckets={buckets} onSaved={reload} onCreated={settings => setOpen({ settings })} onClose={() => setOpen(null)} />}
       {open && open !== 'address' && 'settings' in open && <AppSettingsModal created={open.settings} region={region} addresses={addresses} onClose={() => setOpen(null)} />}

@@ -1,0 +1,88 @@
+import { useId, useState, type ComponentProps } from 'react'
+import { goToCloudflare } from '../app/routes.ts'
+import { api, ApiError, usePoll } from '../lib.ts'
+import type { CloudflareState, Domain } from '../types.ts'
+import { Button } from '../ui/Button.tsx'
+import type { Confirmation } from '../ui/ConfirmModal.tsx'
+import { LabelledField } from '../ui/LabelledField.tsx'
+import { Notice } from '../ui/Notice.tsx'
+import { useToast } from '../ui/toast.tsx'
+import { useAction, useWhileShown } from '../ui/useAction.ts'
+
+// What all places have in common that give a domain name to something.
+
+/** People often paste the whole address. */
+export const hostOf = (typed: string) => typed.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '')
+
+export const DomainLink = ({ domain: { name } }: { domain: Pick<Domain, 'name'> }) => (
+  <a href={`https://${name}`} target="_blank" rel="noreferrer" className="block truncate text-text underline decoration-line-strong underline-offset-2 hover:decoration-current">{name}</a>
+)
+
+interface Cloudflare { isMissing: boolean; error: string | null; zones: string[] }
+
+/** Whether names can be set up at all. Nothing is missing as long as that is not known: the server refuses by itself. */
+export function useCloudflare(): Cloudflare {
+  const { data } = usePoll<CloudflareState>('/cloudflare', 5000)
+  return { isMissing: data?.kind === '', error: data?.error ?? null, zones: data?.zones.filter(({ status }) => status === 'active').map(({ name }) => name) ?? [] }
+}
+
+/** The way to the page Cloudflare, in a form that needs it. Nothing while all is well. */
+export function CloudflareNotice({ cloudflare: { isMissing, error } }: { cloudflare: Cloudflare }) {
+  if (isMissing) return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-frame border border-line px-4 py-3">
+      <p className="min-w-0 flex-1 basis-48">{error ?? 'Connect the VPS with your Cloudflare account first. You only do this once.'}</p>
+      <Button look="primary" onClick={goToCloudflare}>Connect Cloudflare</Button>
+    </div>
+  )
+  return error && <Notice tone="warning">{error}. <button type="button" className="underline underline-offset-2" onClick={goToCloudflare}>Open the page Cloudflare</button></Notice>
+}
+
+type FieldProps = Omit<ComponentProps<'input'>, 'onChange'> & { label: string; hint: string; zones: string[]; value: string; onChange: (value: string) => void }
+
+/** Takes a domain name, and offers those that are at Cloudflare. */
+export function DomainField({ zones, value, onChange, label, hint, placeholder, required }: FieldProps) {
+  const list = useId()
+  return (
+    <div className="min-w-0">
+      <LabelledField label={label} hint={hint} placeholder={placeholder} required={required} list={list} autoComplete="off" autoCapitalize="none" spellCheck={false} value={value} onChange={e => onChange(e.target.value)} />
+      <datalist id={list}>{offers(hostOf(value), zones).map(name => <option key={name} value={name} />)}</datalist>
+    </div>
+  )
+}
+
+/** Browsers only show what goes on from the typed text, so after "shop" the domains need it in front. */
+export function offers(typed: string, zones: string[]): string[] {
+  const first = typed.split('.')[0]
+  return zones.map(zone => (!first || zone.startsWith(typed) ? zone : `${first}.${zone}`)).filter(name => name !== typed)
+}
+
+interface NewName { name: string; path: string; body?: object; success: string; then: () => unknown }
+
+/** Gives a name to something here. When VPS Control on another VPS made it, `question` is what to ask the owner before it is taken away there. */
+export function useSetDomain() {
+  const toast = useToast()
+  const { isPending, run } = useAction()
+  const [question, setQuestion] = useState<Confirmation | null>(null)
+  const whileShown = useWhileShown((work: () => void) => work())
+  const set = ({ name, path, body, success, then }: NewName) => run(async () => {
+    const send = async (takeOver: boolean) => {
+      await api(path, 'PUT', { ...body, takeOver })
+      toast(success)
+      await then()
+    }
+    try { await send(false) } catch (e) {
+      if (!(e instanceof ApiError) || e.body.otherVPS !== true) throw e
+      let isAsked = false
+      whileShown(() => {
+        isAsked = true
+        setQuestion({
+          title: `Use ${name} here?`, button: 'Use it here', action: () => send(true),
+          text: `${name} was set up by VPS Control on another VPS, or before this one was installed again. If the other VPS still runs, the name stops leading there.`,
+        })
+      })
+      // The form was closed meanwhile, so nobody can answer.
+      if (!isAsked) throw e
+    }
+  })
+  return { isPending, set, question, answer: () => setQuestion(null) }
+}

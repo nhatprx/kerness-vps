@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import { expect, test } from 'vitest'
 import { DevicesPage } from '../src/pages/DevicesPage.tsx'
 import { alerted, button, click, dialog, downloads, held, noDialog, open, row, type } from './owner.tsx'
+import { noCloudflare } from './samples.ts'
 import { refuse, type Answers } from './server.ts'
 
 async function devices(more: Answers = {}) {
@@ -104,18 +105,13 @@ async function follow(more: Answers) {
   return sent
 }
 
-test('the Cloudflare token is sent trimmed, and is not kept in the form', async () => {
+test('Auto-update IP is turned on with what people paste made clean', async () => {
   const sent = await follow({ 'PUT /dyndns': { ok: true } })
-  expect(field('Cloudflare token').type).toBe('password')
-  expect(field('Cloudflare token').value).toBe('')
-  type('Domain name', ' home.example.com ')
-  type('Cloudflare token', ' cf-token ')
+  type('Domain name', ' https://Home.example.com/ ')
   click('Save')
   await waitFor(() => expect(noDialog()).toBeNull())
   expect(screen.getByRole('status').textContent).toBe('Auto-update IP is on')
-  expect(sent()).toEqual([{ method: 'PUT', path: '/dyndns', body: { name: 'home.example.com', token: 'cf-token' } }])
-  click('Auto-update IP')
-  expect(field('Cloudflare token').value).toBe('')
+  expect(sent()).toEqual([{ method: 'PUT', path: '/dyndns', body: { name: 'home.example.com', takeOver: false } }])
 })
 
 test('an empty domain name turns it off', async () => {
@@ -124,18 +120,36 @@ test('an empty domain name turns it off', async () => {
   click('Save')
   await waitFor(() => expect(noDialog()).toBeNull())
   expect(screen.getByRole('status').textContent).toBe('Auto-update IP is off')
-  expect(sent()[0]!.body).toEqual({ name: '', token: '' })
+  expect(sent()[0]!.body).toEqual({ name: '', takeOver: false })
+})
+
+test('without Cloudflare, Auto-update IP can only be turned off', async () => {
+  const sent = await follow({ 'PUT /dyndns': { ok: true }, 'GET /cloudflare': noCloudflare })
+  await waitFor(() => expect(button('Save').disabled).toBe(true))
+  button('Connect Cloudflare')
+  type('Domain name', '')
+  click('Save')
+  await waitFor(() => expect(noDialog()).toBeNull())
+  expect(sent()).toHaveLength(1)
+})
+
+test('while it is off, there is nothing to fill in without Cloudflare', async () => {
+  await devices({ 'GET /dyndns': { name: '', ip: '', error: null }, 'GET /cloudflare': noCloudflare })
+  click('Auto-update IP')
+  const form = await dialog('Auto-update IP')
+  await waitFor(() => expect(screen.queryByLabelText('Domain name')).toBeNull())
+  expect(within(form).queryByRole('button', { name: 'Save' })).toBeNull()
 })
 
 test('a domain that Cloudflare refuses stays in the form, which is blocked while it is sent', async () => {
   const save = held()
   await follow({ 'PUT /dyndns': save.answer })
-  type('Cloudflare token', 'wrong')
+  type('Domain name', 'home.example.net')
   click('Save')
   expect(button('Save').disabled).toBe(true)
-  save.resolve(refuse(400, 'Cloudflare refuses that token')())
-  expect(await alerted()).toBe('Cloudflare refuses that token')
+  save.resolve(refuse(400, 'That domain is not at Cloudflare')())
+  expect(await alerted()).toBe('That domain is not at Cloudflare')
   await dialog('Auto-update IP')
-  expect(field('Cloudflare token').value).toBe('wrong')
+  expect(field('Domain name').value).toBe('home.example.net')
   expect(button('Save').disabled).toBe(false)
 })

@@ -1,5 +1,5 @@
 import type {
-  BackupState, BackupVersions, Bucket, Container, Device, DomainState, DynDNS, EventRow, HistoryPoint, Host, Me, Person, PoolState, Process, Project, ProjectList, Service,
+  BackupState, BackupVersions, Bucket, CloudflareState, Container, Device, DomainState, DynDNS, EventRow, HistoryPoint, Host, Me, Person, PoolState, Process, Project, ProjectList, Service,
   SettingsView, Site, Snapshot, StorageState, UpdateState,
 } from '../src/types.ts'
 import type { Answers } from './server.ts'
@@ -45,12 +45,19 @@ export const projects: ProjectList = {
   capacity: { cpu: 4, memoryGB: 8, diskGB: 50, diskFreeGB: 45 }, images: [{ id: 'ubuntu/26.04', label: 'Ubuntu 26.04' }, { id: 'debian/13', label: 'Debian 13' }],
 }
 const domains: DomainState = {
-  hasToken: true, connected: true, error: null,
+  connected: true, error: null,
   domains: [
     { name: 'shop.example.com', project: 'shop', port: 3000 }, { name: 'old.example.com', project: 'gone', port: 80 },
-    { name: 'docs.example.com', site: 'docs' }, { name: 'lost.example.com', site: 'gone' }, { name: 'files.example.com', storage: true },
+    { name: 'docs.example.com', site: 'docs' }, { name: 'lost.example.com', site: 'gone' }, { name: 'files.example.com', storage: true }, { name: 'agents.example.com', pool: true },
   ],
 }
+export const cloudflare: CloudflareState = {
+  kind: 'oauth', canSignIn: true, ownClient: '', since: NOW, error: null,
+  zones: [{ name: 'example.com', account: 'Nhat', status: 'active' }, { name: 'example.org', account: 'Nhat', status: 'active' }, { name: 'new.example', account: 'Work', status: 'pending' }],
+  tokenPage: 'https://dash.cloudflare.com/?to=/:account/api-tokens&name=VPS%20Control', userTokenPage: 'https://dash.cloudflare.com/profile/api-tokens?name=VPS%20Control',
+}
+/** Before the owner connected it, and while there is no OAuth client. */
+export const noCloudflare: CloudflareState = { ...cloudflare, kind: '', canSignIn: false, since: 0, zones: [] }
 
 const deployment = { commit: '0123456789abcdef', message: 'Change the title', createdAt: NOW, startedAt: NOW, finishedAt: NOW + 65_000, error: '', kept: true }
 const sites: Site[] = [
@@ -117,7 +124,7 @@ export const update: UpdateState = {
   current: '2026.12.29-1611', offer: { version: '2026.12.30-900', notes: 'Something new\nSomething better' }, checkedAt: NOW, error: null, deployKey: 'ssh-ed25519 AAAA update', isRunning: false,
   run: { stage: 'done', version: '2026.12.29-1611', from: '2026.12.29-1553', at: NOW },
 }
-const dyndns: DynDNS = { name: 'vps.example.com', hasToken: true, ip: '203.0.113.5', error: null }
+const dyndns: DynDNS = { name: 'vps.example.com', ip: '203.0.113.5', error: null }
 // The second has a gap, as after a time that the VPS was off.
 const history: HistoryPoint[] = [
   { ts: NOW - 120_000, cpu: 10, mem: 40, disk: 40, rx: 100, tx: 5000 }, { ts: NOW - 60_000, cpu: null, mem: null, disk: null, rx: null, tx: null }, { ts: NOW, cpu: 30, mem: 41, disk: 40, rx: 0, tx: 9000 },
@@ -128,7 +135,7 @@ const log = { text: 'The first line\nThe last line' }
 export const answers: Answers = {
   'GET /me': owner, 'GET /projects': projects, 'GET /domains': domains, 'GET /sites': sites, 'GET /storage': storage, 'GET /backups': backups, 'GET /host': host, 'GET /pool': pool,
   'GET /people': people, 'GET /devices': devices, 'GET /containers': containers, 'GET /services': services, 'GET /processes': processes, 'GET /events/people': ['admin', 'minh'], 'GET /events': events,
-  'GET /settings': settings, 'GET /update': update, 'GET /endpoint': { endpoint: '203.0.113.5' }, 'GET /dyndns': dyndns,
+  'GET /settings': settings, 'GET /update': update, 'GET /endpoint': { endpoint: '203.0.113.5' }, 'GET /dyndns': dyndns, 'GET /cloudflare': cloudflare,
   'GET /history?range=1h': history, 'GET /history?range=24h': history, 'GET /history?range=7d': [],
   'GET /projects/shop/backups': versions, 'GET /backups/folders/dashboard': versions,
   'GET /services/logs?name=broken.service': log, 'GET /services/logs?name=agent-pool.service': log, 'GET /containers/logs?name=cache': log, 'GET /sites/docs/log?deployment=3': log,
@@ -138,7 +145,8 @@ export const answers: Answers = {
 /** The same right after the installation, when there is nothing yet. */
 export const emptyAnswers: Answers = {
   ...answers,
-  'GET /projects': { ...projects, projects: [] }, 'GET /domains': { domains: [], hasToken: false, connected: false, error: null } satisfies DomainState,
+  'GET /projects': { ...projects, projects: [] }, 'GET /domains': { domains: [], connected: false, error: null } satisfies DomainState,
+  'GET /cloudflare': noCloudflare, 'GET /dyndns': { name: '', ip: '', error: null } satisfies DynDNS,
   'GET /sites': [], 'GET /storage': { ...storage, buckets: [], keys: [] }, 'GET /backups': { ...backups, settings: { ...backups.settings, zone: '' }, items: [], place: null, working: null } satisfies BackupState,
   // The first visit tells the VPS the time zone of its owner.
   'PUT /backups': { ok: true },

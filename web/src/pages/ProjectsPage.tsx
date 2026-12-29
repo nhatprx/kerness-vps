@@ -9,7 +9,8 @@ import { Loading, Notice } from '../ui/Notice.tsx'
 import { Status } from '../ui/Status.tsx'
 import { Table, TwoLines } from '../ui/Table.tsx'
 import { useAction } from '../ui/useAction.ts'
-import { DomainLink, DomainsModal } from './ProjectDomains.tsx'
+import { DomainLink } from './DomainParts.tsx'
+import { DomainsModal } from './ProjectDomains.tsx'
 import { LimitsModal, NewProjectModal } from './ProjectForms.tsx'
 
 const STATES = {

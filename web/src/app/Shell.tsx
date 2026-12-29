@@ -2,6 +2,7 @@ import { Menu, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { usePoll } from '../lib.ts'
 import { BackupsPage } from '../pages/BackupsPage.tsx'
+import { CloudflarePage } from '../pages/CloudflarePage.tsx'
 import { DevicesPage } from '../pages/DevicesPage.tsx'
 import { DockerPage } from '../pages/DockerPage.tsx'
 import { EventsPage } from '../pages/EventsPage.tsx'
@@ -46,6 +47,7 @@ function pageOf({ page, project, site }: Route, snap: Snapshot, me: Me): ReactNo
     case 'people': return <PeoplePage />
     case 'devices': return <DevicesPage />
     case 'events': return <EventsPage lastEventId={snap.lastEvent?.id} />
+    case 'cloudflare': return <CloudflarePage />
     case 'settings': return <SettingsPage />
   }
 }

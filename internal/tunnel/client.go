@@ -32,6 +32,9 @@ const (
 	AddressesPath = "/addresses"
 
 	answerWithin = 4 * time.Second // per address
+	// Every address that does not answer costs time, so a VPS in wrong hands must not add any number of them.
+	maxAnnounced = maxEndpoints + 1 // with the VPS's own address
+	maxLearned   = maxAnnounced + 1 // with the one that worked
 )
 
 // Forward is a port of this computer that leads to one of the VPS.
@@ -127,6 +130,7 @@ func OpenKeyFile(path string) (*KeyFile, error) {
 	f := &KeyFile{path: path, client: client}
 	if raw, err := os.ReadFile(AddressesFile(path)); err == nil {
 		f.learned, _ = parseEndpoints(strings.TrimSpace(string(raw))) // the key file has addresses as well
+		f.learned = f.learned[max(0, len(f.learned)-maxLearned):]     // the one that worked is last, unless the VPS named it too
 	}
 	return f, err
 }
@@ -214,7 +218,7 @@ func (f *KeyFile) learn(ctx context.Context, conn *Connection) {
 		return
 	}
 	endpoints, err := parseEndpoints(strings.Join(list, ","))
-	if err != nil {
+	if err != nil || len(endpoints) > maxAnnounced {
 		return
 	}
 	// Never drop the address that works right now.

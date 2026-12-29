@@ -65,6 +65,8 @@ type Parts struct {
 	Alert func(key string, isBad bool, message string)
 	// Event tells about something that happened while nobody was waiting for it.
 	Event func(message string, ok bool)
+	// Export writes the files to a directory that the dashboard keeps next to its database.
+	Export func(dir string) error
 	// Import takes over the dashboard's settings from a directory with copies of its files.
 	Import func(dir string) error
 	// Reconnect leads the domains of a project to it again.

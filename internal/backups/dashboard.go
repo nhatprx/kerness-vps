@@ -15,7 +15,8 @@ import (
 	"vps-control/internal/project"
 )
 
-// The dashboard's own data is what it takes to set up a VPS again: password hash, devices and the database.
+// The dashboard's own data is what it takes to set up a VPS again: password hash, devices, the database, and the files that
+// other parts of the dashboard keep next to it.
 // It is not in a project, so its snapshots are plain copies in the data directory.
 
 const (
@@ -54,7 +55,7 @@ func (m *Manager) saveOwn(dir string) error {
 			return err
 		}
 	}
-	return m.Store.SaveCopy(filepath.Join(dir, databaseFile))
+	return errors.Join(m.Store.SaveCopy(filepath.Join(dir, databaseFile)), m.Export(dir))
 }
 
 func (m *Manager) ownDir() string { return filepath.Join(m.Dir, "snapshots") }

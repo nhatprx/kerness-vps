@@ -69,9 +69,44 @@ export interface ProjectList {
   images: { id: string; label: string }[]
 }
 
-/** A domain name that leads to a port of a project. */
-export interface Domain { name: string; project: string; port: number; /** It leads to Storage, and to no project. */ storage?: boolean }
+/** A domain name that leads to a port of a project, to a site, or to Storage. */
+export interface Domain { name: string; project?: string; port?: number; site?: string; storage?: boolean }
 export interface DomainState { domains: Domain[]; hasToken: boolean; connected: boolean; error: string | null }
+
+/** What the owner decides about a static site. An empty command publishes the files as they are. */
+export interface SiteConfig {
+  name: string
+  repository: string
+  branch: string
+  private: boolean
+  command: string
+  output: string
+  singlePage: boolean
+}
+export interface Site extends SiteConfig {
+  /** Only the names. The values never leave the VPS. */
+  env: string[]
+  /** The public half of the deploy key, for a private repository. */
+  key: string
+  /** The number of the deployment that visitors see, or 0. */
+  live: number
+  /** Why the VPS cannot look for new commits, or "". */
+  error: string
+  /** The newest first. */
+  deployments: Deployment[]
+}
+export interface Deployment {
+  number: number
+  state: 'waiting' | 'building' | 'ready' | 'failed'
+  commit: string
+  message: string
+  createdAt: number
+  startedAt: number
+  finishedAt: number
+  error: string
+  /** Its files are still on the VPS, so it can go live again. */
+  kept: boolean
+}
 
 export type StorageRight = 'read' | 'write'
 /** Rights by the name of the bucket. */
@@ -115,6 +150,25 @@ export interface HostStatus {
   limitMemoryGB: number
 }
 export interface HostConfig { cpu: number; minGB: number; maxGB: number }
+
+/** Agent Pool on the VPS. `failing` means that it starts again and again. */
+export interface PoolState {
+  condition: 'missing' | 'stopped' | 'starting' | 'failing' | 'running'
+  /** '' while it is missing. */
+  version: string
+  /** A release to update to, or ''. */
+  newer: string
+  /** Accounts are on the VPS. They stay when only the program is removed. */
+  hasData: boolean
+  /** What the VPS is doing right now, or ''. */
+  step: string
+  /** Why the last work failed, or ''. */
+  error: string
+  repository: string
+  /** GitHub let the VPS read the repository before. */
+  isConnected: boolean
+  publicKey: string
+}
 
 export interface Device { name: string; person: string; ip: string; agent: boolean; current: boolean; online: boolean; lastSeen: number | null; createdAt: number }
 export interface Container { id: string; name: string; image: string; state: string; status: string; ports: string; cpu: string | null; mem: string | null }

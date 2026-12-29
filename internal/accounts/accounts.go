@@ -34,7 +34,7 @@ type Right string
 const (
 	// View shows the state, the usage and the domains.
 	View Right = "view"
-	// Manage also starts, stops and restarts, opens a root terminal inside, and changes the domains.
+	// Manage also starts, stops and restarts, and opens a root terminal inside.
 	Manage Right = "manage"
 )
 

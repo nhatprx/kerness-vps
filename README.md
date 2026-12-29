@@ -87,6 +87,16 @@ Từ đó chỉ cần mở http://localhost:8787. Gỡ bằng `bin/vps-connect u
 - Mất điện thì kho không hỏng, nhưng file vừa tải lên trong khoảng nửa phút cuối có thể mất.
 - Chưa có: xem danh sách file trong dashboard, bucket công khai không cần link có chữ ký, phiên bản cũ của file (versioning).
 
+**Web tĩnh từ GitHub:** trang *Sites*, nút *Add site*. Nhập kho GitHub, nhánh, và loại web (Vite, Astro, HTML thường...). VPS xem kho mỗi phút một lần. Có commit mới thì tự build rồi đưa lên.
+
+- Kho riêng tư: dashboard tạo một khóa chỉ đọc, bạn dán vào GitHub theo hướng dẫn trên màn hình. Mỗi kho một khóa.
+- Build lỗi thì khách vẫn thấy bản cũ, và có thông báo ở trang *Events*. Bấm vào tên site để xem log hoặc quay lại bản trước. VPS giữ 5 bản gần nhất.
+- Gắn tên miền ở menu *Domains* của site, giống như project. Chưa có tên miền thì bấm *Open preview*, chỉ bạn xem được, trên máy có `vps-connect`. Bản `vps-connect` cũ phải được cài lại một lần.
+- Chỉ dành cho web tĩnh. App cần chạy server (API, Next.js SSR) thì dùng project.
+- Biến môi trường được lưu trên VPS và không hiện lại. Biến bắt đầu bằng `VITE_` nằm luôn trong web, ai cũng đọc được, nên không dùng cho mật khẩu.
+- Node.js 24, có npm, pnpm và Yarn. Mỗi lần build có tối đa 15 phút. Web tối đa 500 MB và 20.000 file. Không hỗ trợ submodule và Git LFS.
+- Lần build đầu tiên của mỗi tháng lâu hơn vài phút, vì VPS chuẩn bị lại máy build với các bản vá mới.
+
 **Thêm thiết bị** ở trang *Devices*. Mỗi file khóa chỉ tải được một lần. File đúng chuẩn WireGuard, nên điện thoại có thể dùng ứng dụng WireGuard chính thức rồi mở `http://10.213.77.1`.
 
 ### Thêm người
@@ -97,7 +107,7 @@ Trang *People*, nút *Add person*. Đặt tên, rồi chọn quyền trên từn
 |---|---|
 | *No access* | Không thấy project đó |
 | *View* | Xem trạng thái, mức dùng và tên miền |
-| *Manage* | Thêm: bật, tắt, khởi động lại, đổi tên miền, mở terminal có toàn quyền bên trong project đó |
+| *Manage* | Thêm: bật, tắt, khởi động lại, mở terminal có toàn quyền bên trong project đó. Chỉ chủ VPS gắn được tên miền |
 
 Mọi thứ khác chỉ dành cho bạn: tạo và xóa project, đổi tài nguyên, trang *Host*, *Docker*, *Services*, *Agent Pool*, terminal của VPS, SSH, thiết bị, nhật ký, cài đặt.
 
@@ -115,22 +125,24 @@ Mỗi thiết bị thuộc về một người, và chỉ mở được tài kho
 Claude Code ── http://localhost:8789 ── vps-connect ── WireGuard ── vps-control ── Agent Pool ── Claude, Codex
 ```
 
-**Cài hoặc cập nhật**, trên Mac có sẵn code của Agent Pool (cần SSH vào VPS, xem phần Vận hành):
+**Cài:** mở trang *Agent Pool* và làm theo các bước ở đó. VPS tự tải Agent Pool từ GitHub, không cần máy Mac.
 
-1. Cập nhật dashboard: `deploy/deploy.sh vps@vps`, rồi `bin/vps-connect install` trên từng thiết bị.
-2. `deploy/agent-pool/deploy.sh vps@vps ~/Code/agent-pool`. Lệnh này gửi bản phát hành mới nhất có trong git, không gửi thư mục `data`. Tài khoản đã có trên VPS được giữ nguyên.
+1. Chép khóa của VPS hiện trên trang.
+2. Mở trang *Deploy keys* của kho Agent Pool trên GitHub, dán khóa vào, không chọn *Allow write access*.
+3. Bấm *Install*. Lần đầu mất vài phút vì phải cài thêm Node.js.
+
+**Cập nhật:** trang *Agent Pool* báo khi có bản mới, bấm *Update*. VPS tự xem mỗi 12 giờ, muốn xem ngay thì chọn *Check for updates* trong menu `…`. Tài khoản được giữ nguyên. Bản mới không chạy được, hoặc VPS mất điện giữa chừng, thì bản cũ chạy lại.
 
 **Dùng:**
 
 1. Trang *Agent Pool*, nút *Add account*. Với Claude: mở link, đăng nhập, dán mã vào. Với Codex: mở link, đăng nhập, trình duyệt dừng ở một trang không mở được, chép địa chỉ trang đó vào *Finish Codex sign-in* trong vòng 2 phút.
-2. Bấm nút nguồn để bật proxy. Từ đó proxy tự bật mỗi khi VPS khởi động.
-3. *Create key* cho từng máy, rồi chép cấu hình vào Claude Code, VS Code hoặc Codex trên máy đó. Mục CLI, IDE và Desktop app trong Settings, Connect của Agent Pool là cho chính VPS, không dùng cho máy của bạn.
+2. *Create key* cho từng máy, rồi chép cấu hình vào Claude Code, VS Code hoặc Codex trên máy đó. Mục CLI, IDE và Desktop app trong Settings, Connect của Agent Pool là cho chính VPS, không dùng cho máy của bạn.
 
 Đăng nhập mới trên VPS thay vì chép dữ liệu từ Mac: hai nơi giữ cùng một lần đăng nhập sẽ làm hỏng nhau.
 
-**Bảo mật:** Agent Pool chỉ nghe trên `127.0.0.1` của VPS. Trang của nó cần thiết bị có file khóa và phiên đăng nhập dashboard. API cần thiết bị có file khóa và khóa riêng của Agent Pool. Token nằm trong `/var/lib/agent-pool`, chỉ dịch vụ này và root đọc được. Chương trình chạy thẳng trên VPS, và container dùng `network_mode: host`, thì gọi được Agent Pool mà không cần khóa. Project và container thường thì không.
+**Bảo mật:** Agent Pool chỉ nghe trên `127.0.0.1` của VPS. Trang của nó cần thiết bị có file khóa và phiên đăng nhập dashboard. API cần thiết bị có file khóa và khóa riêng của Agent Pool. Token nằm trong `/var/lib/agent-pool`, chỉ dịch vụ này và root đọc được. Khóa để tải từ GitHub chỉ đọc được đúng một kho đó và không rời VPS. Chương trình chạy thẳng trên VPS, và container dùng `network_mode: host`, thì gọi được Agent Pool mà không cần khóa. Project và container thường thì không.
 
-**Gỡ:** `sudo systemctl disable --now agent-pool`, rồi `sudo rm -rf /opt/agent-pool /etc/systemd/system/agent-pool.service`. Xóa cả tài khoản: `sudo rm -rf /var/lib/agent-pool /var/lib/private/agent-pool`.
+**Gỡ:** menu `…`, *Remove*. Dashboard hỏi giữ hay xóa tài khoản. Sau đó xóa khóa cũ ở trang *Deploy keys* trên GitHub.
 
 ## Vận hành
 
@@ -190,6 +202,7 @@ Xóa VPS cùng toàn bộ dữ liệu: xem bảng ở phần Cài đặt, với 
 - **Web của project đi qua Cloudflare Tunnel.** `cloudflared` chỉ gọi ra ngoài, chạy bằng user riêng không có quyền gì, và không tới được VPS hay mạng trong nhà. Nó vào project qua một file socket cho từng cổng, nên tường lửa của project vẫn đóng. Ai chiếm được tài khoản Cloudflare của bạn thì đổi được web mà khách thấy, nhưng không vào được mạng nhà.
 - **Kho file chạy riêng, không có mạng.** [Garage](https://garagehq.deuxfleurs.fr) chạy bằng user riêng và chỉ mở hai file socket. Project được bật chỉ tới được socket S3, nơi mỗi lần gọi đều cần khóa. Socket quản trị chỉ dashboard mở được.
 - **Vào được dashboard bằng tài khoản của chủ gần như có quyền root:** user `vps` chạy dashboard dùng được `sudo` không cần mật khẩu, và nằm trong nhóm `incus-admin` và `docker`. Hãy dùng mật khẩu mạnh.
+- **Code của web tĩnh không chạy trên VPS.** Mỗi lần build nằm trong một container riêng, xong là xóa. Nó ra được internet, nhưng không thấy VPS, mạng nhà, project, khóa GitHub hay biến của site khác. File kết quả do một dịch vụ riêng phát ra, dịch vụ đó chỉ đọc được các file này và không có mạng. Log che giá trị của biến, trừ giá trị ngắn hơn 6 ký tự.
 - **Project dùng chung nhân Linux với VPS.** Root trong project không phải root của VPS, nhưng ngăn cách này yếu hơn máy ảo thật. Không cho người lạ chạy code trong project, và chỉ cho quyền *Manage* với người bạn tin.
 - Lỗ hổng trong thư viện chỉ được vá khi bạn cập nhật: `go get -u ./... && go mod tidy`, chạy test rồi cài lại. Riêng `cloudflared` và Garage thì đổi phiên bản và mã SHA-256 trong `deploy/install.sh`.
 
@@ -218,13 +231,16 @@ go test ./...
 | `internal/setup` | Phần của bộ cài không cần Windows: ổ đĩa, đĩa cấu hình, lần khởi động đầu của VPS |
 | `internal/tunnel` | WireGuard và danh sách thiết bị |
 | `internal/pool` | Đường tới Agent Pool |
+| `internal/poolsetup` | Cài, cập nhật và gỡ Agent Pool: phần của dashboard, và phần chạy bằng root |
+| `internal/deploykey` | Đọc kho trên GitHub, kho riêng thì bằng khóa của VPS |
+| `internal/sites` | Web tĩnh từ GitHub: theo dõi, build, web server |
 | `internal/domains` | Tên miền của project, qua Cloudflare Tunnel |
 | `internal/storage` | Kho file S3, qua Garage |
 | `internal/cloudflare` | Phần API của Cloudflare dùng chung |
 | `internal/dyndns` | Ghi IP mới vào tên miền trên Cloudflare |
 | `internal/system`, `internal/monitor`, `internal/store` | Đọc và điều khiển Linux, cảnh báo, SQLite |
 | `web/` | Giao diện React |
-| `deploy/` | Cập nhật VPS, cài Agent Pool, phát hành bộ cài. `deploy/public` là nội dung của kho công khai |
+| `deploy/` | Cập nhật VPS, phát hành bộ cài. `deploy/public` là nội dung của kho công khai |
 
 Test của các script Hyper-V chạy PowerShell thật với một Hyper-V giả lập, và tự bỏ qua nếu máy không có `pwsh`.
 

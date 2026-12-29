@@ -27,8 +27,10 @@ import (
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
 	"vps-control/internal/pool"
+	"vps-control/internal/poolsetup"
 	"vps-control/internal/project"
 	"vps-control/internal/server"
+	"vps-control/internal/sites"
 	"vps-control/internal/storage"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
@@ -40,7 +42,7 @@ func main() {
 	log.SetFlags(0) // journald adds timestamps
 	dir := flag.String("data", "/var/lib/vps-control", "thư mục dữ liệu")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "Cách dùng: %s [tùy chọn] setup|serve\n", os.Args[0])
+		fmt.Fprintf(flag.CommandLine.Output(), "Cách dùng: %s [tùy chọn] setup|serve|serve-sites\n", os.Args[0])
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -55,6 +57,10 @@ func main() {
 		err = serve(ctx, *dir)
 	case "copy": // only for vps-control-copy.service
 		err = backups.Work(ctx)
+	case "pool-install", "pool-recover": // as root, by vps-control-pool.service
+		err = installPool(ctx, *dir, flag.Arg(0) == "pool-recover")
+	case "serve-sites": // a service of its own, see deploy/vps-control-sites.service
+		err = sites.Serve(ctx, sites.Public, sites.Sockets)
 	default:
 		flag.Usage()
 		os.Exit(2)
@@ -62,6 +68,19 @@ func main() {
 	if err != nil {
 		log.Fatalf("Lỗi: %v", err)
 	}
+}
+
+func installPool(ctx context.Context, dir string, onlyRecover bool) error {
+	ui, err := fs.Sub(web.Dist, "dist")
+	if err != nil {
+		return err
+	}
+	installer := poolsetup.NewInstaller(dir, ui)
+	if onlyRecover {
+		installer.Recover(ctx)
+		return nil
+	}
+	return installer.Run(ctx)
 }
 
 // firstKey is the key file that setup makes when the owner has no device yet. A VPS from vps-setup has some already.
@@ -150,7 +169,8 @@ func serve(ctx context.Context, dir string) error {
 	listener, err1 := tun.HTTP()
 	poolListener, err2 := tun.Pool()
 	apiListener, err3 := tun.PoolAPI()
-	if err := errors.Join(err1, err2, err3); err != nil {
+	previewListener, err4 := tun.Sites()
+	if err := errors.Join(err1, err2, err3, err4); err != nil {
 		return err
 	}
 
@@ -178,6 +198,11 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	agentPool := pool.New(pool.UIAddress, pool.APIAddress)
+	poolSetup, err := poolsetup.New(dir, st, machine, agentPool.Running, notice)
+	if err != nil {
+		return err
+	}
 	files, err := storage.New(st, projects, storage.Garage{
 		Token: filepath.Join(dir, storage.TokenFile), Program: storage.Program, Admin: storage.AdminSocket, Act: machine.ServiceAction,
 	}, notice)
@@ -191,17 +216,22 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	static, err := sites.New(st, projects, filepath.Join(dir, "sites"), sites.Public, notice)
+	if err != nil {
+		return err
+	}
 	mon = monitor.New(name, st, machine, windows)
 	saver, err := backups.New(backups.Parts{
 		Store: st, Projects: projects, Dir: dir, Alert: mon.Report, Event: notice, Reconnect: webs.Reconnect,
 		Folders: []backups.Folder{{Name: "storage", Label: "Storage", Path: storage.Dir, InUse: files.InUse, Prepare: files.Prepare, Restore: files.Restore}},
+		Export:  func(dir string) error { return static.Save(filepath.Join(dir, "sites")) },
 		Import: func(saved string) error {
 			old, err := store.Open(filepath.Join(saved, "dashboard.db"))
 			if err != nil {
 				return err
 			}
 			defer old.Close()
-			if err := errors.Join(st.Import(filepath.Join(saved, "dashboard.db")), people.Restore(old), names.Reload(), webs.Reload()); err != nil {
+			if err := errors.Join(st.Import(filepath.Join(saved, "dashboard.db")), people.Restore(old), static.Restore(old, filepath.Join(saved, "sites")), names.Reload(), webs.Reload()); err != nil {
 				return err
 			}
 			return missingDevices(saved, tun, people, notice)
@@ -210,14 +240,16 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	sites := server.New(ctx, server.Parts{
-		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs, Storage: files, Backups: saver,
-		Pool: pool.New(pool.UIAddress, pool.APIAddress), Store: st, Monitor: mon, Accounts: people, UI: ui,
+	handlers := server.New(ctx, server.Parts{
+		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs, StaticSites: static, Storage: files, Backups: saver,
+		Pool: agentPool, PoolSetup: poolSetup, Store: st, Monitor: mon, Accounts: people, UI: ui,
 	})
 	monitoring := make(chan struct{})
 	go func() { defer close(monitoring); mon.Run(ctx) }()
 	go names.Run(ctx)
 	go webs.Run(ctx)
+	go poolSetup.Run(ctx)
+	go static.Run(ctx)
 	go files.Run(ctx)
 	saving := make(chan struct{})
 	go func() { defer close(saving); saver.Run(ctx) }()
@@ -226,10 +258,11 @@ func serve(ctx context.Context, dir string) error {
 			log.Printf("SSH qua WireGuard dừng: %v", err)
 		}
 	}()
-	go serveHTTP(ctx, poolListener, sites.PoolUI)
-	go serveHTTP(ctx, apiListener, sites.PoolAPI)
+	go serveHTTP(ctx, poolListener, handlers.PoolUI)
+	go serveHTTP(ctx, apiListener, handlers.PoolAPI)
+	go serveHTTP(ctx, previewListener, handlers.Previews)
 	log.Printf("Đang chờ thiết bị ở cổng UDP %d", tunnel.Port)
-	err = serveHTTP(ctx, listener, sites.Dashboard)
+	err = serveHTTP(ctx, listener, handlers.Dashboard)
 	stop()
 	<-monitoring
 	<-saving

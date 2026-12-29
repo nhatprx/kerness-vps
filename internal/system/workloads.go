@@ -132,6 +132,26 @@ func (*Machine) ServiceAction(ctx context.Context, name string, verb Verb) error
 	return err
 }
 
+// ServiceState also counts how often systemd started the service again since somebody last did.
+func (*Machine) ServiceState(ctx context.Context, name string) (active string, restarts int, err error) {
+	if !serviceName.MatchString(name) {
+		return "", 0, ErrBadName
+	}
+	out, err := run(ctx, readTimeout, "systemctl", "show", "--property=ActiveState,NRestarts", name)
+	if err != nil {
+		return "", 0, err
+	}
+	for line := range strings.Lines(out) {
+		switch key, value, _ := strings.Cut(strings.TrimSpace(line), "="); key {
+		case "ActiveState":
+			active = value
+		case "NRestarts":
+			restarts, _ = strconv.Atoi(value)
+		}
+	}
+	return active, restarts, nil
+}
+
 func (*Machine) ServiceLogs(ctx context.Context, name string) (string, error) {
 	if !serviceName.MatchString(name) {
 		return "", ErrBadName

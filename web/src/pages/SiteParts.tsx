@@ -1,0 +1,58 @@
+import { useState } from 'react'
+import { api } from '../lib.ts'
+import type { DomainState, Site } from '../types.ts'
+import type { Action } from '../ui/ActionMenu.tsx'
+import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
+import { Status } from '../ui/Status.tsx'
+import { useAction } from '../ui/useAction.ts'
+import { DomainsModal } from './ProjectDomains.tsx'
+import { DeployKeyModal, SiteModal } from './SiteForms.tsx'
+
+/** Without a domain, a site opens at an address of vps-connect. The WireGuard apps do not have that. */
+export const canPreview = location.hostname === 'localhost'
+export const previewOf = (name: string) => `/api/sites/${name}/open`
+
+export function SiteState({ site: { live, error, deployments: [last] } }: { site: Site }) {
+  if (last?.state === 'waiting') return <Status tone="info">Waiting to build</Status>
+  if (last?.state === 'building') return <Status tone="info">Building…</Status>
+  if (error) return <Status tone="warning">{live ? 'Live, no access' : 'No access'}</Status>
+  if (!last) return <Status tone="info">Checking…</Status>
+  if (last.state === 'failed') return <Status tone={live ? 'warning' : 'danger'}>{live ? 'Live, last one failed' : 'Failed'}</Status>
+  return <Status tone="success">Live</Status>
+}
+
+type Open = { kind: 'change' | 'domains' | 'key'; site: Site }
+interface Props { web: DomainState | null; reload: () => Promise<void>; reloadWeb: () => Promise<void>; onDeleted?: () => void }
+
+/** What can be done with a site, the same in the list and on its own page. */
+export function useSiteActions({ web, reload, reloadWeb, onDeleted }: Props) {
+  const { run } = useAction()
+  const [open, setOpen] = useState<Open | null>(null)
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
+  const close = () => setOpen(null)
+
+  const actionsOf = (site: Site): Action[] => {
+    const { name } = site
+    return [
+      ...(canPreview && site.live ? [{ name: 'Open preview', onSelect: () => { window.open(previewOf(name), '_blank', 'noreferrer') } }] : []),
+      { name: 'Deploy again', onSelect: () => { void run(() => api(`/sites/${name}/deploy`, 'POST'), `${name} is built from its newest commit`).then(reload) } },
+      { name: 'Domains', onSelect: () => setOpen({ kind: 'domains', site }) },
+      { name: 'Change', onSelect: () => setOpen({ kind: 'change', site }) },
+      ...(site.private ? [{ name: 'Deploy key', onSelect: () => setOpen({ kind: 'key', site }) }] : []),
+      { name: 'Delete', onSelect: () => setConfirmation({
+        title: `Delete site ${name}?`, button: 'Delete', isDanger: true, typeName: name,
+        text: 'The site goes offline, and its deployments and domains are removed from the VPS. The repository at GitHub stays as it is.',
+        action: async () => { await api(`/sites/${name}`, 'DELETE', { confirm: name }); await reload(); onDeleted?.() },
+      }) },
+    ]
+  }
+  const modals = (
+    <>
+      {open?.kind === 'change' && <SiteModal site={open.site} onClose={close} onSaved={async () => { await reload(); close() }} />}
+      {open?.kind === 'domains' && web && <DomainsModal target={{ site: open.site.name }} state={web} onChanged={reloadWeb} onClose={close} />}
+      {open?.kind === 'key' && <DeployKeyModal site={open.site} onReload={reload} onClose={close} />}
+      {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
+    </>
+  )
+  return { actionsOf, modals }
+}

@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	// Where Agent Pool listens; see deploy/agent-pool/agent-pool.service.
+	// Where Agent Pool listens; see internal/poolsetup/agent-pool.service.
 	UIAddress  = "127.0.0.1:4747"
 	APIAddress = "127.0.0.1:3466"
 	// codexAddress is only open while Agent Pool waits for a Codex sign-in. OpenAI accepts no other port.

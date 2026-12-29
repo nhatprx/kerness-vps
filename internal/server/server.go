@@ -12,10 +12,12 @@ import (
 
 	"vps-control/internal/accounts"
 	"vps-control/internal/cloudflare"
+	"vps-control/internal/deploykey"
 	"vps-control/internal/dyndns"
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
 	"vps-control/internal/pool"
+	"vps-control/internal/poolsetup"
 	"vps-control/internal/project"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
@@ -55,29 +57,32 @@ type Machine interface {
 
 // Parts is what the dashboard is made of.
 type Parts struct {
-	Network  Network
-	Accounts *accounts.Manager
-	Machine  Machine
-	Projects Projects
-	Windows  Windows
-	DynDNS   DynDNS
-	Pool     Pool
-	Domains  Domains
-	Backups  Backups
-	Storage  Storage
-	Store    *store.Store
-	Monitor  *monitor.Monitor
-	UI       fs.FS
+	Network     Network
+	Accounts    *accounts.Manager
+	Machine     Machine
+	Projects    Projects
+	Windows     Windows
+	DynDNS      DynDNS
+	Pool        Pool
+	PoolSetup   PoolSetup
+	Domains     Domains
+	StaticSites StaticSites
+	Storage     Storage
+	Backups     Backups
+	Store       *store.Store
+	Monitor     *monitor.Monitor
+	UI          fs.FS
 }
 
 type server struct {
 	Parts
 	sessions *sessions
 	requests requests
+	previews previews
 }
 
 // Sites are the handlers of the tunnel's ports.
-type Sites struct{ Dashboard, PoolUI, PoolAPI http.Handler }
+type Sites struct{ Dashboard, PoolUI, PoolAPI, Previews http.Handler }
 
 // New builds the handlers. Sessions and open sockets end when ctx does.
 func New(ctx context.Context, parts Parts) Sites { return build(ctx, parts).sites() }
@@ -102,6 +107,7 @@ func (s *server) sites() Sites {
 		Dashboard: s.guard(http.NewCrossOriginProtection().Handler(public)),
 		PoolUI:    s.poolUI(),
 		PoolAPI:   s.whileAllowed(s.ownersDevice, s.Pool.API()),
+		Previews:  s.whileAllowed(s.ownersDevice, http.HandlerFunc(s.preview)),
 	}
 }
 
@@ -135,8 +141,8 @@ func (s *server) routes() *router {
 	private.handle("POST /api/projects/{project}/state", onProject(accounts.Manage), api(s.setProjectState))
 	private.handle("DELETE /api/projects/{project}", ownerOnly, api(s.deleteProject))
 	private.handle("GET /api/domains", anyMember, api(s.domains))
-	private.handle("PUT /api/projects/{project}/domains/{domain}", onProject(accounts.Manage), api(s.setDomain))
-	private.handle("DELETE /api/projects/{project}/domains/{domain}", onProject(accounts.Manage), api(s.removeDomain))
+	private.handle("PUT /api/projects/{project}/domains/{domain}", ownerOnly, api(s.setDomain)) // a name of the owner's in wrong hands could host a fake page
+	private.handle("DELETE /api/projects/{project}/domains/{domain}", ownerOnly, api(s.removeDomain))
 	private.handle("DELETE /api/domains", ownerOnly, api(s.disconnectDomains))
 	private.handle("GET /api/backups", ownerOnly, api(s.backups))
 	private.handle("PUT /api/backups", ownerOnly, api(s.saveBackupSettings))
@@ -154,6 +160,16 @@ func (s *server) routes() *router {
 	private.handle("DELETE /api/projects/{project}/snapshots/{snapshot}", ownerOnly, api(s.deleteSnapshot))
 	private.handle("POST /api/projects/{project}/restore", ownerOnly, api(s.restoreProject))
 	private.handle("DELETE /api/projects/{project}/copies", ownerOnly, api(s.deleteCopies))
+	private.handle("GET /api/sites", ownerOnly, api(s.listSites))
+	private.handle("POST /api/sites", ownerOnly, api(s.createSite))
+	private.handle("PUT /api/sites/{name}", ownerOnly, api(s.updateSite))
+	private.handle("DELETE /api/sites/{name}", ownerOnly, api(s.deleteSite))
+	private.handle("POST /api/sites/{name}/deploy", ownerOnly, api(s.deploySite))
+	private.handle("POST /api/sites/{name}/live", ownerOnly, api(s.goToDeployment))
+	private.handle("GET /api/sites/{name}/log", ownerOnly, api(s.siteLog))
+	private.handle("GET /api/sites/{name}/open", ownerOnly, http.HandlerFunc(s.openSite))
+	private.handle("PUT /api/sites/{name}/domains/{domain}", ownerOnly, api(s.setSiteDomain))
+	private.handle("DELETE /api/sites/{name}/domains/{domain}", ownerOnly, api(s.removeSiteDomain))
 	private.handle("GET /api/storage", ownerOnly, api(s.storage))
 	private.handle("POST /api/storage/buckets", ownerOnly, api(s.createBucket))
 	private.handle("PUT /api/storage/buckets/{name}", ownerOnly, api(s.configureBucket))
@@ -168,6 +184,9 @@ func (s *server) routes() *router {
 	private.handle("PUT /api/host", ownerOnly, api(s.configureHost))
 	private.handle("POST /api/host/agent", ownerOnly, api(s.replaceAgent))
 	private.handle("GET /api/pool", ownerOnly, api(s.poolState))
+	private.handle("POST /api/pool/install", ownerOnly, api(s.installPool))
+	private.handle("POST /api/pool/check", ownerOnly, api(s.checkPool))
+	private.handle("POST /api/pool/remove", ownerOnly, api(s.removePool))
 	private.handle("POST /api/pool/keys", ownerOnly, api(s.addPoolKey))
 	private.handle("POST /api/pool/codex", ownerOnly, api(s.finishCodex))
 	private.handle("GET /api/containers", ownerOnly, api(s.containers))
@@ -254,6 +273,8 @@ func fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, host.ErrNeedsRestart):
 		status = http.StatusConflict
 		body["needsRestart"] = true
+	case errors.Is(err, poolsetup.ErrBusy):
+		status = http.StatusConflict
 	case errors.As(err, &f):
 		status = f.status
 	case errors.As(err, &input), errors.As(err, &refused), errors.Is(err, pool.ErrBadAddress), errors.Is(err, pool.ErrNoSignIn), errors.Is(err, pool.ErrOldAddress),
@@ -261,7 +282,8 @@ func fail(w http.ResponseWriter, err error) {
 		errors.Is(err, tunnel.ErrBadName), errors.Is(err, tunnel.ErrNameTaken), errors.Is(err, tunnel.ErrNoDevice), errors.Is(err, tunnel.ErrBadEndpoint),
 		errors.Is(err, accounts.ErrNoPerson), errors.Is(err, accounts.ErrNameTaken), errors.Is(err, accounts.ErrBadName), errors.Is(err, accounts.ErrBadRight),
 		errors.Is(err, accounts.ErrBadPassword), errors.Is(err, accounts.ErrSamePassword), errors.Is(err, accounts.ErrTooMany),
-		errors.Is(err, cloudflare.ErrBadName), errors.Is(err, cloudflare.ErrBadToken):
+		errors.Is(err, cloudflare.ErrBadName), errors.Is(err, cloudflare.ErrBadToken),
+		errors.Is(err, deploykey.ErrBadRepository), errors.Is(err, deploykey.ErrDenied), errors.Is(err, deploykey.ErrNotPublic), errors.Is(err, deploykey.ErrTooLarge):
 		status = http.StatusBadRequest
 	}
 	reply(w, status, body)

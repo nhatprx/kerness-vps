@@ -101,7 +101,8 @@ var validName = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,28}[a-z0-9])?$`)
 
 // Manager carries out one action per project at a time.
 type Manager struct {
-	incus *incus
+	incus   *incus
+	program string // the command line of Incus
 	// memoryBytes is the most memory that the VPS can have.
 	memoryBytes func() uint64
 	webGroup    func() (id string, err error)
@@ -126,7 +127,7 @@ type sample struct {
 }
 
 func New(socket string, memoryBytes func() uint64) *Manager {
-	return &Manager{incus: newIncus(socket), memoryBytes: memoryBytes, webGroup: webGroup, jobs: map[string]job{}, readers: map[string]reader{}, samples: map[string]sample{}}
+	return &Manager{incus: newIncus(socket), program: "incus", memoryBytes: memoryBytes, webGroup: webGroup, jobs: map[string]job{}, readers: map[string]reader{}, samples: map[string]sample{}}
 }
 
 // begin reserves a project for one action. The returned function ends it.
@@ -368,14 +369,7 @@ func (m *Manager) build(ctx context.Context, name, image string, limits Limits, 
 		return err
 	}
 	// Each project has its own network, so that projects cannot see each other.
-	err = m.incus.call(ctx, http.MethodPost, "/1.0/networks", object{
-		"name": bridge(name), "type": "bridge", "description": "Project " + name,
-		"config": map[string]string{
-			"ipv4.address": "auto", "ipv4.nat": "true", "ipv6.address": "none",
-			"security.acls": acl, "security.acls.default.egress.action": "allow", "security.acls.default.ingress.action": "reject",
-		},
-	}, nil)
-	if err != nil {
+	if err := m.createNetwork(ctx, name, "Project "+name); err != nil {
 		return m.orRemove(ctx, name, err)
 	}
 	config := limits.config()
@@ -400,6 +394,16 @@ func (m *Manager) orRemove(ctx context.Context, name string, err error) error {
 		return nil
 	}
 	return errors.Join(err, m.remove(context.WithoutCancel(ctx), name))
+}
+
+func (m *Manager) createNetwork(ctx context.Context, name, description string) error {
+	return m.incus.call(ctx, http.MethodPost, "/1.0/networks", object{
+		"name": bridge(name), "type": "bridge", "description": description,
+		"config": map[string]string{
+			"ipv4.address": "auto", "ipv4.nat": "true", "ipv6.address": "none",
+			"security.acls": acl, "security.acls.default.egress.action": "allow", "security.acls.default.ingress.action": "reject",
+		},
+	}, nil)
 }
 
 // ensureACL keeps projects away from every private network: each other, the VPS, its containers and the owner's home.

@@ -15,6 +15,13 @@ if ! command -v incus >/dev/null || ! command -v zpool >/dev/null; then
   apt-get update -qq
   apt-get -o DPkg::Lock::Timeout=300 install -y -qq incus zfsutils-linux iptables >/dev/null
 fi
+# These get static sites and Agent Pool from GitHub. The rest of the VPS works without them.
+if ! command -v git >/dev/null || ! command -v ssh >/dev/null; then
+  echo "Installing git…"
+  export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
+  { apt-get update -qq && apt-get -o DPkg::Lock::Timeout=300 install -y -qq git openssh-client >/dev/null; } ||
+    echo "Could not install git, so sites and Agent Pool cannot be downloaded yet. Run this again later." >&2
+fi
 # By default ZFS caches in up to half of the memory, and then Windows never gets it back.
 cache=$((1024 * 1024 * 1024))
 echo "options zfs zfs_arc_max=$cache" >/etc/modprobe.d/vps-control.conf
@@ -81,6 +88,11 @@ if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
 fi
 install -m 644 "$here/vps-control-copy.service" /etc/systemd/system/
 
+# Installs Agent Pool when the dashboard asks for it.
+install -m 644 "$here/vps-control-pool.service" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable -q vps-control-pool
+
 # Garage is the S3 server of Storage. Its makers publish no checksums. These are of the files at garagehq.deuxfleurs.fr,
 # which are the same as in their image dxflrs/garage on Docker Hub.
 version=2.6.0
@@ -131,7 +143,13 @@ systemctl restart vps-control-storage || true
 
 if ufw status 2>/dev/null | grep -q "^Status: active"; then ufw allow 51820/udp >/dev/null; fi
 
-for group in docker incus-admin systemd-journal vps-control-storage; do
+# The dashboard writes the static sites, and a user without any rights serves them.
+getent passwd vps-control-sites >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin vps-control-sites
+install -d -m 2750 -o "$user" -g vps-control-sites /var/lib/vps-control-sites
+install -d -m 750 -o vps-control-sites -g vps-control-web /var/lib/vps-control-web/sites
+
+# vps-control-web lets the dashboard show a site that has no domain yet.
+for group in docker incus-admin systemd-journal vps-control-storage vps-control-web; do
   if getent group "$group" >/dev/null; then usermod -aG "$group" "$user"; fi
 done
 
@@ -150,6 +168,10 @@ install -m 440 -o root -g root "$rule" /etc/sudoers.d/vps-control
 sed "s/@USER@/$user/" "$here/vps-control.service" >/etc/systemd/system/vps-control.service
 systemctl daemon-reload
 install -m 755 "$here/vps-control" /usr/local/bin/vps-control
+install -m 644 "$here/vps-control-sites.service" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable -q vps-control-sites
+systemctl restart vps-control-sites || true
 install -d -m 700 -o "$user" -g "$(id -gn "$user")" /var/lib/vps-control
 systemctl enable -q vps-control
 sync # or a power cut in the next half minute leaves empty files behind

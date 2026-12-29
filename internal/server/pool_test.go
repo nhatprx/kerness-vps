@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,13 +10,14 @@ import (
 	"testing"
 	"time"
 
+	"vps-control/internal/deploykey"
 	"vps-control/internal/pool"
+	"vps-control/internal/poolsetup"
 	"vps-control/internal/tunnel"
 )
 
 type fakePool struct{ streaming chan struct{} }
 
-func (fakePool) Running(context.Context) bool { return true }
 func (fakePool) AddKey(_ context.Context, name string) (string, error) {
 	if name == "" {
 		return "", pool.RefusedError{Reason: "no name"}
@@ -40,6 +42,40 @@ func (p fakePool) UI() http.Handler {
 		}
 		io.WriteString(w, "the page of the pool")
 	})
+}
+
+type fakeSetup struct{ *fakeMachine }
+
+func (fakeSetup) State(context.Context) poolsetup.State {
+	return poolsetup.State{Condition: poolsetup.Running}
+}
+func (f fakeSetup) Install(repository string) error {
+	if repository == "busy/busy" {
+		return poolsetup.ErrBusy
+	}
+	return errors.Join(deploykey.Check(repository), f.record("install", repository))
+}
+func (f fakeSetup) Check(_ context.Context, repository string) error {
+	return f.record("check", repository)
+}
+func (f fakeSetup) Remove(withAccounts bool) error { return f.record("remove", withAccounts) }
+
+func TestPoolSetup(t *testing.T) {
+	f := newLoggedInServer(t)
+	if got := f.expect(200, "GET", "/api/pool", ""); !strings.Contains(got, `"condition":"running"`) {
+		t.Errorf("got %s", got)
+	}
+	f.expect(400, "POST", "/api/pool/install", `{"repository":"-x"}`)
+	f.expect(400, "POST", "/api/pool/install", `{"repository":"a/b","version":"v1.0.0"}`)
+	f.expect(409, "POST", "/api/pool/install", `{"repository":"busy/busy"}`)
+	f.machine.actions = nil
+	f.expect(400, "POST", "/api/pool/remove", `{}`)
+	f.expect(200, "POST", "/api/pool/install", `{"repository":"a/b"}`)
+	f.expect(200, "POST", "/api/pool/check", `{"repository":"a/b"}`)
+	f.expect(200, "POST", "/api/pool/remove", `{"deleteAccounts":false}`)
+	if got := strings.Join(f.machine.recorded(), ""); got != "install a/b\ncheck a/b\nremove false\n" {
+		t.Errorf("got %q", got)
+	}
 }
 
 func text(s string) http.Handler {

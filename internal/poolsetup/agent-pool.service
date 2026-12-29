@@ -12,9 +12,7 @@ UMask=0077
 ProtectHome=yes
 Environment=HOME=/var/lib/agent-pool AP_DATA_DIR=/var/lib/agent-pool/data UI_PORT=4747 TC_PORT=3466
 WorkingDirectory=/var/lib/agent-pool
-ExecStart=/usr/bin/node /opt/agent-pool/src/server/server.mjs
-# Agent Pool leaves its proxy off until somebody presses the power button.
-ExecStartPost=-/usr/bin/node /opt/agent-pool/start-proxy.mjs
+ExecStart=/usr/bin/node /opt/agent-pool/run.mjs
 Restart=always
 RestartSec=5
 

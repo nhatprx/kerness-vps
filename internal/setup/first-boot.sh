@@ -20,7 +20,7 @@ export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
 for try in $(seq 40); do
   if apt-get -o APT::Update::Error-Mode=any -o Acquire::http::Timeout=15 update &&
     apt-get -o DPkg::Lock::Timeout=300 -o Acquire::http::Timeout=15 -o Acquire::Retries=2 install -y \
-      docker.io docker-compose-v2 ufw incus zfsutils-linux iptables; then
+      docker.io docker-compose-v2 ufw incus zfsutils-linux iptables git openssh-client; then
     break
   fi
   [ "$try" != 40 ] || exit 1

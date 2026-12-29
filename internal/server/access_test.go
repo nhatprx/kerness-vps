@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -432,16 +434,99 @@ func TestOwnerCannotBeLockedOut(t *testing.T) {
 func TestLimiter(t *testing.T) {
 	l, now := limiter{most: 3}, time.Now()
 	for i, want := range []bool{false, false, true} {
-		if l.wait("a", now) != 0 || l.fail("a", now) != want {
+		if l.wait("a", now) != 0 || l.count("a", now) != want {
 			t.Errorf("failure %d", i+1)
 		}
 	}
 	if l.wait("a", now) != lockTime || l.wait("b", now) != 0 || l.wait("a", now.Add(lockTime)) != 0 {
 		t.Error("the lock is not for lockTime, or not for one key")
 	}
-	if l.fail("a", now.Add(lockTime)) || l.wait("a", now.Add(lockTime)) != 0 {
+	if l.count("a", now.Add(lockTime)) || l.wait("a", now.Add(lockTime)) != 0 {
 		t.Error("old failures still count after the lock")
 	}
+}
+
+// Somebody who keeps many right passwords waiting must not make everybody else wait.
+func TestOnePasswordCheckPerDevice(t *testing.T) {
+	s := newSessions(t.Context())
+	lan, owner := tunnel.Caller{Device: "lan-pc", Person: "m-1"}, tunnel.Caller{Device: "mac", Person: accounts.Owner}
+	right := func() (accounts.Person, error) { return accounts.Person{}, nil }
+	checking, goOn, ended := make(chan struct{}), make(chan struct{}), make(chan error)
+	go func() {
+		_, _, err := s.attempt(lan, func() (accounts.Person, error) { close(checking); <-goOn; return right() })
+		ended <- err
+	}()
+	<-checking
+	if _, _, err := s.attempt(lan, right); !errors.Is(err, errChecking) || signInFailure(err).(failure).status != 429 {
+		t.Errorf("a second check from the same device: %v", err)
+	}
+	if _, _, err := s.attempt(owner, right); err != nil { // would hang if it waited for the first
+		t.Errorf("another device: %v", err)
+	}
+	close(goOn)
+	if err := <-ended; err != nil {
+		t.Error(err)
+	}
+	if _, _, err := s.attempt(lan, right); err != nil {
+		t.Errorf("after the first check: %v", err)
+	}
+}
+
+func TestSignInsAreLimited(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newSessions(t.Context())
+		signIn := func(device string) error {
+			_, justLocked, err := s.attempt(tunnel.Caller{Device: device, Person: "m-1"}, func() (accounts.Person, error) { return accounts.Person{}, nil })
+			if justLocked {
+				t.Error("this is not about wrong passwords")
+			}
+			return err
+		}
+		for range maxSignIns {
+			if err := signIn("pc"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := signIn("pc"); err == nil || err.Error() != "Too many sign-ins. Try again in 60 seconds." {
+			t.Errorf("one more: %v", err)
+		}
+		if err := signIn("phone"); err != nil {
+			t.Errorf("another device: %v", err)
+		}
+		time.Sleep(lockTime)
+		if err := signIn("pc"); err != nil {
+			t.Errorf("a minute later: %v", err)
+		}
+	})
+}
+
+func TestOldestSessionsEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		s := newSessions(ctx)
+		isLive := func(token string) bool {
+			r := httptest.NewRequest("GET", "/", nil)
+			r.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+			_, ok := s.find(r)
+			return ok
+		}
+		others := s.create(accounts.Person{ID: accounts.Owner}, "mac")
+		var tokens []string
+		for range maxSessions + 2 {
+			time.Sleep(time.Second)
+			tokens = append(tokens, s.create(accounts.Person{ID: "m-1"}, "pc"))
+		}
+		for i, token := range tokens {
+			if want := i >= 2; isLive(token) != want {
+				t.Errorf("session %d is live = %v, want %v", i, !want, want)
+			}
+		}
+		if !isLive(others) {
+			t.Error("the session of somebody else has ended")
+		}
+		cancel()
+		synctest.Wait()
+	})
 }
 
 func TestRightsAreForExistingProjects(t *testing.T) {

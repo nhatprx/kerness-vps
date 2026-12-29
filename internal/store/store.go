@@ -2,10 +2,12 @@
 package store
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"time"
 
@@ -108,6 +110,9 @@ func addPerson(db *sql.DB) error {
 	if err == nil && !has {
 		_, err = db.Exec(`ALTER TABLE events ADD COLUMN person TEXT NOT NULL DEFAULT ''`)
 	}
+	if err == nil { // finds the events of one person quickly, however many others there are
+		_, err = db.Exec(`CREATE INDEX IF NOT EXISTS events_person ON events (person)`)
+	}
 	return err
 }
 
@@ -159,8 +164,26 @@ func (s *Store) AddEvent(kind EventKind, person, message string, ok bool) (Event
 	return e, err
 }
 
-func (s *Store) Events() ([]Event, error) {
-	rows, err := s.db.Query(`SELECT id, ts, kind, message, ok, person FROM events ORDER BY id DESC LIMIT 200`)
+// EventFilter leaves out events. The zero value finds all.
+type EventFilter struct {
+	Before int64   // only events with a lower ID; 0 for all
+	Person *string // nil for everybody
+	Kind   EventKind
+}
+
+// Events returns the newest ones.
+func (s *Store) Events() ([]Event, error) { return s.FindEvents(EventFilter{}) }
+
+// FindEvents returns at most 200, the newest first. The ID of the last one leads to the older ones.
+func (s *Store) FindEvents(f EventFilter) ([]Event, error) {
+	query, args := `SELECT id, ts, kind, message, ok, person FROM events WHERE id < ?`, []any{cmp.Or(f.Before, math.MaxInt64)}
+	if f.Person != nil {
+		query, args = query+` AND person = ?`, append(args, *f.Person)
+	}
+	if f.Kind != "" {
+		query, args = query+` AND kind = ?`, append(args, f.Kind)
+	}
+	rows, err := s.db.Query(query+` ORDER BY id DESC LIMIT 200`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -174,6 +197,24 @@ func (s *Store) Events() ([]Event, error) {
 		events = append(events, e)
 	}
 	return events, rows.Err()
+}
+
+// EventPeople are the names of everybody who has events, also of people who are gone.
+func (s *Store) EventPeople() ([]string, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT person FROM events WHERE person != '' ORDER BY person`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	people := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		people = append(people, name)
+	}
+	return people, rows.Err()
 }
 
 func (s *Store) Prune(now time.Time) error {

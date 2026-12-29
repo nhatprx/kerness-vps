@@ -33,10 +33,12 @@ export function TerminalPage({ project }: { project: string | null }) {
     ws.binaryType = 'arraybuffer'
     const send = (message: object) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)) }
     const size = () => send({ t: 'size', cols: term.cols, rows: term.rows })
-    let isLive = true
-    ws.onopen = () => { setState('open'); size(); term.focus() }
+    let isLive = true, wasOpen = false
+    ws.onopen = () => { wasOpen = true; setState('open'); size(); term.focus() }
     ws.onmessage = e => term.write(new Uint8Array(e.data as ArrayBuffer))
-    ws.onclose = () => { if (isLive) { term.write('\r\n\x1b[33mThe terminal session is closed.\x1b[0m\r\n'); setState('closed') } }
+    // The browser does not tell why a terminal was refused. The usual reason is the limit of the server.
+    const ending = () => (wasOpen ? 'The terminal session is closed.' : 'The terminal did not open. Each person can have 10 open at a time.')
+    ws.onclose = () => { if (isLive) { term.write(`\r\n\x1b[33m${ending()}\x1b[0m\r\n`); setState('closed') } }
     term.onData(d => send({ t: 'data', d }))
     term.onResize(size)
     const observer = new ResizeObserver(() => fit.fit())

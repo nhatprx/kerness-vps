@@ -53,6 +53,7 @@ type fakeNetwork struct {
 	mu      sync.Mutex
 	callers map[string]tunnel.Caller // by remote address
 	devices []tunnel.Device
+	keep    error // why no device can be removed
 }
 
 func (n *fakeNetwork) Host() string { return n.host }
@@ -89,6 +90,9 @@ func (n *fakeNetwork) AddDevice(person, name string) (string, error) {
 func (n *fakeNetwork) RemoveDevice(name string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.keep != nil {
+		return n.keep
+	}
 	n.devices = slices.DeleteFunc(n.devices, func(d tunnel.Device) bool { return d.Name == name })
 	return nil
 }
@@ -642,6 +646,43 @@ func TestTerminal(t *testing.T) {
 	}
 }
 
+// Terminals are programs on the VPS itself, so nobody can fill it with them. The limit is for each person.
+func TestLimitOfTerminals(t *testing.T) {
+	useShell(t)
+	f := newLoggedInServer(t)
+	lan, _ := f.newMember("lan", `{"shop":"manage"}`)
+	var first *websocket.Conn
+	for i := range maxTerminals { // also those that have not sent their size yet
+		conn := lan.mustDial("/ws/projects/shop/terminal")
+		if i == 0 {
+			first = conn
+		}
+	}
+	if _, res, err := lan.dial("/ws/projects/shop/terminal", f.url); err == nil || res == nil || res.StatusCode != 429 {
+		t.Errorf("one terminal too many: %v, want a 429", err)
+	}
+	f.openShell("shop")
+	first.CloseNow()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, _, err := lan.dial("/ws/projects/shop/terminal", f.url); err == nil {
+			return
+		} else if time.Now().After(deadline) {
+			t.Fatalf("no new terminal after one was closed: %v", err)
+		}
+	}
+}
+
+func TestSilentTerminalIsClosed(t *testing.T) {
+	defer func(before time.Duration) { firstWithin = before }(firstWithin)
+	firstWithin = 50 * time.Millisecond
+	f := newLoggedInServer(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := readAll(ctx, f.mustDial("/ws/terminal")); ctx.Err() != nil {
+		t.Errorf("still open without a size: %v", err)
+	}
+}
+
 // A program that never reads its input fills the terminal's buffer; logout must still end the shell.
 func TestLogoutEndsStuckTerminal(t *testing.T) {
 	useShell(t)
@@ -689,6 +730,49 @@ func TestDevices(t *testing.T) {
 	f.expect(400, "POST", "/api/devices", `{"name":"tv"}`) // nobody's
 	f.expect(400, "DELETE", "/api/devices/mac", "")        // the device in use
 	f.expect(200, "DELETE", "/api/devices/ipad", "")
+}
+
+// Whoever deletes a lost device wants it out, also while the change cannot be saved.
+func TestFailedDeletionStillSignsOut(t *testing.T) {
+	f := newLoggedInServer(t)
+	ipad := f.as(tunnel.Caller{Device: "ipad", Person: accounts.Owner})
+	ipad.expect(200, "POST", "/api/login", loginBody(password))
+	f.network.keep = errors.New("the disk is full")
+	f.expect(502, "DELETE", "/api/devices/ipad", "")
+	ipad.expect(401, "GET", "/api/snapshot", "")
+	f.expect(200, "GET", "/api/snapshot", "")
+}
+
+func TestEvents(t *testing.T) {
+	f := newLoggedInServer(t) // the first event: the owner has signed in
+	for range 250 {
+		f.server.Monitor.EventBy("lan", store.Auth, "Signed in", true)
+	}
+	f.server.Monitor.Event(store.Alert, "The disk is full", false)
+	get := func(query string) (list []store.Event) {
+		t.Helper()
+		if err := json.Unmarshal([]byte(f.expect(200, "GET", "/api/events"+query, "")), &list); err != nil {
+			t.Fatal(err)
+		}
+		return list
+	}
+	newest := get("")
+	if len(newest) != 200 || newest[0].Kind != store.Alert {
+		t.Fatalf("%d events, the first is %+v", len(newest), newest[0])
+	}
+	older := get(fmt.Sprintf("?before=%d", newest[199].ID))
+	if len(older) != 52 || older[0].ID != newest[199].ID-1 || older[51].Person != accounts.Owner {
+		t.Errorf("%d older events", len(older))
+	}
+	for query, want := range map[string]int{"?person=owner": 1, "?person=": 1, "?kind=alert": 1, "?person=lan&kind=alert": 0, "?person=lan": 200} {
+		if got := get(query); len(got) != want {
+			t.Errorf("%s: %d events, want %d", query, len(got), want)
+		}
+	}
+	if got := f.expect(200, "GET", "/api/events/people", ""); got != "[\"lan\",\"owner\"]\n" {
+		t.Errorf("people: %s", got)
+	}
+	f.expect(400, "GET", "/api/events?before=x", "")
 }
 
 func TestLocalhostOfConnectIsAllowed(t *testing.T) {

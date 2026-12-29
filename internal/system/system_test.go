@@ -2,11 +2,28 @@ package system
 
 import (
 	"errors"
+	"os"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
+
+// Whatever runs in a terminal is gone when Close returns, also when it does not want to end.
+func TestCloseEndsAStubbornProgram(t *testing.T) {
+	term, err := new(Machine).OpenTerminal(80, 24, "sh", "-c", "trap '' HUP; echo ready; while :; do sleep 0.1; done")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := term.Read(make([]byte, 100)); err != nil {
+		t.Fatal(err)
+	}
+	term.Close()
+	if err := term.cmd.Process.Signal(syscall.Signal(0)); !errors.Is(err, os.ErrProcessDone) {
+		t.Errorf("still running: %v", err)
+	}
+}
 
 func TestParseCPU(t *testing.T) {
 	// idle=400 and iowait=50 are not busy; guest=1000 is already part of user.

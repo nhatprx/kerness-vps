@@ -177,6 +177,38 @@ func TestCloudflareFromStartToEnd(t *testing.T) {
 	}
 }
 
+// Each route only takes away names of its own kind.
+func TestRemoveRoutesKeepToTheirKind(t *testing.T) {
+	f := newCloudFixture(t)
+	f.do(200, "POST", "/api/cloudflare/token", `{"token":"`+f.cloud.Token("dns.write argotunnel.write zone.read")+`"}`)
+	f.do(200, "PUT", "/api/projects/shop/domains/project.example.com", `{"port":80}`)
+	f.do(200, "PUT", "/api/sites/shop/domains/site.example.com", `{}`)
+	f.do(200, "PUT", "/api/storage/domains/files.example.com", `{}`)
+	if err := f.webs.Set(t.Context(), domains.Domain{Name: "agents.example.com", Pool: true}, false); err != nil {
+		t.Fatal(err)
+	}
+	own := map[string]string{"projects/shop": "project.example.com", "sites/shop": "site.example.com", "storage": "files.example.com", "projects/blog": "", "sites/blog": ""}
+	names := []string{"project.example.com", "site.example.com", "files.example.com", "agents.example.com"}
+	for path, right := range own {
+		for _, name := range names {
+			if name != right {
+				f.do(400, "DELETE", "/api/"+path+"/domains/"+name, "")
+			}
+		}
+	}
+	if got := f.webs.State().Domains; len(got) != len(names) {
+		t.Errorf("only %+v are left", got)
+	}
+	for path, name := range own {
+		if name != "" {
+			f.do(200, "DELETE", "/api/"+path+"/domains/"+name, "")
+		}
+	}
+	if got := f.webs.State().Domains; len(got) != 1 || !got[0].Pool {
+		t.Errorf("%+v are left", got)
+	}
+}
+
 func TestDisconnectSaysWhatIsLeft(t *testing.T) {
 	f := newCloudFixture(t)
 	f.do(200, "PUT", "/api/cloudflare/client", `{"id":"`+cloudflaretest.Client+`"}`)

@@ -209,12 +209,13 @@ func (m *Manager) wantRepair(s settings) error {
 // Accepts says why another connection to Cloudflare does not fit, or nil. The tunnel stays in the account where it was made.
 func (m *Manager) Accepts(ctx context.Context, client cloudflare.Client, zones []cloudflare.Zone) error {
 	s := m.current()
-	if len(s.Domains) == 0 || s.Account == "" || slices.ContainsFunc(zones, func(z cloudflare.Zone) bool { return z.Account.ID == s.Account }) {
+	names := append(s.Domains, s.Leaving...) // what is leaving can only be deleted in its own account
+	if len(names) == 0 || s.Account == "" || slices.ContainsFunc(zones, func(z cloudflare.Zone) bool { return z.Account.ID == s.Account }) {
 		return nil
 	}
 	_, err := client.Tunnel(ctx, s.Account, s.Tunnel)
 	if cloudflare.IsMissing(err) || cloudflare.IsDenied(err) {
-		return refuse("Choose the Cloudflare account that has %s, or disconnect first", s.Domains[0].Name)
+		return refuse("Choose the Cloudflare account that has %s, or disconnect first", names[0].Name)
 	}
 	return err
 }
@@ -326,6 +327,11 @@ func (m *Manager) Set(ctx context.Context, d Domain, takeOver bool) error {
 	isElsewhere := next.Tunnel != "" && zone.Account.ID != next.Account
 	if isElsewhere && len(next.Domains) > 0 {
 		return refuse("%s is in another Cloudflare account than the domains you already use here", zone.Name)
+	}
+	if len(next.Domains) == 0 && !isElsewhere {
+		if err := m.findTunnel(ctx, client, &next); err != nil {
+			return err
+		}
 	}
 	if next.Tunnel == "" || isElsewhere {
 		if err := m.createTunnel(ctx, client, &next, zone.Account.ID); err != nil {
@@ -635,13 +641,11 @@ func (m *Manager) repair(ctx context.Context) error {
 		}
 		keep(err)
 	}
-	if s.Tunnel != "" {
+	var zones []cloudflare.Zone
+	if len(s.Domains) > 0 {
 		if err := step(func(ctx context.Context) error { return m.connect(ctx, client, s) }); err != nil {
 			return cmp.Or(first, err)
 		}
-	}
-	var zones []cloudflare.Zone
-	if len(s.Domains) > 0 {
 		err := step(func(ctx context.Context) (err error) { zones, err = client.Zones(ctx); return err })
 		if err != nil {
 			return cmp.Or(first, cloudflare.Lacks(cloudflare.ZoneRight, err))
@@ -705,13 +709,19 @@ func (m *Manager) findTunnel(ctx context.Context, client cloudflare.Client, s *s
 		if err == nil {
 			return nil
 		}
+		if len(s.Domains) == 0 && cloudflare.IsDenied(err) { // perhaps another account is connected now, and nobody needs the tunnel
+			return nil
+		}
 		if !cloudflare.IsMissing(err) {
 			return cloudflare.Lacks(cloudflare.TunnelRight, err)
 		}
-		if len(s.Domains) == 0 { // then the first domain makes a new one
+		if len(s.Domains) == 0 {
 			s.Old, s.Tunnel = append(s.Old, s.Tunnel), ""
 			return m.save(*s)
 		}
+	}
+	if len(s.Domains) == 0 { // the first one makes the tunnel
+		return nil
 	}
 	if s.Account == "" {
 		zone, err := client.Zone(ctx, s.Domains[0].Name)

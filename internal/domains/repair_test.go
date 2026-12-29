@@ -285,6 +285,47 @@ func TestRepairGoesOnInTheBackground(t *testing.T) {
 	f.isWhole("by Run")
 }
 
+// The page has no button for a repair while there are no domains.
+func TestTheFirstDomainAfterTheTunnelWasDeleted(t *testing.T) {
+	f := setup(t)
+	d := Domain{Name: "shop.example.com", Project: "shop", Port: 3000}
+	f.setTo(d)
+	if err := f.Remove(t.Context(), d); err != nil {
+		t.Fatal(err)
+	}
+	f.cloud.DeleteTunnels()
+	f.setTo(d)
+	if !slices.Equal(f.names(), []string{"shop.example.com"}) || !f.isConnected() {
+		t.Errorf("records %v", f.names())
+	}
+}
+
+func TestAnotherAccountAfterTheLastDomain(t *testing.T) {
+	f := setup(t)
+	d := Domain{Name: "shop.example.com", Project: "shop", Port: 3000}
+	f.setTo(d)
+	f.cloud.Fail("/zones", cloudflaretest.Fault{Status: 502})
+	if err := f.Remove(t.Context(), d); err == nil {
+		t.Error("no word about the failure")
+	}
+	other := cloudflare.Client{API: f.cloud.URL, Token: "a token of somebody else"}
+	if err := f.Accepts(t.Context(), other, nil); err == nil || !strings.Contains(err.Error(), "shop.example.com") {
+		t.Errorf("a record is still in the old account: %v", err)
+	}
+	f.check(t.Context())
+	if err := f.Accepts(t.Context(), other, nil); err != nil {
+		t.Errorf("nothing is left there: %v", err)
+	}
+	f.connection.client = other
+	f.repairNow()
+	for range 2 * toleratedFailures {
+		f.check(t.Context())
+	}
+	if len(f.alerts) != 0 || f.settings.Repair {
+		t.Errorf("alerts %q", f.alerts)
+	}
+}
+
 func TestAFirstTunnelIsFoundAgain(t *testing.T) {
 	f := setup(t)
 	f.cloud.Fail("/accounts/a1/cfd_tunnel", cloudflaretest.Fault{Lost: true})

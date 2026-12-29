@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { hookEntry, setHooks } from './claude-hooks.mjs';
-import { DATA_DIR, DEMO } from './environment.mjs';
+import { DATA_DIR, DEMO, HOSTED } from './environment.mjs';
 import { hookServer } from './hook-server.mjs';
 import { openEntry } from './open-chats.mjs';
 import { createTelegramEditors } from './telegram-editors.mjs';
@@ -63,7 +63,7 @@ export function createTelegramHook({ telegram, ide, deliver, helper, onAsk }) {
    * @param again only what failed is tried once more: a trial run of the program every minute would help nobody
    */
   async function match(again) {
-    if (DEMO) return;
+    if (DEMO || HOSTED) return;          // VPS Control: there is no Claude Code of the user on a server
     const { prompts, control } = telegram.options;
     const hooks = await failureOf(() => matchHooks({ on: prompts || control, control }));
     const failures = [hooks];

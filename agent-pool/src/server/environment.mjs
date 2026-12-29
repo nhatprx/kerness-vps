@@ -14,12 +14,20 @@ export const DATA_DIR = process.env.AP_DATA_DIR || join(ROOT, DEMO ? 'data-demo'
 export const CONFIG_PATH = join(DATA_DIR, 'agent-pool.json');
 export const UI_PORT = Number(process.env.UI_PORT) || 4747;
 export const PROXY_PORT = Number(process.env.TC_PORT) || (DEMO ? 3467 : 3466);
+// VPS Control: on a server the page and the way in for devices are socket files (hosted.mjs).
+export const HOSTED = process.env.AP_HOSTED === '1';
+export const PAGE_SOCKET = HOSTED ? process.env.AP_PAGE_SOCKET : null;
+export const SHARE_SOCKET = HOSTED ? process.env.AP_SHARE_SOCKET : null;
 export const RESERVED_PORTS = new Set([3456]);                    // the other teamclaude's port
 
 /** Ends the process when it cannot run like this. */
 export function checkEnvironment() {
   if (!existsSync(ENTRY)) {
     console.error(`teamclaude not found at ${ENTRY}`);
+    process.exit(1);
+  }
+  if (HOSTED && !(PAGE_SOCKET && SHARE_SOCKET && process.env.AP_DATA_DIR)) {
+    console.error('AP_HOSTED=1 needs AP_PAGE_SOCKET, AP_SHARE_SOCKET and AP_DATA_DIR.');
     process.exit(1);
   }
   if (RESERVED_PORTS.has(PROXY_PORT) || PROXY_PORT === UI_PORT) {

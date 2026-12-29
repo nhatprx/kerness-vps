@@ -3,6 +3,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { HOSTED } from './environment.mjs';
 import { wholeText } from './telegram-text.mjs';
 
 /** The topic of the message or tap that is being answered: what is sent meanwhile without a topic of its own goes there. */
@@ -12,11 +13,12 @@ export const within = new AsyncLocalStorage();
 // follow, session id -> when it was turned on.
 // ownName: what the bot was called before it took the name of a chat; name: what it is called now.
 // prompts, control: answering an agent's prompts and writing to agents from Telegram. On whenever the app starts with a bot.
+// VPS Control: both are off on a server, for good: the agents are on other devices.
 // topicMode: whether each chat has a topic. topics: chat id -> { thread, name }. pinned: the message with the quota.
 // current: the chat that what is typed goes to. offset: the next update to take from Telegram.
 const EMPTY = {
-  token: null, bot: null, chatId: null, chatName: null, send: true, all: true, follow: {}, mute: [], alerts: true, prompts: true,
-  control: true, current: null, offset: null, keys: false, ownName: null, name: null, models: {}, efforts: {}, modes: {},
+  token: null, bot: null, chatId: null, chatName: null, send: true, all: true, follow: {}, mute: [], alerts: true, prompts: !HOSTED,
+  control: !HOSTED, current: null, offset: null, keys: false, ownName: null, name: null, models: {}, efforts: {}, modes: {},
   topicMode: false, topics: {}, pinned: null,
 };
 
@@ -41,8 +43,8 @@ export function createLink({ dataDir, api }) {
         const saved = JSON.parse(await readFile(file, 'utf8'));
         // Before 0.2.4 there was no `send`, and nothing was followed until chosen: leave it so.
         const send = saved.send ?? !!(saved.all || Object.keys(saved.follow || {}).length);
-        link.cfg = { ...EMPTY, ...saved, send, prompts: true, control: true };
-        link.wasOff = !(saved.prompts && saved.control);
+        link.cfg = { ...EMPTY, ...saved, send, prompts: !HOSTED, control: !HOSTED };
+        link.wasOff = !HOSTED && !(saved.prompts && saved.control);
         return true;
       } catch { return false; }
     },

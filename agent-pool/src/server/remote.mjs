@@ -16,7 +16,7 @@ import { startGateway } from './remote-gateway.mjs';
 import { createRemoteState } from './remote-state.mjs';
 import { createTunnel } from './remote-tunnel.mjs';
 
-export function createRemote({ dataDir, engineDir, childEnv, proxyPort, getStatus, readConfig, demo, tap }) {
+export function createRemote({ dataDir, engineDir, childEnv, proxyPort, getStatus, readConfig, demo, tap, socket = null }) {
   const state = createRemoteState(dataDir);
   const { live, log, paths: { CERT } } = state;
   const cloudflared = createCloudflared(state);
@@ -43,9 +43,9 @@ export function createRemote({ dataDir, engineDir, childEnv, proxyPort, getStatu
 
   async function ensureGateway() {
     if (live.gateway) return;
-    const gateway = await startGateway({ proxyPort, readConfig, tap, log });
+    const gateway = await startGateway({ proxyPort, readConfig, tap, log, socket });
     live.gateway = gateway;
-    live.gatewayPort = gateway.address().port;
+    live.gatewayPort = gateway.address().port ?? null;
   }
 
   async function enable(on) {
@@ -58,7 +58,20 @@ export function createRemote({ dataDir, engineDir, childEnv, proxyPort, getStatu
     tunnel.run();
   }
 
+  // VPS Control: the way in from outside belongs to the dashboard, which says here what it is called.
+  async function setAddress(hostname) {
+    if (hostname !== null && (typeof hostname !== 'string' || !/^[a-z0-9.-]{1,253}$/.test(hostname))) {
+      throw new Error('Not a host name: small letters, digits, dots and dashes only.');
+    }
+    state.saved.hostname = hostname;
+    await state.save();
+  }
+
   function summary() {
+    if (socket) {
+      const { hostname } = state.saved;
+      return { enabled: !!hostname, hostname, connected: !!hostname, running: false, error: live.error };
+    }
     return {
       enabled: !!state.saved.enabled,
       hostname: state.saved.hostname,
@@ -95,6 +108,7 @@ export function createRemote({ dataDir, engineDir, childEnv, proxyPort, getStatu
 
   async function init() {
     await state.load();
+    if (socket) return ensureGateway();        // always there, also for devices that come through vps-connect
     if (demo || !state.saved.enabled || !state.saved.tunnelId) return;
     try {
       await ensureGateway();
@@ -112,7 +126,7 @@ export function createRemote({ dataDir, engineDir, childEnv, proxyPort, getStatu
     removeTunnel: () => exclusive('removing the tunnel', tunnel.remove),
     signOut: () => exclusive('signing out', tunnel.signOut),
     enable,
-    addDevice, removeDevice,
+    addDevice, removeDevice, setAddress,
     // Also used by the server for other config edits (account order).
     editConfig, reloadProxy,
   };

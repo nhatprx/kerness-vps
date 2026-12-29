@@ -2,6 +2,7 @@
 
 import { createServer } from 'node:http';
 import { ROOT, UI_PORT } from './environment.mjs';
+import { isAllowed } from './hosted.mjs';
 import { send } from './http-io.mjs';
 import { TOKEN, tokenOk } from './page-token.mjs';
 import { CLOSING, isEnding } from './shutdown.mjs';
@@ -15,6 +16,7 @@ export function createHttpServer(routes) {
   const serveUiFile = createUiFiles({ root: ROOT, token: TOKEN });
 
   async function serveApi(req, res, p) {
+    if (!isAllowed(req.method, p)) return send(res, 404, { error: 'not found' });      // VPS Control: switched off on a server
     for (const [method, path, run] of routes) {
       if (req.method !== method) continue;
       const match = typeof path === 'string' ? path === p : p.match(path);

@@ -5,11 +5,12 @@
 // on macOS, systemd-inhibit on Linux. Both helpers go away with this process.
 
 import { spawn } from 'node:child_process';
+import { HOSTED } from './environment.mjs';
 import { tellApp } from './shutdown.mjs';
 
 export function createAwake() {
   const desktop = !!process.env.AP_DESKTOP && !!process.send;
-  const supported = desktop || process.platform === 'darwin' || process.platform === 'linux';
+  const supported = !HOSTED && (desktop || process.platform === 'darwin' || process.platform === 'linux');       // VPS Control: a server does not sleep
   let on = false, child = null;
 
   function start() {

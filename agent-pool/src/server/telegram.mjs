@@ -8,6 +8,7 @@
 //
 // This file puts the parts together. Each has its own telegram-*.mjs, and finds the others in `t`.
 
+import { HOSTED } from './environment.mjs';
 import { createAsking } from './telegram-asking.mjs';
 import { createButtons } from './telegram-buttons.mjs';
 import { createChatViews, label } from './telegram-chats.mjs';
@@ -74,7 +75,8 @@ function assemble(given) {
   t.pinned = createPinned(t);
   t.quota = createQuota({ overview: t.overview, send: t.out.push, edit: t.out.edit });
   t.panel = createPoolPanel({
-    call: t.link.call, chat: () => t.link.cfg.chatId, control: () => t.link.cfg.control, actions: t.pool, staleSeconds: STALE_S,
+    // VPS Control: the pool itself can be changed from there also on a server, where nothing can be written to agents.
+    call: t.link.call, chat: () => t.link.cfg.chatId, control: () => HOSTED || t.link.cfg.control, actions: t.pool, staleSeconds: STALE_S,
   });
   t.name = createName(t);
   t.turns = createTurns(t);
@@ -139,7 +141,7 @@ export function createTelegram(given) {
     },
     /** From the app: any of them. */
     async setOptions(o) {
-      const patch = Object.fromEntries(['alerts', 'prompts', 'control'].filter(k => typeof o[k] === 'boolean').map(k => [k, o[k]]));
+      const patch = Object.fromEntries((HOSTED ? ['alerts'] : ['alerts', 'prompts', 'control']).filter(k => typeof o[k] === 'boolean').map(k => [k, o[k]]));
       if (patch.control === false) t.held.clear();
       await link.save(patch);
     },

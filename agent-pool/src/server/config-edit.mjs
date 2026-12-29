@@ -4,8 +4,10 @@
 //   { op: 'add', name, key, weeklyUsd|null }   { op: 'remove', name }
 //   { op: 'order', accounts: [{ index, name }, ...] }  top first: the account at position i gets priority i
 //   { op: 'priorities', byId: { id: priority|null } }   sets these accounts' priorities (null = none)
+//   { op: 'close', port }   VPS Control: only this computer reaches the proxy, on this port, and only with a key
 //   { op: 'stop', mode: 'off'|'all'|'any', accounts: [id, ...] }   engine/src/stop-guard.js
 
+import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -46,6 +48,12 @@ try {
       return;
     }
     cfg.proxy ||= {};
+    if (op.op === 'close') {
+      Object.assign(cfg.proxy, { trustLoopback: false, port: op.port });
+      delete cfg.proxy.host;
+      cfg.proxy.apiKey ||= 'tc-' + randomBytes(24).toString('base64url');       // without any key it would ask for none
+      return;
+    }
     const keys = Array.isArray(cfg.proxy.clientKeys) ? cfg.proxy.clientKeys : [];
     if (op.op === 'add') {
       if (keys.some(k => k?.name === op.name)) throw new Error(`A device named "${op.name}" already exists.`);

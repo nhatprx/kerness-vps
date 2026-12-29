@@ -17,7 +17,7 @@ import http from 'node:http';
 import { proxyFetch } from './upstream-fetch.js';
 import { tokenPairFromResponse } from './oauth.js';
 import { envVar } from './brand.js';
-import { LOGIN_TIMEOUT_MS, codeRace, openBrowser, pasteFromTerminal } from './login-flow.js';
+import { LOGIN_TIMEOUT_MS, PANEL_LOGIN_TIMEOUT_MS, codeRace, openBrowser, pasteFromTerminal } from './login-flow.js';
 import { safeLine, sanitizeText } from './safe-text.js';
 /** @typedef {import('./types.js').CodedError} CodedError */
 
@@ -392,8 +392,12 @@ export async function startCodexLogin({ routing = null, signal = null, timeoutMs
  * @param {import('./account-routing.js').RoutingProxy | null} [opts.routing]  the about-to-be-added account's own egress proxy (login --routing)
  * @param {NodeJS.ReadStream} [opts.input]
  */
-export async function loginCodex({ noBrowser = false, timeoutMs = LOGIN_TIMEOUT_MS, routing = null, input = process.stdin } = {}) {
-  const canPaste = Boolean(input.isTTY);
+export async function loginCodex({ noBrowser = false, timeoutMs, routing = null, input = process.stdin } = {}) {
+  // VPS Control: a page that passes on what is pasted there stands in for the terminal. As in the panel, the answer is
+  // carried back by hand, which takes longer.
+  const fromPage = envVar('PASTE') === '1';
+  const canPaste = Boolean(input.isTTY) || fromPage;
+  timeoutMs ??= fromPage ? PANEL_LOGIN_TIMEOUT_MS : LOGIN_TIMEOUT_MS;
   const controller = new AbortController();
   const flow = await startCodexLogin({ routing, signal: controller.signal, timeoutMs });
 

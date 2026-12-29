@@ -1,5 +1,6 @@
 // The chats as the bot shows them: their names, the list, one that is opened, and the buttons under the text field.
 
+import { HOSTED } from './environment.mjs';
 import { topicMenu, windowMenu } from './telegram-menu.mjs';
 import { answerHtml, richOf } from './telegram-rich.mjs';
 import { cut, inParts, keyOf, quote } from './telegram-text.mjs';
@@ -7,7 +8,9 @@ import { prose } from './words.mjs';
 
 const PAGE = 3;                           // turns shown of a chat at a time
 const AT_WORK_MS = 10 * 60_000;
-export const OFF = 'Writing to agents is off. Open Agent Pool again to turn it on.';
+// VPS Control: on a server it cannot be turned on.
+export const OFF = HOSTED ? 'Agents cannot be written to from here: they run on your other devices.'
+  : 'Writing to agents is off. Open Agent Pool again to turn it on.';
 const HOW_TOPICS = 'Each chat gets a topic of its own once its agent answers. What you type there goes to its agent. '
   + 'To write to another chat, type here and choose it.';
 const clock = at => new Date(at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false });

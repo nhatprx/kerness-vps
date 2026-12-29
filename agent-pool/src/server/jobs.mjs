@@ -68,6 +68,7 @@ export function createJobs() {
   return {
     start: args => (DEMO && (args[0] === 'switch' || args[0] === 'release') ? startDemo(args) : startEngine(args)),
     get: id => jobs.get(id),
+    running: () => [...jobs.values()].filter(j => j.running),
     close() { for (const j of jobs.values()) if (j.running) j.child.kill('SIGTERM'); },
   };
 }

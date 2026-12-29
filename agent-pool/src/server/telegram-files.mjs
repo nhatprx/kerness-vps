@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, parse, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { HOSTED } from './environment.mjs';
 import { keyOf } from './telegram-text.mjs';
 
 const PHOTO = /\.(png|jpe?g|webp)$/i, DOCUMENT = /\.(png|jpe?g|webp|gif|svg|pdf|docx?|xlsx?|pptx?|csv|md|txt|html?|zip|mp[34]|mov|wav)$/i;
@@ -38,6 +39,7 @@ const keyOfPath = file => process.platform === 'win32' ? file.toLowerCase() : fi
 
 /** The documents and pictures an answer names that are on this computer: at most three. Source code is not offered. */
 export function filesIn(md, folder) {
+  if (HOSTED) return [];           // VPS Control: they are on the device of the agent, and the files here are nobody's business
   const names = [...md.matchAll(/\]\(<?((?:[^()\n<>]|\([^()\n]*\))+)>?\)|`([^`\n]+)`/g)].map(m => m[1] ?? m[2]), out = new Map();
   for (const name of names) {
     let n = pathOf(name);

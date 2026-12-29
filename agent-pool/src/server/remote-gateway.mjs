@@ -8,17 +8,25 @@
 
 import { createServer, request as httpRequest } from 'node:http';
 import { cleanHeaders, deny, fail, headOf, isPath, passHead, refusedPath, UNREACHABLE } from './gateway-headers.mjs';
+import { listenOn } from './hosted.mjs';
 import { portOpen } from './proxy-status.mjs';
 
 const toProxy = (req, port) =>
   ({ host: '127.0.0.1', port, method: req.method, path: req.url, headers: cleanHeaders(req.headers, port) });
 
-/** Listens on a free port of this computer only, and resolves to the server. */
-export async function startGateway({ proxyPort, readConfig, tap, log }) {
+/**
+ * Listens on a free port of this computer only, and resolves to the server.
+ * @param socket VPS Control: a file to listen on instead. Then only keys of devices pass, not the pool's own
+ */
+export async function startGateway({ proxyPort, readConfig, tap, log, socket = null }) {
+  /** The name of the device whose key this is. */
+  async function deviceOf(req) {
+    const key = req.headers['x-api-key'];
+    return (await readConfig().catch(() => null))?.proxy?.clientKeys?.find?.(k => k?.key === key)?.name;
+  }
   // Lets tap.mjs look on, for a device whose key is ours.
   async function watcher(req) {
-    const key = req.headers['x-api-key'];
-    const device = (await readConfig().catch(() => null))?.proxy?.clientKeys?.find?.(k => k?.key === key)?.name;
+    const device = await deviceOf(req);
     return device ? tap.open({ method: req.method, url: req.url, headers: req.headers, device }) : null;
   }
 
@@ -28,12 +36,21 @@ export async function startGateway({ proxyPort, readConfig, tap, log }) {
     answer();
   }
 
-  async function onRequest(req, res) {
-    if (!req.headers['x-api-key']) return deny(res, 401, 'Agent Pool: this device has no key (x-api-key).');
-    if (!isPath(req.url)) return deny(res, 400, 'Agent Pool: the address must be a path that starts with "/".');
-    if (refusedPath(req.url)) return deny(res, 403, 'Agent Pool: control routes are only available on the host machine.');
+  /** Why a request or an upgrade does not get in: [status, its name, a sentence for the device], or null. */
+  async function refusal(req) {
+    if (!req.headers['x-api-key']) return [401, 'Unauthorized', 'Agent Pool: this device has no key (x-api-key).'];
+    if (!isPath(req.url)) return [400, 'Bad Request', 'Agent Pool: the address must be a path that starts with "/".'];
+    if (refusedPath(req.url)) return [403, 'Forbidden', 'Agent Pool: control routes are only available on the host machine.'];
+    if (socket && !await deviceOf(req)) return [401, 'Unauthorized', 'Agent Pool: this key is not known, or was revoked.'];
     const port = await proxyPort();
-    if (!port || !(await portOpen(port))) return deny(res, 503, 'Agent Pool: the proxy on the host machine is off.');
+    if (!port || !(await portOpen(port))) return [503, 'Service Unavailable', 'Agent Pool: the proxy on the host machine is off.'];
+    return null;
+  }
+
+  async function onRequest(req, res) {
+    const refused = await refusal(req);
+    if (refused) return deny(res, refused[0], refused[2]);
+    const port = await proxyPort();
     const watch = tap ? await watcher(req) : null;
     const up = httpRequest(toProxy(req, port), r => {
       const unreadable = passHead(r, res);
@@ -52,38 +69,37 @@ export async function startGateway({ proxyPort, readConfig, tap, log }) {
     req.pipe(up);
   }
 
-  async function onUpgrade(req, socket, first) {
-    if (!req.headers['x-api-key']) return fail(socket, 401, 'Unauthorized');
-    if (!isPath(req.url)) return fail(socket, 400, 'Bad Request');
-    if (refusedPath(req.url)) return fail(socket, 403, 'Forbidden');
+  async function onUpgrade(req, client, first) {
+    const refused = await refusal(req);
+    if (refused) return fail(client, refused[0], refused[1]);
     const port = await proxyPort();
-    if (!port || !(await portOpen(port))) return fail(socket, 503, 'Service Unavailable');
     const up = httpRequest(toProxy(req, port));
     up.on('upgrade', (r, upSock, upFirst) => {
-      socket.write(headOf(r));
-      if (upFirst?.length) socket.write(upFirst);
+      client.write(headOf(r));
+      if (upFirst?.length) client.write(upFirst);
       if (first?.length) upSock.write(first);
-      upSock.on('error', () => socket.destroy());
-      socket.on('error', () => upSock.destroy());
-      upSock.pipe(socket);
-      socket.pipe(upSock);
+      upSock.on('error', () => client.destroy());
+      client.on('error', () => upSock.destroy());
+      upSock.pipe(client);
+      client.pipe(upSock);
     });
     up.on('response', r => {
-      socket.write(headOf(r));
-      r.pipe(socket);
+      client.write(headOf(r));
+      r.pipe(client);
     });
-    up.on('error', e => failed(e, () => fail(socket, 502, 'Bad Gateway')));
+    up.on('error', e => failed(e, () => fail(client, 502, 'Bad Gateway')));
     up.end();
   }
 
   // Whatever goes wrong with one request must not end the app.
   const gw = createServer((req, res) => onRequest(req, res).catch(e => failed(e, () => deny(res, 502, UNREACHABLE))));
-  gw.on('upgrade', (req, socket, first) => {
-    socket.on('error', () => {});
-    onUpgrade(req, socket, first).catch(e => failed(e, () => fail(socket, 502, 'Bad Gateway')));
+  gw.on('upgrade', (req, client, first) => {
+    client.on('error', () => {});
+    onUpgrade(req, client, first).catch(e => failed(e, () => fail(client, 502, 'Bad Gateway')));
   });
-  gw.on('clientError', (e, socket) => socket.destroy());
-  await new Promise((res, rej) => {
+  gw.on('clientError', (e, client) => client.destroy());
+  if (socket) await listenOn(gw, socket, 0o666);        // any program may ask; what counts is the key
+  else await new Promise((res, rej) => {
     gw.once('error', rej);
     gw.listen(0, '127.0.0.1', res);
   });

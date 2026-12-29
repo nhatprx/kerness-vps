@@ -1,5 +1,7 @@
 // Which engine commands the page may run. Those that write outside this pool's folder are refused.
 
+import { HOSTED } from './environment.mjs';
+
 const ALLOWED = new Set([
   'login', 'import', 'accounts', 'status', 'env', 'alias', 'codex-config', 'switch',
   'remove', 'disable', 'enable', 'cordon', 'uncordon', 'release', 'priority', 'ends',
@@ -24,6 +26,7 @@ export function checkArgs(args) {
     if (typeof a !== 'string' || a.length > 4000 || a.includes('\0')) return 'Invalid argument.';
   }
   const [cmd, ...rest] = args;
+  if (HOSTED && cmd === 'import') return '"import" is blocked: It takes the sign-in of this computer, and nobody is signed in on a server.';      // VPS Control
   if (REFUSED[cmd]) return `"${cmd}" is blocked: ${REFUSED[cmd]}`;
   if (!ALLOWED.has(cmd)) return `Command not allowed: ${cmd}`;
   if ((cmd === 'alias' || cmd === 'codex-config') && rest.some(a => a === '--install' || a === '--uninstall')) {

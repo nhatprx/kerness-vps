@@ -101,7 +101,7 @@ async function stop(ctx, key) {
   const s = await ctx.pool.overview();
   if (!s.managed) return s.up ? 'The proxy was started outside Agent Pool, so it can only be stopped there.' : 'The proxy is off already.';
   if (runKey(s) !== key) throw new Error('the proxy was started again since you were asked. Tap Stop the proxy to be asked again.');
-  const refused = ctx.pool.stopProxy();
+  const refused = await ctx.pool.stopProxy();
   if (refused) throw new Error(refused);
   await ctx.progress('Stopping the proxy');
   const after = await until(ctx, STOP_MS, x => !x.up && !x.managed);

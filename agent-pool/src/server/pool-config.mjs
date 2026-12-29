@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { demoAccounts } from './demo.mjs';
 import { engineModule } from './engine.mjs';
-import { CONFIG_PATH, DATA_DIR, DEMO, PROXY_PORT, RESERVED_PORTS } from './environment.mjs';
+import { CONFIG_PATH, DATA_DIR, DEMO, HOSTED, PROXY_PORT, RESERVED_PORTS } from './environment.mjs';
 import { CannotStart } from './shutdown.mjs';
 
 function parsed(text) {
@@ -30,8 +30,20 @@ export async function ensureConfig() {
   cfg.proxy.port = PROXY_PORT;
   cfg.autoUpdate = false;
   if (DEMO) cfg.accounts = demoAccounts();
+  if (HOSTED) cfg.proxy.trustLoopback = false;
   await writeFile(CONFIG_PATH, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
   await chmod(CONFIG_PATH, 0o600);
+}
+
+/**
+ * VPS Control: every caller needs a key, as other programs run on a server too, and the proxy is where they look for it.
+ * This holds the accounts, so it is only written when something differs, and by the engine, which never leaves half a file.
+ * @param edit editConfig() of remote-devices.mjs
+ */
+export async function closeProxy(edit) {
+  const proxy = (await readConfig())?.proxy;
+  if (proxy?.trustLoopback === false && proxy.apiKey && !proxy.host && proxy.port === PROXY_PORT) return;
+  await edit({ op: 'close', port: PROXY_PORT });
 }
 
 /** Null when it cannot be read. */

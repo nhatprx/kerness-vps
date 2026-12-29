@@ -1,6 +1,7 @@
 // API: engine commands, as jobs with streamed output or run to the end.
 
 import { checkArgs } from '../command-policy.mjs';
+import { refusedNow } from '../hosted.mjs';
 import { readBody, send } from '../http-io.mjs';
 import { runCapture } from '../jobs.mjs';
 import { stream } from '../live-output.mjs';
@@ -11,6 +12,8 @@ export function commandRoutes({ jobs }) {
       const { args } = await readBody(req);
       const bad = checkArgs(args);
       if (bad) return send(res, 400, { error: bad });
+      const busy = await refusedNow(args, jobs);           // VPS Control
+      if (busy) return send(res, 409, { error: busy });
       send(res, 200, { id: jobs.start(args).id });
     }],
     ['POST', '/api/capture', async ({ req, res }) => {

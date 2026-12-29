@@ -12,7 +12,7 @@ export function proxyRoutes({ actions, output }) {
   return [
     ['GET', '/api/overview', async ({ res }) => send(res, 200, await actions.overview())],
     ['POST', '/api/proxy/start', async ({ res }) => outcome(res, await actions.startProxy())],
-    ['POST', '/api/proxy/stop', ({ res }) => outcome(res, actions.stopProxy())],
+    ['POST', '/api/proxy/stop', async ({ res }) => outcome(res, await actions.stopProxy())],
     ['GET', '/api/proxy/stream', ({ res }) => stream(res, output)],
     ['POST', '/api/awake', async ({ req, res }) => {
       const { on } = await readBody(req);

@@ -166,8 +166,9 @@ test('a helper that a listed Claude Code started from its own program is not ano
   const HELPER = "require('child_process').spawn(process.execPath, [...process.execArgv.slice(0, 2), '-e', 'process.stdin.resume()'])";
   const child = await claude('claude-code', 60_000, HELPER);
   const { chats, list } = world(t), before = await unlisted([{ pid: child.pid, began: Date.now() }]);
-  const all = await unlisted([]);
-  assert.equal(all.filter(pid => pid !== child.pid).length, before.length + 1, 'the helper is there, and left out');
+  // It is called claude only once it has begun to run.
+  await until('the helper is there, and left out',
+    async () => (await unlisted([])).filter(pid => pid !== child.pid).length === before.length + 1);
   list({ pid: child.pid, sessionId: OTHER, startedAt: Date.now() });
   for (const pid of before) list({ pid, sessionId: OTHER });       // others of this computer
   assert.equal(await chats.state(SESSION), 'closed');

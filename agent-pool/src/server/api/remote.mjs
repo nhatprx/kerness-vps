@@ -26,6 +26,7 @@ export function remoteRoutes({ remote }) {
     signout: async () => void await remote.signOut(),
     enable: async () => void await remote.enable(true),
     disable: async () => void await remote.enable(false),
+    address: async body => void await remote.setAddress(body.hostname),      // VPS Control
     'device-add': body => remote.addDevice(body),
     'device-remove': async body => void await remote.removeDevice(body.name),
   };

@@ -34,8 +34,10 @@ export function createDevices({ engineDir, childEnv, proxyPort, getStatus, readC
   async function reloadProxy() {
     const port = await proxyPort();
     if (!port || !(await portOpen(port))) return;
+    // VPS Control: with its key, which the proxy asks for when it does not trust the programs of this computer.
+    const apiKey = (await readConfig())?.proxy?.apiKey, headers = apiKey ? { 'x-api-key': apiKey } : {};
     return new Promise(res => {
-      const r = httpRequest({ host: '127.0.0.1', port, method: 'POST', path: '/teamclaude/reload', timeout: 8000 }, x => {
+      const r = httpRequest({ host: '127.0.0.1', port, method: 'POST', path: '/teamclaude/reload', headers, timeout: 8000 }, x => {
         x.resume();
         x.on('close', () => res(x.complete && x.statusCode < 300));
       });

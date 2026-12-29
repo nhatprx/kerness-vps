@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { CONFIG_PATH, DATA_DIR, ENGINE, ENTRY } from './environment.mjs';
+import { CONFIG_PATH, DATA_DIR, ENGINE, ENTRY, HOSTED } from './environment.mjs';
 import { rulesFile } from './rules.mjs';
 import { CLOSING, isEnding } from './shutdown.mjs';
 
@@ -37,6 +37,8 @@ export function childEnv() {
   env.AGENT_POOL_CLAUDE_FINDER = new URL('claude-program.mjs', import.meta.url).href;
   env.TEAMCLAUDE_DISABLE_AUTOUPDATE = '1';
   env.TEAMROUTER_DISABLE_AUTOUPDATE = '1';
+  // VPS Control: the browser is on another computer, so sign-ins end with something to paste on the page.
+  if (HOSTED) Object.assign(env, { TEAMCLAUDE_PASTE: '1', TEAMCLAUDE_REMOTE: '1' });
   env.NO_COLOR = '1';
   env.FORCE_COLOR = '0';
   return env;

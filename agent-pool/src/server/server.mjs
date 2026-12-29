@@ -26,14 +26,17 @@ import { createAppSettings } from './app-settings.mjs';
 import { createAwake } from './awake.mjs';
 import { checkArgs } from './command-policy.mjs';
 import { childEnv, loadEngine } from './engine.mjs';
-import { CONFIG_PATH, DATA_DIR, DEMO, ENGINE, PROXY_PORT, UI_PORT, checkEnvironment } from './environment.mjs';
+import {
+  CONFIG_PATH, DATA_DIR, DEMO, ENGINE, HOSTED, PAGE_SOCKET, PROXY_PORT, SHARE_SOCKET, UI_PORT, checkEnvironment,
+} from './environment.mjs';
+import { createKeeper, listenOn } from './hosted.mjs';
 import { createHttpServer } from './http-server.mjs';
 import { createClaudeApp } from './claude-app.mjs';
 import { createIde } from './ide.mjs';
 import { createJobs, runCapture } from './jobs.mjs';
 import { createOverview } from './overview.mjs';
 import { createPoolActions } from './pool-actions.mjs';
-import { configuredPort, ensureConfig, readConfig } from './pool-config.mjs';
+import { closeProxy, configuredPort, ensureConfig, readConfig } from './pool-config.mjs';
 import { createProxyProcess } from './proxy-process.mjs';
 import { portOpen, proxyStatus } from './proxy-status.mjs';
 import { createRemote } from './remote.mjs';
@@ -61,22 +64,24 @@ const { telegram, chats, tap, hook, deliver, windows, close: closeTelegram } = c
 });
 // Remote access for the user's other devices, over a Cloudflare Tunnel (see remote.mjs).
 const remote = createRemote({
-  dataDir: DATA_DIR, engineDir: ENGINE, childEnv, demo: DEMO, readConfig, tap,
+  dataDir: DATA_DIR, engineDir: ENGINE, childEnv, demo: DEMO, readConfig, tap, socket: SHARE_SOCKET,
   proxyPort: async () => (await configuredPort()) ?? null,
   getStatus: async () => proxyStatus(await readConfig()),
 });
 const order = createAccountOrder({ settings, views, settingsView, edit: remote });
 const activity = createActivity();
 const overview = createOverview({ proxy, settings, settingsView, views, awake, remote, activity });
+const keeper = HOSTED ? createKeeper({ proxy, settings, hasAccounts: async () => !DEMO && !!(await readConfig())?.accounts?.length }) : null;
 const actions = createPoolActions({
   overview, remote, awake, syncAwake, checkArgs, runCapture,
   orderly: order.orderly, isAutoOrder: order.isAuto, setAutoOrder: order.setAuto,
-  saveAppSettings: settings.save, startProxy: proxy.start, stopProxy: proxy.stop,
+  saveAppSettings: settings.save, startProxy: (keeper ?? proxy).start, stopProxy: (keeper ?? proxy).stop,
 });
 watchQuota({ telegram, views, settingsView });
 sampleActivity(activity);
 
 onShutdown(() => {
+  keeper?.end();
   remote.close();
   awake.set(false);
   closeTelegram();
@@ -95,12 +100,19 @@ const server = createHttpServer([
 
 async function readFiles() {
   await ensureConfig();
+  if (HOSTED) await closeProxy(remote.editConfig);
   await settings.load();
 }
 async function checkPort() {
+  if (HOSTED) return;
   if (await portOpen(UI_PORT)) throw new CannotStart(`UI_PORT ${UI_PORT} is busy; run with UI_PORT=<another port>.`);
 }
 async function listen() {
+  if (HOSTED) {
+    await listenOn(server, PAGE_SOCKET, 0o660);       // whoever opens the page can do everything
+    console.log(`Agent Pool: page on ${PAGE_SOCKET}, devices on ${SHARE_SOCKET}, proxy on port ${PROXY_PORT}.`);
+    return keeper.begin();
+  }
   server.listen(UI_PORT, '127.0.0.1');
   await once(server, 'listening');        // throws when it cannot
   console.log(`Agent Pool UI:  http://127.0.0.1:${UI_PORT}/${DEMO ? '   (DEMO, simulated data)' : ''}`);

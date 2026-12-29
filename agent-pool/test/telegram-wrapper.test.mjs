@@ -114,6 +114,9 @@ test('one listener waits for room, however many lines there are', { skip }, asyn
   assert.equal(c.err, '');
 });
 
+/** No editor will ask: after a start the app gives one 15 seconds to, which is longer than these tests wait. */
+const notInEditor = deliver => { deliver.routes.found = async () => {}; };
+
 test('nothing is passed on while writing to agents is off', { skip }, async () => {
   const { createDeliver } = await fromApp('deliver.mjs');
   const options = { control: false }, asked = [];
@@ -124,6 +127,7 @@ test('nothing is passed on while writing to agents is off', { skip }, async () =
     chats: { source: () => ({ kind: 'claude', cwd: '/', oneOff: true }) },
     proxyPort: () => { asked.push(1); return gate.then(() => null); },
   });
+  notInEditor(deliver);
   const chat = { id: SESSION }, msg = { text: 'x', images: [] };
   await assert.rejects(deliver.sendToAgent(chat, msg, true), /is off/);
   assert.equal(asked.length, 0);
@@ -167,6 +171,7 @@ async function delivering(work, over = {}) {
   const deliver = createDeliver({
     dataDir: folder(), chats, telegram, wrapTaken: () => [], proxyPort: over.proxyPort || (async () => 1),
   });
+  notInEditor(deliver);
   return { deliver, sent, over: ended, chat: { id: SESSION } };
 }
 // It is asked for its version before a run, which is not one.

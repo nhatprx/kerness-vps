@@ -187,7 +187,7 @@ func (c *computerOf) former(name string) vps {
 	return vps{Name: name, Folder: filepath.Join("x", name), IsMain: name == usualName}
 }
 
-func (c *computerOf) tracesOf(v vps) []trace {
+func (c *computerOf) tracesOf(v vps) [][]trace {
 	t := c.trace(v.Name)
 	remove := t.remove
 	t.remove = func(ctx context.Context, step *terminal.Step) error {
@@ -198,9 +198,9 @@ func (c *computerOf) tracesOf(v vps) []trace {
 		return err
 	}
 	if v.IsMain {
-		return []trace{t, c.trace("Service")}
+		return [][]trace{{t}, {c.trace("Service")}}
 	}
-	return []trace{t}
+	return [][]trace{{t}}
 }
 
 func appOn(m machine, s *terminal.Screen) *app {

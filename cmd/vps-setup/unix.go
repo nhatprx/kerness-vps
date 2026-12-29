@@ -55,7 +55,7 @@ func (g guest) resume(context.Context) error                  { return errNotYet
 func (g guest) start(context.Context, vps) error              { return errNone }
 func (g guest) stop(context.Context, vps) error               { return errNone }
 func (g guest) console(context.Context, vps) error            { return errNone }
-func (g guest) tracesOf(vps) []trace                          { return nil }
+func (g guest) tracesOf(vps) [][]trace                        { return nil }
 func (g guest) former(name string) vps                        { return vps{Name: name} }
 func (g guest) obstacles(context.Context, string) error       { return nil }
 func (g guest) connect(context.Context, string) (bool, error) { return false, nil }
@@ -79,7 +79,7 @@ func (g guest) update(context.Context) error {
 func (g guest) elsewhere() []terminal.Row { return nil }
 
 func (g guest) warning() string {
-	return "VPS Connect and its key go from this computer. The VPS itself stays as it is."
+	return "The VPS itself stays as it is. " + allKeysGo
 }
 
 func (g guest) status() []terminal.Row {

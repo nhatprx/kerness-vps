@@ -43,7 +43,7 @@ type machine interface {
 	warning() string           // what somebody has to know before he agrees to remove everything
 	elsewhere() []terminal.Row // what no program on this computer can remove
 	traces() []trace
-	tracesOf(vps) []trace
+	tracesOf(vps) [][]trace // each part only goes when the one before is gone
 	former(name string) vps // one that is not in the list any more, for tracesOf
 	// questions are about settings of the computer that setup has changed. It returns what to do, and what stays.
 	questions(ctx context.Context, isQuiet bool) (work []trace, stays []terminal.Row, err error)

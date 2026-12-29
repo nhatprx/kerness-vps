@@ -102,27 +102,6 @@ func (in installer) deleteOurs(paths ...string) error {
 	return deleteIn(root, paths...)
 }
 
-// deleteConnect also ends what runs there, because Windows keeps the file of a program that runs.
-func (p person) deleteConnect() error {
-	if !exists(p.roaming) {
-		return nil
-	}
-	root, err := p.open(p.roaming)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	folder, err := realFolder(root, p.roaming)
-	if err == nil {
-		err = endProgramsIn(folder)
-	} else if link, e := os.Lstat(p.roaming); e == nil && link.IsDir() {
-		return inRoot(err, p.roaming)
-	} else {
-		err = nil // it is a link itself, and only that goes
-	}
-	return errors.Join(err, patiently(func() error { return deleteIn(root, p.roaming) }))
-}
-
 var tryAgainAfter = time.Second // tests do not wait that long
 
 // patiently is for deleting. Hyper-V lets go of a disk a moment after its machine is gone.

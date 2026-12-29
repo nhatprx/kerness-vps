@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"vps-control/internal/terminal"
@@ -112,6 +113,9 @@ func (a *app) agree() error {
 	return nil
 }
 
+// allKeysGo is only true for everything together. The deletion of one VPS leaves the keys of others.
+const allKeysGo = "VPS Connect goes with all of its key files, also those for VPSs on other computers."
+
 // check changes nothing.
 func (a *app) check(ctx context.Context, r report) int {
 	if len(r.there) > 0 {
@@ -213,7 +217,7 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 	var left report // of a VPS that an earlier try has deleted, before something else failed
 	if name := strings.ToLower(o.name); errors.As(err, new(notHere)) && checkName(name) == nil {
 		v = a.machine.former(name)
-		if left = a.lookWithSign(ctx, "Look for what is left of "+name, a.machine.tracesOf(v)); !left.isClean() {
+		if left = a.lookWithSign(ctx, "Look for what is left of "+name, slices.Concat(a.machine.tracesOf(v)...)); !left.isClean() {
 			err = nil
 		}
 	}
@@ -227,9 +231,6 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 	rows := []terminal.Row{{Text: v.String()}}
 	if !left.isClean() {
 		text, rows = "The VPS itself is not here any more. What is left of it on this computer goes as well.", append(left.there, left.unseen...)
-		if v.IsMain { // nothing says for which VPS it is
-			text += " So does VPS Connect, also when it is for a VPS on another computer."
-		}
 	} else if v.IsMain {
 		text += " This computer also loses its connection to it.\nDomains and the tunnel at Cloudflare stay. It is easier to remove them in the dashboard first than at Cloudflare afterwards."
 	}
@@ -239,11 +240,7 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 		return failed(err)
 	}
 	var stays []terminal.Row
-	traces := a.machine.tracesOf(v)
-	for _, part := range [][]trace{traces[:1], traces[1:]} { // the VPS first: as long as it is there, it needs the others
-		if len(part) == 0 {
-			continue
-		}
+	for _, part := range a.machine.tracesOf(v) {
 		after, err := a.clear(ctx, part, part)
 		if err != nil || !after.isClean() {
 			return exitFailed, notGone(after, err, "delete "+filepath.Base(v.Folder)) // another name is gone with the machine
@@ -254,7 +251,7 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 	if left, err := a.machine.list(ctx); err != nil || len(left) > 0 {
 		return failed(err)
 	}
-	a.screen.Say("That was the last VPS here", "Do you want to remove the programs and settings as well?")
+	a.screen.Say("That was the last VPS here", "Do you want to remove the programs and settings as well? "+allKeysGo)
 	// No comes first: a second Enter that somebody sent together with the answer above must not remove anything.
 	chosen, err := a.screen.Choose([]terminal.Option{{Name: "No", Detail: "I will make another VPS"}, {Name: "Yes", Detail: "remove VPS Control from this computer"}})
 	if err != nil || chosen == 0 {
@@ -263,7 +260,7 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 	if err := a.machine.obstacles(ctx, ""); err != nil { // until now it was only about the one VPS
 		return exitFailed, fmt.Errorf("The programs and settings stay. %w", err)
 	}
-	traces = a.machine.traces()
+	traces := a.machine.traces()
 	return a.removeAll(ctx, traces, a.lookWithSign(ctx, stepLook, traces), false)
 }
 

@@ -33,7 +33,7 @@ const (
 )
 
 func (in installer) warning() string {
-	return "This cannot be undone. A VPS goes with ALL data in it: projects, files, settings, and the backups that are on this PC.\n" + cloudflareStays
+	return "This cannot be undone. A VPS goes with ALL data in it: projects, files, settings, and the backups that are on this PC.\n" + allKeysGo + "\n" + cloudflareStays
 }
 
 const cloudflareStays = "Domains and the tunnel at Cloudflare stay. It is easier to remove them in the dashboard first than at Cloudflare afterwards."
@@ -51,8 +51,8 @@ func (in installer) traces() []trace {
 	return []trace{
 		in.taskTrace(), // first, or a restart in the middle would start setup again
 		in.agentTrace(),
-		in.connectTrace(),
-		in.firewallTrace(),
+		in.connectTrace(everything),
+		in.firewallTrace(false),
 		{name: "Virtual machines", found: in.foundVPSs, remove: in.removeVPSs},
 		in.switchTrace(in.homes()),
 		{name: "Files", found: in.foundFiles, remove: in.removeFiles},
@@ -60,8 +60,8 @@ func (in installer) traces() []trace {
 	}
 }
 
-func (in installer) tracesOf(v vps) []trace {
-	traces := []trace{{
+func (in installer) tracesOf(v vps) [][]trace {
+	itself := trace{
 		name: "The VPS " + v.Name,
 		found: func(ctx context.Context) ([]finding, error) {
 			all, err := in.list(ctx)
@@ -81,11 +81,13 @@ func (in installer) tracesOf(v vps) []trace {
 			return append(list, files...), errors.Join(err, e)
 		},
 		remove: func(ctx context.Context, step *terminal.Step) error { return in.removeVPS(ctx, v, step) },
-	}}
-	if v.IsMain { // the programs on Windows are for this one
-		traces = append(traces, in.agentTrace(), in.connectTrace(), in.firewallTrace(), in.switchTrace([]string{v.Folder}))
 	}
-	return traces
+	if !v.IsMain {
+		return [][]trace{{itself}}
+	}
+	// The programs on Windows are for this one, and it needs them for as long as it is there. The agent goes after VPS
+	// Connect, because its key says which VPS this was.
+	return [][]trace{{itself}, {in.connectTrace(in.keysFor(v))}, {in.agentTrace(), in.firewallTrace(true), in.switchTrace([]string{v.Folder})}}
 }
 
 func (in installer) former(name string) vps {
@@ -132,49 +134,9 @@ func (in installer) agentTrace() trace {
 	}
 }
 
-// connectTrace is about everybody who uses this PC. Another person than the owner may have pressed Uninstall.
-func (in installer) connectTrace() trace {
-	keys := []string{runKey, approvedKey}
-	return trace{
-		name: "VPS Connect",
-		found: func(context.Context) (list []finding, err error) {
-			people, err := in.pc.people()
-			for _, p := range people {
-				files, e := findAll(p.roaming)
-				list, err = append(list, files...), errors.Join(err, e)
-				for _, key := range keys { // only of those who are signed in
-					isThere, e := in.pc.users.hasValue(p.sid+`\`+key, runValue)
-					if isThere {
-						list = append(list, finding{text: fmt.Sprintf(`the value "%s" in the registry of %s, %s`, runValue, p.name, key)})
-					}
-					err = errors.Join(err, e)
-				}
-			}
-			return list, err
-		},
-		remove: func(_ context.Context, step *terminal.Step) error {
-			people, err := in.pc.people()
-			for _, p := range people {
-				if !exists(p.roaming) {
-					continue
-				}
-				if isSignedIn, e := in.pc.users.has(p.sid); e == nil && !isSignedIn {
-					step.Warn(fmt.Sprintf(`%s is not signed in, so the value "%s" stays in the registry of that person, in %s. It does nothing any more`, p.name, runValue, runKey))
-				}
-			}
-			for _, p := range people {
-				for _, key := range keys { // before the program ends, or it could come back
-					err = errors.Join(err, in.pc.users.deleteValue(p.sid+`\`+key, runValue))
-				}
-				err = errors.Join(err, p.deleteConnect())
-			}
-			return err
-		},
-	}
-}
-
-// firewallTrace is about rules that Windows made, when somebody allowed one of our programs to use the network.
-func (in installer) firewallTrace() trace {
+// firewallTrace is about rules that Windows made, when somebody allowed one of our programs to use the network. VPS Connect
+// may stay, for a VPS on another computer, and then keeps its rules.
+func (in installer) firewallTrace(mayStay bool) trace {
 	find := func(ctx context.Context) ([]string, error) {
 		var programs []string
 		if err := in.do(ctx, request{Action: "firewall"}, &programs); err != nil {
@@ -196,6 +158,9 @@ func (in installer) firewallTrace() trace {
 					first, _, isFolder := strings.Cut(rel, `\`)
 					return err == nil && isFolder && strings.HasPrefix(strings.ToLower(first), "vps-connect-")
 				})
+			if mayStay && exists(program) && slices.ContainsFunc(people, func(p person) bool { return isBelow(program, p.roaming) }) {
+				continue
+			}
 			if isFromUs && !slices.ContainsFunc(ours, func(known string) bool { return strings.EqualFold(known, program) }) {
 				ours = append(ours, program)
 			}

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -666,7 +668,9 @@ func TestDeleteOneVPS(t *testing.T) {
 	w.machine("V", usualName)
 	w.machine("V", "vps-test")
 	w.service = "running"
-	w.put(filepath.Join(w.dir, "keys-vps", windowsKey), filepath.Join(w.dir, "keys-vps-test", windowsKey), filepath.Join(w.person(mySID).roaming, "device.conf"), filepath.Join(w.dir, "ubuntu.img"))
+	w.put(filepath.Join(w.dir, "keys-vps", windowsKey), filepath.Join(w.dir, "keys-vps-test", windowsKey), filepath.Join(w.dir, "ubuntu.img"))
+	write(t, filepath.Join(w.agentDir(), agentKey), keyOf("this"))
+	write(t, filepath.Join(w.person(mySID).roaming, "device.conf"), keyOf("this"))
 	w.state.HasSwitch = true
 	w.save()
 	del := func(name string, more ...exchange) {
@@ -693,22 +697,106 @@ func TestDeleteOneVPS(t *testing.T) {
 	}
 }
 
-// The whole way once with the real setup.ps1 and the fake Hyper-V.
-func TestUninstallWithTheRealScript(t *testing.T) {
-	const data = "../../internal/setup/"
+// keyOf is a key file for the VPS with this name.
+func keyOf(server string) string {
+	text := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf("%-32s", s))) }
+	return "[Interface]\nPrivateKey = " + text("private") + "\nAddress = 10.213.77.2/32\n[Peer]\nPublicKey = " + text(server) + "\nEndpoint = 192.0.2.1:51820\n"
+}
+
+// VPS Connect can have keys for VPSs on other computers, and a file may be the only copy.
+func TestDeleteLeavesTheKeysOfOtherVPSs(t *testing.T) {
+	const program, log = "vps-connect.exe", "vps-connect.log"
+	both := map[string]string{"device.conf": keyOf("this"), "device.conf.addresses": "a", "office.conf": keyOf("other"), "office.conf.addresses": "b", program: "x", log: "x"}
+	with := func(files map[string]string, name, content string) map[string]string {
+		files = maps.Clone(files)
+		files[name] = content
+		return files
+	}
+	for _, tc := range []struct {
+		name   string
+		agent  string // its key
+		files  map[string]string
+		left   string
+		starts bool // with Windows
+		says   string
+	}{
+		{name: "only this one", agent: "this", files: map[string]string{"device.conf": keyOf("this"), program: "x"}},
+		{name: "this one is in use", agent: "this", files: with(both, currentKey, "device.conf\n"), left: "office.conf office.conf.addresses", says: "It is the key of a VPS on another computer"},
+		{name: "this one is in use, as in old versions", agent: "this", files: both, left: "office.conf office.conf.addresses"},
+		{name: "the other one is in use", agent: "this", files: with(both, currentKey, "office.conf\n"), left: "current office.conf office.conf.addresses vps-connect.exe vps-connect.log", starts: true},
+		{name: "a file that is no key", agent: "this", files: map[string]string{"device.conf": keyOf("this"), "notes.conf": "x"}, left: "notes.conf"},
+		{name: "nobody knows which one it was", files: map[string]string{"device.conf": keyOf("this"), program: "x"}, left: "device.conf vps-connect.exe", starts: true, says: "Nothing says for which VPS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t)
+			w.machine("V", usualName)
+			w.service = "running"
+			if tc.agent != "" {
+				write(t, filepath.Join(w.agentDir(), agentKey), keyOf(tc.agent))
+			}
+			folder := w.person(mySID).roaming
+			for name, content := range tc.files {
+				write(t, filepath.Join(folder, name), content)
+			}
+			setValue(t, w.pc.users, mySID+`\`+runKey, runValue, "vps-connect")
+			w.state.Rules = []string{filepath.Join(folder, program)}
+			w.save()
+			code, err, shown := w.delete(usualName, exchange{"last VPS", "\n"})
+			if code != exitDone || err != nil {
+				t.Fatalf("%d, %v\n%s", code, err, shown)
+			}
+			var left []string
+			entries, _ := os.ReadDir(folder)
+			for _, entry := range entries {
+				left = append(left, entry.Name())
+			}
+			if got := strings.Join(left, " "); got != tc.left || !strings.Contains(strings.Join(strings.Fields(shown), " "), tc.says) {
+				t.Errorf("left %s\n%s", got, shown)
+			}
+			starts, err := w.pc.users.hasValue(mySID+`\`+runKey, runValue)
+			if starts != tc.starts || err != nil || len(w.saved().Rules) > 0 != tc.starts || w.service != "" {
+				t.Errorf("starts %v, %v, rules %q", starts, err, w.saved().Rules)
+			}
+			// The keys that stay are no reason to say that something is left of the VPS.
+			_, err, _ = w.delete(usualName)
+			wantError(t, err, "There is no VPS on this computer")
+			// Only this takes everything, and it says so first.
+			code, err, shown = w.uninstall("--yes")
+			if code != exitGone || err != nil || exists(folder) || !strings.Contains(strings.Join(strings.Fields(shown), " "), allKeysGo) {
+				t.Errorf("%d, %v\n%s", code, err, shown)
+			}
+		})
+	}
+}
+
+// When VPS Connect cannot go, the agent stays: only its key says which one of the keys is for this VPS.
+func TestDeleteAgainAfterAFailure(t *testing.T) {
+	quick(t)
 	w := newWorld(t)
-	guard := ""
-	w.powerShell, guard = fakewindows.Script(t, data+"setup.ps1", data+"testdata/Hyper-V/Hyper-V.psm1")
-	script, err := os.ReadFile(guard)
+	w.machine("V", usualName)
+	write(t, filepath.Join(w.agentDir(), agentKey), keyOf("this"))
+	folder := w.person(mySID).roaming
+	write(t, filepath.Join(folder, "device.conf"), keyOf("this"))
+	write(t, filepath.Join(folder, "office.conf"), keyOf("other"))
+	w.save()
+	isOpen, err := os.Open(filepath.Join(folder, "device.conf"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.script = script
-	calls, vms, rule := filepath.Join(t.TempDir(), "calls"), filepath.Join(t.TempDir(), "vms"), filepath.Join(w.person(mySID).roaming, "vps-connect.exe")
-	for name, value := range map[string]string{"FAKE_CALLS": calls, "FAKE_VMS": vms, "FAKE_TASK": "yes", "FAKE_REMEMBERS": "yes", "FAKE_RULES": ";" + rule,
-		"FAKE_PC": `{"edition":"Professional","feature":"Enabled","service":true,"user":"ME"}`, "SystemDrive": "C:"} {
-		t.Setenv(name, value)
+	code, err, _ := w.delete(usualName)
+	isOpen.Close()
+	wantError(t, err, "Run delete vps again")
+	if code != exitFailed || !exists(filepath.Join(w.agentDir(), agentKey)) {
+		t.Errorf("%d: nobody knows the key any more", code)
 	}
+	if code, err, _ = w.delete(usualName, exchange{"last VPS", "\n"}); code != exitDone || err != nil || exists(filepath.Join(folder, "device.conf")) || !exists(filepath.Join(folder, "office.conf")) || exists(w.agentDir()) {
+		t.Errorf("the second time: %d, %v", code, err)
+	}
+}
+
+// The whole way once with the real setup.ps1 and the fake Hyper-V.
+func TestUninstallWithTheRealScript(t *testing.T) {
+	w, calls, vms, rule := withRealScript(t)
 	foreign := "vps 2 Running " + w.drive("V") + " 2\\vps\nother 3 Off D:\\Machines"
 	write(t, vms, "renamed 1 Running "+w.drive("V", "vps", "vps")+"\n"+foreign+"\n")
 	w.put(w.drive("V", "vps", "disk.vhdx"), w.drive("V")+` 2\vps\disk.vhdx`)
@@ -730,6 +818,48 @@ func TestUninstallWithTheRealScript(t *testing.T) {
 	}
 	if code, err, shown = w.uninstall("--check"); code != exitDone || err != nil {
 		t.Errorf("a look afterwards: %d, %v\n%s", code, err, shown)
+	}
+}
+
+func withRealScript(t *testing.T) (w *world, calls, vms, rule string) {
+	t.Helper()
+	const data = "../../internal/setup/"
+	w = newWorld(t)
+	guard := ""
+	w.powerShell, guard = fakewindows.Script(t, data+"setup.ps1", data+"testdata/Hyper-V/Hyper-V.psm1")
+	script, err := os.ReadFile(guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.script = script
+	calls, vms, rule = filepath.Join(t.TempDir(), "calls"), filepath.Join(t.TempDir(), "vms"), filepath.Join(w.person(mySID).roaming, "vps-connect.exe")
+	for name, value := range map[string]string{"FAKE_CALLS": calls, "FAKE_VMS": vms, "FAKE_TASK": "yes", "FAKE_REMEMBERS": "yes", "FAKE_RULES": ";" + rule,
+		"FAKE_PC": `{"edition":"Professional","feature":"Enabled","service":true,"user":"ME"}`, "SystemDrive": "C:"} {
+		t.Setenv(name, value)
+	}
+	return w, calls, vms, rule
+}
+
+// The switch stays for as long as another VPS of ours uses it, and that is no failure.
+func TestDeleteWithTheRealScript(t *testing.T) {
+	w, calls, vms, _ := withRealScript(t)
+	t.Setenv("FAKE_CABLED", "web")
+	write(t, vms, "vps 1 Off "+w.drive("V", "vps", "vps")+"\nweb 2 Off "+w.drive("V", "web", "web")+"\n")
+	w.put(w.drive("V", "vps", "disk.vhdx"), w.drive("V", "web", "disk.vhdx"))
+	for _, name := range []string{"vps", "web"} {
+		write(t, filepath.Join(w.dir, "drive-"+name), "V")
+	}
+	code, err, shown := w.delete(usualName)
+	did, _ := os.ReadFile(calls)
+	if code != exitDone || err != nil || strings.Contains(string(did), "switch") || !strings.Contains(shown, "The switch LAN of Hyper-V. Another virtual machine uses it") {
+		t.Errorf("%d, %v\n%s\n%s", code, err, shown, did)
+	}
+	// With the last one, it goes with everything else.
+	if code, err, shown = w.delete("web", exchange{"last VPS", "2\n"}, exchange{"Hyper-V", "1\n"}); code != exitGone || err != nil {
+		t.Errorf("%d, %v\n%s", code, err, shown)
+	}
+	if did, _ = os.ReadFile(calls); !strings.Contains(string(did), "remove switch LAN\n") {
+		t.Errorf("did\n%s", did)
 	}
 }
 

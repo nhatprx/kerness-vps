@@ -22,6 +22,10 @@ import (
 
 // The tests start copies of this program, which then stand for the installed vps-connect.
 func TestMain(m *testing.M) {
+	if len(os.Args) > 2 && os.Getenv(copyFile) != "" {
+		actAsVersion(os.Args[1], os.Args[2])
+		return
+	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "background":
@@ -60,6 +64,7 @@ func inTemp(t *testing.T) (dir string) {
 	nothing := func() error { return nil }
 	system.check, system.stop, system.forget = nothing, nothing, nothing
 	system.start = func(string, string, string) error { t.Error("it started something in the background"); return nil }
+	system.next = func(string, string, string) error { t.Error("it ends for another version"); return nil }
 	system.open = func() { t.Error("it opened a browser") }
 	dir, err := programFiles()
 	if err != nil || !strings.HasPrefix(dir, base) {
@@ -89,8 +94,9 @@ func within(t *testing.T, limit time.Duration, what string, is func() bool) {
 
 // vps is the far end of the tunnel. It keeps its port and keys when it starts again.
 type vps struct {
-	state *tunnel.State
-	port  int
+	state   *tunnel.State
+	port    int
+	version func() string // what it answers at VersionPath, if anything
 }
 
 func newVPS(t *testing.T) (*vps, string) {
@@ -115,7 +121,7 @@ func newVPS(t *testing.T) (*vps, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &vps{state, port}, key
+	return &vps{state: state, port: port}, key
 }
 
 func (v *vps) start(t *testing.T, sshServer string) *tunnel.Server {
@@ -136,6 +142,10 @@ func (v *vps) start(t *testing.T, sshServer string) *tunnel.Server {
 				io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: "+r.Header.Get("Upgrade")+"\r\n\r\n")
 				io.Copy(conn, conn)
 			}
+			return
+		}
+		if r.URL.Path == tunnel.VersionPath && v.version != nil {
+			io.WriteString(w, v.version())
 			return
 		}
 		if r.URL.Path == "/slow" {
@@ -366,6 +376,9 @@ func TestArguments(t *testing.T) {
 		{"uninstall a.conf", exitWrongUse, "This is how to use it"},
 		{"disconnect --window", exitWrongUse, "This is how to use it"},
 		{"a.conf --window", exitWrongUse, "This is how to use it"},
+		{"update a.conf", exitWrongUse, "This is how to use it"},
+		{"try", exitWrongUse, "This is how to use it"},
+		{"try a.conf b.conf", exitWrongUse, "This is how to use it"},
 		{"missing.conf", exitFailed, "missing.conf"},
 		{"connect missing.conf", exitFailed, "missing.conf"},
 		{"connect missing.conf --window", exitFailed, "missing.conf"},
@@ -374,6 +387,7 @@ func TestArguments(t *testing.T) {
 		{"connect", exitFailed, "not installed"},
 		{"install", exitFailed, "not installed"},
 		{"connect --window", exitFailed, "not installed"},
+		{"update", exitFailed, "not installed"},
 	} {
 		if code, err := run(t.Context(), screen(t), strings.Fields(tc.args)); code != tc.code || err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %d, %v", tc.args, code, err)

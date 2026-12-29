@@ -61,6 +61,9 @@ func startBackground(program, key, _ string) error { // the log is in the journa
 	return err
 }
 
+// startNext has nothing to do: systemd starts the program again when it ends, and that is the new one by now.
+func startNext(_, _, _ string) error { return nil }
+
 // unitText goes through a shell, because systemd refuses a program with a quote or backslash in its path. The shell gets
 // the paths as arguments, never as a part of its script, and is replaced by the program.
 func unitText(program, key string) string {

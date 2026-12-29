@@ -8,6 +8,7 @@ var errUnsupported = errors.New("This system cannot run it in the background. Ad
 
 func checkBackground() error                           { return errUnsupported }
 func startBackground(_, _, _ string) error             { return errUnsupported }
+func startNext(_, _, _ string) error                   { return errUnsupported }
 func stopBackground() error                            { return nil }
 func forgetBackground() error                          { return nil }
 func adviceAfterInstall() (heading, text string)       { return "", "" }

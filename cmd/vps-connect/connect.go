@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"vps-control/internal/tunnel"
@@ -35,8 +36,8 @@ var (
 	failuresAllowed = 2
 )
 
-// connect serves the dashboard on this computer until ctx ends or the connection is lost.
-func connect(ctx context.Context, keyFile string, ready func()) error {
+// connect serves the dashboard on this computer until ctx ends, the connection is lost, or there is a newVersion.
+func connect(ctx context.Context, keyFile string, ready func(), look *lookout) error {
 	key, err := tunnel.OpenKeyFile(keyFile)
 	if err != nil {
 		return err
@@ -81,14 +82,27 @@ func connect(ctx context.Context, keyFile string, ready func()) error {
 	ready()
 
 	watching, stop := context.WithCancel(ctx)
-	restarted, ended := make(chan struct{}), make(chan struct{})
-	defer func() { stop(); <-ended }() // nothing goes on in the background afterwards
-	go func() {
-		defer close(ended)
+	restarted, found := make(chan struct{}), make(chan *newVersion, 1)
+	var tasks sync.WaitGroup
+	defer func() { // nothing goes on in the background afterwards
+		stop()
+		tasks.Wait()
+		select {
+		case version := <-found: // too late, the connection ended for another reason
+			_ = os.Remove(version.path)
+		default:
+		}
+	}()
+	tasks.Go(func() {
 		if watch(watching, conn) {
 			close(restarted)
 		}
-	}()
+	})
+	tasks.Go(func() {
+		if version := look.watch(watching, conn); version != nil {
+			found <- version
+		}
+	})
 	tick := time.NewTicker(checkEvery)
 	defer tick.Stop()
 	for failures := 0; failures < failuresAllowed; {
@@ -99,6 +113,8 @@ func connect(ctx context.Context, keyFile string, ready func()) error {
 			return err
 		case <-restarted:
 			return errLost
+		case version := <-found:
+			return version
 		case <-tick.C:
 		}
 		if conn.Check(ctx) == nil {
@@ -181,27 +197,38 @@ func background(ctx context.Context, keyFile string) error {
 	if err := os.WriteFile(filepath.Join(filepath.Dir(keyFile), pidFile), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
 		return err
 	}
-	reconnect(ctx, keyFile, "")
+	program, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	clean(program, ".old", ".new")
+	reconnect(ctx, keyFile, "", &lookout{program: program})
 	return nil
 }
 
 // foreground reconnects too, but not when it never had a connection: then the person at the window has to do something.
 func foreground(ctx context.Context, keyFile string, ready func()) error {
-	connected := false
-	err := connect(ctx, keyFile, func() { connected = true; ready() })
+	connected, look := false, &lookout{}
+	err := connect(ctx, keyFile, func() { connected = true; ready() }, look)
 	if err == nil || !connected {
 		return err
 	}
 	log.Print(err)
 	pause(ctx, retryEvery)
-	reconnect(ctx, keyFile, err.Error())
+	reconnect(ctx, keyFile, err.Error(), look)
 	return nil
 }
 
-// reconnect goes on until ctx ends. last is the error that is in the log already.
-func reconnect(ctx context.Context, keyFile, last string) {
+// reconnect goes on until ctx ends or a new version has taken over. last is the error that is in the log already.
+func reconnect(ctx context.Context, keyFile, last string, look *lookout) {
 	for ctx.Err() == nil {
-		err := connect(ctx, keyFile, func() { last = "" })
+		err := connect(ctx, keyFile, func() { last = "" }, look)
+		if version := (*newVersion)(nil); errors.As(err, &version) {
+			if look.takeOver(ctx, version, keyFile) {
+				return
+			}
+			continue
+		}
 		if err != nil && ctx.Err() == nil && err.Error() != last { // only what is new: this may go on for days
 			last = err.Error()
 			log.Print(last)

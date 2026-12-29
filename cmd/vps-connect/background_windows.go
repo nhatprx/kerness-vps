@@ -51,6 +51,9 @@ func start(program, key, logFile string) error {
 	return cmd.Start()
 }
 
+// startNext starts the new version. It has the installed name by now, so the command for the sign-in stays right.
+func startNext(program, key, logFile string) error { return start(program, key, logFile) }
+
 // startCommand is what Windows runs at sign-in. There, a console program gets a window. PowerShell's hidden start avoids
 // that. Windows ignores a command with more than 260 characters, so the folder, which has the name of the user in it, is
 // there only once: the program and its key are both in it.
@@ -94,7 +97,8 @@ func stopBackground() error {
 	if err := windows.QueryFullProcessImageName(process, 0, &name[0], &size); err != nil {
 		return err
 	}
-	if !strings.EqualFold(windows.UTF16ToString(name[:size]), programIn(dir)) {
+	// Only the folder: while a new version has its try, the program that runs has another name.
+	if !strings.EqualFold(filepath.Dir(windows.UTF16ToString(name[:size])), dir) {
 		return nil // the number now belongs to another program
 	}
 	if err := windows.TerminateProcess(process, 0); err != nil {

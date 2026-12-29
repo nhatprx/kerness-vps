@@ -34,7 +34,7 @@ func TestTheInstalledCopyCanRemoveItself(t *testing.T) {
 	}
 	program := filepath.Join(dir, "vps-connect.exe")
 	if err := errors.Join(os.Mkdir(dir, 0o700), os.WriteFile(program, raw, 0o700),
-		os.WriteFile(filepath.Join(dir, installedKey), []byte("key"), 0o600)); err != nil {
+		os.WriteFile(filepath.Join(dir, firstKey), []byte("key"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(program, "-test.run=^"+t.Name()+"$")
@@ -51,7 +51,7 @@ func TestTheInstalledCopyCanRemoveItself(t *testing.T) {
 // Setup and a downloaded program remove the installed one from outside, and must not move themselves.
 func TestRemoveFromAnotherFolder(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "VPS Control")
-	if err := errors.Join(os.Mkdir(dir, 0o700), os.WriteFile(filepath.Join(dir, installedKey), []byte("key"), 0o600)); err != nil {
+	if err := errors.Join(os.Mkdir(dir, 0o700), os.WriteFile(filepath.Join(dir, firstKey), []byte("key"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 { // the second time there is nothing left

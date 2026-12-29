@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -17,6 +18,9 @@ import (
 const (
 	runKey    = `Software\Microsoft\Windows\CurrentVersion\Run`
 	valueName = "VPS Control"
+	// Windows keeps here whether the owner turned a program off in the Task Manager.
+	approvedKey = `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`
+	firewallKey = `SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules`
 )
 
 func checkBackground() error { return nil }
@@ -90,7 +94,7 @@ func stopBackground() error {
 	if err := windows.QueryFullProcessImageName(process, 0, &name[0], &size); err != nil {
 		return err
 	}
-	if !strings.EqualFold(windows.UTF16ToString(name[:size]), filepath.Join(dir, "vps-connect.exe")) {
+	if !strings.EqualFold(windows.UTF16ToString(name[:size]), programIn(dir)) {
 		return nil // the number now belongs to another program
 	}
 	if err := windows.TerminateProcess(process, 0); err != nil {
@@ -101,13 +105,75 @@ func stopBackground() error {
 }
 
 func forgetBackground() error {
-	k, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.SET_VALUE)
+	return errors.Join(deleteValue(runKey, valueName), deleteValue(approvedKey, valueName))
+}
+
+// deleteValue is for the settings of this user. It is no error when the value is not there.
+func deleteValue(path, name string) error {
+	k, err := registry.OpenKey(registry.CURRENT_USER, path, registry.SET_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	defer k.Close()
-	if err := k.DeleteValue(valueName); !errors.Is(err, registry.ErrNotExist) {
+	if err := k.DeleteValue(name); !errors.Is(err, registry.ErrNotExist) {
 		return err
 	}
 	return nil
+}
+
+func adviceAfterInstall() (heading, text string) { return "", "" }
+
+// adviceAfterRemoval is about the rules that Windows makes when somebody answers its question about the firewall.
+// Everybody can read them, but only an administrator can delete them.
+func adviceAfterRemoval(installed string) (heading, text string) {
+	programs := []string{installed}
+	if self, err := os.Executable(); err == nil { // the window that ran without being installed
+		programs = append(programs, self)
+	}
+	found := programsWithRules(firewallRules(), programs)
+	if len(found) == 0 {
+		return "", ""
+	}
+	text = "They do nothing without the program. To delete them too, run this in a terminal as administrator:"
+	for _, program := range found {
+		text += "\n  netsh advfirewall firewall delete rule name=all program=\"" + program + "\""
+	}
+	return "Windows still has firewall rules for VPS Connect", text
+}
+
+func firewallRules() (rules []string) {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, firewallKey, registry.QUERY_VALUE)
+	if err != nil {
+		return nil
+	}
+	defer k.Close()
+	names, _ := k.ReadValueNames(-1)
+	for _, name := range names {
+		if rule, _, err := k.GetStringValue(name); err == nil {
+			rules = append(rules, rule)
+		}
+	}
+	return rules
+}
+
+// programsWithRules returns those of the programs that a rule names, each once and as Windows writes it. A rule looks
+// like v2.10|Action=Allow|App=C:\folder\program.exe|Name=program.exe|
+func programsWithRules(rules, programs []string) (found []string) {
+	for _, rule := range rules {
+		for part := range strings.SplitSeq(rule, "|") {
+			app, ok := strings.CutPrefix(part, "App=")
+			isApp := func(program string) bool { return strings.EqualFold(program, app) }
+			if ok && slices.ContainsFunc(programs, isApp) && !slices.ContainsFunc(found, isApp) {
+				found = append(found, app)
+			}
+		}
+	}
+	return found
+}
+
+func openBrowser() {
+	_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", dashboard).Run()
 }

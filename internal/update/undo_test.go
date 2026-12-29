@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 // Going back can get stuck after the data is back. The dashboard then runs again, and what the owner changes from then on
@@ -97,6 +99,74 @@ func TestNoDashboardRunsBeforeItsDataIsBack(t *testing.T) {
 	}
 	if err := v.recover(t.Context()); err != nil || v.state() != allOld || !v.started {
 		t.Errorf("the next try: %v, %s", err, v.state())
+	}
+}
+
+// A dashboard that still runs would go on writing to the data that was just put back, and the next try would leave that
+// to the old program.
+func TestUndoTouchesNothingUnderARunningDashboard(t *testing.T) {
+	key := owner(t)
+	content := archive(t, map[string]string{"install.sh": "x"})
+	for name, tc := range map[string]struct {
+		state    string // that systemd tells about the dashboard, "" when it does not answer
+		mutedFor time.Duration
+		isStuck  bool
+	}{
+		"systemd is away":                  {"", time.Hour, true},
+		"the dashboard goes on":            {"active", time.Hour, true},
+		"the dashboard starts again":       {"activating", time.Hour, true},
+		"systemd was only busy":            {"", time.Minute, false},
+		"the new unit cannot be loaded":    {"inactive", time.Hour, false},
+		"the dashboard was killed instead": {"failed", time.Hour, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { // its clock does not really wait
+				v := newVPS(t, releaseOf(newVersion, content), content, key)
+				v.patience = stopsWithin
+				var muted time.Time // until then
+				run := v.run
+				v.run = func(ctx context.Context, name string, args ...string) (string, error) {
+					if time.Now().Before(muted) {
+						switch {
+						case args[0] == "show" && tc.state != "":
+							return "ActiveState=" + tc.state + "\n", nil
+						case args[0] == "show", args[0] == "stop" && args[1] == dashboardUnit, args[0] == "daemon-reload" && tc.state == "":
+							return "", errors.New("Connection timed out")
+						}
+					}
+					return run(ctx, name, args...)
+				}
+				v.works = func(context.Context, string) error {
+					muted = time.Now().Add(tc.mutedFor)
+					return errors.New("it is broken")
+				}
+				err := v.apply(t.Context(), newVersion)
+				if !tc.isStuck {
+					if err != nil || v.state() != allOld || !v.started || v.exists(folder+"/previous") {
+						t.Errorf("%v, started %v, %s", err, v.started, v.state())
+					}
+					return
+				}
+				// Then once more, as systemd does after a failure.
+				for _, try := range []func() error{func() error { return err }, func() error { return v.recover(t.Context()) }} {
+					if err := try(); err == nil || v.state() != allNew || !v.started || !exists(v.previous("data")) {
+						t.Fatalf("%v, started %v, %s", err, v.started, v.state())
+					}
+					s, err := readStatus(v.folder())
+					if err != nil || s.Stage != Undone || strings.Count(s.Error, "could not be stopped") != 1 || !strings.HasPrefix(s.Error, "it is broken. ") {
+						t.Errorf("%+v, %v", s, err)
+					}
+				}
+				v.write(dataFolder+"/dashboard.db", "data that only the new version understands")
+				muted = time.Time{}
+				if err := v.recover(t.Context()); err != nil || v.state() != allOld || !v.started || v.exists(folder+"/previous") {
+					t.Errorf("the next start: %v, started %v, %s", err, v.started, v.state())
+				}
+				if s, err := readStatus(v.folder()); err != nil || s.Error != "it is broken" {
+					t.Errorf("still warns: %+v, %v", s, err)
+				}
+			})
+		})
 	}
 }
 

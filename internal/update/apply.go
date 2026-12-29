@@ -32,6 +32,8 @@ import (
 //
 // The copy is used only once. As soon as the data is back it is called "data.done", because the dashboard may run again
 // even when something else could not be put back. A later try then repairs the rest, and leaves the data alone.
+// While the copy still waits, nothing is put back under a dashboard that runs: it would go on writing, and a later try
+// would leave that to the old program.
 
 const (
 	dataFolder    = "/var/lib/vps-control"
@@ -43,6 +45,7 @@ const (
 
 	worksWithin = time.Minute
 	steadyFor   = 10 * time.Second
+	stopsWithin = 5 * time.Minute
 )
 
 // systemFiles are all files that deploy/install.sh may change. What it installs from now on has to fit in here.
@@ -62,13 +65,14 @@ type root struct {
 	run       func(ctx context.Context, name string, args ...string) (string, error)
 	sync      func() // until everything written is safe from a power cut
 	works     func(ctx context.Context, version string) error
+	patience  time.Duration // with a dashboard that does not stop
 }
 
 func newRoot() (root, error) {
 	if os.Getuid() != 0 {
 		return root{}, errors.New("This needs root")
 	}
-	r := root{top: "/", installed: Version, fetch: fetchAs, run: run, sync: func() { syscall.Sync() }}
+	r := root{top: "/", installed: Version, fetch: fetchAs, run: run, sync: func() { syscall.Sync() }, patience: stopsWithin}
 	r.works = r.watch
 	return r, nil
 }
@@ -351,7 +355,12 @@ func (r root) undo(ctx context.Context, s Status) error {
 	hasData := exists(r.previous("data"))
 	if hasData {
 		// First of all, and at the start of the VPS too: what somebody changes before the old data is back would be lost.
-		_ = r.systemctl(ctx, "stop", dashboardUnit)
+		const why = ". Going back did not work, because the dashboard could not be stopped. What you change before the next start of the VPS will be lost: "
+		s.Error, _, _ = strings.Cut(s.Error, why) // from an earlier try
+		if err := r.stopDashboard(ctx); err != nil {
+			s.Stage, s.Error = Undone, s.Error+why+err.Error()
+			return errors.Join(err, writeStatus(r.folder(), s))
+		}
 	}
 	now, err := r.files()
 	if err != nil {
@@ -442,6 +451,25 @@ func (r root) undo(ctx context.Context, s Status) error {
 		}
 	}
 	return err
+}
+
+// stopDashboard returns nil only when the dashboard does not run. It keeps trying for a while, because systemd can be
+// busy, and everything that somebody changes until the next try would be lost.
+func (r root) stopDashboard(ctx context.Context) error {
+	for start := time.Now(); ; time.Sleep(5 * time.Second) {
+		err := r.systemctl(ctx, "stop", dashboardUnit)
+		if err == nil {
+			return nil
+		}
+		// systemd also refuses to stop a unit that it could not load, as after an update with a bad one. That must not
+		// hold up the way back.
+		if state, err := r.show(ctx, dashboardUnit); err == nil && (state["ActiveState"] == "inactive" || state["ActiveState"] == "failed") {
+			return nil
+		}
+		if time.Since(start) >= r.patience {
+			return err
+		}
+	}
 }
 
 // unit leaves out the units of the update itself, which may be running this.

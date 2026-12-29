@@ -85,6 +85,8 @@ type State struct {
 type settings struct {
 	Paused bool    `json:"paused"`
 	Taken  []grant `json:"taken"` // the rights to write that come back after the pause
+	// Restoring is true from before the files of a copy arrive until all of them are here.
+	Restoring bool `json:"restoring"`
 }
 
 type grant struct{ Key, Bucket string }
@@ -101,6 +103,8 @@ type Manager struct {
 
 	mu       sync.Mutex
 	settings settings
+	// unusedSince is when the last bucket or key went, while Garage still runs to remove their files. Otherwise it is zero.
+	unusedSince time.Time
 
 	failures int
 	overfull map[string]time.Time // when it was last said that uploads to a bucket were stopped
@@ -124,7 +128,9 @@ func refuse(format string, args ...any) error {
 func (m *Manager) current() settings {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return settings{m.settings.Paused, slices.Clone(m.settings.Taken)}
+	now := m.settings
+	now.Taken = slices.Clone(now.Taken)
+	return now
 }
 
 func (m *Manager) save(s settings) error {
@@ -283,8 +289,12 @@ func (m *Manager) CreateBucket(ctx context.Context, name string, limitGB int, or
 	if !bucketName.MatchString(name) {
 		return refuse("A bucket name has 3 to 63 lowercase letters, digits and hyphens, and starts and ends with a letter or digit")
 	}
+	if m.current().Restoring {
+		return refuse("Restoring Storage was interrupted, so its files are not complete. Restore it again on the Backups page")
+	}
 	var buckets []bucketInfo
-	if m.garage.isOn() {
+	wasOn := m.garage.isOn()
+	if wasOn {
 		if buckets, err = m.garage.buckets(ctx); err != nil {
 			return err
 		}
@@ -307,10 +317,13 @@ func (m *Manager) CreateBucket(ctx context.Context, name string, limitGB int, or
 			err = errors.Join(err, m.garage.call(ctx, http.MethodPost, "DeleteBucket?id="+url.QueryEscape(made.ID), nil, nil))
 		}
 	}
-	if err != nil {
-		return errors.Join(err, m.stopIfUnused(ctx))
+	if err != nil && !wasOn { // it holds no files of a deleted bucket
+		return errors.Join(err, m.stopIfUnused(ctx, 0))
 	}
-	return nil
+	if err == nil {
+		m.setUnused(false)
+	}
+	return err
 }
 
 // find returns a bucket, and all the others.
@@ -360,7 +373,7 @@ func (m *Manager) DeleteBucket(ctx context.Context, name string, withFiles bool)
 	if err := m.garage.call(ctx, http.MethodPost, "DeleteBucket?id="+url.QueryEscape(b.ID), nil, nil); err != nil {
 		return err
 	}
-	return m.stopIfUnused(ctx)
+	return m.stopIfUnused(ctx, idleFor)
 }
 
 // closeBucket takes away the rights of all keys, so that no app fills the bucket again while it is emptied.
@@ -404,20 +417,46 @@ func (m *Manager) empty(ctx context.Context, b bucketInfo) error {
 	return s3{m.files, key.ID, key.Secret}.empty(ctx, b.name())
 }
 
-// stopIfUnused turns Garage off when there is neither a bucket nor a key.
-func (m *Manager) stopIfUnused(ctx context.Context) error {
+// stopIfUnused turns Garage off when there has been neither a bucket nor a key for some time.
+func (m *Manager) stopIfUnused(ctx context.Context, after time.Duration) error {
 	buckets, err := m.garage.buckets(ctx)
-	if err != nil || len(buckets) > 0 {
+	if err != nil {
 		return err
 	}
 	keys, err := m.garage.keys(ctx)
-	if err != nil || slices.ContainsFunc(keys, func(k keyInfo) bool { return k.Name != cleaner }) {
+	if err != nil {
 		return err
+	}
+	isUnused := len(buckets) == 0 && !slices.ContainsFunc(keys, func(k keyInfo) bool { return k.Name != cleaner })
+	since := m.setUnused(isUnused)
+	if !isUnused {
+		return nil
+	}
+	if m.current().Paused { // there is nothing left to pause
+		if err := m.save(settings{}); err != nil {
+			return err
+		}
+	}
+	if time.Since(since) < after {
+		return nil
 	}
 	if err := m.garage.stop(ctx); err != nil {
 		return err
 	}
-	return m.save(settings{})
+	m.setUnused(false)
+	return nil
+}
+
+// setUnused returns since when nothing uses Storage.
+func (m *Manager) setUnused(isUnused bool) time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !isUnused {
+		m.unusedSince = time.Time{}
+	} else if m.unusedSince.IsZero() {
+		m.unusedSince = time.Now()
+	}
+	return m.unusedSince
 }
 
 // CreateKey makes a key for an app. Its secret is only shown this once.
@@ -517,5 +556,5 @@ func (m *Manager) DeleteKey(ctx context.Context, id string) error {
 	if err := m.garage.deleteKey(ctx, id); err != nil {
 		return err
 	}
-	return m.stopIfUnused(ctx)
+	return m.stopIfUnused(ctx, idleFor)
 }

@@ -15,6 +15,10 @@ const (
 	pauseBelow  = 2 * gib
 	resumeAbove = 3 * gib
 
+	// idleFor is how long Garage goes on when nothing uses it any more. It only removes the files of what was deleted
+	// after ten minutes, one by one.
+	idleFor = 2 * time.Hour
+
 	toleratedFailures = 6
 	repeatNotice      = 24 * time.Hour
 )
@@ -23,6 +27,12 @@ const (
 func (m *Manager) Run(ctx context.Context) {
 	tick := time.NewTicker(checkEvery)
 	defer tick.Stop()
+	m.busy.Lock() // a restore may have begun already
+	isCutOff := m.current().Restoring
+	m.busy.Unlock()
+	if isCutOff {
+		m.notice("Restoring Storage was interrupted, so its files are not complete. Restore it again on the Backups page", false)
+	}
 	for {
 		if m.garage.isOn() {
 			m.report(ctx, m.check(ctx))
@@ -60,6 +70,13 @@ func (m *Manager) check(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if len(buckets) == 0 {
+		if err := m.stopIfUnused(ctx, idleFor); err != nil || !m.InUse() {
+			return err
+		}
+	} else {
+		m.setUnused(false)
+	}
 	for _, b := range buckets {
 		if b.UnfinishedBytes == 0 || b.Quotas.MaxSize == nil || b.stored() <= *b.Quotas.MaxSize {
 			continue
@@ -94,7 +111,7 @@ func (m *Manager) pause(ctx context.Context, buckets []bucketInfo) error {
 		return err
 	}
 	now := m.current()
-	next := settings{true, now.Taken}
+	next := settings{Paused: true, Taken: now.Taken}
 	var take []grant
 	for _, k := range keys {
 		for _, b := range k.Buckets {

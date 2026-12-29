@@ -49,7 +49,8 @@ func (g Garage) start(ctx context.Context) error {
 	if _, err := os.Stat(g.Program); err != nil {
 		return errors.New("Garage, the S3 server, is not installed on the VPS. Run deploy/deploy.sh again")
 	}
-	if !g.isOn() {
+	isNew := !g.isOn()
+	if isNew {
 		token := make([]byte, 32)
 		rand.Read(token)
 		if err := os.WriteFile(g.Token+".new", []byte(hex.EncodeToString(token)), 0o600); err != nil {
@@ -59,6 +60,15 @@ func (g Garage) start(ctx context.Context) error {
 			return err
 		}
 	}
+	err := g.launch(ctx)
+	if err != nil && isNew { // or it would count as in use, and every request would wait for its answer
+		err = errors.Join(err, g.stop(context.WithoutCancel(ctx)))
+	}
+	return err
+}
+
+// launch waits until Garage answers.
+func (g Garage) launch(ctx context.Context) error {
 	if err := g.Act(ctx, unit, "start"); err != nil {
 		return err
 	}

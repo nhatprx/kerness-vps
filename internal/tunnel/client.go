@@ -23,11 +23,27 @@ const (
 	LocalHost = "localhost:8787"
 	// LocalSSH leads to the SSH server of the VPS.
 	LocalSSH = "127.0.0.1:8722"
+	// LocalPool is the page of Agent Pool, and LocalPoolAPI what tools such as Claude Code call.
+	LocalPool    = "localhost:8788"
+	LocalPoolAPI = "localhost:8789"
 	// AddressesPath tells a connected device where else the VPS can be reached.
 	AddressesPath = "/addresses"
 
 	answerWithin = 4 * time.Second // per address
 )
+
+// Forward is a port of this computer that leads to one of the VPS.
+type Forward struct {
+	Name, Local string
+	port        uint16
+}
+
+// Forwards are passed on as they are, unlike the dashboard.
+var Forwards = []Forward{
+	{"SSH", LocalSSH, sshPort},
+	{"Agent Pool", LocalPool, PoolPort},
+	{"Agent Pool API", LocalPoolAPI, poolAPIPort},
+}
 
 // ErrNoAnswer hides which of many reasons it was: WireGuard never reports a wrong key or address.
 var ErrNoAnswer = errors.New("VPS không trả lời. Kiểm tra VPS đang bật, và máy này đang có mạng")
@@ -194,9 +210,9 @@ func (c *Connection) Dial(ctx context.Context, _, _ string) (net.Conn, error) {
 	return c.net.DialContextTCPAddrPort(ctx, netip.AddrPortFrom(ServerIP, httpPort))
 }
 
-// DialSSH opens a connection to the SSH server of the VPS.
-func (c *Connection) DialSSH(ctx context.Context) (net.Conn, error) {
-	return c.net.DialContextTCPAddrPort(ctx, netip.AddrPortFrom(ServerIP, sshPort))
+// DialForward opens a connection to the other end of f.
+func (c *Connection) DialForward(ctx context.Context, f Forward) (net.Conn, error) {
+	return c.net.DialContextTCPAddrPort(ctx, netip.AddrPortFrom(ServerIP, f.port))
 }
 
 // resolve turns a host name into an address, which is what WireGuard needs.

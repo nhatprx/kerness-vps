@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"vps-control/internal/dyndns"
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
+	"vps-control/internal/pool"
 	"vps-control/internal/project"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
@@ -56,6 +58,7 @@ type Parts struct {
 	Projects     Projects
 	Windows      Windows
 	DynDNS       DynDNS
+	Pool         Pool
 	Store        *store.Store
 	Monitor      *monitor.Monitor
 	PasswordHash string
@@ -67,8 +70,11 @@ type server struct {
 	sessions *sessions
 }
 
-// New builds the handler. Sessions and open sockets end when ctx does.
-func New(ctx context.Context, parts Parts) http.Handler {
+// Sites are the handlers of the tunnel's ports.
+type Sites struct{ Dashboard, PoolUI, PoolAPI http.Handler }
+
+// New builds the handlers. Sessions and open sockets end when ctx does.
+func New(ctx context.Context, parts Parts) Sites {
 	s := &server{parts, &sessions{base: ctx, passwordHash: parts.PasswordHash, live: map[string]session{}}}
 
 	private := http.NewServeMux()
@@ -92,6 +98,9 @@ func New(ctx context.Context, parts Parts) http.Handler {
 	private.Handle("GET /api/host", api(s.hostState))
 	private.Handle("PUT /api/host", api(s.configureHost))
 	private.Handle("POST /api/host/agent", api(s.replaceAgent))
+	private.Handle("GET /api/pool", api(s.poolState))
+	private.Handle("POST /api/pool/keys", api(s.addPoolKey))
+	private.Handle("POST /api/pool/codex", api(s.finishCodex))
 	private.Handle("GET /api/containers", api(s.containers))
 	private.Handle("POST /api/containers", api(s.containerAction))
 	private.Handle("GET /api/containers/logs", api(s.containerLogs))
@@ -113,17 +122,23 @@ func New(ctx context.Context, parts Parts) http.Handler {
 	public.Handle("/ws/", s.requireSession(private))
 	public.Handle("/", http.FileServerFS(s.UI))
 
-	return s.guard(http.NewCrossOriginProtection().Handler(public))
+	return Sites{
+		Dashboard: s.guard(http.NewCrossOriginProtection().Handler(public)),
+		PoolUI:    s.poolUI(),
+		PoolAPI:   s.devicesOnly(s.Pool.API()),
+	}
 }
 
 // guard runs before everything else: it sets security headers and turns away unknown hosts and devices.
 func (s *server) guard(next http.Handler) http.Handler {
+	policy := fmt.Sprintf("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src http://%s http://%s:%d; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+		tunnel.LocalPool, s.Network.Host(), tunnel.PoolPort)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("Content-Security-Policy", policy)
 		if r.Host != s.Network.Host() && r.Host != tunnel.LocalHost { // blocks DNS rebinding
 			fail(w, failure{http.StatusForbidden, "Host không được phép"})
 			return
@@ -192,13 +207,15 @@ func fail(w http.ResponseWriter, err error) {
 	body := map[string]any{"error": err.Error()}
 	var f failure
 	var input project.InputError
+	var refused pool.RefusedError
 	switch {
 	case errors.Is(err, host.ErrNeedsRestart):
 		status = http.StatusConflict
 		body["needsRestart"] = true
 	case errors.As(err, &f):
 		status = f.status
-	case errors.As(err, &input), errors.Is(err, system.ErrBadName), errors.Is(err, store.ErrBadRange),
+	case errors.As(err, &input), errors.As(err, &refused), errors.Is(err, pool.ErrBadAddress), errors.Is(err, pool.ErrNoSignIn), errors.Is(err, pool.ErrOldAddress),
+		errors.Is(err, system.ErrBadName), errors.Is(err, store.ErrBadRange),
 		errors.Is(err, tunnel.ErrBadName), errors.Is(err, tunnel.ErrNameTaken), errors.Is(err, tunnel.ErrNoDevice), errors.Is(err, tunnel.ErrBadEndpoint),
 		errors.Is(err, dyndns.ErrBadName), errors.Is(err, dyndns.ErrBadToken):
 		status = http.StatusBadRequest

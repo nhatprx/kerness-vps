@@ -5,6 +5,7 @@ import { DockerPage } from '../pages/DockerPage.tsx'
 import { EventsPage } from '../pages/EventsPage.tsx'
 import { HostPage } from '../pages/HostPage.tsx'
 import { OverviewPage } from '../pages/OverviewPage.tsx'
+import { PoolPage } from '../pages/PoolPage.tsx'
 import { ProjectsPage } from '../pages/ProjectsPage.tsx'
 import { ServicesPage } from '../pages/ServicesPage.tsx'
 import { SettingsPage } from '../pages/SettingsPage.tsx'
@@ -31,6 +32,7 @@ function pageOf({ page, project }: Route, snap: Snapshot): ReactNode {
     case 'terminal': return <TerminalPage key={project} project={project} />
     case 'docker': return <DockerPage />
     case 'services': return <ServicesPage />
+    case 'pool': return <PoolPage />
     case 'devices': return <DevicesPage />
     case 'events': return <EventsPage lastEventId={snap.lastEvent?.id} />
     case 'settings': return <SettingsPage />

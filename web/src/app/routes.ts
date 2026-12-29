@@ -1,4 +1,4 @@
-import { Boxes, Cog, Container, LayoutDashboard, MonitorSmartphone, ScrollText, Server, Settings, SquareTerminal } from 'lucide-react'
+import { Boxes, Cog, Container, LayoutDashboard, MonitorSmartphone, ScrollText, Server, Settings, SquareTerminal, UsersRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 /** The sidebar, from top to bottom. */
@@ -12,6 +12,7 @@ export const GROUPS = [
     { id: 'terminal', name: 'Terminal', icon: SquareTerminal },
     { id: 'docker', name: 'Docker', icon: Container },
     { id: 'services', name: 'Dịch vụ', icon: Cog },
+    { id: 'pool', name: 'Agent Pool', icon: UsersRound },
   ] },
   { name: 'Quản lý', pages: [
     { id: 'devices', name: 'Thiết bị', icon: MonitorSmartphone },

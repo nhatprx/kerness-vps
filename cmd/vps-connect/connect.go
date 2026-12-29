@@ -54,11 +54,14 @@ func connect(ctx context.Context, keyFile string, ready func()) error {
 	defer srv.Close()
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(listener) }()
-	if ssh, err := net.Listen("tcp", tunnel.LocalSSH); err != nil {
-		log.Printf("SSH chưa dùng được: %v", err) // the dashboard is what matters
-	} else {
-		defer ssh.Close()
-		go forwardSSH(ctx, ssh, conn)
+	for _, f := range tunnel.Forwards {
+		local, err := net.Listen("tcp", f.Local)
+		if err != nil {
+			log.Printf("%s chưa dùng được: %v", f.Name, err) // the dashboard is what matters
+			continue
+		}
+		defer local.Close()
+		go forward(ctx, local, conn, f)
 	}
 	log.Printf("Đã kết nối VPS qua %s", conn.Endpoint)
 	ready()
@@ -82,7 +85,7 @@ func connect(ctx context.Context, keyFile string, ready func()) error {
 	return errors.New("mất kết nối tới VPS")
 }
 
-func forwardSSH(ctx context.Context, listener net.Listener, conn *tunnel.Connection) {
+func forward(ctx context.Context, listener net.Listener, conn *tunnel.Connection, f tunnel.Forward) {
 	for {
 		local, err := listener.Accept()
 		if err != nil {
@@ -91,7 +94,7 @@ func forwardSSH(ctx context.Context, listener net.Listener, conn *tunnel.Connect
 		go func() {
 			ctx, cancel := context.WithTimeout(ctx, retryEvery)
 			defer cancel()
-			remote, err := conn.DialSSH(ctx)
+			remote, err := conn.DialForward(ctx, f)
 			if err != nil {
 				local.Close()
 				return

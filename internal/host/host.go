@@ -178,6 +178,9 @@ func KeepAlive(ctx context.Context, conn *websocket.Conn) {
 }
 
 func (h *Hub) ask(ctx context.Context, r Request) (Reply, error) {
+	if err := ctx.Err(); err != nil { // the visitor left while waiting for an earlier question
+		return Reply{}, err
+	}
 	h.mu.Lock()
 	l := h.link
 	if l == nil {
@@ -197,7 +200,10 @@ func (h *Hub) ask(ctx context.Context, r Request) (Reply, error) {
 
 	ctx, cancel := context.WithTimeout(ctx, answerWithin)
 	defer cancel()
-	if err := wsjson.Write(ctx, l.conn, r); err != nil {
+	// The websocket closes when the context of a write ends. It belongs to everybody, so a visitor who leaves must not do that.
+	writing, done := context.WithTimeout(context.WithoutCancel(ctx), pongWithin)
+	defer done()
+	if err := wsjson.Write(writing, l.conn, r); err != nil {
 		return Reply{}, ErrOffline
 	}
 	select {

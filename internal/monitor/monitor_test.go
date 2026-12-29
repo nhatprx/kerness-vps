@@ -165,6 +165,14 @@ func TestContainerAlerts(t *testing.T) {
 			time.Sleep(pause)
 			f.setContainer("exited", "Exited (1)")
 		}, []store.EventKind{store.Alert}},
+		{"crash after a requested stop and a quick start from outside", func(m *Monitor, f *fakeMachine) {
+			f.setContainer("running", "Up")
+			time.Sleep(pause)
+			m.ExpectContainer("web", true)
+			m.ContainerStopped("web") // no look at it while it was stopped
+			time.Sleep(pause)
+			f.setContainer("exited", "Exited (1)")
+		}, []store.EventKind{store.Alert}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

@@ -593,6 +593,85 @@ func TestUnitsAreInstalledAndCanBePutBack(t *testing.T) {
 	}
 }
 
+// SSH sessions through the tunnel end when their device is gone. The settings of all others stay as they are, also those
+// that come later in the file of Ubuntu.
+func TestSSHSettings(t *testing.T) {
+	sshd, err := exec.LookPath("sshd")
+	if err != nil {
+		t.Skip("needs an SSH server")
+	}
+	script, err := os.ReadFile("../../deploy/install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const file = "/etc/ssh/sshd_config.d/vps-control.conf"
+	_, rest, _ := strings.Cut(string(script), "config="+file+"\n")
+	_, rest, _ = strings.Cut(rest, "<<'CONFIG'\n")
+	ours, _, ok := strings.Cut(rest, "CONFIG\n")
+	if !ok || !slices.Contains(systemFiles, file) {
+		t.Fatal("install.sh does not write the settings, or an update cannot put them back")
+	}
+	dir := t.TempDir()
+	key, main := filepath.Join(dir, "key"), filepath.Join(dir, "sshd_config")
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if err := errors.Join(os.WriteFile(filepath.Join(dir, "vps-control.conf"), []byte(ours), 0o600),
+		os.WriteFile(main, []byte("Include "+dir+"/*.conf\nHostKey "+key+"\nPrintMotd no\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	for from, interval := range map[string]string{"127.0.0.1": "60", "192.0.2.7": "0"} {
+		out, err := exec.Command(sshd, "-T", "-f", main, "-C", "user=vps,host=x,addr="+from).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		for _, want := range []string{"clientaliveinterval " + interval, "clientalivecountmax 3", "printmotd no"} {
+			if !strings.Contains(string(out), want+"\n") {
+				t.Errorf("from %s: no %q", from, want)
+			}
+		}
+	}
+}
+
+// A server that finds a mistake in its files does not start again, and the owner would be locked out.
+func TestSSHRestartsOnlyWithGoodSettings(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a shell")
+	}
+	script, err := os.ReadFile("../../deploy/install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(string(script), "config=/etc/ssh/sshd_config.d/vps-control.conf\n")
+	part, _, ok := strings.Cut(rest, "\nfi\n")
+	if !ok {
+		t.Fatal("install.sh does not write the settings")
+	}
+	for check, want := range map[string]string{"exit 0": "try-restart ssh\n", "exit 255": ""} {
+		dir := t.TempDir()
+		config, calls := filepath.Join(dir, "vps-control.conf"), filepath.Join(dir, "calls")
+		if err := errors.Join(os.WriteFile(calls, nil, 0o600),
+			os.WriteFile(filepath.Join(dir, "sshd"), []byte("#!/bin/sh\n[ \"$*\" = -t ] || exit 0\n"+check+"\n"), 0o700),
+			os.WriteFile(filepath.Join(dir, "systemctl"), []byte("#!/bin/sh\necho \"$@\" >>'"+calls+"'\n"), 0o700)); err != nil {
+			t.Fatal(err)
+		}
+		// Twice, because settings that are there already need no restart.
+		for range 2 {
+			cmd := exec.Command("sh", "-euc", "config='"+config+"'\n"+part+"\nfi\n")
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("sshd -t: %s: %v: %s", check, err, out)
+			}
+		}
+		if got, err := os.ReadFile(calls); err != nil || string(got) != want {
+			t.Errorf("sshd -t: %s: systemctl got %q, not %q, %v", check, got, want, err)
+		}
+		if _, err := os.Stat(config); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 func TestReadGetsOneFileOfABranch(t *testing.T) {
 	unixtest.Needs(t, "ulimit, for git")
 	origin := t.TempDir()

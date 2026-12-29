@@ -238,6 +238,7 @@ func (i Installer) Recover(ctx context.Context) {
 
 // restore brings back what was there before an installation that did not get to its end.
 func (i Installer) restore(ctx context.Context) {
+	ctx = context.WithoutCancel(ctx) // also when systemd ends the installer, or the version that failed goes on running
 	_, notProven := os.Lstat(filepath.Join(i.program, trial))
 	_, noOther := os.Lstat(i.next())
 	switch {

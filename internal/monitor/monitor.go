@@ -65,7 +65,7 @@ type Monitor struct {
 	sites        map[string]SiteStatus
 	lastEvent    *store.Event
 	wasRunning   map[string]bool
-	expectedDown map[string]bool // containers asked to stop; true once seen stopped
+	expectedDown map[string]time.Time // containers asked to stop, and since when they are; zero while they still run
 	subscribers  map[chan struct{}]bool
 }
 
@@ -77,7 +77,7 @@ type Windows interface {
 func New(name string, st *store.Store, machine Machine, windows Windows) *Monitor {
 	return &Monitor{
 		name: name, store: st, machine: machine, windows: windows, alerts: newAlerts(),
-		sites: map[string]SiteStatus{}, wasRunning: map[string]bool{}, expectedDown: map[string]bool{}, subscribers: map[chan struct{}]bool{},
+		sites: map[string]SiteStatus{}, wasRunning: map[string]bool{}, expectedDown: map[string]time.Time{}, subscribers: map[chan struct{}]bool{},
 	}
 }
 
@@ -259,13 +259,24 @@ func (m *Monitor) ExpectContainer(name string, down bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if down {
-		m.expectedDown[name] = false
+		m.expectedDown[name] = time.Time{}
 	} else {
 		delete(m.expectedDown, name)
 	}
 }
 
+// ContainerStopped follows a stop that worked. Somebody may start the container again before the next look at it, and
+// then a later crash has to be reported.
+func (m *Monitor) ContainerStopped(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.expectedDown[name]; ok {
+		m.expectedDown[name] = time.Now()
+	}
+}
+
 func (m *Monitor) checkContainers(ctx context.Context) {
+	asked := time.Now()
 	list, err := m.machine.Containers(ctx, false)
 	if err != nil {
 		return // Docker may simply not be installed; the Docker page shows the reason.
@@ -281,15 +292,15 @@ func (m *Monitor) checkContainers(ctx context.Context) {
 	for _, c := range list {
 		present[c.Name] = true
 		running := c.State == "running"
-		seenStopped, expected := m.expectedDown[c.Name]
+		stopped, expected := m.expectedDown[c.Name]
 		switch {
 		case running:
 			m.wasRunning[c.Name] = true
-			if seenStopped { // started again; while false, the stop is still in progress
+			if !stopped.IsZero() && asked.After(stopped) { // started again
 				delete(m.expectedDown, c.Name)
 			}
-		case expected:
-			m.expectedDown[c.Name] = true
+		case expected && stopped.IsZero():
+			m.expectedDown[c.Name] = asked
 		}
 		f := finding{name: c.Name, message: "Container " + c.Name + " stopped"}
 		if running && strings.Contains(c.Status, "(unhealthy)") {

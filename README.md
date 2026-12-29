@@ -89,6 +89,8 @@ Then open http://localhost:8787. Remove it with `vps-connect uninstall`.
 
 Do this before you create key files, because the address is written into them. `vps-connect` and the agent learn new addresses by themselves. In the WireGuard app you have to change the line `Endpoint` by hand.
 
+If your phone sometimes joins a Wi-Fi that is not yours, also turn on *On-Demand Activation* for the tunnel (iPhone, iPad), or *Always-on VPN* in the settings of Android. Leave *Block connections without VPN* off there: the tunnel leads to the VPS only, so nothing else would work. [Security](#security) says why.
+
 **SSH** needs no open port. While `vps-connect` runs, the SSH server of the VPS is at `127.0.0.1`, port `8722`. A new VPS accepts no key yet: open *Terminal* in the dashboard and add your public key to `~/.ssh/authorized_keys`. Then put this into `~/.ssh/config`:
 
 ```
@@ -201,7 +203,7 @@ Commands with `sudo` run on the VPS.
 | Give the agent a new key | Page *Host*: create a key file. Copy `vps-agent.exe` from `C:\Program Files\VPS Agent` next to it, and open the copy |
 | Get in when the dashboard is broken | Hyper-V Manager, open the window of the VPS, sign in as `root` |
 
-**A forgotten dashboard password:** sign in over SSH as `vps`, or as root in the Hyper-V window followed by `su - vps`. The terminal in the dashboard does not work for this, because it closes with the service.
+**A forgotten dashboard password:** sign in as root in the Hyper-V window, followed by `su - vps`. SSH and the terminal in the dashboard do not work for this, because both end with the service.
 
 ```sh
 sudo systemctl stop vps-control
@@ -230,7 +232,10 @@ While `vps-setup` is private, the VPS needs a key to read it. Do this once: *Set
 ## Security
 
 - **Two checks:** the key file of a device, then the password of the person it belongs to. Five wrong passwords in a minute lock the device for a minute.
-- **One open UDP port.** WireGuard does not answer without a valid key. The dashboard listens on no port of the VPS, so apps and containers there cannot reach it either.
+- **One open UDP port.** WireGuard does not answer without a valid key. The dashboard listens on no port of the VPS, so apps and containers there cannot reach it either. SSH comes through the tunnel too. A VPS from version 1611 or older still has TCP 22 open to your home network. Close it there with `sudo ufw delete allow 22/tcp`.
+- **Other programs at `localhost`.** Browsers send the sign-in of the dashboard to every port of `localhost`, not only to 8787. A website or app that you open at `http://localhost:3000`, for example out of a Docker container, can read it there and use the dashboard as you, with a terminal, for as long as you are signed in. The program behind it has to reach port 8787 of your computer for that, as containers of Docker Desktop can. So open apps that you do not trust at `http://127.0.0.1:3000`, or in another browser profile, or sign out of the dashboard first.
+- **Shared computers.** `vps-connect` takes both addresses that `localhost` stands for, or none. But while it has no connection to the VPS, another person on the same computer could take the port and show a false sign-in page. Installing then fails with a message. Later, only `vps-connect.log` says so. Do not install it on a computer that you share with people you do not trust.
+- **Phones use plain HTTP inside the tunnel.** While WireGuard is on, nobody can listen in. While it is off, `http://10.213.77.1` goes to the Wi-Fi that the phone is in. Whoever controls that Wi-Fi can show a false sign-in page, and the browser may keep it and show it again when WireGuard is on. That page could then do all that you can do. Turn on *On-Demand Activation* or *Always-on VPN*, see [Connect a device](#connect-a-device), and never sign in while WireGuard is off. If you did, delete the data of the browser for this address, sign in again and change the password. Computers with `vps-connect` do not have this problem. Only HTTPS inside the tunnel will end it for phones, and that is not there yet.
 - **The owner's account is as strong as root.** The user `vps` has `sudo` without a password, and is in the groups `docker` and `incus-admin`. Use a strong password.
 - **The agent opens no port on Windows.** Its key does not open the dashboard. It changes one virtual machine, within limits that are set on Windows, even if the VPS is taken over.
 - **Updates need your signature.** The VPS refuses a version that is not signed with the release key or that is older than its own. Somebody who takes over the release repository can hide a version, but not install one. `vps-setup.exe` itself has no signature: only take it from your own repository.
@@ -277,7 +282,9 @@ go run ./cmd/vps-connect bin/data/first-device.conf   # in another window
 
 ### Try a change on the VPS
 
-`deploy/deploy.sh vps@ADDRESS` builds the working tree and installs it over SSH. Data and passwords stay. From WSL, use the address of the VPS in your home network. This is also the way to repair a VPS whose dashboard no longer starts.
+`deploy/deploy.sh vps` builds the working tree and installs it over SSH. Data and passwords stay. `vps` is the name from [Connect a device](#connect-a-device), which leads through the tunnel. WSL usually does not see the ports of Windows at `127.0.0.1`, so run `vps-connect` in WSL too, with a key file of its own.
+
+This is also the way to repair a VPS whose dashboard no longer starts. There is no tunnel then, so open SSH to your home network for that time: as root in the Hyper-V window, run `ufw allow 22/tcp`. Then run `deploy/deploy.sh vps@ADDRESS` with the address of the VPS in your home network, and afterwards `ufw delete allow 22/tcp` on the VPS.
 
 There is no automatic way back here, unlike with the *Update* button.
 

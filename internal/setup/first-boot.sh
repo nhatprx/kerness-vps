@@ -27,7 +27,7 @@ for try in $(seq 40); do
   say "step The network is slow or Ubuntu is busy. Trying again, number $try"
   sleep 10
 done
-ufw allow 22/tcp
+# SSH comes in through the tunnel, so its port stays closed. install.sh opens the one of WireGuard.
 ufw --force enable
 
 say "step Installing the dashboard"

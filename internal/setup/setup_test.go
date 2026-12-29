@@ -118,6 +118,13 @@ func TestSeed(t *testing.T) {
 	}
 }
 
+// WireGuard is the only way in, and install.sh opens its port.
+func TestFirstBootOpensNoPort(t *testing.T) {
+	if !bytes.Contains(firstBoot, []byte("\nufw --force enable\n")) || bytes.Contains(firstBoot, []byte("ufw allow")) {
+		t.Error("the firewall of a new VPS is off, or has another open port")
+	}
+}
+
 func TestFollow(t *testing.T) {
 	var steps []string
 	step := func(s string) { steps = append(steps, s) }

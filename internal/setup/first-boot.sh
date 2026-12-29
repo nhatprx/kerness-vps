@@ -9,14 +9,14 @@ finish() {
   code=$?
   [ $code = 0 ] && return
   tail -n 15 "$log" | while read -r line; do say "log $line"; done
-  say "failed"
+  for try in 1 2 3; do say "failed"; sleep 1; done # other programs write to this port too
 }
 trap finish EXIT
 exec >"$log" 2>&1
 
 say "step Đang chờ mạng"
 for try in $(seq 60); do
-  apt-get update && break
+  apt-get -o APT::Update::Error-Mode=any update && break
   [ "$try" != 60 ] || exit 1
   sleep 5
 done
@@ -40,6 +40,9 @@ for try in $(seq 60); do
   if ss -lunH | grep -q ':51820 '; then break; fi
   [ "$try" != 60 ] || { journalctl -u vps-control -n 15 --no-pager; exit 1; }
 done
-touch /etc/cloud/cloud-init.disabled # its work is done, and the CD with the keys goes away
+touch /etc/cloud/cloud-init.disabled # its work is done
 address=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
-for try in 1 2 3; do say "ready $address"; sleep 2; done
+sync # or a power cut in the next half minute leaves empty files behind
+say "ready $address"
+# Goes on for an hour, in case the installer has to be started again.
+systemd-run --quiet --collect sh -c 'for try in $(seq 720); do echo "@@vps ready $1" >/dev/ttyS0; sleep 5; done' announce "$address"

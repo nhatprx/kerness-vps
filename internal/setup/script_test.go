@@ -33,7 +33,7 @@ func TestScript(t *testing.T) {
 		return string(raw), err
 	}
 	create := map[string]any{"action": "create", "name": "vps", "folder": dir, "image": "u.vhd", "cd": "setup.iso", "pipe": `\\.\pipe\x`,
-		"mac": "00155D010401", "cpu": 16, "minGB": 2, "startupGB": 4, "maxGB": 24, "diskGB": 300}
+		"mac": "00155D010401", "cpu": 16, "minGB": 2, "startupGB": 4, "maxGB": 24, "diskGB": 300, "autoStart": "Start"}
 
 	got, err := do("other 00155D999999 /x\n", create, nil)
 	if err != nil {

@@ -32,11 +32,14 @@ users:
     shell: /bin/bash
     lock_passwd: true
     sudo: ALL=(ALL) NOPASSWD:ALL
-runcmd:
-  - mkdir -p /run/vps-setup
-  - mount -o ro /dev/disk/by-label/CIDATA /run/vps-setup
+runcmd: # lets go of the CD first, because Windows cannot take it out while it is in use
+  - install -d -m 700 /run/vps-cd /run/vps-setup
+  - mount -o ro /dev/disk/by-label/CIDATA /run/vps-cd
+  - cp /run/vps-cd/* /run/vps-setup/
+  - umount /run/vps-cd
+  - eject /dev/disk/by-label/CIDATA || true
   - sh /run/vps-setup/first-boot.sh
-  - umount /run/vps-setup
+  - rm -rf /run/vps-setup
 `
 
 // Seed is what makes a plain Ubuntu into the owner's VPS.

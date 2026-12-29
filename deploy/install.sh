@@ -53,5 +53,6 @@ systemctl daemon-reload
 install -m 755 "$here/vps-control" /usr/local/bin/vps-control
 install -d -m 700 -o "$user" -g "$(id -gn "$user")" /var/lib/vps-control
 systemctl enable -q vps-control
+sync # or a power cut in the next half minute leaves empty files behind
 # A little later, because this very session may come in through the dashboard's own tunnel. deploy.sh checks the result.
 systemd-run --quiet --collect --on-active=2 systemctl restart vps-control

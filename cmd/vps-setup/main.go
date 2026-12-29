@@ -108,19 +108,26 @@ func run(name string, resume, remove bool) error {
 			return err
 		}
 	}
-	facts, err := in.check(ctx, p)
+	facts, err := in.check(ctx)
 	if err != nil {
 		return err
 	}
 	if facts.HyperV {
+		// From here on the task has done its work, whatever happens next.
+		if err := errors.Join(in.do(ctx, request{Action: "ready"}, nil), in.forget(ctx)); err != nil {
+			return err
+		}
 		exists, err := in.exists(ctx, p.Name)
 		if err != nil {
 			return err
 		}
 		if exists {
 			_ = os.Remove(saved)
-			return errors.Join(in.forget(ctx), in.update(p))
+			return in.again(ctx, p)
 		}
+	}
+	if err := facts.roomFor(p); err != nil {
+		return err
 	}
 	if p.PasswordHash == "" {
 		fmt.Println("\nĐặt mật khẩu để vào dashboard. Hãy ghi lại, vì không có cách xem lại.")
@@ -140,10 +147,20 @@ func run(name string, resume, remove bool) error {
 		}
 		return in.enableHyperV(ctx)
 	}
-	if err := in.install(ctx, p, facts); err != nil {
-		return err
+	_ = os.Remove(saved)
+	return in.install(ctx, p, facts)
+}
+
+// again is for a computer that has this VPS already: finish an installation that broke off, or update.
+func (in installer) again(ctx context.Context, p plan) error {
+	if _, err := os.Stat(in.key(p, windowsKey)); err == nil {
+		fmt.Println("\nLần cài trước chưa xong. Đang làm tiếp…")
+		if err := in.do(ctx, request{Action: "start", Name: p.Name}, nil); err != nil {
+			return err
+		}
+		return in.finish(ctx, p)
 	}
-	return errors.Join(os.RemoveAll(saved), in.forget(ctx))
+	return in.update(ctx, p)
 }
 
 func newInstaller() (installer, error) {
@@ -156,7 +173,7 @@ func newInstaller() (installer, error) {
 		return installer{}, err
 	}
 	in := installer{filepath.Join(files, "VPS Control"), filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe")}
-	if err := privateDir(in.dir); err != nil {
+	if err := privateDir(in.dir, ""); err != nil {
 		return in, err
 	}
 	return in, os.WriteFile(in.script(), setup.Script, 0o600)
@@ -165,8 +182,9 @@ func newInstaller() (installer, error) {
 func (in installer) script() string { return filepath.Join(in.dir, "setup.ps1") }
 
 // privateDir gives a directory, and all that comes into it, to administrators and Windows itself only.
-func privateDir(path string) error {
-	acl, err := windows.SecurityDescriptorFromString("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+// more adds to who may use it.
+func privateDir(path, more string) error {
+	acl, err := windows.SecurityDescriptorFromString("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" + more)
 	if err != nil {
 		return err
 	}
@@ -180,7 +198,18 @@ func privateDir(path string) error {
 		return err
 	}
 	// Everybody may create folders here, so one that somebody else has prepared is not to be trusted.
-	existing, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	strange := fmt.Errorf("thư mục %s không phải do bộ cài này tạo. Hãy đổi tên hoặc xóa nó rồi chạy lại", path)
+	handle, err := windows.CreateFile(name, windows.READ_CONTROL|windows.WRITE_DAC|windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return errors.Join(strange, err)
+	}
+	defer windows.CloseHandle(handle)
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
+		return err
+	}
+	existing, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
 		return err
 	}
@@ -188,10 +217,16 @@ func privateDir(path string) error {
 	if err != nil {
 		return err
 	}
-	if !owner.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
-		return fmt.Errorf("thư mục %s không phải do bộ cài này tạo. Hãy đổi tên hoặc xóa nó rồi chạy lại", path)
+	isLink := info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0
+	isFolder := info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
+	if isLink || !isFolder || !owner.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
+		return strange
 	}
-	return nil
+	dacl, _, err := acl.DACL()
+	if err != nil {
+		return err
+	}
+	return windows.SetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
 }
 
 type request struct {
@@ -208,6 +243,7 @@ type request struct {
 	MinGB     int    `json:"minGB,omitempty"`
 	MaxGB     int    `json:"maxGB,omitempty"`
 	DiskGB    int    `json:"diskGB,omitempty"`
+	AutoStart string `json:"autoStart,omitempty"` // Start or Nothing
 }
 
 func (in installer) do(ctx context.Context, r request, into any) error {
@@ -229,11 +265,13 @@ type facts struct {
 	Virtualization bool   `json:"virtualization"`
 	HyperV         bool   `json:"hyperV"`
 	FreeDisk       int64  `json:"freeDisk"`
+	Cables         int    `json:"cables"`
+	OtherUser      bool   `json:"otherUser"`
 }
 
 func (f facts) memoryGB() int { return int((f.Memory + gigabyte/2) / gigabyte) }
 
-func (in installer) check(ctx context.Context, p plan) (facts, error) {
+func (in installer) check(ctx context.Context) (facts, error) {
 	fmt.Println("Đang kiểm tra máy…")
 	var f facts
 	if err := in.do(ctx, request{Action: "facts"}, &f); err != nil {
@@ -242,20 +280,26 @@ func (in installer) check(ctx context.Context, p plan) (facts, error) {
 	switch {
 	case strings.HasPrefix(f.Edition, "Core"):
 		return f, errors.New("bản Windows Home không có Hyper-V. Cần Windows Pro")
+	case f.OtherUser:
+		return f, errors.New("người đang dùng máy không phải quản trị viên. Hãy đăng nhập Windows bằng tài khoản quản trị viên rồi chạy lại")
 	case !f.Virtualization:
 		return f, errors.New("ảo hóa đang tắt trong BIOS. Hãy bật Intel VT-x hoặc AMD-V (SVM) trong BIOS rồi chạy lại")
 	case f.memoryGB() < leastMemory:
 		return f, fmt.Errorf("máy cần ít nhất %d GB RAM", leastMemory)
 	}
-	if exists := f.HyperV; exists {
-		if found, err := in.exists(ctx, p.Name); err != nil || found {
-			return f, err // an update needs no space for a new disk
-		}
-	}
-	if f.FreeDisk < leastDisk*gigabyte {
-		return f, fmt.Errorf("ổ đĩa Windows cần còn trống ít nhất %d GB", leastDisk)
-	}
 	return f, nil
+}
+
+// roomFor is asked only before a new VPS is made.
+func (f facts) roomFor(p plan) error {
+	switch {
+	case f.FreeDisk < leastDisk*gigabyte:
+		return fmt.Errorf("ổ đĩa Windows cần còn trống ít nhất %d GB", leastDisk)
+	case f.Cables == 0 && !p.isTrial():
+		// Over Wi-Fi most access points refuse a second computer, and Hyper-V's own network changes with every restart.
+		return errors.New("máy này chưa cắm dây mạng. Hãy cắm dây từ modem vào máy rồi chạy lại")
+	}
+	return nil
 }
 
 func (in installer) enableHyperV(ctx context.Context) error {
@@ -296,10 +340,18 @@ func (in installer) remove(ctx context.Context, name string) error {
 	if typed != name {
 		return errors.New("tên không khớp, không xóa gì")
 	}
-	folder := filepath.Join(in.dir, name)
-	if err := in.do(ctx, request{Action: "remove", Name: name, Folder: folder}, nil); err != nil {
+	p := plan{Name: name}
+	if err := in.do(ctx, request{Action: "remove", Name: name, Folder: in.folder(p)}, nil); err != nil {
 		return err
 	}
+	if err := errors.Join(os.RemoveAll(in.folder(p)), os.RemoveAll(in.key(p, ""))); err != nil {
+		return err
+	}
+	if !p.isTrial() {
+		if err := removeAgent(); err != nil {
+			return err
+		}
+	}
 	fmt.Println("Đã xóa.")
-	return os.RemoveAll(folder)
+	return nil
 }

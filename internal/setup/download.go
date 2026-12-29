@@ -17,25 +17,25 @@ const (
 	imageDir  = "https://cloud-images.ubuntu.com/releases/26.04/release/"
 	imageFile = "ubuntu-26.04-server-cloudimg-amd64.img"
 
-	attempts = 4
+	attempts = 5
+	pause    = 10 * time.Second
 	stalled  = time.Minute
 )
 
 // Download fetches Ubuntu from its makers and compares it with the checksum they publish.
 func Download(ctx context.Context, path string, progress func(done, total int64)) error {
-	want, err := checksum(ctx, imageDir+"SHA256SUMS", imageFile)
+	var want string
+	err := retry(func() (err error) {
+		want, err = checksum(ctx, imageDir+"SHA256SUMS", imageFile)
+		return err
+	})
 	if err != nil {
 		return err
 	}
 	if got, err := hashFile(path); err == nil && got == want {
 		return nil // from an earlier try
 	}
-	for range attempts {
-		if err = fetch(ctx, imageDir+imageFile, path, progress); err == nil {
-			break
-		}
-	}
-	if err != nil {
+	if err := retry(func() error { return fetch(ctx, imageDir+imageFile, path, progress) }); err != nil {
 		return fmt.Errorf("tải Ubuntu: %w", err)
 	}
 	got, err := hashFile(path)
@@ -46,6 +46,17 @@ func Download(ctx context.Context, path string, progress func(done, total int64)
 		return errors.Join(errors.New("file Ubuntu tải về không khớp mã kiểm tra. Hãy chạy lại"), os.Remove(path))
 	}
 	return nil
+}
+
+// retry gives the network time: right after Windows starts it may not be there yet.
+func retry(work func() error) error {
+	for try := 1; ; try++ {
+		err := work()
+		if err == nil || try == attempts {
+			return err
+		}
+		time.Sleep(pause)
+	}
 }
 
 func get(ctx context.Context, url string) (*http.Response, error) {

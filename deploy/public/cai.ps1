@@ -5,6 +5,11 @@
   $version = '@VERSION@'
   $sha256 = '@SHA256@'
   if (-not [Environment]::Is64BitOperatingSystem) { throw 'Windows 64-bit is required.' }
+  # 1 means that Smart App Control only lets signed programs start. These are not signed.
+  $control = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction SilentlyContinue
+  if ($control -and $control.VerifiedAndReputablePolicyState -eq 1) {
+    throw 'Smart App Control is on and blocks this installer. Turn it off in Windows Security > App & browser control > Smart App Control, then try again.'
+  }
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
   $program = Join-Path $env:TEMP 'vps-setup.exe'
   Write-Host 'Downloading VPS Control...'

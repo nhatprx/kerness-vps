@@ -11,13 +11,19 @@ $task = 'VPS Setup'
 function Get-Facts {
   $system = Get-CimInstance Win32_ComputerSystem
   $cpu = @(Get-CimInstance Win32_Processor)[0]
+  # Windows Home does not know the feature at all.
+  $state = Get-WindowsOptionalFeature -Online -FeatureName $feature -ErrorAction SilentlyContinue
+  $enabled = [bool]($state -and $state.State.ToString() -eq 'Enabled' -and (Get-Service vmms -ErrorAction SilentlyContinue))
   @{
     edition = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').EditionID
     memory = $system.TotalPhysicalMemory
     threads = $system.NumberOfLogicalProcessors
     # Once Hyper-V runs, Windows itself is a guest of it and the processor no longer reports the setting.
-    virtualization = [bool]($system.HypervisorPresent -or $cpu.VirtualizationFirmwareEnabled)
-    hyperV = (Get-WindowsOptionalFeature -Online -FeatureName $feature).State.ToString() -eq 'Enabled' -and [bool](Get-Service vmms -ErrorAction SilentlyContinue)
+    virtualization = [bool]($system.HypervisorPresent -or ($cpu.VirtualizationFirmwareEnabled -and -not $enabled))
+    hyperV = $enabled
+    cables = @(Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' }).Count
+    # Empty in a remote session. Otherwise it tells whether somebody else gave the administrator password.
+    otherUser = [bool]($system.UserName -and $system.UserName -ne [Security.Principal.WindowsIdentity]::GetCurrent().Name)
     freeDisk = (Get-PSDrive $env:SystemDrive.Substring(0, 1)).Free
   }
 }
@@ -35,7 +41,7 @@ function New-Vps {
   Set-VMProcessor -VM $vm -Count $request.cpu
   Set-VMMemory -VM $vm -DynamicMemoryEnabled $true -MinimumBytes ([int64]$request.minGB * 1GB) -MaximumBytes ([int64]$request.maxGB * 1GB) -Buffer 20
   # The VPS runs whenever Windows does. A checkpoint would quietly eat the disk.
-  Set-VM -VM $vm -AutomaticStartAction Start -AutomaticStopAction ShutDown -CheckpointType Disabled
+  Set-VM -VM $vm -AutomaticStartAction $request.autoStart -AutomaticStopAction ShutDown -CheckpointType Disabled
   Set-VMFirmware -VM $vm -EnableSecureBoot On -SecureBootTemplate 'MicrosoftUEFICertificateAuthority'
   # The usual address keeps the settings in the modem valid after a new installation.
   $mac = $request.mac
@@ -72,11 +78,19 @@ try {
     'forget' { Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue }
     'exists' { $result = [bool](Get-VM | Where-Object { $_.Name -eq $request.name }) }
     'create' { New-Vps }
-    'start' { Start-VM -VM (Get-Vps) }
+    'start' { $vm = Get-Vps; if ($vm.State -eq 'Off') { Start-VM -VM $vm } }
+    'ready' {
+      # Right after Windows starts, Hyper-V takes a while.
+      for ($try = 1; ; $try++) {
+        try { Get-VM | Out-Null; break } catch { if ($try -ge 40) { throw } }
+        Start-Sleep -Seconds 3
+      }
+    }
     'eject' {
-      $vm = Get-Vps
-      Get-VMDvdDrive -VM $vm | Remove-VMDvdDrive
-      if ($vm.State -eq 'Off') { Set-VMComPort -VM $vm -Number 1 -Path $null }
+      for ($try = 1; ; $try++) {
+        try { Get-VMDvdDrive -VM (Get-Vps) | Remove-VMDvdDrive; break } catch { if ($try -ge 10) { throw } }
+        Start-Sleep -Seconds 3
+      }
     }
     'awake' { powercfg.exe /change standby-timeout-ac 0; powercfg.exe /change hibernate-timeout-ac 0 }
     'remove' {

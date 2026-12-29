@@ -147,6 +147,44 @@ func TestGoingBackNeverShortensHowLongBackupsStay(t *testing.T) {
 	}
 }
 
+// The owner of the lost VPS may have changed the number since.
+func TestAnOlderCopyDoesNotTellHowLongCopiesStay(t *testing.T) {
+	f, calls := newVPS(t, `[{"id":"OLDER","time":"2026-01-29T03:00:00Z","tags":["folder:dashboard"],"paths":["/old"]},`+oldCopy[1:])
+	saveOld(t, f, settings{Settings: Settings{Time: "03:00", SnapshotDays: 7, CopyDays: 30}, Target: &target{Confirmed: true}})
+	if err := f.RestoreFolder(t.Context(), dashboardFolder, "", "OLDER"); err != nil || !strings.Contains(calls(), "OLDER") {
+		t.Fatalf("Restored %q, %v", calls(), err)
+	}
+	if !f.current().Target.KeepAll {
+		t.Fatal("It would delete what is older than 30 days")
+	}
+	saveOld(t, f, settings{Settings: yearly, Target: &target{Confirmed: true}})
+	if err := f.RestoreEverything(t.Context()); err != nil || f.current().Target.KeepAll || f.current().Settings != yearly {
+		t.Fatalf("Restore returned %v, and the settings are %+v", err, f.current())
+	}
+}
+
+func TestARestoreDoesNotShortenWhatWasChosenBefore(t *testing.T) {
+	f, _ := newVPS(t, oldCopy)
+	f.settings.SnapshotDays, f.settings.CopyDays = 60, 500 // before the place was connected
+	if err := f.RestoreEverything(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.current(); got.SnapshotDays != 60 || got.CopyDays != 500 || got.Target.KeepAll {
+		t.Fatalf("The settings are %+v", got)
+	}
+}
+
+// The number of days is about the new place, and says nothing about the one before.
+func TestUpkeepLeavesAPlaceAloneThatWasLeft(t *testing.T) {
+	f, calls := newVPS(t, oldCopy)
+	before := *f.current().Target
+	before.Waiting = false
+	f.settings.Target = &target{repository: repository{Endpoint: "https://s3.example.com", Bucket: "new"}, Confirmed: true}
+	if f.upkeep(t.Context(), before); calls() != "" {
+		t.Fatalf("It ran %q", calls())
+	}
+}
+
 // firstRoundKeepsOldCopies is for the moment after the wait. Next to a new copy, forget can delete all those of the lost VPS.
 func firstRoundKeepsOldCopies(t *testing.T, f *fixture, calls func() string) {
 	t.Helper()

@@ -434,11 +434,14 @@ func (m *Manager) upkeep(ctx context.Context, t target) {
 		m.mu.Lock()
 		days, now := m.settings.CopyDays, m.settings.Target
 		m.mu.Unlock()
+		if now == nil || now.repository != t.repository || now.Waiting { // the number of days is about another place
+			return errInterrupted
+		}
 		// Counted from the newest copy of each project, so the copies of a deleted project stay.
 		// A rule at the place may protect files that are not old enough, such as those of an interrupted copy. They go
 		// some other week.
 		command := []string{"forget", "--host", host, "--group-by", "host,tags", "--keep-within", strconv.Itoa(days) + "d", "--keep-last", "1", "--prune"}
-		if now != nil && now.KeepAll {
+		if now.KeepAll {
 			command = []string{"prune"} // only what no copy needs
 		}
 		if err := forget.run(ctx, false, nil, command...); err != nil && !isProtected(err) {

@@ -155,7 +155,11 @@ func (m *Manager) RestoreFolder(ctx context.Context, name, snapshot, id string) 
 			return refuse("This snapshot does not exist")
 		}
 		err := f.Restore(ctx, 0, nil, func(context.Context) error {
-			return errors.Join(os.RemoveAll(f.Path), os.CopyFS(f.Path, os.DirFS(filepath.Join(m.ownDir(), snapshot))))
+			if err := errors.Join(os.RemoveAll(f.Path), os.CopyFS(f.Path, os.DirFS(filepath.Join(m.ownDir(), snapshot)))); err != nil {
+				return err
+			}
+			m.takeSchedule(f.Path, false)
+			return nil
 		})
 		if err != nil {
 			return err
@@ -181,7 +185,12 @@ func (m *Manager) restoreFolder(ctx context.Context, f Folder, id string) error 
 			if err := errors.Join(os.RemoveAll(f.Path), os.Mkdir(f.Path, 0o700)); err != nil {
 				return err
 			}
-			return m.restic(t.repository).run(ctx, true, nil, "restore", c.ID+":"+c.path, "--target", f.Path)
+			if err := m.restic(t.repository).run(ctx, true, nil, "restore", c.ID+":"+c.path, "--target", f.Path); err != nil {
+				return err
+			}
+			last, err := m.find(c.subject, "")
+			m.takeSchedule(f.Path, err == nil && last.ID == c.ID)
+			return nil
 		})
 		if err != nil {
 			return err

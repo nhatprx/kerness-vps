@@ -152,10 +152,13 @@ type Manager struct {
 	turn turn
 }
 
+// defaults are nobody's choice.
+var defaults = Settings{Time: "03:00", SnapshotDays: 7, CopyDays: 30}
+
 func New(parts Parts) (*Manager, error) {
 	m := &Manager{Parts: parts, program: Program, worker: &unitWorker{dir: parts.Dir}, used: used, wait: 2 * time.Minute, started: time.Now(), raised: map[alertKey]bool{}, turn: newTurn()}
 	m.Folders = append([]Folder{m.dashboard()}, parts.Folders...)
-	m.settings.Settings = Settings{Time: "03:00", SnapshotDays: 7, CopyDays: 30}
+	m.settings.Settings = defaults
 	if err := errors.Join(parts.Store.Backups(&m.settings), parts.Store.BackupResults(&m.results)); err != nil {
 		return nil, err
 	}
@@ -227,7 +230,9 @@ func (m *Manager) SaveSettings(s Settings) error {
 
 // takeOver brings back the schedule from the dashboard settings in dir, but never the place. Going back must not delete
 // anything: backups are only kept for a shorter time than now when nobody has chosen that here yet, but somebody had there.
-func (m *Manager) takeOver(dir string) error {
+//
+// isLast says that this is the newest copy at the place. An older one does not tell how long copies were kept in the end.
+func (m *Manager) takeOver(dir string, isLast bool) error {
 	var saved settings
 	if err := m.Store.BackupsIn(filepath.Join(dir, databaseFile), &saved); err != nil {
 		return err
@@ -239,17 +244,23 @@ func (m *Manager) takeOver(dir string) error {
 	if err := old.check(); err != nil {
 		return err
 	}
-	isAgeKnown := saved.Target != nil && !saved.Target.KeepAll
+	isAgeKnown := isLast && saved.Target != nil && !saved.Target.KeepAll
 	return m.save(func(now *settings) {
-		old.Zone = cmp.Or(old.Zone, now.Zone)
+		next := old
+		next.Zone = cmp.Or(old.Zone, now.Zone)
+		next.SnapshotDays, next.CopyDays = max(old.SnapshotDays, now.SnapshotDays), max(old.CopyDays, now.CopyDays)
 		if t := now.Target; t != nil && t.KeepAll && isAgeKnown {
 			known := *t
 			known.KeepAll = false
 			now.Target = &known
-		} else {
-			old.SnapshotDays, old.CopyDays = max(old.SnapshotDays, now.SnapshotDays), max(old.CopyDays, now.CopyDays)
+			if now.SnapshotDays == defaults.SnapshotDays {
+				next.SnapshotDays = old.SnapshotDays
+			}
+			if now.CopyDays == defaults.CopyDays {
+				next.CopyDays = old.CopyDays
+			}
 		}
-		now.Settings = old
+		now.Settings = next
 	})
 }
 

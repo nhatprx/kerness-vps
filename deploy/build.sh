@@ -38,7 +38,7 @@ build() {
   GOOS=$2 GOARCH=$3 go build -trimpath -buildvcs=false -ldflags="-s -w -X vps-control/internal/release.Version=$version" -o "$4" "./cmd/$1"
   # The licences of others want to be told with the program. One that is missing here is a new library.
   for module in $(go version -m "$4" | awk '$1 == "dep" { print $2 }'); do
-    grep -qF "## $module" THIRD_PARTY_NOTICES.md || { echo "$module is not in THIRD_PARTY_NOTICES.md" >&2; exit 1; }
+    grep -qxF "## $module" THIRD_PARTY_NOTICES.md || { echo "$module is not in THIRD_PARTY_NOTICES.md" >&2; exit 1; }
   done
 }
 # pack FILE FOLDER: nothing about this computer or the time gets into it. Windows has no modes, so all are the same.
@@ -91,4 +91,7 @@ for system in windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 d
 done
 
 ! wanted THIRD_PARTY_NOTICES.md || cp THIRD_PARTY_NOTICES.md "$out/"
+for file in $only; do
+  [ -f "$out/$file" ] || { echo "There is no $file in a release" >&2; exit 1; }
+done
 echo "Version $version is in $out"

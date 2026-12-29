@@ -197,7 +197,7 @@ File của kho S3 nằm trong `/var/lib/vps-control-storage`. Dữ liệu nằm 
 
 VPS tự xem có phiên bản mới không, 6 giờ một lần, và báo trong *Events*. Nó không tự cài. Khi bạn bấm *Update* ở trang *Settings*:
 
-- Dashboard ngừng, thường chưa tới một phút, rồi bạn đăng nhập lại. Terminal, SSH và Agent Pool đi qua dashboard bị ngắt. Project vẫn chạy. Web tĩnh và file của kho S3 không bị ngắt, hoặc chỉ một lát khi chính phần đó đổi.
+- Dashboard ngừng, thường chưa tới một phút, rồi bạn đăng nhập lại. Terminal, SSH và Agent Pool đi qua dashboard bị ngắt. Project vẫn chạy. Web tĩnh ngắt khoảng một giây. Tên miền của project và kho S3 chỉ ngắt một lát khi chính phần đó có thay đổi.
 - Khi VPS đang tạo hay đổi một project, đang build web tĩnh hoặc đang cài Agent Pool thì phải chờ xong mới cập nhật được.
 - VPS thử phiên bản mới khoảng 10 giây. Nếu nó không chạy, không trả lời, hoặc mất điện giữa chừng, VPS tự quay về phiên bản cũ cùng dữ liệu cũ. Từ khi bấm *Update* tới khi xong, dashboard không nhận thay đổi nào, nên không có gì bị mất. Chỉ số liệu và nhật ký trong lúc thử là không giữ lại.
 - Gói phần mềm Ubuntu mà phiên bản mới đã cài thêm thì không bị gỡ khi quay về.

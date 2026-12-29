@@ -144,14 +144,7 @@ func (r root) apply(ctx context.Context, version string) error {
 	if err := r.replaceDashboard(ctx, version, user, enter); err != nil {
 		log.Printf("Going back to %s: %v", r.installed, err)
 		s.Error = err.Error()
-		if err := r.undo(ctx, s); err != nil {
-			return err
-		}
-		unlock() // the owner may try again already
-		if err := r.works(ctx, r.installed); err != nil {
-			return fmt.Errorf("The old version is back, but does not work: %w", err)
-		}
-		return nil
+		return r.undo(ctx, s)
 	}
 	if err := r.finish(); err != nil {
 		return err

@@ -3,50 +3,17 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
 	"time"
 
+	"vps-control/internal/accounts"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
+	"vps-control/internal/tunnel"
 )
-
-func (s *server) login(w http.ResponseWriter, r *http.Request) (any, error) {
-	var in struct {
-		Password string `json:"password"`
-	}
-	if err := decode(r, &in); err != nil {
-		return nil, err
-	}
-	token, justLocked, err := s.sessions.login(in.Password)
-	if justLocked {
-		s.Monitor.Event(store.Auth, "Locked sign-in for a short time after too many wrong passwords", false)
-	}
-	var locked lockedError
-	if errors.As(err, &locked) {
-		return nil, failure{http.StatusTooManyRequests, err.Error()}
-	}
-	if err != nil {
-		return nil, failure{http.StatusUnauthorized, err.Error()}
-	}
-	s.Monitor.Event(store.Auth, "Signed in to the dashboard", true)
-	http.SetCookie(w, sessionCookie(token, int(sessionLife.Seconds())))
-	return nil, nil
-}
-
-func (s *server) logout(w http.ResponseWriter, r *http.Request) (any, error) {
-	currentSession(r).end()
-	http.SetCookie(w, sessionCookie("", -1))
-	return nil, nil
-}
-
-// sessionCookie is not marked Secure: the browser sees plain HTTP, and WireGuard does the encryption.
-func sessionCookie(value string, maxAge int) *http.Cookie {
-	return &http.Cookie{Name: cookieName, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteStrictMode}
-}
 
 func (s *server) snapshot(http.ResponseWriter, *http.Request) (any, error) {
 	return s.Monitor.Snapshot()
@@ -55,22 +22,43 @@ func (s *server) history(_ http.ResponseWriter, r *http.Request) (any, error) {
 	return s.Store.History(r.FormValue("range"), time.Now())
 }
 func (s *server) events(http.ResponseWriter, *http.Request) (any, error) { return s.Store.Events() }
+
+// deviceView shows the name of the person, not the ID.
+type deviceView struct {
+	tunnel.Device
+	Person string `json:"person"`
+}
+
 func (s *server) devices(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return s.Network.Devices(r.Context(), r.RemoteAddr)
+	devices, err := s.Network.Devices(r.Context(), r.RemoteAddr)
+	if err != nil {
+		return nil, err
+	}
+	list := []deviceView{}
+	for _, d := range devices {
+		p, _ := s.Accounts.Find(d.Person)
+		list = append(list, deviceView{d, p.Name})
+	}
+	return list, nil
 }
 
 func (s *server) addDevice(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
-		Name string `json:"name"`
+		Name   string `json:"name"`
+		Person string `json:"person"` // the ID
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	file, err := s.Network.AddDevice(in.Name)
+	p, ok := s.Accounts.Find(in.Person)
+	if !ok {
+		return nil, accounts.ErrNoPerson
+	}
+	file, err := s.Network.AddDevice(p.ID, in.Name)
 	if err != nil {
 		return nil, err
 	}
-	s.Monitor.Event(store.Auth, "Added device "+in.Name, true)
+	s.event(r, store.Auth, "Added device "+in.Name+" of "+p.Name, true)
 	return map[string]string{"file": file}, nil
 }
 
@@ -88,7 +76,10 @@ func (s *server) removeDevice(_ http.ResponseWriter, r *http.Request) (any, erro
 	if err := s.Network.RemoveDevice(name); err != nil {
 		return nil, err
 	}
-	s.Monitor.Event(store.Auth, "Deleted device "+name, true)
+	// Its address can go to another device now, which must not get what was still open.
+	s.sessions.endWhere(func(one session) bool { return one.device == name })
+	s.requests.checkAgain()
+	s.event(r, store.Auth, "Deleted device "+name, true)
 	return nil, nil
 }
 
@@ -111,7 +102,7 @@ func (s *server) setDynDNS(w http.ResponseWriter, r *http.Request) (any, error) 
 	if in.Name != "" {
 		message = "Turned on Auto-update IP for " + in.Name
 	}
-	s.Monitor.Event(store.Auth, message, true)
+	s.event(r, store.Auth, message, true)
 	return s.dynDNS(w, r)
 }
 
@@ -131,7 +122,7 @@ func (s *server) setEndpoint(w http.ResponseWriter, r *http.Request) (any, error
 	if err := s.Network.SetEndpoint(in.Endpoint); err != nil {
 		return nil, err
 	}
-	s.Monitor.Event(store.Auth, "Changed the VPS address to "+s.Network.Endpoint(), true)
+	s.event(r, store.Auth, "Changed the VPS address to "+s.Network.Endpoint(), true)
 	return s.endpoint(w, r)
 }
 
@@ -164,7 +155,7 @@ func (s *server) logged(r *http.Request, label string, work func(context.Context
 	if err != nil {
 		label += ": " + err.Error()
 	}
-	s.Monitor.Event(store.Action, label, err == nil)
+	s.event(r, store.Action, label, err == nil)
 	return err
 }
 
@@ -304,7 +295,7 @@ func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) (any, erro
 			return nil, err
 		}
 	}
-	s.Monitor.Event(store.Action, "Saved settings", true)
+	s.event(r, store.Action, "Saved settings", true)
 	go s.Monitor.CheckSites(s.sessions.base)
 	return s.settings(w, r)
 }

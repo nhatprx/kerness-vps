@@ -1,0 +1,499 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"vps-control/internal/accounts"
+	"vps-control/internal/host"
+	"vps-control/internal/tunnel"
+)
+
+type sample struct{ pattern, method, path string }
+
+var wildcard = regexp.MustCompile(`\{(\w+)\}`)
+
+// routes makes one request for each route that is really registered.
+func (f *fixture) routes() []sample {
+	var list []sample
+	for pattern := range f.server.routes().routes {
+		method, path, _ := strings.Cut(pattern, " ")
+		path = wildcard.ReplaceAllStringFunc(path, func(name string) string {
+			switch name {
+			case "{project}":
+				return "bank"
+			case "{person}":
+				return "m-none"
+			}
+			return "ipad"
+		})
+		list = append(list, sample{pattern, method, path})
+	}
+	slices.SortFunc(list, func(a, b sample) int { return strings.Compare(a.pattern, b.pattern) })
+	// What ends the session comes last.
+	last := slices.IndexFunc(list, func(r sample) bool { return r.pattern == "POST /api/logout" })
+	list = append(slices.Delete(list, last, last+1), sample{"POST /api/logout", "POST", "/api/logout"})
+	return list
+}
+
+// as returns the same server seen by another person, whose connections come from their own device.
+func (f *fixture) as(caller tunnel.Caller) *fixture {
+	other := *f
+	transport := f.client.Transport.(*http.Transport).Clone()
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := new(net.Dialer).DialContext(ctx, network, address)
+		if err == nil {
+			f.network.mu.Lock()
+			f.network.callers[conn.LocalAddr().String()] = caller
+			f.network.mu.Unlock()
+		}
+		return conn, err
+	}
+	f.t.Cleanup(transport.CloseIdleConnections)
+	other.client = &http.Client{Transport: transport}
+	other.client.Jar, _ = cookiejar.New(nil)
+	return &other
+}
+
+const memberPassword = "the password of a member"
+
+// newMember signs somebody in on their own device "NAME-pc", with a password of their own. f is the owner.
+func (f *fixture) newMember(name, rights string) (member *fixture, id string) {
+	f.t.Helper()
+	var made struct{ ID, Password string }
+	if err := json.Unmarshal([]byte(f.expect(200, "POST", "/api/people", fmt.Sprintf(`{"name":%q}`, name))), &made); err != nil {
+		f.t.Fatal(err)
+	}
+	device := name + "-pc"
+	f.expect(200, "POST", "/api/devices", fmt.Sprintf(`{"name":%q,"person":%q}`, device, made.ID))
+	f.expect(200, "PUT", "/api/people/"+made.ID+"/rights", rights)
+	member = f.as(tunnel.Caller{Device: device, Person: made.ID})
+	member.expect(200, "POST", "/api/login", memberLogin(name, made.Password))
+	member.expect(200, "PUT", "/api/me/password", fmt.Sprintf(`{"current":%q,"password":%q}`, made.Password, memberPassword))
+	return member, made.ID
+}
+
+func memberLogin(name, password string) string {
+	return fmt.Sprintf(`{"name":%q,"password":%q}`, name, password)
+}
+
+// openToMembers are the only routes that a member without any right can use. Whatever is added to it must leave out
+// what the visitor may not see.
+var openToMembers = []string{
+	"GET /api/domains", "GET /api/me", "GET /api/projects", "POST /api/logout", "PUT /api/me/password",
+}
+
+func TestEveryRouteNeedsASession(t *testing.T) {
+	f := newServer(t)
+	for _, r := range f.routes() {
+		f.expect(401, r.method, r.path, "{}")
+		// The same path with the first letter percent-encoded: /%61pi/... and /%77s/...
+		f.expect(401, r.method, fmt.Sprintf("/%%%x%s", r.path[1], r.path[2:]), "{}")
+	}
+	f.expect(401, "GET", "/api/no-such-route", "")
+	for _, path := range []string{"/ws/live", "/%77s/live", "/ws/terminal", "/%77s/terminal", "/ws/projects/shop/terminal"} {
+		if _, res, err := f.dial(path, f.url); err == nil || res == nil || res.StatusCode != 401 {
+			t.Errorf("websocket %s: err = %v, want a 401", path, err)
+		}
+	}
+	req := f.request("GET", "/api/snapshot", "")
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: "forged"})
+	if res, _ := f.send(req); res.StatusCode != 401 {
+		t.Errorf("forged cookie = %d, want 401", res.StatusCode)
+	}
+	if got := f.machine.recorded(); len(got) != 0 {
+		t.Errorf("actions ran without a session: %q", got)
+	}
+	if got := f.expect(200, "GET", "/", ""); got != "the page" {
+		t.Errorf("the login page is not public: %q", got)
+	}
+}
+
+func TestEveryRouteRefusesMembersByDefault(t *testing.T) {
+	f := newLoggedInServer(t)
+	lan, _ := f.newMember("lan", `{"shop":"manage","blog":"view"}`)
+	f.machine.actions = nil
+	routes := f.routes()
+	if len(routes) < 40 {
+		t.Fatalf("only %d routes", len(routes))
+	}
+	for _, r := range routes { // they are about the project bank, or about none
+		if slices.Contains(openToMembers, r.pattern) {
+			continue
+		}
+		lan.expect(403, r.method, r.path, "{}")
+	}
+	if got := f.machine.recorded(); len(got) != 0 {
+		t.Errorf("refused requests did %q", got)
+	}
+	// The other way around: the owner gets through everywhere, so none of the above failed for another reason.
+	for _, r := range routes {
+		if strings.HasPrefix(r.path, "/ws/") {
+			continue
+		}
+		if res, body := f.send(f.request(r.method, r.path, "{}")); slices.Contains([]int{401, 403, 404, 405}, res.StatusCode) {
+			t.Errorf("the owner at %s = %d %s", r.pattern, res.StatusCode, body)
+		}
+	}
+}
+
+func TestRouteWithoutARuleRefusesEverybody(t *testing.T) {
+	f := newLoggedInServer(t)
+	rt := f.server.newRouter()
+	rt.handle("GET /api/forgotten", nil, text("secret"))
+	r := httptest.NewRequest("GET", "/api/forgotten", nil)
+	r.AddCookie(f.client.Jar.Cookies(f.request("GET", "/", "").URL)[0])
+	w := httptest.NewRecorder()
+	rt.mux.ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Errorf("the owner at a route without a rule = %d %s", w.Code, w.Body)
+	}
+}
+
+func TestMemberOnTheirProjects(t *testing.T) {
+	useShell(t)
+	f := newLoggedInServer(t)
+	lan, _ := f.newMember("lan", `{"shop":"manage","blog":"view"}`)
+	f.machine.actions = nil
+
+	list := lan.expect(200, "GET", "/api/projects", "") + lan.expect(200, "GET", "/api/domains", "") + lan.expect(200, "GET", "/api/me", "")
+	for _, secret := range []string{"bank", "77"} {
+		if strings.Contains(list, secret) {
+			t.Errorf("a member sees %q in %s", secret, list)
+		}
+	}
+	for _, own := range []string{`"name":"shop"`, `"name":"blog"`, "shop.example.com", `"isOwner":false`} {
+		if !strings.Contains(list, own) {
+			t.Errorf("%s is missing in %s", own, list)
+		}
+	}
+	lan.expect(200, "POST", "/api/projects/shop/state", `{"verb":"restart"}`)
+	lan.expect(200, "PUT", "/api/projects/shop/domains/a.example.com", `{"port":80}`)
+	lan.expect(200, "DELETE", "/api/projects/shop/domains/a.example.com", "")
+	lan.expect(403, "PUT", "/api/projects/shop/domains/a.example.com", `{"port":80,"token":"their-own"}`)
+	want := []string{"restart shop\n", "domain {a.example.com shop 80}\n", "remove domain shop a.example.com\n"}
+	if got := f.machine.recorded(); !slices.Equal(got, want) {
+		t.Errorf("did %q, want %q", got, want)
+	}
+	for _, r := range [][3]string{
+		{"POST", "/api/projects/blog/state", `{"verb":"stop"}`}, {"PUT", "/api/projects/blog/domains/a.example.com", `{"port":80}`},
+		{"PUT", "/api/projects/shop", `{"cpu":8,"memoryGB":2,"diskGB":20}`}, {"DELETE", "/api/projects/shop", `{"confirm":"shop"}`},
+		{"POST", "/api/projects/%73hop%2F..%2Fbank/state", `{"verb":"stop"}`}, {"POST", "/api/projects/missing/state", `{"verb":"stop"}`},
+	} {
+		lan.expect(403, r[0], r[1], r[2])
+	}
+	for _, path := range []string{"/ws/live", "/ws/terminal", "/ws/terminal?project=shop", "/ws/projects/bank/terminal", "/ws/projects/blog/terminal?project=shop"} {
+		if _, res, err := lan.dial(path, f.url); err == nil || res == nil || res.StatusCode != 403 {
+			t.Errorf("a member at %s: %v, want a 403", path, err)
+		}
+	}
+	lan.openShell("shop")
+	var events []struct{ Message, Person string }
+	if err := json.Unmarshal([]byte(f.expect(200, "GET", "/api/events", "")), &events); err != nil {
+		t.Fatal(err)
+	}
+	if e := events[0]; e.Message != "Opened terminal in project shop" || e.Person != "lan" {
+		t.Errorf("the event is %+v", e)
+	}
+}
+
+// openShell opens a terminal in a project and waits until it runs.
+func (f *fixture) openShell(project string) *websocket.Conn {
+	f.t.Helper()
+	ctx, cancel := context.WithTimeout(f.t.Context(), 10*time.Second)
+	defer cancel()
+	conn := f.mustDial("/ws/projects/" + project + "/terminal")
+	write(f.t, ctx, conn, message{Type: "size", Cols: 80, Rows: 24})
+	if _, out, err := conn.Read(ctx); err != nil || !strings.Contains(string(out), "shell of "+project) {
+		f.t.Fatalf("no shell: %q, %v", out, err)
+	}
+	return conn
+}
+
+func TestLosingARightEndsTheTerminal(t *testing.T) {
+	useShell(t)
+	for name, change := range map[string]func(f *fixture, id string){
+		"less rights":    func(f *fixture, id string) { f.expect(200, "PUT", "/api/people/"+id+"/rights", `{"shop":"view"}`) },
+		"disabled":       func(f *fixture, id string) { f.expect(200, "PUT", "/api/people/"+id+"/state", `{"disabled":true}`) },
+		"password reset": func(f *fixture, id string) { f.expect(200, "POST", "/api/people/"+id+"/password", "") },
+		"signed out":     func(f *fixture, id string) { f.expect(200, "POST", "/api/people/"+id+"/sign-out", "") },
+		"removed":        func(f *fixture, id string) { f.expect(200, "DELETE", "/api/people/"+id, "") },
+		"device deleted": func(f *fixture, _ string) { f.expect(200, "DELETE", "/api/devices/lan-pc", "") },
+		"project deleted": func(f *fixture, _ string) {
+			f.expect(200, "DELETE", "/api/projects/shop", `{"confirm":"shop"}`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newLoggedInServer(t)
+			lan, id := f.newMember("lan", `{"shop":"manage"}`)
+			minh, _ := f.newMember("minh", `{"blog":"manage"}`)
+			theirs, other := lan.openShell("shop"), minh.openShell("blog")
+			change(f, id)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			if _, err := readAll(ctx, theirs); ctx.Err() != nil {
+				t.Errorf("the terminal is still open: %v", err)
+			}
+			if _, res, err := lan.dial("/ws/projects/shop/terminal", f.url); err == nil || res == nil || (res.StatusCode != 401 && res.StatusCode != 403) {
+				t.Errorf("a new terminal: %v", err)
+			}
+			write(t, ctx, other, message{Type: "data", Data: "still here\n"})
+			if _, _, err := other.Read(ctx); err != nil {
+				t.Errorf("the terminal of somebody else ended: %v", err)
+			}
+			f.expect(200, "GET", "/api/snapshot", "")
+		})
+	}
+}
+
+func TestDisabledPersonIsOut(t *testing.T) {
+	f := newLoggedInServer(t)
+	lan, id := f.newMember("lan", `{"shop":"manage"}`)
+	f.expect(200, "PUT", "/api/people/"+id+"/state", `{"disabled":true}`)
+	for _, path := range []string{"/", "/api/projects", tunnel.AddressesPath} {
+		lan.expect(403, "GET", path, "")
+	}
+	lan.expect(403, "POST", "/api/login", memberLogin("lan", memberPassword))
+	f.expect(400, "PUT", "/api/people/"+id+"/state", `{}`)
+	f.expect(200, "PUT", "/api/people/"+id+"/state", `{"disabled":false}`)
+	lan.expect(401, "GET", "/api/projects", "") // the old session does not come back
+	lan.expect(200, "POST", "/api/login", memberLogin("lan", memberPassword))
+	lan.expect(200, "GET", "/api/projects", "")
+}
+
+func TestPortsForTheOwnerOnly(t *testing.T) {
+	f := newLoggedInServer(t)
+	lan, id := f.newMember("lan", `{"shop":"manage"}`)
+	cookies := map[string]*http.Cookie{}
+	for who, one := range map[string]*fixture{"owner": f, "lan": lan} {
+		cookies[who] = one.client.Jar.Cookies(f.request("GET", "/", "").URL)[0]
+	}
+	f.network.callers["10.213.77.9:1"] = tunnel.Caller{Device: "lan-pc", Person: id}
+	status := func(h http.Handler, device, cookie string) int {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Host, r.RemoteAddr = tunnel.LocalPool, device
+		r.AddCookie(cookies[cookie])
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	const owners, members = "10.213.77.2:1", "10.213.77.9:1"
+	for _, tc := range []struct {
+		device, cookie string
+		ui, api        int
+	}{
+		{owners, "owner", 200, 200},
+		{owners, "lan", 401, 200}, // the API has its own key, and no sessions
+		{members, "lan", 403, 403},
+		{members, "owner", 403, 403},
+	} {
+		if ui, api := status(f.sites.PoolUI, tc.device, tc.cookie), status(f.sites.PoolAPI, tc.device, tc.cookie); ui != tc.ui || api != tc.api {
+			t.Errorf("%s with the cookie of %s = %d and %d, want %d and %d", tc.device, tc.cookie, ui, api, tc.ui, tc.api)
+		}
+	}
+	if _, res, err := lan.dial(host.Path, ""); err == nil || res == nil || res.StatusCode != 404 {
+		t.Errorf("a member reached the agent's endpoint: %v", err)
+	}
+}
+
+// A key file opens the account of its own person only, and a stolen cookie is worth nothing on another device.
+func TestDeviceAndPersonBelongTogether(t *testing.T) {
+	f := newLoggedInServer(t)
+	_, lanID := f.newMember("lan", `{"shop":"manage"}`)
+	minh, id := f.newMember("minh", `{}`)
+	f.expect(200, "POST", "/api/devices", fmt.Sprintf(`{"name":"minh-phone","person":%q}`, id))
+	phone := f.as(tunnel.Caller{Device: "minh-phone", Person: id})
+
+	for name, body := range map[string]string{
+		"the owner":     memberLogin(accounts.Owner, password),
+		"without name":  loginBody(password),
+		"somebody else": memberLogin("minh", memberPassword),
+		"nobody":        memberLogin("nobody", memberPassword),
+	} {
+		if got := f.as(tunnel.Caller{Device: "lan-pc", Person: lanID}).expect(401, "POST", "/api/login", body); !strings.Contains(got, "Wrong name or password") {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+	f.expect(401, "POST", "/api/login", memberLogin("lan", memberPassword))
+
+	at := f.request("GET", "/", "").URL
+	for who, cookies := range map[string][]*http.Cookie{"owner": f.client.Jar.Cookies(at), "minh": minh.client.Jar.Cookies(at)} {
+		phone.client.Jar, _ = cookiejar.New(nil)
+		phone.client.Jar.SetCookies(at, cookies)
+		if got := phone.expect(401, "GET", "/api/me", ""); strings.Contains(got, "name") {
+			t.Errorf("the cookie of %s: %s", who, got)
+		}
+	}
+	if got := f.expect(200, "GET", "/api/login", "") + phone.expect(200, "GET", "/api/login", ""); got != "{\"asksName\":false}\n{\"asksName\":true}\n" {
+		t.Errorf("sign-in pages: %s", got)
+	}
+}
+
+func TestTemporaryPassword(t *testing.T) {
+	f := newLoggedInServer(t)
+	lan, id := f.newMember("lan", `{"shop":"manage"}`)
+	var reset struct{ Password string }
+	if err := json.Unmarshal([]byte(f.expect(200, "POST", "/api/people/"+id+"/password", "")), &reset); err != nil {
+		t.Fatal(err)
+	}
+	lan.expect(401, "POST", "/api/login", memberLogin("lan", memberPassword))
+	lan.expect(200, "POST", "/api/login", memberLogin("lan", reset.Password))
+	for _, r := range lan.routes() {
+		if r.path == "/api/me" || r.path == "/api/me/password" || r.path == "/api/logout" {
+			continue
+		}
+		lan.expect(403, r.method, strings.Replace(r.path, "bank", "shop", 1), "{}")
+	}
+	change := func(status int, current, next string) {
+		t.Helper()
+		lan.expect(status, "PUT", "/api/me/password", fmt.Sprintf(`{"current":%q,"password":%q}`, current, next))
+	}
+	change(400, "wrong", memberPassword)
+	change(400, reset.Password, "short")
+	change(400, reset.Password, reset.Password)
+	change(200, reset.Password, memberPassword)
+	lan.expect(200, "GET", "/api/projects", "")
+	if got := f.expect(200, "GET", "/api/events", "") + f.expect(200, "GET", "/api/people", ""); strings.Contains(got, reset.Password) || strings.Contains(got, "argon2") {
+		t.Errorf("an answer contains a password: %s", got)
+	}
+}
+
+func TestPasswordChangeEndsOtherSessions(t *testing.T) {
+	f := newLoggedInServer(t)
+	ipad := f.as(tunnel.Caller{Device: "ipad", Person: accounts.Owner})
+	ipad.expect(200, "POST", "/api/login", loginBody(password))
+	old := f.client.Jar.Cookies(f.request("GET", "/", "").URL)[0]
+	f.expect(200, "PUT", "/api/me/password", fmt.Sprintf(`{"current":%q,"password":"another long password"}`, password))
+	f.expect(200, "GET", "/api/snapshot", "") // this browser has a new session
+	ipad.expect(401, "GET", "/api/snapshot", "")
+	ipad.expect(401, "POST", "/api/login", loginBody(password))
+	ipad.expect(200, "POST", "/api/login", loginBody("another long password"))
+	fresh := f.as(tunnel.Caller{Device: "mac", Person: accounts.Owner})
+	req := fresh.request("GET", "/api/snapshot", "")
+	req.AddCookie(old)
+	if res, _ := fresh.send(req); res.StatusCode != 401 {
+		t.Errorf("the old cookie = %d, want 401", res.StatusCode)
+	}
+}
+
+// The password was right when it was checked, and changed before the session began.
+func TestSessionFromAnOldPassword(t *testing.T) {
+	f := newLoggedInServer(t)
+	p, _ := f.server.Accounts.Find(accounts.Owner)
+	if err := f.server.Accounts.SignOut(accounts.Owner); err != nil {
+		t.Fatal(err)
+	}
+	req := f.as(tunnel.Caller{Device: "mac", Person: accounts.Owner}).request("GET", "/api/snapshot", "")
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: f.server.sessions.create(p, "mac")})
+	f.client.Jar = nil
+	if res, _ := f.send(req); res.StatusCode != 401 {
+		t.Errorf("status = %d, want 401", res.StatusCode)
+	}
+}
+
+func TestOwnerCannotBeLockedOut(t *testing.T) {
+	f := newLoggedInServer(t)
+	for _, r := range [][3]string{
+		{"DELETE", "", ""}, {"PUT", "/state", `{"disabled":true}`}, {"PUT", "/rights", `{}`}, {"POST", "/password", ""},
+	} {
+		f.expect(400, r[0], "/api/people/owner"+r[1], r[2])
+	}
+	// Guesses from the device of a member lock that device, and not the owner.
+	lan, _ := f.newMember("lan", `{}`)
+	for range maxFailures {
+		lan.expect(401, "POST", "/api/login", memberLogin(accounts.Owner, "wrong"))
+	}
+	lan.expect(429, "POST", "/api/login", memberLogin("lan", memberPassword))
+	f.expect(200, "POST", "/api/login", loginBody(password))
+	// Neither does a single stolen key of the owner.
+	ipad := f.as(tunnel.Caller{Device: "ipad", Person: accounts.Owner})
+	for range maxFailures {
+		ipad.expect(401, "POST", "/api/login", loginBody("wrong"))
+	}
+	ipad.expect(429, "POST", "/api/login", loginBody(password))
+	f.expect(200, "POST", "/api/login", loginBody(password))
+	f.expect(200, "POST", "/api/people/owner/sign-out", "")
+	f.expect(401, "GET", "/api/snapshot", "")
+	f.expect(200, "POST", "/api/login", loginBody(password))
+}
+
+func TestLimiter(t *testing.T) {
+	l, now := limiter{most: 3}, time.Now()
+	for i, want := range []bool{false, false, true} {
+		if l.wait("a", now) != 0 || l.fail("a", now) != want {
+			t.Errorf("failure %d", i+1)
+		}
+	}
+	if l.wait("a", now) != lockTime || l.wait("b", now) != 0 || l.wait("a", now.Add(lockTime)) != 0 {
+		t.Error("the lock is not for lockTime, or not for one key")
+	}
+	if l.fail("a", now.Add(lockTime)) || l.wait("a", now.Add(lockTime)) != 0 {
+		t.Error("old failures still count after the lock")
+	}
+}
+
+func TestRightsAreForExistingProjects(t *testing.T) {
+	f := newLoggedInServer(t)
+	_, id := f.newMember("lan", `{"shop":"manage"}`)
+	f.expect(400, "PUT", "/api/people/"+id+"/rights", `{"missing":"view"}`)
+	f.expect(400, "PUT", "/api/people/"+id+"/rights", `{"shop":"root"}`)
+	f.expect(400, "PUT", "/api/people/m-none/rights", `{}`)
+	if p, _ := f.server.Accounts.Find(id); p.Rights["shop"] != accounts.Manage || len(p.Rights) != 1 {
+		t.Errorf("rights %v", p.Rights)
+	}
+	// Left from a project that was deleted outside of the dashboard.
+	if err := f.server.Accounts.SetRights(id, map[string]accounts.Right{"new": accounts.Manage}); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(200, "POST", "/api/projects", `{"name":"new","image":"debian/13"}`)
+	if p, _ := f.server.Accounts.Find(id); len(p.Rights) != 0 {
+		t.Errorf("a new project starts with rights: %v", p.Rights)
+	}
+}
+
+func TestRemovingAPersonRemovesTheirDevices(t *testing.T) {
+	f := newLoggedInServer(t)
+	_, id := f.newMember("lan", `{}`)
+	f.expect(200, "DELETE", "/api/people/"+id, "")
+	if got := f.expect(200, "GET", "/api/devices", "") + f.expect(200, "GET", "/api/people", ""); strings.Contains(got, "lan") {
+		t.Errorf("left behind: %s", got)
+	}
+}
+
+// A response that never ends, such as live output, is cut off as well.
+func TestLongAnswerEndsWithTheRight(t *testing.T) {
+	f := newLoggedInServer(t)
+	started, ended := make(chan struct{}), make(chan struct{})
+	h := f.server.whileAllowed(f.server.ownersDevice, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+		io.WriteString(w, "over")
+	}))
+	go func() {
+		defer close(ended)
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+	}()
+	<-started
+	ipad := f.as(tunnel.Caller{Device: "ipad", Person: accounts.Owner})
+	ipad.expect(200, "POST", "/api/login", loginBody(password))
+	f.network.devices[0].Current = false
+	ipad.expect(200, "DELETE", "/api/devices/mac", "")
+	select {
+	case <-ended:
+	case <-time.After(10 * time.Second):
+		t.Error("still answering a deleted device")
+	}
+}

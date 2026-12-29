@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -21,6 +22,7 @@ import (
 	"vps-control/internal/dyndns"
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
+	"vps-control/internal/pool"
 	"vps-control/internal/project"
 	"vps-control/internal/server"
 	"vps-control/internal/store"
@@ -138,8 +140,10 @@ func serve(ctx context.Context, dir string) error {
 		return err
 	}
 	defer tun.Close()
-	listener, err := tun.HTTP()
-	if err != nil {
+	listener, err1 := tun.HTTP()
+	poolListener, err2 := tun.Pool()
+	apiListener, err3 := tun.PoolAPI()
+	if err := errors.Join(err1, err2, err3); err != nil {
 		return err
 	}
 
@@ -163,14 +167,10 @@ func serve(ctx context.Context, dir string) error {
 	}
 	machine := system.New(windows.MemoryCeiling)
 	mon = monitor.New(name, st, machine, windows)
-	srv := &http.Server{
-		Handler: server.New(ctx, server.Parts{
-			Network: tun, Machine: machine, Projects: project.New(project.Socket, machine.MemoryTotal), Windows: windows, DynDNS: names,
-			Store: st, Monitor: mon, PasswordHash: cfg.PasswordHash, UI: ui,
-		}),
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       2 * time.Minute,
-	}
+	sites := server.New(ctx, server.Parts{
+		Network: tun, Machine: machine, Projects: project.New(project.Socket, machine.MemoryTotal), Windows: windows, DynDNS: names,
+		Pool: pool.New(pool.UIAddress, pool.APIAddress), Store: st, Monitor: mon, PasswordHash: cfg.PasswordHash, UI: ui,
+	})
 	monitoring := make(chan struct{})
 	go func() { defer close(monitoring); mon.Run(ctx) }()
 	go names.Run(ctx)
@@ -179,17 +179,25 @@ func serve(ctx context.Context, dir string) error {
 			log.Printf("SSH qua WireGuard dừng: %v", err)
 		}
 	}()
-	context.AfterFunc(ctx, func() {
-		deadline, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(deadline)
-	})
+	go serveHTTP(ctx, poolListener, sites.PoolUI)
+	go serveHTTP(ctx, apiListener, sites.PoolAPI)
 	log.Printf("Đang chờ thiết bị ở cổng UDP %d", tunnel.Port)
-	err = srv.Serve(listener)
+	err = serveHTTP(ctx, listener, sites.Dashboard)
 	stop()
 	<-monitoring
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
 	return err
+}
+
+// serveHTTP answers until ctx ends.
+func serveHTTP(ctx context.Context, listener net.Listener, handler http.Handler) error {
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+	context.AfterFunc(ctx, func() {
+		deadline, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(deadline)
+	})
+	return srv.Serve(listener)
 }

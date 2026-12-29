@@ -20,6 +20,9 @@ import (
 const (
 	httpPort = 80
 	sshPort  = 22
+	// PoolPort is for the page of Agent Pool, and the next one for its API.
+	PoolPort    = 8788
+	poolAPIPort = 8789
 	// WireGuard renews its keys every two minutes while in use, so silence for longer means offline.
 	onlineWithin = 3 * time.Minute
 )
@@ -80,6 +83,14 @@ func (s *Server) Close()       { s.device.Close() }
 // HTTP accepts connections that arrive through the tunnel. No socket is opened on the VPS itself.
 func (s *Server) HTTP() (net.Listener, error) {
 	return s.stack.ListenTCP(&net.TCPAddr{Port: httpPort})
+}
+
+// Pool and PoolAPI are HTTP for Agent Pool.
+func (s *Server) Pool() (net.Listener, error) {
+	return s.stack.ListenTCP(&net.TCPAddr{Port: PoolPort})
+}
+func (s *Server) PoolAPI() (net.Listener, error) {
+	return s.stack.ListenTCP(&net.TCPAddr{Port: poolAPIPort})
 }
 
 // ServeSSH passes connections to port 22 on to the SSH server of the VPS, so that SSH needs no open port either.

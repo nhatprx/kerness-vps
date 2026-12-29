@@ -60,6 +60,9 @@ var routes = []struct{ method, path string }{
 	{"GET", "/api/host"},
 	{"PUT", "/api/host"},
 	{"POST", "/api/host/agent"},
+	{"GET", "/api/pool"},
+	{"POST", "/api/pool/keys"},
+	{"POST", "/api/pool/codex"},
 	{"GET", "/api/containers"},
 	{"POST", "/api/containers"},
 	{"GET", "/api/containers/logs"},
@@ -197,6 +200,8 @@ type fixture struct {
 	machine *fakeMachine
 	store   *store.Store
 	handler http.Handler
+	sites   Sites
+	pool    fakePool
 	url     string
 	client  *http.Client // trusts the test certificate and keeps cookies
 }
@@ -211,12 +216,13 @@ func newHandler(t *testing.T) *fixture {
 	t.Cleanup(func() { st.Close() })
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	f := &fixture{t: t, network: &fakeNetwork{host: "vps.test"}, machine: &fakeMachine{}, store: st}
+	f := &fixture{t: t, network: &fakeNetwork{host: "vps.test"}, machine: &fakeMachine{}, store: st, pool: fakePool{make(chan struct{})}}
 	ui := fstest.MapFS{"index.html": {Data: []byte("the page")}}
-	f.handler = New(ctx, Parts{
-		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{},
+	f.sites = New(ctx, Parts{
+		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool,
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), PasswordHash: passwordHash(), UI: ui,
 	})
+	f.handler = f.sites.Dashboard
 	return f
 }
 

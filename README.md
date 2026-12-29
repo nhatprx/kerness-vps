@@ -15,7 +15,7 @@ Windows chứa VPS: vps-agent ── WireGuard ───────────
 | `vps-setup` | Máy Windows | Bộ cài: tạo VPS và cài hai chương trình còn lại trên Windows |
 | `vps-agent` | Máy Windows chứa VPS | Gửi CPU, RAM, ổ đĩa, nhiệt độ của máy Windows; đổi vCPU và RAM của VPS qua Hyper-V |
 
-Dashboard làm được: tạo và quản lý project, đổi tài nguyên của VPS, xem số liệu và lịch sử 7 ngày, terminal, Docker, dịch vụ hệ thống, theo dõi web, cảnh báo Telegram, quản lý thiết bị, nhật ký thao tác.
+Dashboard làm được: tạo và quản lý project, dùng chung tài khoản Claude và Codex qua Agent Pool, đổi tài nguyên của VPS, xem số liệu và lịch sử 7 ngày, terminal, Docker, dịch vụ hệ thống, theo dõi web, cảnh báo Telegram, quản lý thiết bị, nhật ký thao tác.
 
 ## Cài đặt
 
@@ -68,6 +68,31 @@ Từ đó chỉ cần mở http://localhost:8787. Gỡ bằng `bin/vps-connect u
 - Xóa project là xóa hết dữ liệu của nó. Dashboard không tự sao lưu.
 
 **Thêm thiết bị** ở trang *Thiết bị*. Mỗi file khóa chỉ tải được một lần. File đúng chuẩn WireGuard, nên điện thoại có thể dùng ứng dụng WireGuard chính thức rồi mở `http://10.213.77.1`.
+
+## Agent Pool
+
+[Agent Pool](https://github.com/Rokotix/agent-pool) chạy trên VPS như một dịch vụ riêng, và hiện trong trang *Agent Pool* của dashboard. Các thiết bị của bạn dùng chung tài khoản Claude và Codex ở đó.
+
+```
+Claude Code ── http://localhost:8789 ── vps-connect ── WireGuard ── vps-control ── Agent Pool ── Claude, Codex
+```
+
+**Cài hoặc cập nhật**, trên Mac có sẵn code của Agent Pool (cần SSH vào VPS, xem phần Vận hành):
+
+1. Cập nhật dashboard: `deploy/deploy.sh vps@vps`, rồi `bin/vps-connect install` trên từng thiết bị.
+2. `deploy/agent-pool/deploy.sh vps@vps ~/Code/agent-pool`. Lệnh này gửi bản phát hành mới nhất có trong git, không gửi thư mục `data`. Tài khoản đã có trên VPS được giữ nguyên.
+
+**Dùng:**
+
+1. Trang *Agent Pool*, nút *Add account*. Với Claude: mở link, đăng nhập, dán mã vào. Với Codex: mở link, đăng nhập, trình duyệt dừng ở một trang không mở được, chép địa chỉ trang đó vào *Finish Codex sign-in* trong vòng 2 phút.
+2. Bấm nút nguồn để bật proxy. Từ đó proxy tự bật mỗi khi VPS khởi động.
+3. *Create key* cho từng máy, rồi chép cấu hình vào Claude Code, VS Code hoặc Codex trên máy đó. Mục CLI, IDE và Desktop app trong Settings, Connect của Agent Pool là cho chính VPS, không dùng cho máy của bạn.
+
+Đăng nhập mới trên VPS thay vì chép dữ liệu từ Mac: hai nơi giữ cùng một lần đăng nhập sẽ làm hỏng nhau.
+
+**Bảo mật:** Agent Pool chỉ nghe trên `127.0.0.1` của VPS. Trang của nó cần thiết bị có file khóa và phiên đăng nhập dashboard. API cần thiết bị có file khóa và khóa riêng của Agent Pool. Token nằm trong `/var/lib/agent-pool`, chỉ dịch vụ này và root đọc được. Chương trình chạy thẳng trên VPS, và container dùng `network_mode: host`, thì gọi được Agent Pool mà không cần khóa. Project và container thường thì không.
+
+**Gỡ:** `sudo systemctl disable --now agent-pool`, rồi `sudo rm -rf /opt/agent-pool /etc/systemd/system/agent-pool.service`. Xóa cả tài khoản: `sudo rm -rf /var/lib/agent-pool /var/lib/private/agent-pool`.
 
 ## Vận hành
 
@@ -147,10 +172,11 @@ go test ./...
 | `internal/host`, `internal/agent` | Hai đầu của đường nói chuyện với máy Windows |
 | `internal/setup` | Phần của bộ cài không cần Windows: ổ đĩa, đĩa cấu hình, lần khởi động đầu của VPS |
 | `internal/tunnel` | WireGuard và danh sách thiết bị |
+| `internal/pool` | Đường tới Agent Pool |
 | `internal/dyndns` | Ghi IP mới vào tên miền trên Cloudflare |
 | `internal/system`, `internal/monitor`, `internal/store` | Đọc và điều khiển Linux, cảnh báo, SQLite |
 | `web/` | Giao diện React |
-| `deploy/` | Cập nhật VPS, phát hành bộ cài. `deploy/public` là nội dung của kho công khai |
+| `deploy/` | Cập nhật VPS, cài Agent Pool, phát hành bộ cài. `deploy/public` là nội dung của kho công khai |
 
 Test của các script Hyper-V chạy PowerShell thật với một Hyper-V giả lập, và tự bỏ qua nếu máy không có `pwsh`.
 

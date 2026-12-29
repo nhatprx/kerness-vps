@@ -289,7 +289,7 @@ func TestSSH(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ssh, err := conn.DialSSH(t.Context())
+		ssh, err := conn.DialForward(t.Context(), Forwards[0])
 		if err != nil {
 			t.Fatal(err)
 		}

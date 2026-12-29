@@ -41,6 +41,9 @@ func (f fakeBackups) RestoreEverything(context.Context) error { return f.record(
 func (f fakeBackups) DeleteCopies(_ context.Context, project string) error {
 	return f.record("delete copies", project)
 }
+func (f fakeBackups) DeleteFolderCopies(_ context.Context, name string) error {
+	return f.record("delete copies of folder", name)
+}
 func (f fakeBackups) Connect(_ context.Context, p backups.NewPlace) (string, error) {
 	return "AAAAA-BBBBB", f.record("connect", p.Bucket)
 }
@@ -59,12 +62,14 @@ func TestRestoreNeedsConfirmation(t *testing.T) {
 		f.expect(400, "POST", "/api/projects/shop/restore", body)
 	}
 	f.expect(400, "DELETE", "/api/projects/shop/copies", `{"confirm":"other"}`)
+	f.expect(400, "DELETE", "/api/backups/folders/pool/copies", `{"confirm":"pool"}`)
 	if len(f.machine.actions) != 0 {
 		t.Fatalf("refused requests still did %q", f.machine.actions)
 	}
 	f.expect(200, "POST", "/api/projects/shop/restore", `{"snapshot":"a","as":"shop","confirm":"shop"}`)
 	f.expect(200, "POST", "/api/projects/shop/restore", `{"copy":"b","as":"other"}`)
-	if got := strings.Join(f.machine.actions, "|"); !strings.Contains(got, "restore snapshot") || !strings.Contains(got, "restore copy") {
+	f.expect(200, "DELETE", "/api/backups/folders/pool/copies", `{"confirm":"delete"}`)
+	if got := strings.Join(f.machine.actions, "|"); !strings.Contains(got, "restore snapshot") || !strings.Contains(got, "restore copy") || !strings.Contains(got, "delete copies of folder pool") {
 		t.Errorf("actions %q", got)
 	}
 }

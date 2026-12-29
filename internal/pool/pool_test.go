@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 
 	"vps-control/internal/domains"
 	"vps-control/internal/system"
+	"vps-control/internal/unixtest"
 )
 
 // machine is systemd. It notes what it is asked to do, and do stands for the services themselves.
@@ -46,7 +48,12 @@ func newPool(t *testing.T) (*Pool, *machine) {
 	t.Helper()
 	dir, m := t.TempDir(), &machine{active: "inactive"}
 	p := New(dir, m)
-	p.code, p.engine, p.data = filepath.Join(dir, "agent-pool.tar"), filepath.Join(dir, "node"), filepath.Join(dir, "data")
+	p.code, p.engine = filepath.Join(dir, "agent-pool.tar"), filepath.Join(dir, "node")
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.user = me.Username
 	for _, path := range []string{p.code, p.engine} {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)
@@ -59,7 +66,6 @@ func newPool(t *testing.T) (*Pool, *machine) {
 	}
 	t.Cleanup(func() { os.RemoveAll(short) })
 	p.page, p.share = filepath.Join(short, "page.sock"), filepath.Join(short, "share.sock")
-	p.client.Transport = through(p.page)
 	return p, m
 }
 
@@ -140,25 +146,25 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func TestOnOffAndErase(t *testing.T) {
 	p, m := newPool(t)
-	check := func(when string, condition Condition, isOn, inUse bool) {
+	check := func(when string, condition Condition, isOn bool) {
 		t.Helper()
-		if got := p.State(t.Context(), ""); got != (State{Condition: condition}) || p.IsOn() != isOn || p.InUse() != inUse {
-			t.Errorf("%s: %+v, on %v, in use %v", when, got, p.IsOn(), p.InUse())
+		if got := p.State(t.Context(), ""); got != (State{Condition: condition}) || p.IsOn() != isOn {
+			t.Errorf("%s: %+v, on %v", when, got, p.IsOn())
 		}
 	}
-	check("at first", Off, false, false)
+	check("at first", Off, false)
 
 	started := errors.New("it does not start")
 	m.do = func(string, system.Verb) error { return started }
 	if err := p.TurnOn(t.Context()); err != started {
 		t.Errorf("a start that fails: %v", err)
 	}
-	check("after a start that failed", Starting, true, true) // systemd tries again
+	check("after a start that failed", Starting, true) // systemd tries again
 	m.do = nil
 	m.active, m.restarts = "activating", 1
-	check("after it ended by itself", Failed, true, true)
+	check("after it ended by itself", Failed, true)
 	m.active, m.restarts = "failed", 0
-	check("after it failed", Failed, true, true)
+	check("after it failed", Failed, true)
 
 	if err := p.Erase(t.Context()); err != ErrOn {
 		t.Errorf("deleted while it is on: %v", err)
@@ -168,34 +174,95 @@ func TestOnOffAndErase(t *testing.T) {
 	if err := p.TurnOff(t.Context()); err != stuck || !p.IsOn() {
 		t.Errorf("it may still run, and says it is off: %v", err)
 	}
-	m.do = nil
-	for range 2 {
-		if err := p.TurnOff(t.Context()); err != nil {
-			t.Fatal(err)
+	m.do = func(string, system.Verb) error {
+		if !p.IsOn() {
+			t.Error("says that it is off before the service has ended")
 		}
+		return nil
 	}
-	check("turned off", Off, false, true)
+	if err := p.TurnOff(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	m.do = nil
+	if err := p.TurnOff(t.Context()); err != nil {
+		t.Errorf("twice: %v", err)
+	}
+	check("turned off", Off, false)
 
-	os.Mkdir(p.data, 0o700)
-	account := filepath.Join(p.data, "agent-pool.json")
-	os.WriteFile(account, nil, 0o600)
 	m.did = nil
-	if err := p.Erase(t.Context()); err == nil || !p.InUse() {
-		t.Errorf("the accounts are still there: %v", err)
-	}
 	m.do = func(string, system.Verb) error { return errors.New("no room") }
-	if err := p.Erase(t.Context()); err == nil || !strings.Contains(err.Error(), "no room") || !p.InUse() {
+	if err := p.Erase(t.Context()); err == nil || !strings.Contains(err.Error(), "no room") {
 		t.Errorf("deleting failed: %v", err)
 	}
-	m.do = func(string, system.Verb) error { return os.RemoveAll(account) }
+	m.do = nil
 	for range 2 {
 		if err := p.Erase(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	check("deleted", Off, false, false)
-	if want := []string{"start " + EraseUnit, "start " + EraseUnit, "start " + EraseUnit, "start " + EraseUnit}; !slices.Equal(m.did, want) {
+	check("deleted", Off, false)
+	if want := []string{"start " + EraseUnit, "start " + EraseUnit, "start " + EraseUnit}; !slices.Equal(m.did, want) {
 		t.Errorf("did %q", m.did)
+	}
+}
+
+// What the owner does while a backup comes back would be lost, or undone.
+func TestNothingChangesDuringARestore(t *testing.T) {
+	p, m := newPool(t)
+	release := p.Hold()
+	for name, change := range map[string]func(context.Context) error{"on": p.TurnOn, "off": p.TurnOff, "erase": p.Erase} {
+		if err := change(t.Context()); err != errHeld {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if p.IsOn() || len(m.did) != 0 {
+		t.Errorf("on %v, did %q", p.IsOn(), m.did)
+	}
+	for _, on := range []bool{true, false} {
+		if err := p.Switch(t.Context(), on); err != nil || p.IsOn() != on {
+			t.Errorf("for the restore, %v: %v", on, err)
+		}
+	}
+	release()
+	if err := p.TurnOn(t.Context()); err != nil {
+		t.Errorf("afterwards: %v", err)
+	}
+}
+
+// Somebody who has taken over Agent Pool could have a socket of root answer in the place of its own.
+func TestOnlyAgentPoolAnswers(t *testing.T) {
+	unixtest.Needs(t, "the owner of a connection")
+	p, _ := newPool(t)
+	for _, socket := range []string{p.page, p.share} {
+		listen(t, socket, func(http.ResponseWriter, *http.Request) { t.Error("somebody else was asked") })
+	}
+	if err := os.WriteFile(p.file(switchFile), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"daemon", "a user that is not there"} {
+		p.user = name
+		if got := p.condition(t.Context()); got == Running {
+			t.Errorf("%s: runs", name)
+		}
+		if _, err := p.AddKey(t.Context(), "laptop", nil); err != ErrOff {
+			t.Errorf("%s: %v", name, err)
+		}
+		for what, h := range map[string]http.Handler{"page": p.UI(), "API": p.API()} {
+			w := httptest.NewRecorder()
+			if h.ServeHTTP(w, httptest.NewRequest("GET", "/", nil)); w.Code < 500 {
+				t.Errorf("%s: the %s = %d", name, what, w.Code)
+			}
+		}
+	}
+}
+
+// One that runs but is slow is not one that is off.
+func TestASlowAnswerIsNotOff(t *testing.T) {
+	p, _ := newPool(t)
+	p.client.Timeout = 100 * time.Millisecond
+	listen(t, p.page, func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	if _, err := p.AddKey(t.Context(), "laptop", nil); err == nil || errors.Is(err, ErrOff) || !strings.Contains(err.Error(), "did not answer") {
+		t.Errorf("%v", err)
 	}
 }
 
@@ -210,7 +277,7 @@ func TestNotInstalled(t *testing.T) {
 	if got, err := p.State(t.Context(), ""), p.TurnOn(t.Context()); got.Condition != Missing || err != errMissing {
 		t.Errorf("without its code: %+v, %v", got, err)
 	}
-	if p.IsOn() || p.InUse() || len(m.did) != 0 {
+	if p.IsOn() || len(m.did) != 0 {
 		t.Errorf("on %v, did %q", p.IsOn(), m.did)
 	}
 }
@@ -250,7 +317,7 @@ func TestRunning(t *testing.T) {
 	}
 	m.restarts = 3 // some time ago
 	for range 2 {
-		if got := p.State(t.Context(), "pool.example.com"); got != (State{Running, true, 2, "pool.example.com"}) {
+		if got := p.State(t.Context(), "pool.example.com"); got != (State{Running, true, 2, "pool.example.com"}) || p.Accounts(t.Context()) != 2 {
 			t.Errorf("%+v", got)
 		}
 		if s.hostname != "pool.example.com" {
@@ -266,7 +333,7 @@ func TestRunning(t *testing.T) {
 		t.Errorf("%+v, %v, %d pages", got, s.hostname, s.pages)
 	}
 	stop()
-	if got := p.State(t.Context(), ""); got.Condition != Failed {
+	if got := p.State(t.Context(), ""); got.Condition != Failed || p.Accounts(t.Context()) != 0 {
 		t.Errorf("after it ended: %+v", got)
 	}
 }

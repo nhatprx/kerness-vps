@@ -96,6 +96,7 @@ func TestThePoolMakesARoundTrip(t *testing.T) {
 		"an empty VPS":             {},
 		"turned on, no accounts":   {there: map[string]string{"data/agent-pool.json": empty, "data/agent-pool.usage.db": "old", ".claude/x": "old"}},
 		"left by a power cut":      {there: map[string]string{"incoming/data/half": "old"}},
+		"the name of our folder":   {there: map[string]string{"data/agent-pool.json": empty}, during: `cp -a $DIR/copy/data "$last/incoming"`},
 		"accounts":                 {there: map[string]string{"data/agent-pool.json": `{"accounts":[{}]}`}, says: "has accounts", left: "agent-pool.json"},
 		"an account in the middle": {there: map[string]string{"data/agent-pool.json": empty}, during: `echo '{"accounts":[{}]}' >$DIR/pool/data/agent-pool.json`, says: "has accounts", left: "agent-pool.json"},
 		"the download fails":       {there: map[string]string{"data/agent-pool.json": empty}, during: "exit 1", says: "Backup program", left: "agent-pool.json"},

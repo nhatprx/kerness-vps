@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -28,19 +27,18 @@ const (
 	// ShareSocket is for programs that use the accounts. Everybody on the VPS can open it, and it wants the key of a device.
 	ShareSocket = "/run/vps-control-pool/share.sock"
 
+	// User is whom the service runs as.
+	User = "vps-control-pool"
 	Unit = "vps-control-pool.service"
 	// EraseUnit deletes the accounts, keys and settings, which the dashboard's own user cannot even see.
 	EraseUnit = "vps-control-pool-erase.service"
 
 	// switchFile is in the folder of the dashboard. The service only runs while it is there, also after a restart of the VPS.
 	switchFile = "pool.on"
-	// usedFile is there from the first time that Agent Pool was turned on until everything was deleted.
-	usedFile = "pool.used"
 
 	// What deploy/install.sh puts there: the code, when this release has it, and what runs it, unless its download failed.
 	codeFile   = "/usr/local/lib/vps-control/agent-pool.tar"
 	engineFile = "/usr/local/lib/vps-control/node"
-	dataFolder = "/var/lib/vps-control-pool"
 
 	answerWithin = 20 * time.Second
 	lookWithin   = 6 * time.Second // the page of the dashboard asks every few seconds
@@ -58,6 +56,7 @@ const (
 	ErrOn         = StateError("Agent Pool is on. Turn it off first")
 	errMissing    = StateError("This version of VPS Control has no Agent Pool")
 	errIncomplete = StateError("A program that Agent Pool needs could not be downloaded. The next update of the VPS tries again")
+	errHeld       = StateError("A backup of Agent Pool is being restored. Wait until that is done, then try again")
 )
 
 // RefusedError is Agent Pool's own reason, in its own words.
@@ -90,13 +89,15 @@ type System interface {
 }
 
 type Pool struct {
-	dir                string // of the dashboard
-	code, engine, data string
-	page, share        string
-	system             System
-	client             *http.Client
+	dir          string // of the dashboard
+	code, engine string
+	page, share  string
+	user         string // whose program answers at the two sockets
+	system       System
+	client       *http.Client
 
-	busy sync.Mutex // one change at a time
+	busy   sync.Mutex // one change at a time
+	isHeld bool       // see Hold. Changes only while busy
 
 	mu    sync.Mutex
 	since time.Time // when it was asked to run, or seen running
@@ -105,10 +106,12 @@ type Pool struct {
 
 // New does not start anything: at the start of the VPS, systemd does that by itself.
 func New(dir string, machine System) *Pool {
-	return &Pool{
-		dir: dir, code: codeFile, engine: engineFile, data: dataFolder, page: PageSocket, share: ShareSocket,
-		system: machine, client: &http.Client{Transport: through(PageSocket), Timeout: answerWithin}, since: time.Now(),
+	p := &Pool{
+		dir: dir, code: codeFile, engine: engineFile, page: PageSocket, share: ShareSocket, user: User,
+		system: machine, since: time.Now(),
 	}
+	p.client = &http.Client{Transport: p.through(func() string { return p.page }), Timeout: answerWithin}
+	return p
 }
 
 func exists(path string) bool { _, err := os.Stat(path); return err == nil }
@@ -118,8 +121,13 @@ func (p *Pool) file(name string) string { return filepath.Join(p.dir, name) }
 // IsOn tells what the owner wants, not whether it runs.
 func (p *Pool) IsOn() bool { return exists(p.file(switchFile)) }
 
-// InUse tells whether there may be accounts and settings.
-func (p *Pool) InUse() bool { return exists(p.file(usedFile)) }
+// Accounts is how many there are, or 0 when it does not answer.
+func (p *Pool) Accounts(ctx context.Context) int {
+	ctx, cancel := context.WithTimeout(ctx, lookWithin)
+	defer cancel()
+	now, _ := p.overview(ctx)
+	return len(now.Accounts)
+}
 
 func (p *Pool) installed() error {
 	switch {
@@ -139,12 +147,8 @@ func (p *Pool) State(ctx context.Context, domain string) State {
 	}
 	ctx, cancel := context.WithTimeout(ctx, lookWithin)
 	defer cancel()
-	var now struct {
-		Up       bool
-		Accounts []json.RawMessage
-		Remote   struct{ Hostname string }
-	}
-	if err := p.call(ctx, http.MethodGet, "/api/overview", nil, &now); err != nil {
+	now, err := p.overview(ctx)
+	if err != nil {
 		return s
 	}
 	s.Proxy, s.Accounts = now.Up, len(now.Accounts)
@@ -152,6 +156,16 @@ func (p *Pool) State(ctx context.Context, domain string) State {
 		_ = p.SetAddress(ctx, domain) // only a text on its page depends on it, and the next look tries again
 	}
 	return s
+}
+
+type overview struct {
+	Up       bool
+	Accounts []json.RawMessage
+	Remote   struct{ Hostname string }
+}
+
+func (p *Pool) overview(ctx context.Context) (now overview, err error) {
+	return now, p.call(ctx, http.MethodGet, "/api/overview", nil, &now)
 }
 
 func (p *Pool) condition(ctx context.Context) Condition {
@@ -180,7 +194,7 @@ func (p *Pool) condition(ctx context.Context) Condition {
 func (p *Pool) answers(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	conn, err := new(net.Dialer).DialContext(ctx, "unix", p.page)
+	conn, err := p.dial(ctx, p.page)
 	if err != nil {
 		return false
 	}
@@ -195,30 +209,54 @@ func (p *Pool) expect() {
 	p.since = time.Now()
 }
 
-// TurnOn leaves it on also when the start fails: systemd goes on trying, and the owner sees that it failed.
-func (p *Pool) TurnOn(ctx context.Context) error {
+// change does one thing at a time for the owner, and nothing while somebody else has it.
+func (p *Pool) change(work func() error) error {
 	p.busy.Lock()
 	defer p.busy.Unlock()
+	if p.isHeld {
+		return errHeld
+	}
+	return work()
+}
+
+// Hold keeps the owner from changing it until release, for a backup that comes back. What is typed in at that moment would
+// be lost, and what was just deleted would be there again. Whoever has it can turn it on and off with Switch.
+func (p *Pool) Hold() (release func()) {
+	set := func(isHeld bool) {
+		p.busy.Lock()
+		defer p.busy.Unlock()
+		p.isHeld = isHeld
+	}
+	set(true)
+	return func() { set(false) }
+}
+
+// TurnOn leaves it on also when the start fails: systemd goes on trying, and the owner sees that it failed.
+func (p *Pool) TurnOn(ctx context.Context) error {
+	return p.change(func() error { return p.Switch(ctx, true) })
+}
+
+// TurnOff keeps the accounts. When it returns without an error, the service has ended and does not come back.
+func (p *Pool) TurnOff(ctx context.Context) error {
+	return p.change(func() error { return p.Switch(ctx, false) })
+}
+
+// Switch is for whoever called Hold. It stays on when the service could not be stopped, so that nobody believes it is off.
+func (p *Pool) Switch(ctx context.Context, on bool) error {
+	if !on {
+		if err := p.system.ServiceAction(ctx, Unit, "stop"); err != nil { // waits for the end
+			return err
+		}
+		return remove(p.file(switchFile))
+	}
 	if err := p.installed(); err != nil {
 		return err
 	}
-	for _, name := range []string{usedFile, switchFile} {
-		if err := os.WriteFile(p.file(name), nil, 0o600); err != nil {
-			return err
-		}
+	if err := os.WriteFile(p.file(switchFile), nil, 0o600); err != nil {
+		return err
 	}
 	p.expect()
 	return p.system.ServiceAction(ctx, Unit, "start")
-}
-
-// TurnOff keeps the accounts. It stays on when the service could not be stopped, so that nobody believes it is off.
-func (p *Pool) TurnOff(ctx context.Context) error {
-	p.busy.Lock()
-	defer p.busy.Unlock()
-	if err := p.system.ServiceAction(ctx, Unit, "stop"); err != nil {
-		return err
-	}
-	return remove(p.file(switchFile))
 }
 
 func remove(path string) error {
@@ -229,23 +267,19 @@ func remove(path string) error {
 }
 
 // Erase deletes the accounts, keys and settings of Agent Pool, which has to be off. Doing it twice does no harm.
+//
+// The dashboard may not look into the folder. But the service that deletes fails when something is left, and also when it
+// may not run, because Agent Pool is on: its unit says Assert, not Condition, with which systemd would report a success.
 func (p *Pool) Erase(ctx context.Context) error {
-	p.busy.Lock()
-	defer p.busy.Unlock()
-	if p.IsOn() {
-		return ErrOn
-	}
-	if err := p.system.ServiceAction(ctx, EraseUnit, "start"); err != nil { // waits for the end
-		return fmt.Errorf("Not everything was deleted. Try again: %w", err)
-	}
-	// systemd says nothing when it did not run the service, and that does not run while Agent Pool is on.
-	if p.IsOn() {
-		return ErrOn
-	}
-	if left, err := os.ReadDir(p.data); err == nil && len(left) > 0 { // usually the dashboard may not look
-		return errors.New("Not everything was deleted. Try again")
-	}
-	return remove(p.file(usedFile))
+	return p.change(func() error {
+		if p.IsOn() {
+			return ErrOn
+		}
+		if err := p.system.ServiceAction(ctx, EraseUnit, "start"); err != nil { // waits for the end
+			return fmt.Errorf("Not everything was deleted. Try again: %w", err)
+		}
+		return nil
+	})
 }
 
 // AddKey makes the key of one device. Agent Pool shows it only this once. weeklyUSD limits its use, and nil does not.
@@ -354,8 +388,12 @@ func (p *Pool) do(ctx context.Context, method, path, token string, body []byte) 
 		req.Header.Set("X-Ui-Token", token)
 	}
 	res, err := p.client.Do(req)
-	if err != nil {
+	var closed errClosed
+	if errors.As(err, &closed) {
 		return nil, 0, ErrOff
+	}
+	if err != nil { // it runs, so "Turn it on first" would be wrong
+		return nil, 0, fmt.Errorf("Agent Pool did not answer. Try again: %w", errors.Unwrap(err))
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))

@@ -22,6 +22,7 @@ type Backups interface {
 	RestoreFolder(ctx context.Context, name, snapshot, id string) error
 	RestoreEverything(ctx context.Context) error
 	DeleteCopies(ctx context.Context, project string) error
+	DeleteFolderCopies(ctx context.Context, name string) error
 	Connect(ctx context.Context, p backups.NewPlace) (password string, err error)
 	Confirm(ctx context.Context, password string) error
 	StartHere() error
@@ -142,6 +143,21 @@ func (s *server) deleteCopies(_ http.ResponseWriter, r *http.Request) (any, erro
 		return nil, badRequest("The project name you typed does not match")
 	}
 	return nil, s.logged(r, "Delete all outside copies of "+name, func(ctx context.Context) error { return s.Backups.DeleteCopies(ctx, name) })
+}
+
+// deleteFolderCopies is for a folder that is not in use any more, such as that of Agent Pool with its sign-ins.
+func (s *server) deleteFolderCopies(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Confirm string `json:"confirm"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if in.Confirm != "delete" {
+		return nil, badRequest("Type delete to agree")
+	}
+	name := r.PathValue("name")
+	return nil, s.logged(r, "Delete all outside copies of "+name, func(ctx context.Context) error { return s.Backups.DeleteFolderCopies(ctx, name) })
 }
 
 type passwordText struct {

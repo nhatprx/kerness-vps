@@ -2,7 +2,8 @@
 # turned Agent Pool off. With the rights of Agent Pool, so it cannot delete anything else.
 [Unit]
 Description=Deletes the data of Agent Pool of VPS Control
-ConditionPathExists=!/var/lib/vps-control/pool.on
+# Not a condition: when that is not met, systemd does nothing and says that all went well.
+AssertPathExists=!/var/lib/vps-control/pool.on
 Conflicts=vps-control-pool.service
 After=vps-control-pool.service
 

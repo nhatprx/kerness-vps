@@ -115,7 +115,7 @@ func TestPool(t *testing.T) {
 	if got := f.expect(502, "POST", "/api/pool/erase", `{"confirm":"delete"}`); !strings.Contains(got, "Cloudflare is away") {
 		t.Errorf("got %s", got)
 	}
-	did() // nothing is half deleted
+	did("pool erase\n") // the accounts do not wait for Cloudflare
 	f.machine.domainFails = nil
 	f.expect(200, "POST", "/api/pool/erase", `{"confirm":"delete"}`)
 	did("remove domains of {  0 false  true}\n", "pool erase\n")

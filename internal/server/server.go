@@ -171,6 +171,7 @@ func (s *server) routes() *router {
 	private.handle("POST /api/backups/place/password", ownerOnly, api(s.showPassword))
 	private.handle("GET /api/backups/folders/{name}", ownerOnly, api(s.folderVersions))
 	private.handle("POST /api/backups/folders/{name}/restore", ownerOnly, api(s.restoreFolder))
+	private.handle("DELETE /api/backups/folders/{name}/copies", ownerOnly, api(s.deleteFolderCopies))
 	private.handle("GET /api/projects/{project}/backups", ownerOnly, api(s.projectVersions))
 	private.handle("POST /api/projects/{project}/snapshots", ownerOnly, api(s.takeSnapshot))
 	private.handle("DELETE /api/projects/{project}/snapshots/{snapshot}", ownerOnly, api(s.deleteSnapshot))

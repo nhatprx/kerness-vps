@@ -268,6 +268,33 @@ func TestDeletingCopiesFreesSpaceButNoOtherCopies(t *testing.T) {
 	}
 }
 
+// They have the sign-ins of Agent Pool, and the weekly check always leaves one.
+func TestTheCopiesOfAFolderGoOnlyWhenItIsNotInUse(t *testing.T) {
+	const two = `[{"id":"POOL","time":"2026-10-29T03:00:00Z","tags":["folder:pool"],"paths":["/old"]},` + `{"id":"OLD","time":"2026-10-29T03:00:00Z","tags":["folder:dashboard"],"paths":["/old"]}]`
+	f, calls := newVPS(t, two)
+	inUse := true
+	f.Folders = append(f.Folders, Folder{Name: "pool", Label: "Agent Pool", Path: PoolDir, InUse: func() bool { return inUse }})
+	var input project.InputError
+	for _, name := range []string{"pool", dashboardFolder, "other"} {
+		if err := f.DeleteFolderCopies(t.Context(), name); !errors.As(err, &input) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if strings.Contains(calls(), "forget") {
+		t.Fatalf("It ran %q", calls())
+	}
+	inUse = false
+	if err := f.DeleteFolderCopies(t.Context(), "pool"); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls(); !strings.Contains(got, "forget --host vps-control --tag folder:pool --unsafe-allow-remove-all") || strings.Contains(got, "folder:dashboard") {
+		t.Errorf("It ran %q", got)
+	}
+	if !f.results.Unfreed {
+		t.Error("What only those copies needed stays at the place")
+	}
+}
+
 func TestAPlaceWithoutCopiesNeedsNoChoice(t *testing.T) {
 	f, _ := newVPS(t, `[]`)
 	if f.current().Target.Waiting {

@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -64,10 +65,8 @@ func (s *server) erasePool(_ http.ResponseWriter, r *http.Request) (any, error) 
 		return nil, pool.ErrOn
 	}
 	return nil, s.logged(r, "Delete everything of Agent Pool", func(ctx context.Context) error {
-		if err := s.Domains.RemoveAll(ctx, domains.Domain{Pool: true}); err != nil {
-			return err
-		}
-		return s.Pool.Erase(ctx)
+		// The accounts go also when Cloudflare cannot be reached. The VPS keeps trying to remove the name, and only that.
+		return errors.Join(s.Domains.RemoveAll(ctx, domains.Domain{Pool: true}), s.Pool.Erase(ctx))
 	})
 }
 
@@ -79,7 +78,8 @@ func (s *server) addPoolKey(_ http.ResponseWriter, r *http.Request) (any, error)
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	key, err := s.Pool.AddKey(r.Context(), in.Name, in.WeeklyUSD)
+	// Not with the request: when the browser leaves, Agent Pool makes the key all the same, and the events must say so.
+	key, err := s.Pool.AddKey(context.WithoutCancel(r.Context()), in.Name, in.WeeklyUSD)
 	if err != nil {
 		return nil, err
 	}

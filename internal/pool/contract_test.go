@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -37,14 +39,19 @@ func realPool(t *testing.T, config string) *Pool {
 		t.Skip("needs Node")
 	}
 	p, _ := newPool(t)
-	if err := os.Mkdir(p.data, 0o700); err != nil {
+	data := t.TempDir()
+	if err := os.WriteFile(filepath.Join(data, "agent-pool.json"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(p.data, "agent-pool.json"), []byte(config), 0o600); err != nil {
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
 		t.Fatal(err)
 	}
+	port := free.Addr().(*net.TCPAddr).Port
+	free.Close()
 	cmd := exec.Command(node, server)
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "AP_HOSTED=1", "AP_DATA_DIR=" + p.data, "TC_PORT=34661",
+	cmd.WaitDelay = time.Second // its proxy also writes to our pipe, and may live on when the server is killed
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "AP_HOSTED=1", "AP_DATA_DIR=" + data, "TC_PORT=" + strconv.Itoa(port),
 		"AP_PAGE_SOCKET=" + p.page, "AP_SHARE_SOCKET=" + p.share, "TEAMCLAUDE_PASTE=1", "AP_TELEGRAM_API=http://127.0.0.1:9"}
 	var said strings.Builder
 	cmd.Stdout, cmd.Stderr = &said, &said

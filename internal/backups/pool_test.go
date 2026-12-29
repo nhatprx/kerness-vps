@@ -18,6 +18,7 @@ type fakePool struct {
 	AgentPool
 	folder   string // in the place of PoolDir
 	accounts int
+	isHeld   bool
 	did      []string
 	failure  error // of TurnOff
 }
@@ -29,6 +30,7 @@ func newFakePool(t *testing.T) *fakePool {
 	f.AgentPool = AgentPool{
 		Dir:      filepath.Dir(on),
 		Accounts: func(context.Context) int { return f.accounts },
+		Hold:     func() func() { f.isHeld = true; return func() { f.isHeld = false } },
 		TurnOn: func(ctx context.Context) error {
 			f.did = append(f.did, "on")
 			return errors.Join(ctx.Err(), os.WriteFile(on, nil, 0o600))
@@ -49,8 +51,8 @@ func newFakePool(t *testing.T) *fakePool {
 
 func (f *fakePool) fill(t *testing.T) func(context.Context) error {
 	return func(context.Context) error {
-		if f.isOn() {
-			t.Error("Agent Pool was on while its files were replaced")
+		if f.isOn() || !f.isHeld {
+			t.Error("Agent Pool was on while its files were replaced, or could be turned on")
 		}
 		f.did = append(f.did, "fill")
 		return os.MkdirAll(filepath.Join(f.folder, "data"), 0o700)
@@ -105,6 +107,22 @@ func TestRestoringThePool(t *testing.T) {
 	}
 	if err := f.restore(t.Context(), filepath.Join(f.folder, "missing"), f.fill(t)); !errors.As(err, &input) {
 		t.Errorf("a release without Agent Pool: %v", err)
+	}
+	if f.isHeld {
+		t.Error("the owner cannot change it any more")
+	}
+}
+
+// After a restore for which the network was away, the owner starts afresh instead.
+func TestARestoreThatBroughtNothingLeavesNoMark(t *testing.T) {
+	unixtest.Needs(t, "the names of a folder")
+	f := newFakePool(t)
+	away := errors.New("the network is away")
+	if err := f.restore(t.Context(), f.folder, func(context.Context) error { return away }); !errors.Is(err, away) {
+		t.Fatalf("%v", err)
+	}
+	if err := os.Mkdir(filepath.Join(f.folder, "data"), 0o700); err != nil || !f.isInUse(f.folder) {
+		t.Errorf("new accounts are not backed up: %v", err)
 	}
 }
 

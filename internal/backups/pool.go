@@ -34,7 +34,10 @@ const errAccounts = "Agent Pool has accounts, and restoring would replace them. 
 type AgentPool struct {
 	Dir string // of the dashboard's data
 	// Accounts is how many there are. It is only asked while Agent Pool is on, and may say 0 when it does not know.
-	Accounts        func(ctx context.Context) int
+	Accounts func(ctx context.Context) int
+	// Hold keeps the owner from turning it on or off, and from deleting everything, until release.
+	Hold func() (release func())
+	// TurnOn and TurnOff are only used in between. TurnOff returns when the service has ended.
 	TurnOn, TurnOff func(ctx context.Context) error
 }
 
@@ -68,6 +71,7 @@ func (p AgentPool) restore(ctx context.Context, dir string, fill func(ctx contex
 	if !exists(dir) {
 		return refuse("This version of VPS Control has no Agent Pool, so its files have no place to go")
 	}
+	defer p.Hold()()
 	isOn := p.isOn()
 	if isOn && p.Accounts(ctx) > 0 {
 		return refuse(errAccounts)
@@ -86,9 +90,10 @@ func (p AgentPool) restore(ctx context.Context, dir string, fill func(ctx contex
 	if err == nil {
 		err = fill(ctx)
 	}
-	if err == nil {
-		if err = os.Remove(unfinished); errors.Is(err, fs.ErrNotExist) {
-			err = nil
+	// The mark also goes when nothing came. Otherwise accounts that the owner then adds could count as such a rest.
+	if err == nil || !hasFolders(dir) {
+		if left := os.Remove(unfinished); !errors.Is(left, fs.ErrNotExist) {
+			err = errors.Join(err, left)
 		}
 	}
 	if isOn { // also when the rest failed, because then nothing has changed
@@ -108,7 +113,11 @@ func (j job) workOnPool(ctx context.Context, r restic, line func([]byte)) error 
 		return err
 	}
 	if j.Restore == "" {
-		return r.backup(ctx, line, j.Subject, j.Path, "--exclude", "*.usage.db*", "--exclude", "*.tmp", "--exclude", "*.tmp-*")
+		args := []string{"--exclude", incoming}
+		for _, name := range []string{"*.usage.db*", "*.tmp", "*.tmp-*", "*.lock", "*.lock.steal", "*.refresh"} { // the last three come and go while it works
+			args = append(args, "--exclude", name)
+		}
+		return r.backup(ctx, line, j.Subject, j.Path, args...)
 	}
 	if err := refuseAccounts(j.Path); err != nil {
 		return err
@@ -153,7 +162,8 @@ func refuseAccounts(dir string) error {
 	return refuse(errAccounts)
 }
 
-// replaceBy puts what is in incoming, a folder in dir, in the place of everything else there.
+// replaceBy puts what is in incoming, a folder in dir, in the place of everything else there. What has the name of
+// incoming itself stays out: it has no place, and would end this halfway.
 func replaceBy(incoming, dir string) error {
 	old, err := os.ReadDir(dir)
 	if err != nil {
@@ -171,6 +181,9 @@ func replaceBy(incoming, dir string) error {
 		}
 	}
 	for _, e := range files {
+		if e.Name() == filepath.Base(incoming) {
+			continue
+		}
 		if err := os.Rename(filepath.Join(incoming, e.Name()), filepath.Join(dir, e.Name())); err != nil {
 			return err
 		}

@@ -314,10 +314,39 @@ func (m *Manager) DeleteCopies(ctx context.Context, name string) error {
 	if slices.ContainsFunc(projects, func(p project.Snapshots) bool { return p.Project == name }) {
 		return refuse("The project %s still exists. Its old copies are deleted after the number of days in the settings", name)
 	}
-	if _, err := m.find(projectTag+name, ""); err != nil {
+	return m.deleteCopies(ctx, t, projectTag+name, nil)
+}
+
+// DeleteFolderCopies is for a folder that is not in use any more. The copies of Agent Pool have its sign-ins, and the last
+// one would stay forever otherwise.
+func (m *Manager) DeleteFolderCopies(ctx context.Context, name string) error {
+	t, err := m.place()
+	if err != nil {
+		return err
+	}
+	at := slices.IndexFunc(m.Folders, func(f Folder) bool { return f.Name == name })
+	if at < 0 {
+		return refuse("This folder does not exist")
+	}
+	return m.deleteCopies(ctx, t, folderTag+name, func() error {
+		if f := m.Folders[at]; f.InUse() {
+			return refuse("%s is still in use on this VPS. Its old copies are deleted after the number of days in the settings", f.Label)
+		}
+		return nil
+	})
+}
+
+// deleteCopies asks check, unless it is nil, when no copy or restore runs any more: those can change the answer.
+func (m *Manager) deleteCopies(ctx context.Context, t target, subject string, check func() error) error {
+	if _, err := m.find(subject, ""); err != nil {
 		return err
 	}
 	return m.turn.urgent(ctx, func() error {
+		if check != nil {
+			if err := check(); err != nil {
+				return err
+			}
+		}
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
 		program := m.restic(t.repository)
@@ -325,7 +354,7 @@ func (m *Manager) DeleteCopies(ctx context.Context, name string) error {
 		if err := program.unlock(ctx, true); err != nil {
 			return err
 		}
-		if err := program.run(ctx, true, nil, "forget", "--host", host, "--tag", projectTag+name, "--unsafe-allow-remove-all"); err != nil {
+		if err := program.run(ctx, true, nil, "forget", "--host", host, "--tag", subject, "--unsafe-allow-remove-all"); err != nil {
 			return fmt.Errorf("Could not delete the copies: %w", err)
 		}
 		// The space is freed soon, but not by the weekly check: that also deletes the old copies of everything else, and

@@ -13,10 +13,13 @@ import (
 	"time"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/backups"
 	"vps-control/internal/cloudflare"
 	"vps-control/internal/config"
 	"vps-control/internal/domains"
 	"vps-control/internal/dyndns"
+	"vps-control/internal/pool"
+	"vps-control/internal/project"
 	"vps-control/internal/store"
 	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
@@ -181,6 +184,42 @@ func TestServeHTTPReturnsWhenItCannotGoOn(t *testing.T) {
 	if err := serveHTTP(t.Context(), listener, http.NotFoundHandler()); err == nil || errors.Is(err, http.ErrServerClosed) {
 		t.Error(err)
 	}
+}
+
+// A restore must turn Agent Pool off and on again itself, while the owner cannot.
+func TestTheFolderOfAgentPool(t *testing.T) {
+	dir := t.TempDir()
+	p := pool.New(dir, nil)
+	folder := poolFolder(dir, p)
+	if folder.Name != "pool" || folder.Path != backups.PoolDir || folder.InUse == nil || folder.Restore == nil {
+		t.Errorf("%+v", folder)
+	}
+	// The dashboard, the backups, the projects and the tunnel to Cloudflare each name the same places.
+	if pool.ShareSocket != project.PoolSocket || project.PoolSocket != domains.PoolSocket {
+		t.Errorf("%s, %s and %s", pool.ShareSocket, project.PoolSocket, domains.PoolSocket)
+	}
+}
+
+func TestProtectTriesAgain(t *testing.T) {
+	for _, tc := range []struct{ fails, tries, told int }{{0, 1, 0}, {3, 4, 0}, {9, 5, 1}} {
+		tried, told := 0, 0
+		protect(t.Context(), 0, func(context.Context) error {
+			if tried++; tried <= tc.fails {
+				return errors.New("Incus is starting")
+			}
+			return nil
+		}, func(message string, ok bool) {
+			if ok || !strings.Contains(message, "Incus is starting") {
+				t.Errorf("%q, %v", message, ok)
+			}
+			told++
+		})
+		if tried != tc.tries || told != tc.told {
+			t.Errorf("fails %d times: tried %d, told %d", tc.fails, tried, told)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	protect(ctx, time.Hour, func(context.Context) error { cancel(); return errors.New("ended") }, func(message string, _ bool) { t.Error(message) })
 }
 
 func TestMissingDevices(t *testing.T) {

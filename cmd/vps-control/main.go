@@ -197,6 +197,7 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	tun.UseHome(windows.Addresses)
 	var updates *update.Updater
 	cloud := cloudflare.Open(dir, cloudflare.Real, func() bool { return updates.IsRunning() }, notice)
 	defer cloud.Close()
@@ -232,11 +233,15 @@ func serve(ctx context.Context, dir string) error {
 		return err
 	}
 	mon = monitor.New(name, st, machine, windows)
+	agentPool := pool.New(dir, machine)
 	saver, err := backups.New(backups.Parts{
 		Store: st, Projects: projects, Dir: dir, Alert: mon.Report, Event: notice, Reconnect: webs.Reconnect,
 		Cache: cmp.Or(os.Getenv("CACHE_DIRECTORY"), filepath.Join(dir, "cache")), IsPaused: updates.IsRunning,
-		Folders: []backups.Folder{{Name: "storage", Label: "Storage", Path: storage.Dir, InUse: files.InUse, Prepare: files.Prepare, Restore: files.Restore}},
-		Export:  func(dir string) error { return static.Save(filepath.Join(dir, "sites")) },
+		Folders: []backups.Folder{
+			{Name: "storage", Label: "Storage", Path: storage.Dir, InUse: files.InUse, Prepare: files.Prepare, Restore: files.Restore},
+			poolFolder(dir, agentPool),
+		},
+		Export: func(dir string) error { return static.Save(filepath.Join(dir, "sites")) },
 		Import: func(saved string) error {
 			old, err := store.Open(filepath.Join(saved, "dashboard.db"))
 			if err != nil {
@@ -256,7 +261,7 @@ func serve(ctx context.Context, dir string) error {
 	}
 	handlers := server.New(ctx, server.Parts{
 		Network: tun, Machine: machine, Projects: projects, Windows: windows, Cloudflare: cloud, DynDNS: names, Domains: webs, StaticSites: static, Storage: files, Backups: saver, Updates: updates,
-		Pool: pool.New(dir, machine), Store: st, Monitor: mon, Accounts: people, UI: ui,
+		Pool: agentPool, Store: st, Monitor: mon, Accounts: people, UI: ui,
 	})
 	monitoring := make(chan struct{})
 	go func() { defer close(monitoring); mon.Run(ctx) }()
@@ -275,6 +280,7 @@ func serve(ctx context.Context, dir string) error {
 		go webs.Run(ctx)
 		go static.Run(ctx)
 		go files.Run(ctx)
+		protect(ctx, time.Minute, projects.CloseGuestAPI, notice)
 	}()
 	if dir := os.Getenv("RUNTIME_DIRECTORY"); dir != "" { // only as a service
 		go func() {
@@ -304,6 +310,35 @@ func serve(ctx context.Context, dir string) error {
 		return nil
 	}
 	return err
+}
+
+// poolFolder is the backup of Agent Pool, which the dashboard keeps off while its files come back.
+func poolFolder(dir string, p *pool.Pool) backups.Folder {
+	turn := func(on bool) func(context.Context) error {
+		return func(ctx context.Context) error { return p.Switch(ctx, on) }
+	}
+	return backups.AgentPool{Dir: dir, Accounts: p.Accounts, Hold: p.Hold, TurnOn: turn(true), TurnOff: turn(false)}.Folder()
+}
+
+// protect gives projects from before a protection the same as new ones. Incus may still be starting with the VPS, so it
+// tries more than once before the owner hears of it.
+func protect(ctx context.Context, pause time.Duration, work func(context.Context) error, notice func(string, bool)) {
+	const tries = 5
+	for i := 1; ; i++ {
+		err := work(ctx)
+		if err == nil || ctx.Err() != nil {
+			return
+		}
+		if i == tries {
+			notice("Some projects could not be protected better from outside. The next start of the dashboard tries again: "+err.Error(), false)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(pause):
+		}
+	}
 }
 
 // missingDevices tells the owner which devices of a backup need a new key file. They cannot come back by themselves:

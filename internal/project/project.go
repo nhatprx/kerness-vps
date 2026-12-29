@@ -68,7 +68,9 @@ type Project struct {
 	Limits    Limits  `json:"limits"`
 	Usage     *Usage  `json:"usage"`
 	Storage   bool    `json:"storage"` // whether it can reach Storage
-	Pool      bool    `json:"pool"`    // whether it can reach Agent Pool
+	// Pool is whether it can reach Agent Pool. The page offers to change that as soon as it gets this field, so it stays out
+	// until there is PUT /api/projects/{project}/pool.
+	Pool bool `json:"pool,omitempty"`
 }
 
 type Capacity struct {

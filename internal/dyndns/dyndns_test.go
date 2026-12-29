@@ -34,6 +34,7 @@ type fakeCloud struct {
 	ip      string
 	records []cloudflare.Record
 	writes  int
+	isLossy bool // does what it is told, but the answer gets lost
 }
 
 func (f *fakeCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -80,6 +81,10 @@ func (f *fakeCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				f.records[i] = in
 			}
 		}
+		if f.isLossy {
+			w.WriteHeader(502)
+			return
+		}
 		send(in)
 	default:
 		w.WriteHeader(404)
@@ -104,7 +109,7 @@ func TestFollowsTheAddress(t *testing.T) {
 	if err := u.Configure(t.Context(), "vps.example.com", token); err != nil {
 		t.Fatal(err)
 	}
-	if want := "vps.example.com, 100.64.0.9:51820"; net.list != want {
+	if want := "vps.example.com:51820, 100.64.0.9:51820"; net.list != want {
 		t.Errorf("addresses %q, want %q", net.list, want)
 	}
 	if r := cloud.records[1]; r.Content != "203.0.113.5" || r.Proxied || r.Type != "A" {
@@ -158,5 +163,41 @@ func TestRefusals(t *testing.T) {
 	}
 	if cloud.writes != 0 || net.list != before || store.raw != nil {
 		t.Errorf("a refused request changed something: %d writes, %q", cloud.writes, net.list)
+	}
+}
+
+func TestTheNameKeepsThePort(t *testing.T) {
+	for before, want := range map[string]string{
+		"203.0.113.5:443":                            "vps.example.com:443",
+		"100.64.0.9:51820, 203.0.113.5:443":          "vps.example.com:443, 100.64.0.9:51820",
+		"vps.example.com:443":                        "vps.example.com:443",
+		"vps.example.com:51820, 203.0.113.5:51820":   "vps.example.com:51820",
+		"vps.example.com:443, 203.0.113.5:51820":     "vps.example.com:443, vps.example.com:51820",
+		"198.51.100.7:51820, home.example.org:51820": "vps.example.com, 198.51.100.7:51820, home.example.org:51820",
+		"": "vps.example.com",
+	} {
+		u, _, net, _, _ := setup(t)
+		net.list = before
+		if err := u.Configure(t.Context(), "vps.example.com", token); err != nil || net.list != want {
+			t.Errorf("%q became %q, want %q, %v", before, net.list, want, err)
+		}
+	}
+}
+
+func TestALostAnswerIsCheckedAgain(t *testing.T) {
+	u, cloud, _, _, _ := setup(t)
+	if err := u.Configure(t.Context(), "vps.example.com", token); err != nil {
+		t.Fatal(err)
+	}
+	home := cloud.ip
+	cloud.ip, cloud.isLossy = "198.51.100.7", true
+	u.update(t.Context())
+	if u.State().Error == nil {
+		t.Error("no word about the failure")
+	}
+	cloud.ip, cloud.isLossy = home, false // the line goes back to the address from before
+	u.update(t.Context())
+	if r := cloud.records[1]; r.Content != home || u.State().Error != nil {
+		t.Errorf("the name leads to %s, but home is %s", r.Content, home)
 	}
 }

@@ -235,6 +235,94 @@ func TestSetEndpoint(t *testing.T) {
 	}
 }
 
+// Another port than the usual one leads to a VPS when the computer or the router has more than one.
+func TestPortFromOutside(t *testing.T) {
+	dir := t.TempDir()
+	write := func(raw string) *State {
+		if err := os.WriteFile(filepath.Join(dir, "tunnel.json"), []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := LoadState(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	key, _ := newKey()
+	old := write(`{"privateKey":"` + key.String() + `","endpoint":"","peers":null}`)
+	if err := errors.Join(old.SetEndpoint("vps.example.com"), old.Save()); err != nil || old.Endpoint != "vps.example.com:51820" {
+		t.Errorf("a file from before there was a port: %q, %v", old.Endpoint, err)
+	}
+	if raw, _ := os.ReadFile(old.path); strings.Contains(string(raw), `"port"`) {
+		t.Errorf("it changed for no reason: %s", raw)
+	}
+	s := write(`{"privateKey":"` + key.String() + `","endpoint":"","port":51821,"peers":null}`)
+	if err := errors.Join(s.SetEndpoint("vps.example.com, 192.0.2.1:443"), s.Save()); err != nil || s.Endpoint != "vps.example.com:51821, 192.0.2.1:443" {
+		t.Errorf("the addresses are %q, %v", s.Endpoint, err)
+	}
+	if s, err := LoadState(dir); err != nil || s.Port != 51821 {
+		t.Errorf("saved %+v, %v", s, err)
+	}
+	// In the network at home nothing is between the devices and the VPS.
+	if own := ownAddress(); own != "" && !strings.HasSuffix(own, ":51820") {
+		t.Errorf("at home devices call %s", own)
+	}
+}
+
+// On Linux and macOS the VPS has an address that only its computer knows.
+func TestNoDeviceGetsAnAddressFromInside(t *testing.T) {
+	const inside = "10.213.76.2:51820"
+	own, before := inside, ownAddress
+	ownAddress = func() string { return own }
+	t.Cleanup(func() { ownAddress = before })
+	s := newState(t, "192.0.2.5")
+	if got := s.endpoints(); !slices.Equal(got, []string{"192.0.2.5:51820"}) {
+		t.Errorf("behind a computer: %q", got)
+	}
+	own = "192.0.2.9:51820"
+	if got := s.endpoints(); !slices.Equal(got, []string{"192.0.2.9:51820", "192.0.2.5:51820"}) {
+		t.Errorf("with an address of its own: %q", got)
+	}
+	for _, bad := range []string{"10.213.76.2", "vps.example.com, 10.213.76.1:9", "::ffff:10.213.76.2"} {
+		if err := s.SetEndpoint(bad); !errors.Is(err, ErrBadEndpoint) || s.Endpoint != "192.0.2.5:51820" {
+			t.Errorf("%s: %v, now %s", bad, err, s.Endpoint)
+		}
+	}
+	s.Endpoint, own = inside, inside
+	if got := s.endpoints(); len(got) != 0 {
+		t.Errorf("from an old file: %q", got)
+	}
+	for _, own = range []string{inside, ""} { // the second is a VPS without a network
+		if _, err := s.AddDevice("mac"); !errors.Is(err, ErrBadEndpoint) || len(s.Peers) != 0 {
+			t.Errorf("a key without an address: %v", err)
+		}
+	}
+}
+
+func TestAtPort(t *testing.T) {
+	file, err := newState(t, "vps.example.com").AddDevice("mac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := ParseClient(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for want, moved := range map[string]Client{
+		"127.0.0.1:51821":     client.AtPort(netip.MustParseAddrPort("127.0.0.1:51821")),
+		"[2001:db8::1]:51821": client.AtPort(netip.MustParseAddrPort("[2001:db8::1]:51821")),
+		"127.0.0.1:51820":     client.At(netip.MustParseAddr("127.0.0.1")),
+	} {
+		again, err := ParseClient(moved.String())
+		if err != nil || !slices.Equal(again.Endpoints, []string{want}) || again.PrivateKey != client.PrivateKey {
+			t.Errorf("%q, %v; want %s", again.Endpoints, err, want)
+		}
+	}
+	if len(client.Endpoints) == 0 || !slices.Contains(client.Endpoints, "vps.example.com:51820") {
+		t.Errorf("the first one changed: %q", client.Endpoints)
+	}
+}
+
 // A device tries every address, and learns new ones from the VPS.
 func TestDeviceFollowsTheVPS(t *testing.T) {
 	port := freePort(t)

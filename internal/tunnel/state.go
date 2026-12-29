@@ -3,6 +3,7 @@
 package tunnel
 
 import (
+	"cmp"
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
@@ -25,7 +26,7 @@ import (
 )
 
 const (
-	// Port is the UDP port that WireGuard listens on.
+	// Port is the UDP port that WireGuard listens on inside the VPS. Outside it may be another one, see State.Port.
 	Port = 51820
 	// mtu leaves room for WireGuard to run inside another VPN whose own MTU is 1280.
 	mtu       = 1200
@@ -36,6 +37,8 @@ var (
 	subnet = netip.MustParsePrefix("10.213.77.0/24")
 	// ServerIP is the dashboard's address inside the tunnel.
 	ServerIP = subnet.Addr().Next()
+	// inside is the network between a Linux or macOS computer and its VPS. It exists only in one program of that computer.
+	inside = netip.MustParsePrefix("10.213.76.0/24")
 
 	deviceName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
 
@@ -43,6 +46,8 @@ var (
 	ErrNameTaken   = errors.New("There is already a device with this name")
 	ErrNoDevice    = errors.New("This device does not exist")
 	ErrBadEndpoint = errors.New("Addresses must be IPs or domain names, with or without a port, with commas between them. Example: 203.0.113.5, vps.example.com:51820")
+	errInside      = fmt.Errorf("Your devices cannot reach %s: only the computer that runs the VPS knows these addresses. %w", inside, ErrBadEndpoint)
+	errNoAddress   = fmt.Errorf("First enter an address where your devices reach the VPS. %w", ErrBadEndpoint)
 	errNoPerson    = errors.New("A device must belong to a person")
 	errFull        = errors.New("There are no addresses left for new devices")
 )
@@ -97,7 +102,10 @@ const AgentName = "windows-agent"
 type State struct {
 	PrivateKey key    `json:"privateKey"`
 	Endpoint   string `json:"endpoint"` // where devices call, as host:port, with commas between several
-	Peers      []peer `json:"peers"`
+	// Port is where devices call when an address has no port of its own. It is 0 for the usual one. A computer with
+	// several VPSs, or with another program on the usual port, passes this one on to the VPS.
+	Port  uint16 `json:"port,omitempty"`
+	Peers []peer `json:"peers"`
 
 	path string
 }
@@ -133,9 +141,12 @@ func (s *State) Save() error { return config.WriteJSON(s.path, s) }
 
 // SetEndpoint accepts one or more addresses with commas in between, each with or without a port.
 func (s *State) SetEndpoint(addresses string) error {
-	list, err := parseEndpoints(addresses)
-	if len(list) > maxEndpoints {
+	list, err := parseEndpoints(addresses, cmp.Or(s.Port, Port))
+	switch {
+	case len(list) > maxEndpoints:
 		err = ErrBadEndpoint
+	case slices.ContainsFunc(list, isInside):
+		err = errInside
 	}
 	if err == nil {
 		s.Endpoint = strings.Join(list, ", ")
@@ -145,13 +156,14 @@ func (s *State) SetEndpoint(addresses string) error {
 
 const maxEndpoints = 8
 
-func parseEndpoints(addresses string) ([]string, error) {
+// parseEndpoints gives addresses without a port this one.
+func parseEndpoints(addresses string, usual uint16) ([]string, error) {
 	var list []string
 	for address := range strings.SplitSeq(addresses, ",") {
 		address = strings.TrimSpace(address)
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
-			host, port = strings.Trim(address, "[]"), strconv.Itoa(Port)
+			host, port = strings.Trim(address, "[]"), strconv.Itoa(int(usual))
 		}
 		number, err := strconv.ParseUint(port, 10, 16)
 		_, ipErr := netip.ParseAddr(host)
@@ -165,17 +177,26 @@ func parseEndpoints(addresses string) ([]string, error) {
 	return list, nil
 }
 
+// isInside finds addresses that exist only on the computer that runs the VPS. A device would wait for each of them in vain.
+func isInside(endpoint string) bool {
+	host, _, _ := net.SplitHostPort(endpoint)
+	ip, err := netip.ParseAddr(host)
+	return err == nil && inside.Contains(ip.Unmap())
+}
+
 // endpoints starts with the VPS's own address, which is the shortest way for devices in the same network.
 func (s *State) endpoints() []string {
-	list, _ := parseEndpoints(s.Endpoint) // was checked when it was set
-	if own := ownAddress(); own != "" && !slices.Contains(list, own) {
+	list, _ := parseEndpoints(s.Endpoint, cmp.Or(s.Port, Port)) // was checked when it was set
+	list = slices.DeleteFunc(list, isInside)                    // an owner can also write into the file
+	if own := ownAddress(); own != "" && !isInside(own) && !slices.Contains(list, own) {
 		list = append([]string{own}, list...)
 	}
 	return list
 }
 
 // ownAddress is the address that the VPS uses towards the internet, or "" without a network. It sends nothing.
-func ownAddress() string {
+// Its port is the one inside, because nothing is between it and the VPS.
+var ownAddress = func() string { // a test can change it
 	conn, err := net.Dial("udp4", "192.0.2.1:9") // an address reserved for documentation
 	if err != nil {
 		return ""
@@ -215,6 +236,10 @@ func (s *State) add(p peer) (file string, err error) {
 	if s.find(p.Name) >= 0 {
 		return "", ErrNameTaken
 	}
+	endpoints := s.endpoints()
+	if len(endpoints) == 0 {
+		return "", errNoAddress
+	}
 	ip, err := s.freeIP()
 	if err != nil {
 		return "", err
@@ -233,7 +258,7 @@ func (s *State) add(p peer) (file string, err error) {
 	}
 	p.PublicKey, p.IP, p.CreatedAt = public, ip, time.Now()
 	s.Peers = append(s.Peers, p)
-	return Client{PrivateKey: private, Address: ip, ServerKey: server, Endpoints: s.endpoints()}.String(), nil
+	return Client{PrivateKey: private, Address: ip, ServerKey: server, Endpoints: endpoints}.String(), nil
 }
 
 func (s *State) find(name string) int {

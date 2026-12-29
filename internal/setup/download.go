@@ -9,13 +9,13 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 )
 
 const (
-	imageDir  = "https://cloud-images.ubuntu.com/releases/26.04/release/"
-	imageFile = "ubuntu-26.04-server-cloudimg-amd64.img"
+	imageDir = "https://cloud-images.ubuntu.com/releases/26.04/release/"
 
 	attempts = 5
 	pause    = 10 * time.Second
@@ -23,11 +23,24 @@ const (
 
 var stalled = time.Minute // tests do not wait that long
 
-// Download fetches Ubuntu from its makers and compares it with the checksum they publish.
+// imageFor is Ubuntu for a processor, as Go calls it. The VPS always has the same one as the computer that runs it.
+func imageFor(processor string) (string, error) {
+	switch processor {
+	case "amd64", "arm64": // Ubuntu has the same names
+		return "ubuntu-26.04-server-cloudimg-" + processor + ".img", nil
+	}
+	return "", fmt.Errorf("The VPS does not run on this kind of processor (%s)", processor)
+}
+
+// Download fetches Ubuntu for the processor of this computer from its makers, and compares it with the checksum they publish.
 func Download(ctx context.Context, path string, progress func(done, total int64)) error {
+	image, err := imageFor(runtime.GOARCH)
+	if err != nil {
+		return err
+	}
 	var want string
-	err := retry(func() (err error) {
-		want, err = checksum(ctx, imageDir+"SHA256SUMS", imageFile)
+	err = retry(func() (err error) {
+		want, err = checksum(ctx, imageDir+"SHA256SUMS", image)
 		return err
 	})
 	if err != nil {
@@ -36,7 +49,7 @@ func Download(ctx context.Context, path string, progress func(done, total int64)
 	if got, err := hashFile(path); err == nil && got == want {
 		return nil // from an earlier try
 	}
-	if err := retry(func() error { return fetch(ctx, imageDir+imageFile, path, progress) }); err != nil {
+	if err := retry(func() error { return fetch(ctx, imageDir+image, path, progress) }); err != nil {
 		return fmt.Errorf("Could not download Ubuntu: %w", err)
 	}
 	got, err := hashFile(path)
@@ -49,7 +62,7 @@ func Download(ctx context.Context, path string, progress func(done, total int64)
 	return nil
 }
 
-// retry gives the network time: right after Windows starts it may not be there yet.
+// retry gives the network time: right after the computer starts it may not be there yet.
 func retry(work func() error) error {
 	for try := 1; ; try++ {
 		err := work()

@@ -1,4 +1,4 @@
-// Package setup holds the parts of the Windows installer that do not need Windows: the disk of the VPS,
+// Package setup holds the parts of the installer that are the same on every system: the disk of the VPS,
 // and what the VPS does when it starts for the first time.
 package setup
 
@@ -121,7 +121,7 @@ func (q *qcow2) inflate(entry uint64, into []byte) error {
 	return nil
 }
 
-// Disk is where WriteVHD puts its result.
+// Disk is where WriteVHD and WriteRaw put their result.
 type Disk interface {
 	io.WriterAt
 	Truncate(size int64) error
@@ -129,23 +129,34 @@ type Disk interface {
 
 // WriteVHD turns Ubuntu's image into a disk that Hyper-V reads.
 func WriteVHD(image io.ReaderAt, disk Disk, progress func(done, total int64)) error {
-	q, err := openQcow2(image)
-	if err != nil {
-		return err
-	}
-	size := (q.size + megabyte - 1) / megabyte * megabyte
-	if err := disk.Truncate(size); err != nil {
-		return err
-	}
-	err = q.each(func(at int64, data []byte) error {
-		_, err := disk.WriteAt(data, at)
-		return err
-	}, progress)
+	size, err := writeRaw(image, disk, progress)
 	if err != nil {
 		return err
 	}
 	_, err = disk.WriteAt(vhdFooter(size), size)
 	return err
+}
+
+// WriteRaw turns Ubuntu's image into the plain content of a disk, for QEMU and vfkit. What holds no data stays a hole in
+// the file. The caller makes the file as large as the disk of the VPS shall be; Ubuntu fills it at its first start.
+func WriteRaw(image io.ReaderAt, disk Disk, progress func(done, total int64)) error {
+	_, err := writeRaw(image, disk, progress)
+	return err
+}
+
+func writeRaw(image io.ReaderAt, disk Disk, progress func(done, total int64)) (size int64, err error) {
+	q, err := openQcow2(image)
+	if err != nil {
+		return 0, err
+	}
+	size = (q.size + megabyte - 1) / megabyte * megabyte
+	if err := disk.Truncate(size); err != nil {
+		return 0, err
+	}
+	return size, q.each(func(at int64, data []byte) error {
+		_, err := disk.WriteAt(data, at)
+		return err
+	}, progress)
 }
 
 // vhdFooter is all that tells a fixed-size VHD from the plain content of a disk.

@@ -43,8 +43,9 @@ function Set-VM { param($VM, $AutomaticStartAction) Write-Call "autostart $Autom
 function Start-Sleep { param($Seconds) }
 
 function Get-VMNetworkAdapter { param($VM) [pscustomobject]@{ SwitchName = (Read-Vm).Switch } }
-function Get-VMSwitch { [pscustomobject]@{ Name = 'Default Switch'; SwitchType = 'Internal' }; if ((Read-Vm).HasLan) { [pscustomobject]@{ Name = 'LAN'; SwitchType = 'External' } } }
+function Get-VMSwitch { [pscustomobject]@{ Name = 'Default Switch'; SwitchType = 'Internal' }; (Read-Vm).Switches; if ((Read-Vm).HasLan) { [pscustomobject]@{ Name = 'LAN'; SwitchType = 'External' } } }
 function Get-NetAdapter { param([switch]$Physical)
+  if ((Read-Vm).Adapters) { return (Read-Vm).Adapters }
   [pscustomobject]@{ Name = 'Wi-Fi'; Status = 'Up'; MediaType = 'Native 802.11' }
   foreach ($status in (Read-Vm).Cables) { [pscustomobject]@{ Name = 'Ethernet'; Status = $status; MediaType = '802.3' } }
 }

@@ -59,26 +59,3 @@ func TestClearFailedTryKeepsDisksThatWereUsed(t *testing.T) {
 		}
 	}
 }
-
-func TestClearTemporary(t *testing.T) {
-	dir := t.TempDir()
-	put := func(folder, file string) {
-		os.MkdirAll(filepath.Join(dir, folder), 0o700)
-		os.WriteFile(filepath.Join(dir, folder, file), []byte("a key"), 0o600)
-	}
-	put("seed-123", "tunnel.json")
-	put("agent-456", "agent.conf")
-	put("agent-test", DiskFile) // a VPS with that name
-	put("keys-agent-test", "agent.conf")
-	if err := ClearTemporary(dir); err != nil {
-		t.Fatal(err)
-	}
-	for name, want := range map[string]bool{"seed-123": false, "agent-456": false, "agent-test": true, "keys-agent-test": true} {
-		if exists(filepath.Join(dir, name)) != want {
-			t.Errorf("%s is there: %v", name, !want)
-		}
-	}
-	if err := ClearTemporary(filepath.Join(dir, "missing")); err != nil {
-		t.Error(err)
-	}
-}

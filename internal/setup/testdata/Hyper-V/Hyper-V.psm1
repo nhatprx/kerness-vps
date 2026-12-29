@@ -6,6 +6,8 @@ $failures = [int]$env:FAKE_FAILURES
 # The error is one that -ErrorAction can hide, like those of most commands.
 function Use-Fake($Name) { if ($Name -eq $env:FAKE_FAIL -and $script:failures-- -gt 0) { Write-Error "broken: $Name" } }
 function Note { param($Line) [IO.File]::AppendAllText($env:FAKE_CALLS, "$Line`n", $text) }
+# With FAKE_REMEMBERS, what a call has removed is gone afterwards.
+function Test-Gone($Line) { $env:FAKE_REMEMBERS -and [IO.File]::Exists($env:FAKE_CALLS) -and [IO.File]::ReadAllLines($env:FAKE_CALLS) -contains $Line }
 
 function Get-VM {
   Use-Fake 'Get-VM'
@@ -17,7 +19,7 @@ function Get-VM {
 function Save-Vms($machines) { [IO.File]::WriteAllLines($env:FAKE_VMS, [string[]]@($machines | ForEach-Object { "$($_.Name) $($_.MacAddress) $($_.State) $($_.Path)" }), $text) }
 function Convert-VHD { param($Path, $DestinationPath, $VHDType) Note "convert $Path $VHDType"; Use-Fake 'Convert-VHD' }
 function Resize-VHD { param($Path, $SizeBytes) Note "resize $($SizeBytes / 1GB)"; Use-Fake 'Resize-VHD' }
-function Get-VMSwitch { param($Id) [pscustomobject]@{ Name = 'Standardswitch'; Notes = '' }; if (-not $Id) { [pscustomobject]@{ Name = 'LAN'; Notes = 'Made by VPS Control' }; [pscustomobject]@{ Name = 'Mine'; Notes = ''; SwitchType = $env:FAKE_SWITCH }; if ($env:FAKE_OLD) { [pscustomobject]@{ Name = 'LAN'; Notes = ''; SwitchType = $env:FAKE_OLD } } } }
+function Get-VMSwitch { param($Id) [pscustomobject]@{ Name = 'Standardswitch'; Notes = '' }; if (-not $Id) { if (-not (Test-Gone 'remove switch LAN')) { [pscustomobject]@{ Name = 'LAN'; Notes = 'Made by VPS Control' } }; [pscustomobject]@{ Name = 'Mine'; Notes = ''; SwitchType = $env:FAKE_SWITCH }; if ($env:FAKE_OLD) { [pscustomobject]@{ Name = 'LAN'; Notes = ''; SwitchType = $env:FAKE_OLD } } } }
 function Remove-VMSwitch { param([Parameter(ValueFromPipeline)]$VMSwitch, [switch]$Force) process { Note "remove switch $($VMSwitch.Name)"; Use-Fake 'Remove-VMSwitch'; $script:offline = [int]$env:FAKE_OFFLINE } }
 # FAKE_SWITCH is the kind of the switch Mine, and FAKE_OLD that of a switch LAN without a note.
 $offline = 0 # how often there is no route after the switch has gone
@@ -95,7 +97,7 @@ function Get-NetAdapter { param([switch]$Physical)
 }
 
 # The rules of the firewall are in FAKE_RULES: one program for each, with ; between them.
-function Get-NetFirewallApplicationFilter { foreach ($program in 'Any', '', 'C:\Windows\System32\svchost.exe' + "$env:FAKE_RULES" -split ';') { [pscustomobject]@{ Program = $program } } }
+function Get-NetFirewallApplicationFilter { foreach ($program in 'Any', '', 'C:\Windows\System32\svchost.exe' + "$env:FAKE_RULES" -split ';') { if (-not (Test-Gone "remove rule for $program")) { [pscustomobject]@{ Program = $program } } } }
 function Get-NetFirewallRule { param([Parameter(ValueFromPipeline)]$AssociatedNetFirewallApplicationFilter) process { [pscustomobject]@{ Rule = "for $($AssociatedNetFirewallApplicationFilter.Program)" } } }
 function Remove-NetFirewallRule { param([Parameter(ValueFromPipeline)]$InputObject) process { Note "remove rule $($InputObject.Rule)"; Use-Fake 'Remove-NetFirewallRule' } }
 
@@ -107,7 +109,7 @@ function Register-ScheduledTask { param($TaskName, [switch]$Force, $Action, $Tri
   Note "register $TaskName, replace $Force, run $Action, at $Trigger, as $Principal, $Settings"; Use-Fake 'Register-ScheduledTask'
   'a task, which must not get into the answer'
 }
-function Get-ScheduledTask { [CmdletBinding()] param($TaskName) if ($env:FAKE_TASK) { "task $TaskName" } else { Write-Error 'no such task' } }
+function Get-ScheduledTask { [CmdletBinding()] param($TaskName) if ($env:FAKE_TASK -and -not (Test-Gone 'unregister task VPS Setup')) { "task $TaskName" } else { Write-Error 'no such task' } }
 function Unregister-ScheduledTask { [CmdletBinding(SupportsShouldProcess)] param([Parameter(ValueFromPipeline)]$InputObject, $TaskName)
   process { if ($env:FAKE_TASK) { Note "unregister $InputObject$TaskName"; Use-Fake 'Unregister-ScheduledTask' } else { Write-Error 'no such task' } }
 }

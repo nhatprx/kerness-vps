@@ -20,6 +20,7 @@ function Get-Facts {
     edition = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').EditionID
     memory = $system.TotalPhysicalMemory
     threads = $system.NumberOfLogicalProcessors
+    feature = "$($state.State)"
     # Once Hyper-V runs, Windows itself is a guest of it and the processor no longer reports the setting.
     virtualization = [bool]($system.HypervisorPresent -or ($cpu.VirtualizationFirmwareEnabled -and -not $enabled))
     hyperV = $enabled
@@ -167,10 +168,11 @@ try {
       Remove-VM -VM $vm -Force
     }
     'switches' {
-      $result = @{ ours = @(); unsure = @() }
+      $result = @{ ours = @(); shared = @(); unsure = @() }
       if (Get-Service vmms -ErrorAction SilentlyContinue) {
         $used = @(Get-VM | Where-Object { -not (Test-Ours $_.Path) } | Get-VMNetworkAdapter).SwitchName
         $result.ours = @(Get-OurSwitch $used | ForEach-Object { $_.Name })
+        $result.shared = @(Get-OurSwitch @() | Where-Object { $used -contains $_.Name } | ForEach-Object { $_.Name })
         # The first versions left no note.
         $result.unsure = @(Get-VMSwitch | Where-Object { $_.Name -eq 'LAN' -and "$($_.SwitchType)" -eq 'External' -and -not $_.Notes } | ForEach-Object { $_.Name })
       }

@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 // DiskFile is the disk of the VPS, in the folder of its virtual machine. setup.ps1 names it too.
@@ -31,27 +30,12 @@ func ClearFailedTry(name, last, next, keys string) error {
 	return errors.Join(os.RemoveAll(next), os.RemoveAll(keys))
 }
 
-// These folders hold keys for a moment.
+// These folders hold keys for a moment, and stay when setup is cut off, for example by a power cut.
 const (
 	seedFolder  = "seed-"
+	SeedFolder  = seedFolder
 	AgentFolder = "agent-"
 )
-
-// ClearTemporary deletes what setup left in dir when it was cut off, for example by a power cut.
-func ClearTemporary(dir string) error {
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	for _, entry := range entries {
-		path := filepath.Join(dir, entry.Name())
-		isOurs := strings.HasPrefix(entry.Name(), seedFolder) || strings.HasPrefix(entry.Name(), AgentFolder)
-		if isOurs && entry.IsDir() && !exists(filepath.Join(path, DiskFile)) { // a VPS for trying out may have such a name
-			err = errors.Join(err, os.RemoveAll(path))
-		}
-	}
-	return err
-}
 
 // exists is also true when Windows does not say, so that nothing is deleted by mistake.
 func exists(path string) bool {

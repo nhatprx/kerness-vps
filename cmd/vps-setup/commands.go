@@ -1,0 +1,478 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"vps-control/internal/terminal"
+)
+
+type app struct {
+	screen       *terminal.Screen
+	machine      machine
+	dashboard    string // its address
+	lacksRights  func() bool
+	withRights   func(args ...string) (int, error) // this program again
+	runConnect   func(args ...string) (int, error)
+	slash        string // commands begin with it in the prompt
+	wasElsewhere bool   // another window has shown the end
+}
+
+type options struct {
+	name, keyFile      string
+	port               int
+	check, yes, window bool
+}
+
+type command struct {
+	name, args, text string
+	flags            []string
+	isHidden         bool // only our own programs use it
+	needsRights      func(options) bool
+	run              func(*app, context.Context, options) (int, error)
+}
+
+func always(options) bool { return true }
+func never(options) bool  { return false }
+
+// commands gives the prompt, the words after the name of the program, and the help.
+func commands() []command {
+	return []command{
+		{name: "add", args: "[NAME] [--port N]", text: "Makes a VPS on this computer", flags: []string{"--port"}, needsRights: always, run: (*app).add},
+		{name: "delete", args: "[NAME]", text: "Deletes one VPS with all of its data", needsRights: always, run: (*app).delete},
+		{name: "uninstall", args: "[--check] [--yes]", text: "Removes everything: VPS, programs and settings. --check only looks", flags: []string{"--check", "--yes"},
+			needsRights: func(o options) bool { return !o.check }, run: (*app).uninstall},
+		{name: "status", text: "Shows how the VPS and its programs are", needsRights: never, run: (*app).status},
+		{name: "start", args: "[NAME]", text: "Turns a VPS on", needsRights: always, run: (*app).start},
+		{name: "stop", args: "[NAME]", text: "Shuts a VPS down", needsRights: always, run: (*app).stop},
+		{name: "console", args: "[NAME]", text: "Opens the screen of a VPS, for when the dashboard is broken", needsRights: always, run: (*app).console},
+		{name: "open", args: "[NAME]", text: "Opens the dashboard", needsRights: never, run: (*app).open},
+		{name: "update", text: "Puts the programs of this version on this computer", needsRights: always, run: (*app).update},
+		{name: "connect", args: "[KEY_FILE] [--window]", text: "Connects this computer to a VPS", flags: []string{"--window"}, needsRights: never, run: (*app).connect},
+		{name: "disconnect", text: "Undoes connect", needsRights: never, run: (*app).disconnect},
+		{name: "help", text: "Shows this list", needsRights: never, run: (*app).help},
+		{name: "version", text: "Shows the version", needsRights: never, run: (*app).version},
+		{name: "exit", text: "Ends this program", needsRights: never, run: func(*app, context.Context, options) (int, error) { return exitDone, nil }},
+		{name: "resume", isHidden: true, needsRights: always, run: (*app).resume},
+	}
+}
+
+// run is the whole program.
+func (a *app) run(ctx context.Context, args []string) (int, error) {
+	switch {
+	case len(args) > 0:
+		return a.do(ctx, args)
+	case !a.screen.HasKeyboard():
+		_, err := a.help(ctx, options{})
+		return exitWrongUse, err
+	case !a.machine.isHere():
+		return a.do(ctx, []string{"add"})
+	}
+	return a.prompt(ctx)
+}
+
+// do runs one command, when needed in another window that has administrator rights.
+func (a *app) do(ctx context.Context, args []string) (int, error) {
+	c, o, err := parse(args, a.slash)
+	if err != nil {
+		return exitWrongUse, err
+	}
+	if !c.needsRights(o) || !a.machine.needsRights() || !a.lacksRights() {
+		return c.run(a, ctx, o)
+	}
+	what := "This needs administrator rights. VPS Control goes on in the window that opens when you press Yes."
+	if runtime.GOOS != "windows" {
+		what = "This needs the rights of root."
+	}
+	a.screen.Say("Administrator rights", what)
+	code, err := a.withRights(append([]string{c.name}, args[1:]...)...)
+	if err != nil {
+		return exitFailed, fmt.Errorf("This needs administrator rights. Try again, and agree when you are asked (%w)", err)
+	}
+	a.wasElsewhere = true
+	if code == exitFailed && runtime.GOOS == "windows" {
+		a.screen.Warn("That did not work. The other window has said why")
+	}
+	return code, nil
+}
+
+func parse(args []string, slash string) (command, options, error) {
+	var o options
+	name := strings.TrimPrefix(args[0], "/")
+	switch name {
+	case "-h", "-help", "--help":
+		name = "help"
+	case "--version":
+		name = "version"
+	}
+	list := commands()
+	i := slices.IndexFunc(list, func(c command) bool { return c.name == name })
+	if i < 0 {
+		advice := "To see all commands: " + slash + "help"
+		if near := nearest(name, list); near != "" {
+			advice = "Did you mean " + slash + near + "?"
+		}
+		return command{}, o, fmt.Errorf("There is no command %q. %s", args[0], advice)
+	}
+	c := list[i]
+	usage := fmt.Errorf("This is how to use it: %s", strings.TrimSpace(slash+c.name+" "+c.args))
+	for rest := args[1:]; len(rest) > 0; rest = rest[1:] {
+		flag, value, hasValue := strings.Cut(rest[0], "=")
+		switch {
+		case strings.HasPrefix(flag, "-"):
+			if !slices.Contains(c.flags, flag) || hasValue && flag != "--port" {
+				return c, o, fmt.Errorf("%s does not know %s. %w", c.name, rest[0], usage)
+			}
+		case !strings.HasPrefix(strings.TrimLeft(c.args, "["), "NAME") && !strings.Contains(c.args, "KEY_FILE") || o.name+o.keyFile != "":
+			return c, o, usage // for example uninstall vps-test, which is not to remove everything
+		case c.name == "connect":
+			o.keyFile = rest[0]
+			continue
+		default:
+			o.name = rest[0]
+			continue
+		}
+		switch flag {
+		case "--check":
+			o.check = true
+		case "--yes":
+			o.yes = true
+		case "--window":
+			o.window = true
+		case "--port":
+			if !hasValue && len(rest) > 1 {
+				rest = rest[1:]
+				value = rest[0]
+			}
+			port, err := strconv.ParseUint(value, 10, 16)
+			if err != nil || port == 0 {
+				return c, o, errors.New("--port needs a number from 1 to 65535")
+			}
+			o.port = int(port)
+		}
+	}
+	if o.check && o.yes {
+		return c, o, errors.New("--check changes nothing, so there is nothing to say yes to")
+	}
+	return c, o, nil
+}
+
+// nearest is the command that somebody may have meant, or "".
+func nearest(word string, list []command) string {
+	word = strings.ToLower(strings.TrimLeft(word, "-"))
+	best, least := "", 3 // more mistakes than this are a guess
+	for _, c := range list {
+		if c.isHidden {
+			continue
+		}
+		d := distance(word, c.name)
+		if len(word) > 1 && strings.HasPrefix(c.name, word) {
+			d = 0
+		}
+		if d < min(least, len(c.name)-1) {
+			best, least = c.name, d
+		}
+	}
+	return best
+}
+
+// distance counts the letters to change, add or take away.
+func distance(a, b string) int {
+	row := make([]int, len(b)+1)
+	for i := range row {
+		row[i] = i
+	}
+	for i := range len(a) {
+		before := row[0]
+		row[0] = i + 1
+		for j := range len(b) {
+			change := before
+			if a[i] != b[j] {
+				change++
+			}
+			before = row[j+1]
+			row[j+1] = min(change, row[j]+1, row[j+1]+1)
+		}
+	}
+	return row[len(b)]
+}
+
+// split takes a line of the prompt apart. A file that is dragged into the window comes in quotes when it has a space.
+func split(line string) ([]string, error) {
+	var words []string
+	var word strings.Builder
+	var quote rune
+	isWord, isEscaped := false, false
+	for _, r := range line {
+		switch {
+		case isEscaped:
+			word.WriteRune(r)
+			isEscaped = false
+		case quote == 0 && r == '\\' && runtime.GOOS != "windows": // what other terminals do with a space
+			isWord, isEscaped = true, true
+		case quote != 0 && r == quote:
+			quote = 0
+		case quote == 0 && (r == '"' || r == '\'' && runtime.GOOS != "windows"):
+			quote, isWord = r, true
+		case quote == 0 && (r == ' ' || r == '\t'):
+			if isWord {
+				words = append(words, word.String())
+			}
+			word.Reset()
+			isWord = false
+		default:
+			word.WriteRune(r)
+			isWord = true
+		}
+	}
+	if quote != 0 {
+		return nil, errors.New("A quotation mark is missing")
+	}
+	if isWord {
+		words = append(words, word.String())
+	}
+	return words, nil
+}
+
+// prompt has no more rights than the person who types. Each command asks for them when it needs them.
+func (a *app) prompt(ctx context.Context) (int, error) {
+	a.slash = "/"
+	a.screen.Card(product, version, append(a.machine.status(), a.dashboardRow(ctx))...)
+	a.screen.Say("What do you want to do?", "Type a command, such as /status, /open, /update or /uninstall. /help shows all of them.")
+	var names []string
+	for _, c := range commands() {
+		if !c.isHidden {
+			names = append(names, "/"+c.name)
+		}
+	}
+	for {
+		line, err := a.screen.Prompt(names)
+		if err != nil {
+			return failed(err)
+		}
+		words, err := split(line)
+		if err != nil {
+			a.screen.Warn(err.Error())
+			continue
+		}
+		if len(words) == 0 {
+			continue
+		}
+		name := strings.TrimPrefix(words[0], "/")
+		code, err := a.do(ctx, words)
+		switch {
+		case err != nil:
+			a.screen.Fail("That did not work", err)
+		case name == "exit", code == exitGone && name != "disconnect", code == exitInterrupted:
+			return code, nil
+		}
+	}
+}
+
+func (a *app) help(context.Context, options) (int, error) {
+	var rows []terminal.Row
+	for _, c := range commands() {
+		if !c.isHidden && (c.name != "exit" || a.slash != "") {
+			rows = append(rows, terminal.Row{Name: strings.TrimSpace(a.slash + c.name + " " + c.args), Text: c.text})
+		}
+	}
+	a.screen.Card(product, version, rows...)
+	if a.slash == "" {
+		a.screen.Say("How to use it", "Put a command after the name of the program. Without one, it asks what you want to do.\n  "+npx+" status")
+	}
+	return exitDone, nil
+}
+
+func (a *app) version(context.Context, options) (int, error) {
+	fmt.Println(cmp.Or(version, "development"))
+	return exitDone, nil
+}
+
+func (a *app) add(ctx context.Context, o options) (int, error) {
+	if o.name != "" {
+		if err := checkName(o.name); err != nil {
+			return exitWrongUse, err
+		}
+		if o.name != usualName {
+			return exitFailed, errors.New("One computer cannot have several VPSs yet. To make the first one, leave the name out")
+		}
+	}
+	return failed(a.machine.add(ctx, o))
+}
+
+func (a *app) resume(ctx context.Context, _ options) (int, error) {
+	return failed(a.machine.resume(ctx))
+}
+func (a *app) update(ctx context.Context, _ options) (int, error) {
+	return failed(a.machine.update(ctx))
+}
+
+// pick finds a VPS by its name, or the only one.
+func (a *app) pick(ctx context.Context, name string) (vps, error) {
+	all, err := a.machine.list(ctx)
+	if err != nil {
+		return vps{}, err
+	}
+	var names []string
+	for _, v := range all {
+		names = append(names, v.Name)
+	}
+	fit := slices.DeleteFunc(slices.Clone(all), func(v vps) bool {
+		return name != "" && !strings.EqualFold(v.Name, name) && !strings.EqualFold(filepath.Base(v.Folder), name)
+	})
+	switch {
+	case len(all) == 0:
+		return vps{}, errors.New("There is no VPS on this computer")
+	case len(fit) == 0:
+		return vps{}, fmt.Errorf("There is no VPS called %q here. There is: %s", name, strings.Join(names, ", "))
+	case len(fit) > 1:
+		return vps{}, fmt.Errorf("Say which one. There is: %s", strings.Join(names, ", "))
+	}
+	return fit[0], nil
+}
+
+// work does one thing with one VPS.
+func (a *app) work(ctx context.Context, name, step, result string, do func(context.Context, vps) error) (int, error) {
+	v, err := a.pick(ctx, name)
+	if err != nil {
+		return exitFailed, err
+	}
+	step = fmt.Sprintf(step, v.Name)
+	steps := a.screen.Steps(step)
+	err = steps.Run(step, func(*terminal.Step) error { return do(ctx, v) })
+	steps.End()
+	if err == nil {
+		a.screen.Success(fmt.Sprintf(result, v.Name))
+	}
+	return failed(err)
+}
+
+func (a *app) start(ctx context.Context, o options) (int, error) {
+	return a.work(ctx, o.name, "Turn on %s", "%s is on. Its dashboard answers in about a minute", a.machine.start)
+}
+
+func (a *app) stop(ctx context.Context, o options) (int, error) {
+	return a.work(ctx, o.name, "Shut down %s", "%s is off", a.machine.stop)
+}
+
+func (a *app) console(ctx context.Context, o options) (int, error) {
+	return a.work(ctx, o.name, "Open the screen of %s", "The screen of %s is open. Sign in as root, with the password that you chose for it", a.machine.console)
+}
+
+func (a *app) answers(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, a.dashboard, nil)
+	if err != nil {
+		return false
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return false
+	}
+	response.Body.Close()
+	return response.StatusCode == http.StatusOK
+}
+
+func (a *app) dashboardRow(ctx context.Context) terminal.Row {
+	text := a.dashboard
+	if !a.answers(ctx) {
+		text += " does not answer"
+	}
+	return terminal.Row{Name: "Dashboard", Text: text}
+}
+
+func (a *app) open(ctx context.Context, o options) (int, error) {
+	if o.name != "" && !strings.EqualFold(o.name, usualName) {
+		return exitFailed, fmt.Errorf("This computer opens only one dashboard, and cannot switch to %s yet", o.name)
+	}
+	if !a.answers(ctx) {
+		return exitFailed, fmt.Errorf("The dashboard does not answer at %s. Is the VPS on, and is this computer connected to it? %sstatus shows more", a.dashboard, a.slash)
+	}
+	if err := a.machine.open(a.dashboard); err != nil {
+		return exitFailed, fmt.Errorf("Could not open the browser. Open %s yourself (%w)", a.dashboard, err)
+	}
+	return exitDone, nil
+}
+
+func (a *app) status(ctx context.Context, _ options) (int, error) {
+	rows := append(a.machine.status(), a.dashboardRow(ctx))
+	list, err := a.machine.list(ctx)
+	isHidden := err != nil && a.lacksRights() && a.machine.needsRights()
+	switch {
+	case isHidden:
+		rows = append(rows, terminal.Row{Name: "VPS", Text: "Only visible with administrator rights"})
+	case err != nil:
+		rows = append(rows, terminal.Row{Name: "VPS", Text: err.Error()})
+	case len(list) == 0:
+		rows = append(rows, terminal.Row{Name: "VPS", Text: "There is none on this computer"})
+	}
+	for _, v := range list {
+		rows = append(rows, terminal.Row{Name: v.Name, Text: v.String()})
+	}
+	a.screen.Card(product, version, rows...)
+	if !isHidden || !a.screen.HasKeyboard() || !a.machine.isHere() {
+		return exitDone, nil
+	}
+	a.screen.Say("Show the VPS too?", "Then you are asked for administrator rights.")
+	chosen, err := a.screen.Choose([]terminal.Option{{Name: "No", Detail: "this is enough"}, {Name: "Yes", Detail: "show its state, CPU, memory and disk"}})
+	if err != nil || chosen == 0 {
+		return failed(err)
+	}
+	code, err := a.withRights("status")
+	a.wasElsewhere = err == nil
+	return code, err
+}
+
+func (v vps) String() string {
+	parts := []string{v.State}
+	if v.CPU > 0 {
+		parts = append(parts, fmt.Sprintf("%d vCPU", v.CPU))
+	}
+	if v.MemoryGB > 0 {
+		parts = append(parts, fmt.Sprintf("%.1f GB of memory", v.MemoryGB))
+	}
+	if v.DiskGB > 0 {
+		parts = append(parts, fmt.Sprintf("%.0f GB of disk", v.DiskGB))
+	}
+	return strings.Join(parts, ", ") + ", in " + v.Folder
+}
+
+func (a *app) connect(ctx context.Context, o options) (int, error) {
+	args := []string{"connect"}
+	if o.keyFile != "" {
+		path, err := filepath.Abs(o.keyFile)
+		if err != nil {
+			return exitFailed, err
+		}
+		if _, err := os.Stat(path); err != nil {
+			return exitFailed, fmt.Errorf("Could not read the key file: %w", err)
+		}
+		o.keyFile = path
+		args = append(args, path)
+	}
+	if o.window {
+		args = append(args, "--window")
+	} else if isDone, err := a.machine.connect(ctx, o.keyFile); isDone || err != nil {
+		return failed(err)
+	}
+	return a.runConnect(args...)
+}
+
+// disconnect returns 10 like vps-connect does: on a computer that only connects, that is all there is.
+func (a *app) disconnect(context.Context, options) (int, error) {
+	if err := a.machine.mayUninstall(); err != nil {
+		return exitFailed, err
+	}
+	return a.runConnect("disconnect")
+}

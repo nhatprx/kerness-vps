@@ -45,6 +45,7 @@ func (f fakeBackups) Connect(_ context.Context, p backups.NewPlace) (string, err
 	return "AAAAA-BBBBB", f.record("connect", p.Bucket)
 }
 func (f fakeBackups) Confirm(context.Context, string) error { return f.record("confirm") }
+func (f fakeBackups) StartHere() error                      { return f.record("start here") }
 func (fakeBackups) Password() (string, error)               { return "AAAAA-BBBBB", nil }
 func (f fakeBackups) Test(context.Context) error            { return f.record("test place") }
 func (f fakeBackups) Disconnect(context.Context) error      { return f.record("disconnect place") }
@@ -64,6 +65,14 @@ func TestRestoreNeedsConfirmation(t *testing.T) {
 	f.expect(200, "POST", "/api/projects/shop/restore", `{"snapshot":"a","as":"shop","confirm":"shop"}`)
 	f.expect(200, "POST", "/api/projects/shop/restore", `{"copy":"b","as":"other"}`)
 	if got := strings.Join(f.machine.actions, "|"); !strings.Contains(got, "restore snapshot") || !strings.Contains(got, "restore copy") {
+		t.Errorf("actions %q", got)
+	}
+}
+
+func TestTheOwnerCanStartNewBackupsAtAnOldPlace(t *testing.T) {
+	f := newLoggedInServer(t)
+	f.expect(200, "POST", "/api/backups/place/start", "")
+	if got := strings.Join(f.machine.actions, "|"); !strings.Contains(got, "start here") {
 		t.Errorf("actions %q", got)
 	}
 }

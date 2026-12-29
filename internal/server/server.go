@@ -156,6 +156,7 @@ func (s *server) routes() *router {
 	private.handle("DELETE /api/backups/place", ownerOnly, api(s.disconnectPlace))
 	private.handle("POST /api/backups/place/test", ownerOnly, api(s.testPlace))
 	private.handle("POST /api/backups/place/confirm", ownerOnly, api(s.confirmPassword))
+	private.handle("POST /api/backups/place/start", ownerOnly, api(s.startCopies))
 	private.handle("POST /api/backups/place/password", ownerOnly, api(s.showPassword))
 	private.handle("GET /api/backups/folders/{name}", ownerOnly, api(s.folderVersions))
 	private.handle("POST /api/backups/folders/{name}/restore", ownerOnly, api(s.restoreFolder))

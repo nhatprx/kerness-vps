@@ -192,6 +192,9 @@ func (r restic) backup(ctx context.Context, line func([]byte), subject, path str
 // any more stays for ten minutes. So hard links to all blocks, made right after Garage has saved its list of files,
 // are a consistent state. Garage goes on working meanwhile.
 func (j job) workOnStorage(ctx context.Context, r restic, line func([]byte)) error {
+	if err := confine(j.Path, r.cache); err != nil {
+		return err
+	}
 	if j.Restore != "" {
 		if err := empty(j.Path); err != nil {
 			return err
@@ -219,7 +222,8 @@ func (j job) workOnStorage(ctx context.Context, r restic, line func([]byte)) err
 	if err := os.Link(saved[len(saved)-1], filepath.Join(links, "meta", "db.sqlite")); err != nil {
 		return err
 	}
-	if out, err := exec.CommandContext(ctx, "cp", "-al", filepath.Join(j.Path, "data"), links).CombinedOutput(); err != nil {
+	// The folders stay root's, because giving them away by name could hit another file. A restore sets the owner again.
+	if out, err := exec.CommandContext(ctx, "cp", "-R", "--link", "--no-dereference", "--preserve=timestamps", filepath.Join(j.Path, "data"), links).CombinedOutput(); err != nil {
 		return fmt.Errorf("Could not prepare the files of Storage: %s", lastMessage(string(out)))
 	}
 	entries, err := os.ReadDir(meta)

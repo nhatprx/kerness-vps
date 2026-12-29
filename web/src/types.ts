@@ -246,6 +246,8 @@ export interface BackupPlace {
   folder: string
   /** The owner has the password. Nothing is copied before that. */
   confirmed: boolean
+  /** The place had backups already. Nothing is copied before the owner restores them or starts new ones. */
+  waiting?: boolean
   size: number
   /** 0 when a new check is due, as after deleting copies. `size` is 0 until the first one. */
   checkedAt: number

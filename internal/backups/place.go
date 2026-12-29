@@ -98,7 +98,8 @@ func (m *Manager) look(ctx context.Context, r repository) error {
 }
 
 // Connect chooses the place outside. A place without backups gets a new password, which has to be confirmed before
-// anything is copied. One that has backups needs their password, and is ready at once.
+// anything is copied. One that has backups needs their password. They can be restored at once, but new copies wait for
+// StartHere or RestoreEverything.
 func (m *Manager) Connect(ctx context.Context, p NewPlace) (password string, err error) {
 	r, err := p.check()
 	if err != nil {
@@ -130,14 +131,48 @@ func (m *Manager) Connect(ctx context.Context, p NewPlace) (password string, err
 	case err != nil:
 		return "", err
 	}
-	t := target{r, true}
+	t := target{repository: r, Confirmed: true, Waiting: !isKnown || now.Waiting}
 	if !isKnown {
 		m.reset(t)
 	}
 	if err := m.save(func(s *settings) { s.Target = &t }); err != nil {
 		return "", err
 	}
-	return "", m.turn.urgent(ctx, func() error { return m.refresh(ctx, true) })
+	if err := m.turn.urgent(ctx, func() error { return m.refresh(ctx, true) }); err != nil {
+		return "", err
+	}
+	m.mu.Lock()
+	isEmpty := len(m.copies) == 0
+	m.mu.Unlock()
+	if isEmpty { // it was set up, but never used
+		return "", m.stopWaiting(t.repository)
+	}
+	return "", nil
+}
+
+// StartHere is the choice to make new copies at a place that had backups already, without restoring those.
+func (m *Manager) StartHere() error {
+	t, err := m.place()
+	if err != nil {
+		return err
+	}
+	return m.stopWaiting(t.repository)
+}
+
+// stopWaiting lets copies begin, unless another place was chosen in the meantime. The first upkeep is a week away again:
+// next to a new copy it can delete all the old ones, and the owner may still find out that one of those is needed.
+func (m *Manager) stopWaiting(at repository) error {
+	var failed error
+	err := m.save(func(s *settings) {
+		if s.Target == nil || !s.Target.Waiting || s.Target.repository != at {
+			return
+		}
+		m.results.Upkeep = record{OK: time.Now().UnixMilli()}
+		if failed = m.Store.SetBackupResults(m.results); failed == nil {
+			s.Target = &target{repository: at, Confirmed: s.Target.Confirmed}
+		}
+	})
+	return errors.Join(failed, err)
 }
 
 // reset forgets everything about the place before.
@@ -182,7 +217,7 @@ func (m *Manager) Confirm(ctx context.Context, typed string) error {
 	if err != nil {
 		return err
 	}
-	return m.save(func(s *settings) { s.Target = &target{t.repository, true} })
+	return m.save(func(s *settings) { s.Target = &target{repository: t.repository, Confirmed: true} })
 }
 
 // Password shows the encryption password again.

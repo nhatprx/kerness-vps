@@ -13,21 +13,24 @@ interface Props {
   onTest: () => void
   onShowPassword: () => void
   onRestore: () => void
+  /** Makes new copies without restoring those that are there. */
+  onStart: () => void
   onDisconnect: () => void
 }
 
 /** The S3-compatible bucket that the copies go to. */
-export function OutsidePlace({ place, days, isPending, onSetUp, onTest, onShowPassword, onRestore, onDisconnect }: Props) {
+export function OutsidePlace({ place, days, isPending, onSetUp, onTest, onShowPassword, onRestore, onStart, onDisconnect }: Props) {
   if (!place) return (
     <Panel title="Copies outside the VPS" className="shrink-0" bodyClass="flex flex-col gap-3 p-4 text-mini text-text-secondary" footer={<Button look="primary" onClick={onSetUp}>Set up</Button>}>
       <p>Every day the VPS encrypts what is new and sends it to a bucket that you choose, for example at Cloudflare R2, Backblaze B2 or any other S3-compatible service. Nobody there can read it.</p>
       <p>Is this a new VPS after the old one is lost? Set up the same bucket and folder with the password that you saved. Then everything can be restored here.</p>
     </Panel>
   )
-  const { endpoint, bucket, folder, confirmed, size, checkedAt, error } = place
+  const { endpoint, bucket, folder, confirmed, waiting, size, checkedAt, error } = place
+  const isOn = confirmed && !waiting
   return (
     <>
-      <Panel title="Copies outside the VPS" className="shrink-0" actions={<Status tone={error ? 'danger' : confirmed ? 'success' : 'warning'}>{error ? 'Not working' : confirmed ? 'On' : 'Password not saved yet'}</Status>}
+      <Panel title="Copies outside the VPS" className="shrink-0" actions={<Status tone={error ? 'danger' : isOn ? 'success' : 'warning'}>{error ? 'Not working' : isOn ? 'On' : confirmed ? 'Waiting for you' : 'Password not saved yet'}</Status>}
         footer={<>
           <Button disabled={isPending} onClick={onDisconnect}>Disconnect</Button>
           <Button disabled={isPending} onClick={onSetUp}>Change</Button>
@@ -41,7 +44,10 @@ export function OutsidePlace({ place, days, isPending, onSetUp, onTest, onShowPa
           ['Last check', `${size === 0 ? 'Not yet' : checkedAt === 0 ? 'A new check is due' : dateTime(checkedAt)}. Every week, old copies are deleted and a part of the data is read back.`],
         ]} />
       </Panel>
-      {confirmed && <Panel title="After the loss of a VPS" className="shrink-0" footer={<Button disabled={isPending} onClick={onRestore}>Restore everything</Button>}>
+      {confirmed && <Panel title="After the loss of a VPS" className="shrink-0" footer={<>
+        {waiting && <Button disabled={isPending} onClick={onStart}>Start new backups here</Button>}
+        <Button look={waiting ? 'primary' : 'secondary'} disabled={isPending} onClick={onRestore}>Restore everything</Button>
+      </>}>
         <p className="text-mini text-text-secondary">Brings everything back that is at this place but not on this VPS. Only for a new VPS, when the old one is gone for good.</p>
       </Panel>}
       <Panel title="Protect the copies from the VPS" className="shrink-0" bodyClass="flex flex-col gap-3 p-4 text-mini text-text-secondary">

@@ -71,13 +71,17 @@ export function BackupsPage() {
         Nothing is copied outside the VPS yet, because the password still has to be saved.{' '}
         <button type="button" className="underline underline-offset-2" onClick={showPassword}>Show the password</button>.
       </Notice>}
+      {place?.waiting && <Notice tone="warning">
+        This place has backups already, so nothing new is copied there yet. Restore them, or start new backups:{' '}
+        <button type="button" className="underline underline-offset-2" onClick={() => setTab('place')}>Choose</button>.
+      </Notice>}
       {place?.error && <Notice tone="danger">Copies outside the VPS: {place.error}</Notice>}
       {spaceTotal > 0 && spaceFree < spaceTotal / 10 && <Notice tone="danger">The disk for projects is nearly full. Until there is more space, no snapshots are taken, and the oldest automatic ones are deleted.</Notice>}
       {working && <Notice tone="info">{working.what}…{working.total > 0 && ` ${bytes(working.done)} of ${bytes(working.total)}`}</Notice>}
       <Figures label="Backups" figures={[
         { name: 'Next backup', value: dateTime(nextRun), detail: `Every day at ${settings.time}, ${settings.zone || 'in the time zone of the VPS'}. A missed one is made up for.` },
         { name: 'Snapshots', value: isSizeKnown ? bytes(snapshotSize) : '–', detail: `Kept for ${days(settings.snapshotDays)}. ${bytes(spaceFree)} of the disk is free.` },
-        { name: 'Outside the VPS', value: !place?.confirmed ? 'Off' : place.size > 0 ? bytes(place.size) : 'On', detail: place?.confirmed ? `Kept for ${days(settings.copyDays)}, encrypted` : 'Not set up yet' },
+        { name: 'Outside the VPS', value: !place?.confirmed ? 'Off' : place.waiting ? 'Waiting for you' : place.size > 0 ? bytes(place.size) : 'On', detail: place?.confirmed ? `Kept for ${days(settings.copyDays)}, encrypted` : 'Not set up yet' },
       ]} />
       <Tabs<Tab> label="Part of the backups" tabs={[...TABS]} active={tab} onSelect={setTab} />
 
@@ -106,6 +110,11 @@ export function BackupsPage() {
           title: 'Restore everything?', button: 'Restore',
           text: 'For a new VPS, after the old one is gone. The dashboard settings, people, sites, Storage and all projects that are not here come back from their last copies. What exists here stays as it is. Do not do this while the old VPS still runs: both would then answer for the same domains.',
           action: async () => start('/backups/restore', 'POST', undefined, 'Everything is back. See the Events page for what is left to do'),
+        })}
+        onStart={() => setConfirmation({
+          title: 'Start new backups here?', button: 'Start',
+          text: `For when you do not need what is there. "Restore everything" then takes the new copies of this VPS. In a week, the first weekly check deletes copies that are more than ${days(settings.copyDays)} older than the newest one, and that can be all the ones from before. Is this a new VPS after the old one is lost? Then restore first.`,
+          action: async () => { await api('/backups/place/start', 'POST'); await reload() },
         })}
         onDisconnect={() => setConfirmation({
           title: 'Disconnect this place?', button: 'Disconnect', isDanger: true,

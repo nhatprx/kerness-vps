@@ -75,13 +75,19 @@ func run(screen *terminal.Screen, args []string) error {
 	case len(args) == 1 && args[0] == "uninstall":
 		return uninstall()
 	case len(args) == 1 && !strings.HasPrefix(args[0], "-"):
-		return connect(ctx, args[0], func() {
+		return foreground(ctx, args[0], func() {
 			screen.Success("Connected", terminal.Row{Name: "Dashboard", Text: dashboard}, terminal.Row{Text: "Keep this window open. Ctrl+C ends the connection."})
 			openBrowser()
 		})
 	}
 	return errors.New(usage)
 }
+
+// system runs the installed copy in the background. Tests replace it: a user has only one, wherever its files are.
+var system = struct {
+	check, stop, forget func() error
+	start               func(program, key, logFile string) error
+}{checkBackground, stopBackground, forgetBackground, startBackground}
 
 // programFiles is where install puts the program, the key and the log, private to this user.
 func programFiles() (string, error) {
@@ -136,7 +142,7 @@ func installAndOpen(ctx context.Context, screen *terminal.Screen, keyFile string
 
 // install puts this program and the key in place, and starts it in the background.
 func install(keyFile string) error {
-	if err := checkBackground(); err != nil { // before there is a second copy of the key
+	if err := system.check(); err != nil { // before there is a second copy of the key
 		return err
 	}
 	dir, err := programFiles()
@@ -150,7 +156,7 @@ func install(keyFile string) error {
 	if _, err := tunnel.ParseClient(string(raw)); err != nil {
 		return err
 	}
-	if err := stopBackground(); err != nil {
+	if err := system.stop(); err != nil {
 		return err
 	}
 	if isTaken() {
@@ -164,7 +170,7 @@ func install(keyFile string) error {
 	if err != nil {
 		return err
 	}
-	return startBackground(installed, filepath.Join(dir, installedKey), filepath.Join(dir, installedLog))
+	return system.start(installed, filepath.Join(dir, installedKey), filepath.Join(dir, installedLog))
 }
 
 // isTaken also notices a program that does not answer like the dashboard, such as vps-connect without a connection.
@@ -223,7 +229,7 @@ func uninstall() error {
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(stopBackground(), forgetBackground()); err != nil {
+	if err := errors.Join(system.stop(), system.forget()); err != nil {
 		return err
 	}
 	self, err := os.Executable()

@@ -176,7 +176,25 @@ func background(ctx context.Context, keyFile string) error {
 	if err := os.WriteFile(filepath.Join(filepath.Dir(keyFile), pidFile), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
 		return err
 	}
-	last := ""
+	reconnect(ctx, keyFile, "")
+	return nil
+}
+
+// foreground reconnects too, but not when it never had a connection: then the person at the window has to do something.
+func foreground(ctx context.Context, keyFile string, ready func()) error {
+	connected := false
+	err := connect(ctx, keyFile, func() { connected = true; ready() })
+	if err == nil || !connected {
+		return err
+	}
+	log.Print(err)
+	pause(ctx, retryEvery)
+	reconnect(ctx, keyFile, err.Error())
+	return nil
+}
+
+// reconnect goes on until ctx ends. last is the error that is in the log already.
+func reconnect(ctx context.Context, keyFile, last string) {
 	for ctx.Err() == nil {
 		err := connect(ctx, keyFile, func() { last = "" })
 		if err != nil && ctx.Err() == nil && err.Error() != last { // only what is new: this may go on for days
@@ -185,5 +203,4 @@ func background(ctx context.Context, keyFile string) error {
 		}
 		pause(ctx, retryEvery)
 	}
-	return nil
 }

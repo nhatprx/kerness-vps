@@ -54,9 +54,13 @@ func inTemp(t *testing.T) (dir string) {
 	for _, name := range []string{"APPDATA", "XDG_CONFIG_HOME", "HOME"} {
 		t.Setenv(name, base)
 	}
-	before := localHost
+	oldHost, oldSystem := localHost, system
+	t.Cleanup(func() { localHost, system = oldHost, oldSystem })
 	localHost = freeTCP(t)
-	t.Cleanup(func() { localHost = before })
+	// The sign-in entry of Windows and the service of macOS are not in one of these folders.
+	nothing := func() error { return nil }
+	system.check, system.stop, system.forget = nothing, nothing, nothing
+	system.start = func(string, string, string) error { t.Error("it started something in the background"); return nil }
 	dir, err := programFiles()
 	if err != nil || !strings.HasPrefix(dir, base) {
 		t.Fatalf("the program files would be in %s: %v", dir, err)
@@ -279,6 +283,7 @@ func TestBackgroundComesBackAfterTheVPS(t *testing.T) {
 }
 
 // The dashboard can start again so fast that every other check goes well, but it does not know the old connections any more.
+// Every update does this, so it may not end the program in the window either.
 func TestRequestsEndWhenTheDashboardStartsAgain(t *testing.T) {
 	inTemp(t)
 	oldForwards, oldCheck, oldRetry, oldAllowed := tunnel.Forwards, checkEvery, retryEvery, failuresAllowed
@@ -294,7 +299,8 @@ func TestRequestsEndWhenTheDashboardStartsAgain(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go background(ctx, keyFile)
+	opened, stopped := 0, make(chan error, 1)
+	go func() { stopped <- foreground(ctx, keyFile, func() { opened++ }) }()
 	page := func() bool { return get("http://"+localHost+"/") != "" }
 	within(t, 10*time.Second, "the dashboard", page)
 	res, err := http.Get("http://" + localHost + "/slow")
@@ -314,6 +320,15 @@ func TestRequestsEndWhenTheDashboardStartsAgain(t *testing.T) {
 		t.Fatalf("the request still waits. New ones work: %v", page())
 	}
 	within(t, 15*time.Second, "the dashboard again", page)
+	cancel()
+	select {
+	case err := <-stopped:
+		if err != nil || opened != 1 {
+			t.Errorf("%v, opened the browser %d times", err, opened)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("it does not stop")
+	}
 }
 
 func TestConnectNeedsItsPort(t *testing.T) {
@@ -325,7 +340,7 @@ func TestConnectNeedsItsPort(t *testing.T) {
 	if err := os.WriteFile(keyFile, []byte(key), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := connect(t.Context(), keyFile, func() { t.Error("ready without a port") }); err == nil {
+	if err := foreground(t.Context(), keyFile, func() { t.Error("ready without a port") }); err == nil {
 		t.Error("no error")
 	}
 }
@@ -390,9 +405,41 @@ func TestInstallChangesNothingWhenItCannotWork(t *testing.T) {
 		err := install(key)
 		if err == nil {
 			t.Errorf("%s: no error", key)
-		} else if key == good && checkBackground() == nil && !strings.Contains(err.Error(), "Another program") {
+		} else if key == good && !strings.Contains(err.Error(), "Another program") {
 			t.Error(err)
 		}
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("there is something in %s: %v", dir, err)
+	}
+}
+
+func TestInstallAndUninstall(t *testing.T) {
+	dir := inTemp(t)
+	var steps []string
+	step := func(name string) func() error { return func() error { steps = append(steps, name); return nil } }
+	system.check, system.stop, system.forget = step("check"), step("stop"), step("forget")
+	system.start = func(program, key, logFile string) error {
+		steps = append(steps, "start")
+		for _, path := range []string{program, key} {
+			if _, err := os.Stat(path); err != nil || filepath.Dir(path) != dir {
+				t.Errorf("starts with %s: %v", path, err)
+			}
+		}
+		if filepath.Dir(logFile) != dir {
+			t.Errorf("the log is %s", logFile)
+		}
+		return nil
+	}
+	key := filepath.Join(t.TempDir(), "mac.conf")
+	if err := os.WriteFile(key, []byte(deviceKey(t)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(install(key), uninstall()); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(steps, " "); got != "check stop start stop forget" {
+		t.Error(got)
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("there is something in %s: %v", dir, err)

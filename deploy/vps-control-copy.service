@@ -1,5 +1,5 @@
-# Copies one project or folder to the place outside the VPS, or brings one back, and ends. The dashboard starts it. The files
-# of a project belong to its own users, so this needs root, but only the rights that are about files and mounts.
+# Copies one project or folder to the place outside the VPS, or brings one back, and ends. The dashboard starts it. The
+# files of a project belong to its own users, so this needs root, but only the rights that are about files and mounts.
 [Unit]
 Description=Backup copy for VPS Control
 BindsTo=vps-control.service

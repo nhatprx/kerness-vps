@@ -11,9 +11,10 @@ import (
 )
 
 // The folder of Storage belongs to the user of Garage, who reads what strangers send, and that of Agent Pool to a user
-// that talks to the internet too. If somebody takes over such a user, they can put a link to another file, or another folder, in the place of any name there, at any moment. Root
-// would follow it, and give away or overwrite a file that is not theirs. So this process gives up its right to all
-// other files first, with Landlock of the Linux kernel. That counts for the file itself, whatever leads to it.
+// that talks to the internet too. If somebody takes over such a user, they can put a link to another file, or another
+// folder, in the place of any name there, at any moment. Root would follow it, and give away or overwrite a file that is
+// not theirs. So this process gives up its right to all other files first, with Landlock of the Linux kernel. That
+// counts for the file itself, whatever leads to it.
 //
 // It does not become that user instead, because they could then read the keys of the backups out of its processes.
 

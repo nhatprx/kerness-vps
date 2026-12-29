@@ -44,7 +44,8 @@ type Store interface {
 // Folder is data outside the projects. It has no snapshots, only copies outside the VPS.
 //
 // To back up one more, add it to Parts.Folders. If its files belong to another user than the dashboard's, bringing
-// them back needs root: then add its path to restorable in worker.go, with the work that it takes, and to ReadWritePaths in vps-control-copy.service.
+// them back needs root: then add its path to restorable in worker.go, with the work that it takes, and to
+// ReadWritePaths in vps-control-copy.service.
 type Folder struct {
 	Name  string // lowercase letters, digits and hyphens. It marks the copies, so it must never change
 	Label string // for the owner

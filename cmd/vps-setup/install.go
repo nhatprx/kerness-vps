@@ -20,6 +20,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 
 	"vps-control/internal/agent"
 	"vps-control/internal/setup"
@@ -49,8 +50,10 @@ func (in installer) folder(p plan) string { return filepath.Join(in.home(p), p.N
 
 // key is apart from the folder of the virtual machine, which Hyper-V's machines can read.
 func (in installer) key(p plan, file string) string {
-	return filepath.Join(in.dir, "keys-"+p.Name, file)
+	return filepath.Join(in.dir, keysFolder+p.Name, file)
 }
+
+const keysFolder = "keys-"
 
 func pipeOf(p plan) string { return `\\.\pipe\vps-setup-` + p.Name }
 
@@ -59,15 +62,7 @@ const (
 	stepCreate   = "Create the VPS"
 	stepInside   = "Install the software in the VPS"
 	stepWindows  = "Set up this PC"
-	stepTry      = "Try the connection"
 )
-
-func lastStep(p plan) string {
-	if p.isTrial() {
-		return stepTry
-	}
-	return stepWindows
-}
 
 // install makes the virtual machine. finish does the rest.
 func (in installer) install(ctx context.Context, p plan, f facts, d drive) error {
@@ -80,10 +75,10 @@ func (in installer) install(ctx context.Context, p plan, f facts, d drive) error
 		return err
 	}
 	// S-1-5-83-0 stands for the virtual machines themselves.
-	if err := errors.Join(privateDir(folder, "(A;OICI;GRGWGX;;;S-1-5-83-0)"), os.Mkdir(in.key(p, ""), 0o700)); err != nil {
+	if err := errors.Join(in.pc.privateDir(folder, "(A;OICI;GRGWGX;;;S-1-5-83-0)"), os.Mkdir(in.key(p, ""), 0o700)); err != nil {
 		return err
 	}
-	steps := in.screen.Steps(stepDownload, stepCreate, stepInside, lastStep(p))
+	steps := in.screen.Steps(stepDownload, stepCreate, stepInside, stepWindows)
 	defer steps.End()
 	image := filepath.Join(in.dir, "ubuntu.img")
 	if err := steps.Run(stepDownload, func(step *terminal.Step) error { return setup.Download(ctx, image, step.Transfer) }); err != nil {
@@ -114,21 +109,19 @@ func (in installer) create(ctx context.Context, p plan, f facts, d drive, image 
 	}
 	r := in.machine(p, f, d, disk)
 	undo := func(err error) error {
-		_ = in.do(ctx, request{Action: "remove", Name: p.Name, Folder: folder}, nil) // err says more
+		_ = in.do(ctx, request{Action: "remove", Name: p.Name, Folders: []string{folder}}, nil) // err says more
 		return err
 	}
 	if err := in.do(ctx, r, nil); err != nil {
 		return undo(err)
 	}
-	if !p.isTrial() {
-		step.Detail("Connecting it to your home network. This PC may be offline for a few seconds")
-		vm := agent.HyperV{PowerShell: in.powerShell, Script: filepath.Join(in.dir, "hyperv.ps1"), VMName: p.Name}
-		if err := os.WriteFile(vm.Script, agent.Script, 0o600); err != nil {
-			return undo(err)
-		}
-		if _, err := vm.JoinHomeNetwork(ctx); err != nil {
-			return undo(fmt.Errorf("Could not connect the VPS to your home network: %w", err))
-		}
+	step.Detail("Connecting it to your home network. This PC may be offline for a few seconds")
+	vm := agent.HyperV{PowerShell: in.powerShell, Script: filepath.Join(in.dir, "hyperv.ps1"), VMName: p.Name}
+	if err := os.WriteFile(vm.Script, agent.Script, 0o600); err != nil {
+		return undo(err)
+	}
+	if _, err := vm.JoinHomeNetwork(ctx); err != nil {
+		return undo(fmt.Errorf("Could not connect the VPS to your home network: %w", err))
 	}
 	err = errors.Join(
 		os.WriteFile(in.key(p, agentKey), []byte(seed.Agent.String()), 0o600),
@@ -150,15 +143,11 @@ func (in installer) create(ctx context.Context, p plan, f facts, d drive, image 
 func (in installer) machine(p plan, f facts, d drive, disk string) request {
 	memory := f.memoryGB()
 	cpu, maxGB := agent.Share(f.Threads, memory)
-	r := request{
+	return request{
 		Action: "create", Name: p.Name, Folder: in.folder(p), Image: disk, CD: in.cd(p), Pipe: pipeOf(p), MAC: usualMAC, AutoStart: "Start",
 		CPU: cpu, MinGB: 2, StartupGB: min(4, memory/2), MaxGB: maxGB,
 		DiskGB: int(d.Free / gigabyte * 4 / 5),
 	}
-	if p.isTrial() { // leaves enough for the main one
-		r.CPU, r.StartupGB, r.MaxGB, r.DiskGB, r.AutoStart = 2, 2, 4, 40, "Nothing"
-	}
-	return r
 }
 
 func (in installer) cd(p plan) string { return filepath.Join(in.folder(p), "setup.iso") }
@@ -187,16 +176,6 @@ func (in installer) finish(ctx context.Context, p plan, steps *terminal.Steps) e
 	if err != nil {
 		return err
 	}
-	if p.isTrial() {
-		if err := steps.Run(stepTry, func(*terminal.Step) error { return tryOut(ctx, in.key(p, "trial.conf"), windowsClient) }); err != nil {
-			return err
-		}
-		steps.End()
-		in.screen.Success("Setup works on this PC", terminal.Row{Text: "The dashboard of " + p.Name + " answers."})
-		in.screen.Say("To delete this trial VPS, use PowerShell as administrator", removeCommand(p.Name))
-		return os.RemoveAll(in.key(p, ""))
-	}
-
 	agentClient, err := in.client(p, agentKey, address)
 	if err != nil {
 		return err
@@ -205,7 +184,7 @@ func (in installer) finish(ctx context.Context, p plan, steps *terminal.Steps) e
 		if err := in.do(ctx, request{Action: "awake"}, nil); err != nil {
 			step.Warn("Windows can still go to sleep, and then the VPS stops too: " + err.Error())
 		}
-		if err := registerInWindows(); err != nil {
+		if err := in.register(); err != nil {
 			step.Warn(notRegistered + err.Error())
 		}
 		// One failing is no reason to leave out the other.
@@ -219,7 +198,7 @@ func (in installer) finish(ctx context.Context, p plan, steps *terminal.Steps) e
 		terminal.Row{Name: "Dashboard", Text: "http://" + tunnel.LocalHost},
 		terminal.Row{Name: "Mac or phone", Text: "On the page Devices, press Add device."},
 		terminal.Row{Name: "From outside", Text: fmt.Sprintf("In your router, reserve %s for the VPS and forward UDP port %d to it.", address, tunnel.Port)},
-		terminal.Row{Name: "To remove it", Text: "In Windows, open Settings, Apps, VPS Control."})
+		terminal.Row{Name: "To remove it", Text: "In Windows, open Settings, Apps, VPS Control. Or run: " + npx + " uninstall"})
 	return os.RemoveAll(in.key(p, ""))
 }
 
@@ -238,7 +217,7 @@ func (in installer) address(p plan, step *terminal.Step) (netip.Addr, error) {
 		return before, nil
 	}
 	if err != nil {
-		return ip, fmt.Errorf("%w\n\nOpen this setup again to go on. To start over, first delete this VPS in PowerShell as administrator:\n%s", err, removeCommand(p.Name))
+		return ip, fmt.Errorf("%w\n\nOpen this setup again to go on. To start over, first delete this VPS in PowerShell:\n%s", err, in.removeCommand())
 	}
 	return ip, errors.Join(os.WriteFile(file+".new", []byte(ip.String()), 0o600), os.Rename(file+".new", file))
 }
@@ -360,15 +339,6 @@ func quietly(cmd *exec.Cmd, step *terminal.Step) error {
 	return nil
 }
 
-func unpack(name, dir string) (string, error) {
-	raw, err := payload.ReadFile("payload/" + name)
-	if err != nil {
-		return "", err
-	}
-	path := filepath.Join(dir, name)
-	return path, os.WriteFile(path, raw, 0o700)
-}
-
 // openConnect installs vps-connect for the user at the screen. Going through Explorer sheds the administrator rights.
 func openConnect(ctx context.Context, key string, step *terminal.Step) error {
 	step.Detail("Installing VPS Connect, which opens the dashboard")
@@ -420,44 +390,65 @@ func sameFile(a, b string) bool {
 	return err1 == nil && err2 == nil && bytes.Equal(one, other)
 }
 
-// tryOut proves that a trial VPS works, without touching the programs that belong to the main one.
-func tryOut(ctx context.Context, path string, client tunnel.Client) error {
-	if err := os.WriteFile(path, []byte(client.String()), 0o600); err != nil {
-		return err
+const notRegistered = "VPS Control is not in the list of apps of Windows. To remove it, use the command uninstall: "
+
+// programDir has the copy of this program that Windows starts to remove everything. Everybody can read it there, and only
+// administrators can change it.
+func (in installer) programDir() string { return filepath.Join(in.pc.programFiles, product) }
+
+// register puts VPS Control into the list of installed apps.
+func (in installer) register() error {
+	folder := in.programDir()
+	program := filepath.Join(folder, setupFile)
+	if !strings.EqualFold(in.pc.self, program) {
+		raw, err := os.ReadFile(in.pc.self)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(os.MkdirAll(folder, 0o755), os.WriteFile(program, raw, 0o755)); err != nil {
+			return err
+		}
 	}
-	key, err := tunnel.OpenKeyFile(path)
+	key, _, err := registry.CreateKey(in.pc.machine.key, in.pc.machine.path+appsKey, registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
-	conn, err := key.Connect(ctx)
-	if err != nil {
-		return err
-	}
-	conn.Close()
-	return nil
+	defer key.Close()
+	return errors.Join(
+		key.SetStringValue("DisplayName", product),
+		key.SetStringValue("DisplayVersion", version),
+		key.SetStringValue("DisplayIcon", program),
+		key.SetStringValue("InstallLocation", folder),
+		key.SetStringValue("UninstallString", `"`+program+`" uninstall`),
+		key.SetDWordValue("NoModify", 1),
+		key.SetDWordValue("NoRepair", 1))
 }
 
-func agentDir() (string, error) {
-	files, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
-	return filepath.Join(files, "VPS Agent"), err
-}
+// agentDir is where vps-agent puts itself.
+func (in installer) agentDir() string { return filepath.Join(in.pc.programFiles, "VPS Agent") }
 
-func (in installer) update(ctx context.Context, p plan) error {
-	if p.isTrial() {
-		return fmt.Errorf("There is a VPS called %s already. You can delete it in PowerShell as administrator:\n%s", p.Name, removeCommand(p.Name))
-	}
-	dir, err := agentDir()
-	if err != nil {
+func (in installer) update(ctx context.Context) error {
+	p := plan{Name: usualName}
+	if err := in.prepare(); err != nil {
 		return err
 	}
-	if _, err := os.Stat(filepath.Join(dir, agentKey)); errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("There is a virtual machine called %s already, but this PC has no key for it. To start over, delete it in PowerShell as administrator:\n%s", p.Name, removeCommand(p.Name))
+	facts, _, isThere, err := in.look(ctx, p)
+	switch {
+	case err != nil:
+		return err
+	case !facts.HyperV || !isThere:
+		return errors.New("There is no VPS on this PC, so there is nothing to update. The command add makes one")
+	case in.isUnfinished(p):
+		return errors.New("The installation did not get to its end. The command add goes on with it")
+	}
+	if _, err := os.Stat(filepath.Join(in.agentDir(), agentKey)); errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("There is a virtual machine called %s already, but this PC has no key for it. To start over, delete it in PowerShell:\n%s", p.Name, in.removeCommand())
 	}
 	const updating = "Update the programs on this PC"
 	steps := in.screen.Steps(updating)
 	defer steps.End()
 	err = steps.Run(updating, func(step *terminal.Step) error {
-		if err := registerInWindows(); err != nil {
+		if err := in.register(); err != nil {
 			step.Warn(notRegistered + err.Error())
 		}
 		return errors.Join(in.runAgent(p, "", step), openConnect(ctx, "", step))

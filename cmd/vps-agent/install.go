@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"vps-control/internal/agent"
+	"vps-control/internal/elevate"
 	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
 )
@@ -300,6 +301,133 @@ func registerService(manager *mgr.Mgr, exe string) (*mgr.Service, error) {
 	return service, err
 }
 
+// removeService also works when a part of it is gone already.
+func removeService(manager *mgr.Mgr, program string) error {
+	if err := stopService(manager); err != nil {
+		if e := endService(manager, program); e != nil {
+			return errors.Join(err, e)
+		}
+	}
+	// Known without the account, which disappears with the service. So its rights go first.
+	sid, err := windows.StringToSid(elevate.ServiceSID(serviceName))
+	if err != nil {
+		return err
+	}
+	if err := changeGroups(procNetLocalGroupDelMembers, sid, windows.ERROR_MEMBER_NOT_IN_ALIAS, windows.ERROR_NO_SUCH_MEMBER); err != nil {
+		return err
+	}
+	service, err := manager.OpenService(serviceName)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer service.Close()
+	if err := service.Delete(); !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) {
+		return err
+	}
+	return nil
+}
+
+// endService is for a service that does not stop.
+func endService(manager *mgr.Mgr, program string) error {
+	service, err := manager.OpenService(serviceName)
+	if err != nil {
+		return err
+	}
+	defer service.Close()
+	_ = service.ResetRecoveryActions() // or Windows starts it again
+	status, err := service.Query()
+	if err != nil || status.ProcessId == 0 {
+		return err
+	}
+	return endProcess(status.ProcessId, program)
+}
+
+// endProcess ends nothing but program: the number may belong to something else by now.
+func endProcess(id uint32, program string) error {
+	process, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, id)
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return nil // has ended
+	}
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(process)
+	if event, _ := windows.WaitForSingleObject(process, 0); event == windows.WAIT_OBJECT_0 {
+		return nil // has ended, but another program still looks at it. Windows does not tell its name any more
+	}
+	name := make([]uint16, windows.MAX_LONG_PATH)
+	size := uint32(len(name))
+	if err := windows.QueryFullProcessImageName(process, 0, &name[0], &size); err != nil {
+		return err
+	}
+	if path := windows.UTF16ToString(name[:size]); !strings.EqualFold(path, program) {
+		return fmt.Errorf("The service runs another program, %s", path)
+	}
+	if err := windows.TerminateProcess(process, 1); err != nil {
+		return err
+	}
+	event, err := windows.WaitForSingleObject(process, uint32((10 * time.Second).Milliseconds()))
+	if err == nil && event != windows.WAIT_OBJECT_0 {
+		err = errors.New("The program of the service does not end")
+	}
+	return err
+}
+
+var tryAgainAfter = time.Second // tests do not wait that long
+
+// patiently tries for a while: Windows lets go of files a moment after the program that used them.
+func patiently(do func() error) error {
+	for try := 1; ; try++ {
+		err := do()
+		if err == nil || try == 10 {
+			return err
+		}
+		time.Sleep(tryAgainAfter)
+	}
+}
+
+// windowsProfiles is a part of Windows, so tests replace it.
+var windowsProfiles = struct {
+	delete func(sid string) error
+	folder func() (string, error)
+}{
+	func(sid string) error {
+		name, err := windows.UTF16PtrFromString(sid)
+		if err != nil {
+			return err
+		}
+		if ok, _, err := procDeleteProfile.Call(uintptr(unsafe.Pointer(name)), 0, 0); ok == 0 {
+			return err
+		}
+		return nil
+	},
+	func() (string, error) {
+		dir, err := windows.GetSystemWindowsDirectory()
+		return filepath.Join(dir, "ServiceProfiles", serviceName), err
+	},
+}
+
+// removeProfile deletes what Windows made for the account of the service: a folder like those of people, and its registry.
+func removeProfile(sid string) error {
+	err := patiently(func() error {
+		if err := windowsProfiles.delete(sid); !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) { // that means none is there
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("Windows still uses the profile of the service. Try again after a restart: %w", err)
+	}
+	folder, err := windowsProfiles.folder()
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(folder) // usually gone by now
+}
+
 func stopService(manager *mgr.Mgr) error {
 	service, err := manager.OpenService(serviceName)
 	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
@@ -326,17 +454,19 @@ var (
 	netapi32                    = windows.NewLazySystemDLL("netapi32.dll")
 	procNetLocalGroupAddMembers = netapi32.NewProc("NetLocalGroupAddMembers")
 	procNetLocalGroupDelMembers = netapi32.NewProc("NetLocalGroupDelMembers")
+	procDeleteProfile           = windows.NewLazySystemDLL("userenv.dll").NewProc("DeleteProfileW")
 )
 
-// changeGroups calls a Windows function that adds a member to, or removes one from, the groups that the service needs.
-func changeGroups(call *windows.LazyProc, member *windows.SID, already windows.Errno) error {
+// changeGroups calls a Windows function that adds a member to, or removes one from, the groups that the service needs. fine are the
+// answers that mean that there was nothing to do.
+func changeGroups(call *windows.LazyProc, member *windows.SID, fine ...windows.Errno) error {
 	return errors.Join(
-		changeGroup(call, windows.WinBuiltinHyperVAdminsSid, member, already),
-		changeGroup(call, windows.WinBuiltinPerfMonitoringUsersSid, member, already), // to read the temperature
+		changeGroup(call, windows.WinBuiltinHyperVAdminsSid, member, fine...),
+		changeGroup(call, windows.WinBuiltinPerfMonitoringUsersSid, member, fine...), // to read the temperature
 	)
 }
 
-func changeGroup(call *windows.LazyProc, id windows.WELL_KNOWN_SID_TYPE, member *windows.SID, already windows.Errno) error {
+func changeGroup(call *windows.LazyProc, id windows.WELL_KNOWN_SID_TYPE, member *windows.SID, fine ...windows.Errno) error {
 	group, err := windows.CreateWellKnownSid(id)
 	if err != nil {
 		return err
@@ -351,7 +481,7 @@ func changeGroup(call *windows.LazyProc, id windows.WELL_KNOWN_SID_TYPE, member 
 	}
 	// Level 0 is a list of LOCALGROUP_MEMBERS_INFO_0, which holds nothing but a pointer to a SID.
 	code, _, _ := call.Call(0, uintptr(unsafe.Pointer(group16)), 0, uintptr(unsafe.Pointer(&member)), 1)
-	if code != 0 && windows.Errno(code) != already {
+	if code != 0 && !slices.Contains(fine, windows.Errno(code)) {
 		return windows.Errno(code)
 	}
 	return nil
@@ -414,22 +544,10 @@ func uninstall(screen *terminal.Screen) error {
 		return err
 	}
 	defer manager.Disconnect()
-	if err := stopService(manager); err != nil {
-		return err
+	if err := removeService(manager, filepath.Join(dir, "vps-agent.exe")); err != nil {
+		return err // it still works, so it still needs its files
 	}
-	// The account disappears with the service, so take away its rights first.
-	if sid, _, _, err := windows.LookupSID("", account); err == nil {
-		if err := changeGroups(procNetLocalGroupDelMembers, sid, windows.ERROR_MEMBER_NOT_IN_ALIAS); err != nil {
-			return err
-		}
-	}
-	if service, err := manager.OpenService(serviceName); err == nil {
-		defer service.Close()
-		if err := service.Delete(); err != nil {
-			return err
-		}
-	}
-	if err := os.RemoveAll(dir); err != nil {
+	if err := errors.Join(patiently(func() error { return os.RemoveAll(dir) }), removeProfile(elevate.ServiceSID(serviceName))); err != nil {
 		return err
 	}
 	screen.Success("VPS Agent is removed", terminal.Row{Text: "The virtual machine stays as it is."})

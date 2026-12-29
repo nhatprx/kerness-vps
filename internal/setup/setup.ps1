@@ -20,6 +20,7 @@ function Get-Facts {
     edition = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').EditionID
     memory = $system.TotalPhysicalMemory
     threads = $system.NumberOfLogicalProcessors
+    feature = "$($state.State)"
     # Once Hyper-V runs, Windows itself is a guest of it and the processor no longer reports the setting.
     virtualization = [bool]($system.HypervisorPresent -or ($cpu.VirtualizationFirmwareEnabled -and -not $enabled))
     hyperV = $enabled
@@ -75,10 +76,31 @@ function New-Vps {
 }
 
 function Get-Vps {
+  if ($request.id) {
+    $found = @(Get-VM | Where-Object { "$($_.Id)" -eq $request.id })
+    if ($found.Count -ne 1) { throw 'this virtual machine is gone' }
+    return $found[0]
+  }
   $found = @(Get-VM | Where-Object { $_.Name -eq $request.name })
   if ($found.Count -ne 1) { throw "there must be exactly one virtual machine named '$($request.name)', found $($found.Count)" }
   $found[0]
 }
+
+# What is below our folders is ours. No -like: a folder may have [ in its name, and vps-test is not in vps.
+function Test-Ours($path) {
+  foreach ($folder in $request.folders) {
+    if ($folder -and "$path\".StartsWith("$folder\", [StringComparison]::OrdinalIgnoreCase)) { return $true }
+  }
+  $false
+}
+
+# Before the restart, and once somebody turned Hyper-V off, there are no commands to ask.
+function Get-Machines { if (Get-Service vmms -ErrorAction SilentlyContinue) { Get-VM } }
+
+# The switch between the network cable and the VPS. New-VMSwitch in hyperv.ps1 leaves this note.
+function Get-OurSwitch($used) { Get-VMSwitch | Where-Object { $_.Notes -eq 'Made by VPS Control' -and $used -notcontains $_.Name } }
+
+function Test-Route { [bool](Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue) }
 
 try {
   $request = $env:VPS_AGENT_REQUEST | ConvertFrom-Json
@@ -91,15 +113,34 @@ try {
       # A task instead of a Run key: it starts with administrator rights, without asking again.
       $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
       Register-ScheduledTask -TaskName $task -Force `
-        -Action (New-ScheduledTaskAction -Execute $request.program -Argument '-resume') `
+        -Action (New-ScheduledTaskAction -Execute $request.program -Argument 'resume') `
         -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) `
         -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest) `
         -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)) | Out-Null
     }
+    'task' { $result = [bool](Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) }
     'forget' { Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false }
     'exists' { $result = [bool](Get-VM | Where-Object { $_.Name -eq $request.name }) }
     'shared' { $result = @(Get-VMSwitch | Where-Object { "$($_.SwitchType)" -eq 'External' }).Count -gt 0 }
     'create' { New-Vps }
+    'machines' {
+      $all = @(Get-Machines)
+      $mine = @($all | Where-Object { Test-Ours $_.Path })
+      $others = @($all | Where-Object { -not (Test-Ours $_.Path) })
+      $result = @{
+        mine = @($mine | ForEach-Object {
+          @{ id = "$($_.Id)"; name = $_.Name; state = "$($_.State)"; path = $_.Path; cpu = $_.ProcessorCount; memory = $_.MemoryAssigned }
+        })
+        # Their disks would be deleted together with our folder.
+        strangers = @($others | Where-Object { @(Get-VMHardDiskDrive -VM $_ | Where-Object { Test-Ours $_.Path }).Count -gt 0 } | ForEach-Object { $_.Name })
+        others = $others.Count
+      }
+    }
+    'stop' {
+      # The guest shuts down cleanly. -Force only skips the prompt, and cuts power if the guest takes over 5 minutes.
+      $vm = Get-Vps
+      if ($vm.State -notin 'Off', 'Saved') { Stop-VM -VM $vm -Force }
+    }
     'start' { $vm = Get-Vps; if ($vm.State -in 'Off', 'Saved') { Start-VM -VM $vm } }
     'ready' {
       # Right after Windows starts, Hyper-V takes a while.
@@ -122,18 +163,36 @@ try {
     }
     'remove' {
       $vm = Get-Vps
-      # Only what this installer made. No -like: a folder may have [ in its name, and vps-test is not in vps.
-      if (-not $request.folder -or -not "$($vm.Path)\".StartsWith("$($request.folder)\", [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'this virtual machine was not made by VPS Setup'
-      }
+      if (-not (Test-Ours $vm.Path)) { throw 'this virtual machine was not made by VPS Setup' }
       if ($vm.State -notin 'Off', 'Saved') { Stop-VM -VM $vm -TurnOff -Force }
       Remove-VM -VM $vm -Force
     }
-    'network' {
-      # The switch between the network cable and the VPS, unless another virtual machine uses it by now.
-      $used = @(Get-VM | Get-VMNetworkAdapter).SwitchName
-      Get-VMSwitch | Where-Object { $_.Notes -eq 'Made by VPS Control' -and $used -notcontains $_.Name } | Remove-VMSwitch -Force
+    'switches' {
+      $result = @{ ours = @(); shared = @(); unsure = @() }
+      if (Get-Service vmms -ErrorAction SilentlyContinue) {
+        $used = @(Get-VM | Where-Object { -not (Test-Ours $_.Path) } | Get-VMNetworkAdapter).SwitchName
+        $result.ours = @(Get-OurSwitch $used | ForEach-Object { $_.Name })
+        $result.shared = @(Get-OurSwitch @() | Where-Object { $used -contains $_.Name } | ForEach-Object { $_.Name })
+        # The first versions left no note.
+        $result.unsure = @(Get-VMSwitch | Where-Object { $_.Name -eq 'LAN' -and "$($_.SwitchType)" -eq 'External' -and -not $_.Notes } | ForEach-Object { $_.Name })
+      }
     }
+    'network' {
+      # Another virtual machine may use it by now. Then it stays.
+      $ours = @(Get-OurSwitch @(Get-VM | Get-VMNetworkAdapter).SwitchName)
+      if ($ours.Count -eq 0) { break }
+      $wasOnline = Test-Route
+      $ours | Remove-VMSwitch -Force
+      # The cable belongs to Windows again. The answer names it when no way to the internet comes back.
+      for ($try = 1; $wasOnline -and -not (Test-Route); $try++) {
+        if ($try -gt 20) { $result = "$(@(Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' -and $_.MediaType -eq '802.3' })[0].Name)"; break }
+        Start-Sleep -Seconds 3
+      }
+    }
+    # Windows made these when somebody pressed "Allow".
+    'firewall' { $result = @(Get-NetFirewallApplicationFilter | ForEach-Object { $_.Program } | Where-Object { $_ -and $_ -ne 'Any' }) }
+    'unblock' { Get-NetFirewallApplicationFilter | Where-Object { $request.programs -contains $_.Program } | Get-NetFirewallRule | Remove-NetFirewallRule }
+    'disable' { $result = (Disable-WindowsOptionalFeature -Online -FeatureName $feature -NoRestart -WarningAction SilentlyContinue).RestartNeeded }
     default { throw 'unknown action' }
   }
   $answer = @{ result = $result }

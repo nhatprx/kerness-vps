@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -30,6 +31,7 @@ func newScripted(t *testing.T) scripted {
 	t.Setenv("FAKE_CALLS", s.calls)
 	t.Setenv("FAKE_VMS", s.vms)
 	t.Setenv("SystemDrive", "C:")
+	t.Setenv("FAKE_PC", `{"service":true}`)
 	s.machines("")
 	return s
 }
@@ -120,7 +122,7 @@ func TestScriptCreateFails(t *testing.T) {
 			t.Errorf("%s: %v\n%s", c.command, err, got)
 		}
 		s.fail("", 0)
-		got, err = s.do(request{"action": "remove", "name": "vps", "folder": folder}, nil)
+		got, err = s.do(request{"action": "remove", "name": "vps", "folders": []string{folder}}, nil)
 		if c.isMade && (err != nil || got != "remove vps\n") || !c.isMade && (err == nil || got != "") {
 			t.Errorf("%s, then remove: %v\n%s", c.command, err, got)
 		}
@@ -132,7 +134,7 @@ func TestScriptCreateFails(t *testing.T) {
 
 func TestScriptRemove(t *testing.T) {
 	s := newScripted(t)
-	remove := request{"action": "remove", "name": "vps", "folder": `D:\VPS [1]\vps`}
+	remove := request{"action": "remove", "name": "vps", "folders": []string{`D:\VPS [1]\vps`}}
 	for _, c := range []struct{ name, machines, calls string }{
 		{"running", `vps 1 Running D:\VPS [1]\vps\vps`, "off vps\nremove vps\n"},
 		{"off", `vps 1 Off D:\VPS [1]\vps\vps`, "remove vps\n"},
@@ -297,7 +299,7 @@ func TestScriptUser(t *testing.T) {
 	}
 	_, me, _ := strings.Cut(strings.TrimSpace(got), " as ")
 	me, _, _ = strings.Cut(me, " Interactive")
-	if want := `register VPS Setup, replace True, run C:\Program Data\vps setup.exe -resume, at logon True of ` + me + ", as " + me + " Interactive Highest, limit 00:00:00\n"; me == "" || got != want {
+	if want := `register VPS Setup, replace True, run C:\Program Data\vps setup.exe resume, at logon True of ` + me + ", as " + me + " Interactive Highest, limit 00:00:00\n"; me == "" || got != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
 	s.fail("Register-ScheduledTask", 1)
@@ -339,5 +341,157 @@ func TestScriptUser(t *testing.T) {
 		if got != want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, want)
 		}
+	}
+}
+
+// Setup finds what it made by the folder, because the owner can give a machine another name.
+func TestScriptMachines(t *testing.T) {
+	s := newScripted(t)
+	type machine struct {
+		ID, Name, State, Path string
+		CPU                   int
+		Memory                int64
+	}
+	type answer struct {
+		Mine      []machine
+		Strangers []string
+		Others    int
+	}
+	list := request{"action": "machines", "folders": []string{`C:\ProgramData\VPS Control`, `X:\VPS Control`}}
+	s.machines(strings.Join([]string{
+		`renamed 1 Running X:\VPS Control\vps\vps`,
+		`other 2 Off x:\vps control\WEB\web`,
+		`third 3 Off X:\VPS Control 2\vps\vps`,
+		`fourth 4 Off D:\Machines\vps`,
+		`fifth 5 Saved C:\ProgramData\VPS Control\vps-test\vps-test`,
+		`sixth 6 Off `,
+	}, "\n"))
+	t.Setenv("FAKE_DISK", `fourth X:\VPS Control\vps\disk.vhdx`)
+	got, want := answer{}, answer{Mine: []machine{
+		{"id-1", "renamed", "Running", `X:\VPS Control\vps\vps`, 4, 2 << 30},
+		{"id-2", "other", "Off", `x:\vps control\WEB\web`, 4, 2 << 30},
+		{"id-5", "fifth", "Saved", `C:\ProgramData\VPS Control\vps-test\vps-test`, 4, 2 << 30},
+	}, Strangers: []string{"fourth"}, Others: 3}
+	if calls, err := s.do(list, &got); err != nil || calls != "" || !reflect.DeepEqual(got, want) {
+		t.Errorf("%v\n%+v, want\n%+v\n%s", err, got, want, calls)
+	}
+	// A folder with a similar name is no part of ours.
+	t.Setenv("FAKE_DISK", `fourth X:\VPS Control 2\vps\disk.vhdx`)
+	if _, err := s.do(list, &got); err != nil || len(got.Strangers) > 0 {
+		t.Errorf("%v, strangers %q", err, got.Strangers)
+	}
+	s.fail("Get-VM", 1) // without administrator rights
+	if _, err := s.do(list, &got); err == nil {
+		t.Error("nobody hears that the machines cannot be seen")
+	}
+	t.Setenv("FAKE_PC", `{"service":false}`) // Hyper-V is off
+	got = answer{}
+	if _, err := s.do(list, &got); err != nil || len(got.Mine)+len(got.Strangers)+got.Others > 0 {
+		t.Errorf("%v, %+v", err, got)
+	}
+}
+
+func TestScriptOneMachine(t *testing.T) {
+	s := newScripted(t)
+	const machines = "vps 1 Running X:\\VPS Control\\vps\\vps\nvps 2 Running D:\\Machines\\vps\n" // twice the same name
+	folders := []string{`X:\VPS Control`}
+	s.machines(machines)
+	for _, c := range []struct {
+		action, id, calls string
+		fails             bool
+	}{
+		{"stop", "id-1", "stop vps\n", false},
+		{"start", "id-1", "start vps\n", false},
+		{"remove", "id-2", "", true}, // of somebody else
+		{"remove", "id-3", "", true},
+		{"remove", "id-1", "remove vps\n", false},
+		{"remove", "id-1", "", true},
+	} {
+		if c.action == "start" {
+			s.machines(strings.Replace(machines, "Running", "Off", 1))
+		}
+		if got, err := s.do(request{"action": c.action, "id": c.id, "folders": folders}, nil); got != c.calls || (err != nil) != c.fails {
+			t.Errorf("%s %s: %v\n%s", c.action, c.id, err, got)
+		}
+	}
+	s.machines("vps 1 Off /x\n")
+	if got, err := s.do(request{"action": "stop", "id": "id-1"}, nil); err != nil || got != "" {
+		t.Errorf("stopped twice: %v\n%s", err, got)
+	}
+}
+
+func TestScriptSwitches(t *testing.T) {
+	s := newScripted(t)
+	type answer struct{ Ours, Unsure []string }
+	list := request{"action": "switches", "folders": []string{`X:\VPS Control`}}
+	for _, c := range []struct {
+		name, machines, old string
+		want                answer
+	}{
+		{"alone", "", "", answer{Ours: []string{"LAN"}}},
+		{"another machine uses it", "other 1 Off LAN\n", "", answer{}}, // the fake keeps the switch in the path
+		{"only a VPS uses it", "vps 1 Off X:\\VPS Control\\vps\n", "", answer{Ours: []string{"LAN"}}},
+		{"without a note", "", "External", answer{Ours: []string{"LAN"}, Unsure: []string{"LAN"}}},
+		{"an internal one", "", "Internal", answer{Ours: []string{"LAN"}}},
+	} {
+		s.machines(c.machines)
+		t.Setenv("FAKE_OLD", c.old)
+		var got answer
+		calls, err := s.do(list, &got)
+		if err != nil || calls != "" || strings.Join(got.Ours, " ") != strings.Join(c.want.Ours, " ") || strings.Join(got.Unsure, " ") != strings.Join(c.want.Unsure, " ") {
+			t.Errorf("%s: %v, %+v\n%s", c.name, err, got, calls)
+		}
+	}
+
+	// Without a way to the internet, it waits for a minute.
+	s.machines("")
+	network := request{"action": "network"}
+	for offline, want := range map[string]struct {
+		sleeps  int
+		adapter string
+	}{"0": {0, ""}, "3": {3, ""}, "21": {20, "Cable Up"}} {
+		t.Setenv("FAKE_OFFLINE", offline)
+		var adapter string
+		calls, err := s.do(network, &adapter)
+		if err != nil || !strings.HasPrefix(calls, "remove switch LAN\n") || strings.Count(calls, "sleep 3\n") != want.sleeps || adapter != want.adapter {
+			t.Errorf("offline %s times: %v, %q\n%s", offline, err, adapter, calls)
+		}
+	}
+	t.Setenv("FAKE_PC", `{"service":false}`)
+	var got answer
+	if _, err := s.do(list, &got); err != nil || len(got.Ours)+len(got.Unsure) > 0 {
+		t.Errorf("without Hyper-V: %v, %+v", err, got)
+	}
+}
+
+func TestScriptRemovesWhatIsPartOfWindows(t *testing.T) {
+	s := newScripted(t)
+	const ours, similar = `C:\Users\me\AppData\Roaming\VPS Control\vps-connect.exe`, `C:\Tools\vps-connect.exe`
+	t.Setenv("FAKE_RULES", ";"+ours+";"+similar+";"+strings.ToUpper(ours))
+	var programs []string
+	if calls, err := s.do(request{"action": "firewall"}, &programs); err != nil || calls != "" ||
+		strings.Join(programs, "|") != strings.Join([]string{`C:\Windows\System32\svchost.exe`, ours, similar, strings.ToUpper(ours)}, "|") {
+		t.Errorf("%v, %q\n%s", err, programs, calls)
+	}
+	unblock := request{"action": "unblock", "programs": []string{ours}}
+	if got, err := s.do(unblock, nil); err != nil || got != "remove rule for "+ours+"\nremove rule for "+strings.ToUpper(ours)+"\n" {
+		t.Errorf("%v\n%s", err, got)
+	}
+	s.fail("Remove-NetFirewallRule", 1)
+	if _, err := s.do(unblock, nil); err == nil {
+		t.Error("nobody hears that a rule is still there")
+	}
+
+	for task, want := range map[string]bool{"": false, "yes": true} {
+		t.Setenv("FAKE_TASK", task)
+		var got bool
+		if calls, err := s.do(request{"action": "task"}, &got); err != nil || got != want || calls != "" {
+			t.Errorf("a task %q: %v, %v\n%s", task, got, err, calls)
+		}
+	}
+
+	var restart bool
+	if got, err := s.do(request{"action": "disable"}, &restart); err != nil || !restart || got != "disable Microsoft-Hyper-V-All, without restart True\n" {
+		t.Errorf("disable: %v, %v\n%s", restart, err, got)
 	}
 }

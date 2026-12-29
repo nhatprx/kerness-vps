@@ -1,261 +1,303 @@
-//go:build windows
-
 package main
 
 import (
-	"bytes"
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
-	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/registry"
-
-	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
 )
 
-var tryAgainAfter = time.Second // tests do not wait that long
+// trace is one thing that we may have left on this computer.
+type trace struct {
+	name string
+	// isLast is for what starts another removal. It stays for as long as there is something else.
+	isLast bool
+	// found says what is there, and changes nothing. It is nil for work that leaves nothing to find.
+	found  func(context.Context) ([]finding, error)
+	remove func(context.Context, *terminal.Step) error // works when a part is gone already
+}
+
+type finding struct {
+	text string
+	// stays is why this is still there after a removal that worked: it goes by itself, or it is not ours.
+	stays string
+}
+
+// report is what a look at the traces has shown.
+type report struct {
+	there, stays []terminal.Row
+	unseen       []terminal.Row // where nobody could look
+	names        map[string]bool
+}
+
+func (r report) isClean() bool { return len(r.there)+len(r.unseen) == 0 }
+
+func look(ctx context.Context, traces []trace) report {
+	r := report{names: map[string]bool{}}
+	for _, t := range traces {
+		if t.found == nil {
+			continue
+		}
+		list, err := t.found(ctx)
+		if err != nil {
+			r.unseen = append(r.unseen, terminal.Row{Name: t.name, Text: err.Error()})
+			r.names[t.name] = true
+		}
+		for _, f := range list {
+			if f.stays != "" {
+				r.stays = append(r.stays, terminal.Row{Name: t.name, Text: f.text + ". " + f.stays})
+				continue
+			}
+			r.there = append(r.there, terminal.Row{Name: t.name, Text: f.text})
+			r.names[t.name] = true
+		}
+	}
+	return r
+}
+
+// lookWithSign shows that the program is at work: Windows takes some seconds to answer.
+func (a *app) lookWithSign(ctx context.Context, name string, traces []trace) (r report) {
+	steps := a.screen.Steps(name)
+	defer steps.End()
+	_ = steps.Run(name, func(*terminal.Step) error { r = look(ctx, traces); return nil })
+	return r
+}
 
 const (
-	appsKey       = `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\VPS Control`
-	notRegistered = "VPS Control is not in the list of apps of Windows. To remove it, open this setup again: "
+	stepLook  = "Look for VPS Control on this computer"
+	stepAgain = "Look again"
 )
 
-// programFolder has the copy of this program that Windows starts to remove everything. Everybody can read it there, and
-// only administrators can change it.
-func programFolder() (string, error) {
-	files, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
-	return filepath.Join(files, "VPS Control"), err
-}
-
-// registerInWindows puts VPS Control into the list of installed apps.
-func registerInWindows() error {
-	folder, err := programFolder()
-	if err != nil {
-		return err
+func (a *app) uninstall(ctx context.Context, o options) (int, error) {
+	if err := a.machine.mayUninstall(); err != nil {
+		return exitFailed, err
 	}
-	self, err := os.Executable()
-	if err != nil {
-		return err
+	traces := a.machine.traces()
+	before := a.lookWithSign(ctx, stepLook, traces)
+	if o.check {
+		return a.check(ctx, before), nil
 	}
-	program := filepath.Join(folder, "vps-setup.exe")
-	if !strings.EqualFold(self, program) {
-		raw, err := os.ReadFile(self)
-		if err != nil {
-			return err
-		}
-		if err := errors.Join(os.MkdirAll(folder, 0o755), os.WriteFile(program, raw, 0o755)); err != nil {
-			return err
+	if before.isClean() {
+		a.screen.Success("There is nothing of VPS Control on this computer", before.stays...)
+		return exitGone, nil
+	}
+	if err := a.machine.obstacles(ctx, ""); err != nil {
+		return exitFailed, fmt.Errorf("Nothing was deleted. %w", err)
+	}
+	a.screen.Card("This goes", "", append(before.there, before.unseen...)...)
+	a.screen.Say("Remove everything", a.machine.warning())
+	if !o.yes {
+		if err := a.agree(); err != nil {
+			return failed(err)
 		}
 	}
-	key, _, err := registry.CreateKey(registry.LOCAL_MACHINE, appsKey, registry.SET_VALUE)
-	if err != nil {
-		return err
-	}
-	defer key.Close()
-	return errors.Join(
-		key.SetStringValue("DisplayName", product),
-		key.SetStringValue("DisplayVersion", version),
-		key.SetStringValue("DisplayIcon", program),
-		key.SetStringValue("InstallLocation", folder),
-		key.SetStringValue("UninstallString", `"`+program+`" -remove`),
-		key.SetDWordValue("NoModify", 1),
-		key.SetDWordValue("NoRepair", 1))
+	return a.removeAll(ctx, traces, before, o.yes)
 }
 
-// remove takes away what setup has made. It also works when a part is gone already.
-func (in installer) remove(ctx context.Context, p plan) error {
-	warning := "The VPS and ALL data in it will be gone for good: projects, files, backups on this PC and settings. The programs on Windows go too. Copies outside the VPS stay."
-	if p.isTrial() {
-		warning = "The VPS " + p.Name + " and ALL data in it will be gone for good."
+var errNothingDeleted = errors.New("Nothing was deleted")
+
+func (a *app) agree() error {
+	typed, err := a.screen.AskNow("Type delete to agree")
+	if errors.Is(err, terminal.ErrStopped) {
+		return err
 	}
-	in.screen.Say("Remove the VPS from this PC", warning+" Type delete to agree.")
-	if typed, _ := in.screen.Ask("Type delete"); typed != "delete" {
-		return errors.New("Nothing was deleted")
+	if typed != "delete" || err != nil {
+		return errNothingDeleted
 	}
-	const vm, programs, rest = "Delete the VPS and its disk", "Remove the programs on Windows", "Clean up"
-	names := []string{vm, programs, rest}
-	if p.isTrial() {
-		names = names[:1]
+	return nil
+}
+
+// check changes nothing.
+func (a *app) check(ctx context.Context, r report) int {
+	if len(r.there) > 0 {
+		_, settings, _ := a.machine.questions(ctx, true) // the removal asks about them
+		a.screen.Card("This is on this computer", "", append(append(r.there, r.stays...), settings...)...)
 	}
-	steps := in.screen.Steps(names...)
+	if len(r.unseen) > 0 {
+		a.screen.Card("This could not be seen", "", r.unseen...)
+		if a.lacksRights() && a.machine.needsRights() {
+			a.screen.Say("More is visible with administrator rights", "Open a terminal as administrator, and run the same command there.")
+		}
+	}
+	switch {
+	case len(r.there) > 0:
+		return exitSomethingThere
+	case len(r.unseen) > 0:
+		return exitFailed
+	}
+	a.screen.Success("There is nothing of VPS Control on this computer", r.stays...)
+	return exitDone
+}
+
+func (a *app) removeAll(ctx context.Context, traces []trace, before report, isQuiet bool) (int, error) {
+	work, rows, err := a.machine.questions(ctx, isQuiet)
+	if err != nil {
+		return failed(err)
+	}
+	var here, all, last []trace
+	for _, t := range traces {
+		switch {
+		case t.isLast:
+			last = append(last, t)
+			continue
+		case before.names[t.name]:
+			here = append(here, t)
+		}
+		all = append(all, t)
+	}
+	after, err := a.clear(ctx, append(here, work...), all)
+	if err == nil && after.isClean() {
+		var end report
+		if end, err = a.clear(ctx, last, last); err == nil && end.isClean() {
+			a.farewell(append(append(after.stays, end.stays...), rows...))
+			return exitGone, nil
+		}
+		after = end
+	}
+	return exitFailed, notGone(after, err, "this")
+}
+
+// clear removes these traces, and then looks at all of them again. One that fails is no reason to leave out the others.
+// err is about work that leaves nothing to find.
+func (a *app) clear(ctx context.Context, work, all []trace) (after report, err error) {
+	var names []string
+	for _, t := range work {
+		names = append(names, t.name)
+	}
+	steps := a.screen.Steps(append(names, stepAgain)...)
 	defer steps.End()
-	var f facts
-	err := steps.Run(vm, func(step *terminal.Step) error {
-		if err := in.do(ctx, request{Action: "facts"}, &f); err != nil {
-			return err
+	reasons := map[string]string{}
+	for _, t := range work {
+		if e := steps.Run(t.name, func(step *terminal.Step) error { return t.remove(ctx, step) }); e != nil && t.found == nil {
+			err = errors.Join(err, fmt.Errorf("%s: %w", t.name, e))
+		} else if e != nil {
+			reasons[t.name] = e.Error()
 		}
-		if f.HyperV {
-			exists, err := in.exists(ctx, p.Name)
-			if err != nil {
-				return err
-			}
-			if exists { // this fails for a virtual machine that setup did not make, and then nothing else happens either
-				if err := in.do(ctx, request{Action: "remove", Name: p.Name, Folder: in.folder(p)}, nil); err != nil {
-					return err
-				}
+	}
+	_ = steps.Run(stepAgain, func(*terminal.Step) error { after = look(ctx, all); return nil })
+	for _, rows := range [][]terminal.Row{after.there, after.unseen} {
+		for i, row := range rows {
+			if reason := reasons[row.Name]; reason != "" {
+				rows[i].Text += "\n    " + strings.ReplaceAll(reason, "\n", "\n    ")
+				delete(reasons, row.Name) // once is enough
 			}
 		}
-		return in.removeFolder(p)
-	})
-	if err != nil {
-		return err
 	}
-	if p.isTrial() {
-		steps.End()
-		in.screen.Success("The VPS " + p.Name + " is gone")
-		return nil
-	}
-	isConnectHere := hasConnect() && !f.OtherUser
-	// One failing is no reason to leave out the others.
-	err = errors.Join(
-		steps.Run(programs, func(*terminal.Step) error { return errors.Join(removeAgent(), removeConnect()) }),
-		steps.Run(rest, func(step *terminal.Step) error {
-			err := in.forget(ctx)
-			if f.HyperV {
-				step.Detail("Giving the network cable back to Windows. This PC may be offline for a few seconds")
-				err = errors.Join(err, in.do(ctx, request{Action: "network"}, nil))
-			}
-			return errors.Join(err, in.removeOwnFiles())
-		}))
-	steps.End()
-	if err != nil {
-		return fmt.Errorf("The VPS is gone, but not everything else:\n%w", err)
-	}
-	title := "VPS Control is gone from this PC"
-	rows := []terminal.Row{{Name: "Still there", Text: "Hyper-V is a part of Windows and stays on. Windows also does not go to sleep by itself. You can change both in the settings of Windows."}}
-	if _, err := os.Lstat(in.dir); err == nil {
-		rows = append(rows, terminal.Row{Name: "Not empty", Text: "The folder " + in.dir + " still has something in it, such as a VPS for trying out."})
-	}
-	if !isConnectHere {
-		title = "The VPS is gone from this PC"
-	}
-	in.screen.Success(title, append(rows,
-		terminal.Row{Name: "Elsewhere", Text: "Remove the forwarded UDP port in your router, and VPS Connect on your other computers."})...)
-	if !isConnectHere {
-		in.screen.Say("VPS Connect may still be on this PC", "It belongs to the person who uses the dashboard here, and setup can only remove it for the person who runs setup. "+
-			"If that is somebody else, they still have the program and its key file. In their Windows account, run this in PowerShell:\n"+`  & "$env:APPDATA\VPS Control\vps-connect.exe" uninstall`+
-			"\nVersion 1611 and older cannot delete their own file. If that folder is still there afterwards, delete it.")
-	}
-	return nil
+	return after, err
 }
 
-// removeFolder forgets the drive last. Without it, another try after a failure would not find the folder.
-func (in installer) removeFolder(p plan) error {
-	home := in.home(p)
-	if err := errors.Join(patiently(in.folder(p)), os.RemoveAll(in.key(p, ""))); err != nil {
-		return err
+// notGone also tells which command to run again.
+func notGone(r report, err error, again string) error {
+	var lines []string
+	for _, row := range append(r.there, r.unseen...) {
+		lines = append(lines, row.Name+": "+row.Text)
 	}
-	_ = os.Remove(home) // when it is empty now
-	return in.forgetDrive(p)
+	if err != nil {
+		lines = append(lines, err.Error())
+	}
+	return errors.New("Not everything is gone. This is left:\n" + strings.Join(lines, "\n") + "\nRun " + again + " again. What is gone already does no harm")
 }
 
-// patiently deletes a folder. Hyper-V lets go of a disk a moment after its machine is gone.
-func patiently(folder string) error {
-	for try := 1; ; try++ {
-		err := os.RemoveAll(folder)
-		if err == nil || try == 10 {
-			return err
+func (a *app) farewell(rows []terminal.Row) {
+	a.screen.Success("VPS Control is gone from this computer", append(append(rows, a.machine.elsewhere()...),
+		terminal.Row{Name: "npm", Text: "It keeps a small copy of the launcher. \"npm cache npx ls\" shows its key, and \"npm cache npx rm KEY\" deletes it."})...)
+}
+
+func (a *app) delete(ctx context.Context, o options) (int, error) {
+	v, err := a.pick(ctx, o.name)
+	var left report // of a VPS that an earlier try has deleted, before something else failed
+	if name := strings.ToLower(o.name); errors.As(err, new(notHere)) && checkName(name) == nil {
+		v = a.machine.former(name)
+		if left = a.lookWithSign(ctx, "Look for what is left of "+name, a.machine.tracesOf(v)); !left.isClean() {
+			err = nil
 		}
-		time.Sleep(tryAgainAfter)
 	}
+	if err != nil {
+		return exitFailed, err
+	}
+	if err := a.machine.obstacles(ctx, v.Folder); err != nil {
+		return exitFailed, fmt.Errorf("Nothing was deleted. %w", err)
+	}
+	text := "The VPS and ALL data in it will be gone for good: projects, files, settings, and the backups that are on this computer."
+	rows := []terminal.Row{{Text: v.String()}}
+	if !left.isClean() {
+		text, rows = "The VPS itself is not here any more. What is left of it on this computer goes as well.", append(left.there, left.unseen...)
+		if v.IsMain { // nothing says for which VPS it is
+			text += " So does VPS Connect, also when it is for a VPS on another computer."
+		}
+	} else if v.IsMain {
+		text += " This computer also loses its connection to it.\nDomains and the tunnel at Cloudflare stay. It is easier to remove them in the dashboard first than at Cloudflare afterwards."
+	}
+	a.screen.Card("Delete "+v.Name, "", rows...)
+	a.screen.Say("This cannot be undone", text)
+	if err := a.agree(); err != nil {
+		return failed(err)
+	}
+	var stays []terminal.Row
+	traces := a.machine.tracesOf(v)
+	for _, part := range [][]trace{traces[:1], traces[1:]} { // the VPS first: as long as it is there, it needs the others
+		if len(part) == 0 {
+			continue
+		}
+		after, err := a.clear(ctx, part, part)
+		if err != nil || !after.isClean() {
+			return exitFailed, notGone(after, err, "delete "+filepath.Base(v.Folder)) // another name is gone with the machine
+		}
+		stays = append(stays, after.stays...)
+	}
+	a.screen.Success("The VPS "+v.Name+" is gone", stays...)
+	if left, err := a.machine.list(ctx); err != nil || len(left) > 0 {
+		return failed(err)
+	}
+	a.screen.Say("That was the last VPS here", "Do you want to remove the programs and settings as well?")
+	chosen, err := a.screen.Choose([]terminal.Option{{Name: "Yes", Detail: "remove VPS Control from this computer"}, {Name: "No", Detail: "I will make another VPS"}})
+	if err != nil || chosen == 1 {
+		return failed(err)
+	}
+	if err := a.machine.obstacles(ctx, ""); err != nil { // until now it was only about the one VPS
+		return exitFailed, fmt.Errorf("The programs and settings stay. %w", err)
+	}
+	traces = a.machine.traces()
+	return a.removeAll(ctx, traces, a.lookWithSign(ctx, stepLook, traces), false)
 }
 
-func removeAgent() error {
-	dir, err := agentDir()
-	if err != nil {
-		return err
-	}
-	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	return runUnpacked("vps-agent.exe", "-no-wait", "-uninstall")
-}
-
-// removeConnect only reaches the person who runs setup. That may be another one than who installed it.
-func removeConnect() error { return runUnpacked("vps-connect.exe", "uninstall") }
-
-func hasConnect() bool {
-	folder, err := connectDir()
-	if err != nil {
-		return false
-	}
-	_, err = os.Stat(folder)
-	return err == nil
-}
-
-// runUnpacked runs one of our programs from a new folder, because a program cannot delete its own file.
-func runUnpacked(name string, args ...string) error {
-	files, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0) // only administrators can write there
-	if err != nil {
-		return err
-	}
-	dir, err := os.MkdirTemp(files, "vps-control-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	program, err := unpack(name, dir)
-	if err != nil {
-		return err
-	}
-	if out, err := exec.Command(program, args...).CombinedOutput(); err != nil {
-		return fmt.Errorf("Could not remove %s: %w %s", strings.TrimSuffix(name, ".exe"), err, bytes.TrimSpace(out))
-	}
-	return nil
-}
-
-// removeOwnFiles leaves a folder alone that still has something else in it, such as a VPS for trying out.
-func (in installer) removeOwnFiles() error {
-	if err := registry.DeleteKey(registry.LOCAL_MACHINE, appsKey); err != nil && !errors.Is(err, registry.ErrNotExist) {
-		return err
-	}
-	folder, err := programFolder()
-	if err != nil {
-		return err
-	}
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	return in.removeFilesIn(folder, self)
-}
-
-func (in installer) removeFilesIn(folder, self string) (err error) {
-	files := []string{filepath.Join(folder, "vps-setup.exe")}
-	for _, name := range []string{"ubuntu.img", "plan.json", "hyperv.ps1", "setup.ps1", "vps-setup.exe"} {
-		files = append(files, filepath.Join(in.dir, name))
-	}
-	err = setup.ClearTemporary(in.dir)
-	for _, file := range files {
-		if strings.EqualFold(file, self) {
-			err = errors.Join(err, removeRunning(file, filepath.Dir(folder)))
-		} else if e := os.Remove(file); !errors.Is(e, fs.ErrNotExist) {
+// findAll is found for files and folders.
+func findAll(paths ...string) (list []finding, err error) {
+	for _, path := range paths {
+		_, e := os.Lstat(path)
+		if e == nil {
+			list = append(list, finding{text: path})
+		} else if !errors.Is(e, fs.ErrNotExist) {
 			err = errors.Join(err, e)
 		}
 	}
-	_, _ = os.Remove(folder), os.Remove(in.dir) // when they are empty now
-	return err
+	return list, err
 }
 
-// removeRunning moves this program out of the way, to outside, and Windows deletes it when it starts the next time. Under
-// its old name it would also delete the one of a new installation.
-func removeRunning(program, outside string) error {
-	path := filepath.Join(outside, "vps-setup-"+strings.ToLower(rand.Text())+".old")
-	if err := os.Rename(program, path); err != nil {
-		return err
+// exists is also true when the system does not say.
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
+func isBelow(path, folder string) bool {
+	return isInside(realPath(path), realPath(folder))
+}
+
+// isInside only looks at the text.
+func isInside(path, folder string) bool {
+	rel, err := filepath.Rel(folder, path)
+	return err == nil && rel != "." && filepath.IsLocal(rel)
+}
+
+func realPath(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return real
 	}
-	name, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return err
-	}
-	return windows.MoveFileEx(name, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT)
+	return path
 }

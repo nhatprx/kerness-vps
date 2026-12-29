@@ -8,8 +8,10 @@ import (
 )
 
 var (
-	getConsoleWindow = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetConsoleWindow")
-	getClassName     = windows.NewLazySystemDLL("user32.dll").NewProc("GetClassNameW")
+	kernel32              = windows.NewLazySystemDLL("kernel32.dll")
+	getConsoleWindow      = kernel32.NewProc("GetConsoleWindow")
+	getConsoleProcessList = kernel32.NewProc("GetConsoleProcessList")
+	getClassName          = windows.NewLazySystemDLL("user32.dll").NewProc("GetClassNameW")
 )
 
 // setUp reports whether the window understands colors.
@@ -51,3 +53,13 @@ func isWindowsTerminal() bool {
 	n, _, _ := getClassName.Call(window, uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)))
 	return n > 0 && windows.UTF16ToString(name[:n]) == "PseudoConsoleWindow"
 }
+
+// ownsWindow is true after a double click, for example. In the window of a shell, the shell is there too.
+func ownsWindow() bool {
+	var programs [2]uint32
+	n, _, _ := getConsoleProcessList.Call(uintptr(unsafe.Pointer(&programs[0])), uintptr(len(programs)))
+	return n == 1
+}
+
+// discard throws away what was typed and not read yet.
+func discard(in int) { _ = windows.FlushConsoleInputBuffer(windows.Handle(in)) }

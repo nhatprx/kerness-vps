@@ -4,9 +4,7 @@ package main
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -92,7 +90,9 @@ func slowness(d drive) int {
 }
 
 // The letter stays in a file for as long as the VPS exists. Without it the VPS is on Windows' own drive.
-func (in installer) driveFile(p plan) string { return filepath.Join(in.dir, "drive-"+p.Name) }
+func (in installer) driveFile(p plan) string { return filepath.Join(in.dir, driveFile+p.Name) }
+
+const driveFile = "drive-"
 
 var validLetter = regexp.MustCompile(`^[A-Z]$`)
 
@@ -108,7 +108,7 @@ func (in installer) homeOn(d drive) string {
 	if d.IsSystem {
 		return in.dir
 	}
-	return d.Letter + `:\VPS Control`
+	return filepath.Join(in.pc.root(d.Letter), product)
 }
 
 // settle makes d the home of the VPS.
@@ -122,12 +122,9 @@ func (in installer) settle(p plan, d drive) error {
 	if err := os.WriteFile(in.driveFile(p), []byte(d.Letter), 0o600); err != nil {
 		return err
 	}
-	return privateDir(in.homeOn(d), "")
+	return in.pc.privateDir(in.homeOn(d), "")
 }
 
 func (in installer) forgetDrive(p plan) error {
-	if err := os.Remove(in.driveFile(p)); !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return nil
+	return removeFile(in.driveFile(p))
 }

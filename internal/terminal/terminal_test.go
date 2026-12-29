@@ -13,7 +13,7 @@ func window(typed string, isLive bool) (*Screen, *bytes.Buffer, *bytes.Buffer) {
 	var out, errOut bytes.Buffer
 	nothing := func() {}
 	return &Screen{out: &out, errOut: &errOut, in: bufio.NewReader(strings.NewReader(typed)), isLive: isLive, signs: modern,
-		columns: func() int { return 60 }, prepare: nothing, restore: nothing,
+		columns: func() int { return 60 }, prepare: nothing, restore: nothing, hasKeyboard: true, discard: nothing, ownsWindow: func() bool { return false },
 		raw: func() (func() error, error) { return func() error { return nil }, nil }}, &out, &errOut
 }
 

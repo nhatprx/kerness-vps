@@ -1,0 +1,67 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strings"
+
+	"vps-control/internal/terminal"
+)
+
+// usualName is the main VPS. Its folder keeps this name, whatever somebody calls it in Hyper-V.
+const usualName = "vps"
+
+type vps struct {
+	Name, State string
+	Folder      string
+	ID          string // of the virtual machine, or "" when only files are left
+	CPU         int
+	MemoryGB    float64
+	DiskGB      float64
+	IsMain      bool
+}
+
+// machine is what one operating system knows about its VPSs. The commands and their texts are the same everywhere.
+type machine interface {
+	isHere() bool // whether add has begun its work on this computer. Works without administrator rights
+	needsRights() bool
+	status() []terminal.Row // what everybody can see
+	list(context.Context) ([]vps, error)
+	add(context.Context, options) error // asks what it needs
+	resume(context.Context) error
+	start(context.Context, vps) error
+	stop(context.Context, vps) error
+	console(context.Context, vps) error
+	update(context.Context) error
+	open(address string) error // in the browser, without administrator rights
+	// connect installs VPS Connect without the rights that this program has. When it does not need to, isDone is false.
+	connect(ctx context.Context, keyFile string) (isDone bool, err error)
+
+	// obstacles stop a removal before anything is deleted. Without a folder it is about everything.
+	obstacles(ctx context.Context, folder string) error
+	warning() string           // what somebody has to know before he agrees to remove everything
+	elsewhere() []terminal.Row // what no program on this computer can remove
+	traces() []trace
+	tracesOf(vps) []trace
+	former(name string) vps // one that is not in the list any more, for tracesOf
+	// questions are about settings of the computer that setup has changed. It returns what to do, and what stays.
+	questions(ctx context.Context, isQuiet bool) (work []trace, stays []terminal.Row, err error)
+	// mayUninstall is an error for somebody who cannot see what to remove.
+	mayUninstall() error
+}
+
+var validName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
+
+func checkName(name string) error {
+	if !validName.MatchString(name) {
+		return errors.New("The name can only have small letters, digits and hyphens")
+	}
+	// Setup has folders of its own next to those of the VPSs.
+	for _, own := range []string{"keys-", "drive-", "agent-", "seed-"} {
+		if strings.HasPrefix(name, own) {
+			return errors.New("The name cannot begin with " + own)
+		}
+	}
+	return nil
+}

@@ -29,24 +29,6 @@ type options struct {
 	cpu, memoryGB int // 0 leaves the choice to defaultLimits
 }
 
-// elevate starts this program again with the administrator prompt.
-func elevate() error {
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	verb, _ := windows.UTF16PtrFromString("runas")
-	file, err := windows.UTF16PtrFromString(self)
-	if err != nil {
-		return err
-	}
-	args, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(os.Args[1:]))
-	if err != nil {
-		return err
-	}
-	return windows.ShellExecute(0, verb, file, args, nil, windows.SW_SHOWNORMAL)
-}
-
 func programDir() (string, error) {
 	files, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
 	return filepath.Join(files, "VPS Agent"), err

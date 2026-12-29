@@ -2,6 +2,8 @@
 Description=VPS Control dashboard
 Wants=network-online.target
 After=network-online.target
+# There is no other way in, so it never gives up.
+StartLimitIntervalSec=0
 
 [Service]
 # @USER@ is replaced by install.sh. The dashboard and its terminal run as this ordinary user.
@@ -9,8 +11,16 @@ User=@USER@
 ExecStart=/usr/local/bin/vps-control serve
 StateDirectory=vps-control
 StateDirectoryMode=0700
+# For the socket where an update asks whether this version works.
+RuntimeDirectory=vps-control
+RuntimeDirectoryMode=0700
+# What restic remembers about the backups. Not in the data, which every update copies.
+CacheDirectory=vps-control
+CacheDirectoryMode=0700
 Restart=always
 RestartSec=5
+# One that hangs must not hold up the way back from an update.
+TimeoutStopSec=20
 
 [Install]
 WantedBy=multi-user.target

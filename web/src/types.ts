@@ -185,6 +185,26 @@ export interface Settings {
 }
 export interface SettingsView extends Settings { hasTelegramToken: boolean }
 
+/** offer is a newer version, and null when there is none. run is the last update, or the one going on. */
+export interface UpdateState {
+  /** "" in a build for development. */
+  current: string
+  offer: { version: string; notes: string } | null
+  checkedAt: number | null
+  error: string | null
+  /** The public half of the key that reads the repository, and "" without one. */
+  deployKey: string
+  run: UpdateRun | null
+  isRunning: boolean
+}
+export interface UpdateRun {
+  stage: 'starting' | 'downloading' | 'installing' | 'switching' | 'checking' | 'done' | 'refused' | 'undone'
+  version: string
+  from: string
+  error?: string
+  at: number
+}
+
 export interface DynDNS {
   name: string
   hasToken: boolean

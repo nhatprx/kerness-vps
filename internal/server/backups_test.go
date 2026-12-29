@@ -17,7 +17,8 @@ func (fakeBackups) State(context.Context) (backups.State, error) { return backup
 func (f fakeBackups) SaveSettings(s backups.Settings) error {
 	return f.record("backup settings", s.Time)
 }
-func (f fakeBackups) RunNow() { _ = f.record("backup now") }
+func (f fakeBackups) IsBusy() bool { return f.isSaving }
+func (f fakeBackups) RunNow()      { _ = f.record("backup now") }
 func (fakeBackups) Versions(context.Context, string, string) (backups.Versions, error) {
 	return backups.Versions{}, nil
 }

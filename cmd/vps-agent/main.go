@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/windows/svc"
 
 	"vps-control/internal/agent"
+	"vps-control/internal/elevate"
 	"vps-control/internal/tunnel"
 )
 
@@ -46,8 +47,8 @@ func main() {
 	flag.BoolVar(&noWait, "no-wait", false, "đóng ngay khi xong, dành cho bộ cài")
 	flag.Parse()
 
-	if !windows.GetCurrentProcessToken().IsElevated() {
-		if err := elevate(); err != nil {
+	if elevate.IsNeeded() {
+		if err := elevate.Again(); err != nil {
 			finish(fmt.Errorf("cần quyền quản trị viên để cài: %w", err))
 		}
 		return

@@ -67,6 +67,10 @@ type Parts struct {
 	Event func(message string, ok bool)
 	// Export writes the files to a directory that the dashboard keeps next to its database.
 	Export func(dir string) error
+	// Cache is a directory for what can be read again from the place outside.
+	Cache string
+	// IsPaused is true while the VPS is being updated. Nothing starts by itself then.
+	IsPaused func() bool
 	// Import takes over the dashboard's settings from a directory with copies of its files.
 	Import func(dir string) error
 	// Reconnect leads the domains of a project to it again.
@@ -339,8 +343,13 @@ func (m *Manager) Versions(ctx context.Context, kind, name string) (Versions, er
 
 // restic is the program with the place that is set up.
 func (m *Manager) restic(r repository) restic {
-	return restic{program: m.program, cache: filepath.Join(m.Dir, "restic-cache"), repository: r, uploadKBps: m.uploadKBps()}
+	return restic{program: m.program, cache: m.cache(), repository: r, uploadKBps: m.uploadKBps()}
 }
+
+func (m *Manager) cache() string { return filepath.Join(m.Cache, "restic") }
+
+// IsBusy says whether a copy, a restore or a check is running.
+func (m *Manager) IsBusy() bool { return len(m.turn.taken) > 0 }
 
 func (m *Manager) uploadKBps() int { return m.current().UploadMbit * 1000 / 8 }
 

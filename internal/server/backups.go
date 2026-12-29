@@ -13,6 +13,7 @@ type Backups interface {
 	State(ctx context.Context) (backups.State, error)
 	SaveSettings(s backups.Settings) error
 	RunNow()
+	IsBusy() bool
 	Versions(ctx context.Context, kind, name string) (backups.Versions, error)
 	TakeSnapshot(ctx context.Context, project string) error
 	DeleteSnapshot(ctx context.Context, project, snapshot string) error

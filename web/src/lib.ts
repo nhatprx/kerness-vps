@@ -16,6 +16,12 @@ export async function api<T = { ok: true }>(path: string, method = 'GET', data?:
   }
   return json as T
 }
+/** Loads the page again when the dashboard now has another one, as after an update. Its script has a new name then. */
+export async function reloadIfChanged() {
+  const script = document.querySelector('script[type=module][src]')?.getAttribute('src')
+  const page = await fetch('/', { cache: 'no-store' }).then(res => (res.ok ? res.text() : ''), () => '')
+  if (page && script && !page.includes(script)) location.reload()
+}
 export const wsUrl = (path: string) => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${path}`
 
 /** Loads data now and every `ms`; keeps the previous data while refreshing. */

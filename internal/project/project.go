@@ -145,6 +145,13 @@ func (m *Manager) begin(name string, j job) (end func(), err error) {
 	}, nil
 }
 
+// IsBusy says whether any project is being created or changed.
+func (m *Manager) IsBusy() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.jobs) > 0
+}
+
 type instance struct {
 	Name      string                       `json:"name"`
 	Status    string                       `json:"status"`

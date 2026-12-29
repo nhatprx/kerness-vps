@@ -14,7 +14,9 @@ npm ci --silent
 npm run build
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags='-s -w' -o "$out/vps-control" ./cmd/vps-control
+# Counts as newer than every release until now, so that the dashboard does not offer one of those. In UTC, as in release.sh.
+version=$(date -u +%Y.%m.%d-%H%M)
+CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags="-s -w -X vps-control/internal/update.Version=$version" -o "$out/vps-control" ./cmd/vps-control
 go build -trimpath -ldflags='-s -w' -o bin/vps-connect ./cmd/vps-connect
 cp deploy/install.sh deploy/*.service "$out/"
 
@@ -36,4 +38,4 @@ until ssh -o ConnectTimeout=5 "$target" 'systemctl is-active --quiet vps-control
   fi
   sleep 5
 done
-echo "Dashboard đang chạy. Nếu vps-connect cũng có thay đổi: bin/vps-connect install"
+echo "Dashboard đang chạy, phiên bản $version. Nếu vps-connect cũng có thay đổi: bin/vps-connect install"

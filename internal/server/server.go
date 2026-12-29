@@ -22,6 +22,7 @@ import (
 	"vps-control/internal/store"
 	"vps-control/internal/system"
 	"vps-control/internal/tunnel"
+	"vps-control/internal/update"
 )
 
 // Network is the tunnel that every request comes through.
@@ -69,6 +70,7 @@ type Parts struct {
 	StaticSites StaticSites
 	Storage     Storage
 	Backups     Backups
+	Updates     Updates
 	Store       *store.Store
 	Monitor     *monitor.Monitor
 	UI          fs.FS
@@ -199,6 +201,11 @@ func (s *server) routes() *router {
 	private.handle("GET /api/settings", ownerOnly, api(s.settings))
 	private.handle("PUT /api/settings", ownerOnly, api(s.saveSettings))
 	private.handle("POST /api/settings/telegram-test", ownerOnly, api(s.testTelegram))
+	private.handle("GET /api/update", ownerOnly, api(s.updateState))
+	private.handle("POST /api/update", ownerOnly, api(s.startUpdate))
+	private.handle("POST /api/update/check", ownerOnly, api(s.checkUpdate))
+	private.handle("POST /api/update/key", ownerOnly, api(s.createUpdateKey))
+	private.handle("DELETE /api/update/key", ownerOnly, api(s.deleteUpdateKey))
 	private.handle("GET /ws/live", ownerOnly, http.HandlerFunc(s.live))
 	private.handle("GET /ws/terminal", ownerOnly, http.HandlerFunc(s.machineTerminal))
 	private.handle("GET /ws/projects/{project}/terminal", onProject(accounts.Manage), http.HandlerFunc(s.projectTerminal))
@@ -283,6 +290,7 @@ func fail(w http.ResponseWriter, err error) {
 		errors.Is(err, accounts.ErrNoPerson), errors.Is(err, accounts.ErrNameTaken), errors.Is(err, accounts.ErrBadName), errors.Is(err, accounts.ErrBadRight),
 		errors.Is(err, accounts.ErrBadPassword), errors.Is(err, accounts.ErrSamePassword), errors.Is(err, accounts.ErrTooMany),
 		errors.Is(err, cloudflare.ErrBadName), errors.Is(err, cloudflare.ErrBadToken),
+		errors.Is(err, update.ErrRunning), errors.Is(err, update.ErrNoOffer), errors.Is(err, update.ErrHasKey),
 		errors.Is(err, deploykey.ErrBadRepository), errors.Is(err, deploykey.ErrDenied), errors.Is(err, deploykey.ErrNotPublic), errors.Is(err, deploykey.ErrTooLarge):
 		status = http.StatusBadRequest
 	}

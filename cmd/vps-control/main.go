@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -35,6 +36,7 @@ import (
 	"vps-control/internal/store"
 	"vps-control/internal/system"
 	"vps-control/internal/tunnel"
+	"vps-control/internal/update"
 	"vps-control/web"
 )
 
@@ -57,6 +59,17 @@ func main() {
 		err = serve(ctx, *dir)
 	case "copy": // only for vps-control-copy.service
 		err = backups.Work(ctx)
+	// Units of systemd use these, see internal/update.
+	case "update":
+		stop() // systemd ends it at once, and has it undone by the next one
+		err = update.Apply(context.Background(), flag.Arg(1))
+	case "recover-update":
+		err = update.Recover(context.Background())
+	case "fetch-release":
+		if err := update.Fetch(ctx, *dir, flag.Arg(1), os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "pool-install", "pool-recover": // as root, by vps-control-pool.service
 		err = installPool(ctx, *dir, flag.Arg(0) == "pool-recover")
 	case "serve-sites": // a service of its own, see deploy/vps-control-sites.service
@@ -198,6 +211,10 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	updates, err := update.New(dir, st, machine.Begin, notice)
+	if err != nil {
+		return err
+	}
 	agentPool := pool.New(pool.UIAddress, pool.APIAddress)
 	poolSetup, err := poolsetup.New(dir, st, machine, agentPool.Running, notice)
 	if err != nil {
@@ -223,6 +240,7 @@ func serve(ctx context.Context, dir string) error {
 	mon = monitor.New(name, st, machine, windows)
 	saver, err := backups.New(backups.Parts{
 		Store: st, Projects: projects, Dir: dir, Alert: mon.Report, Event: notice, Reconnect: webs.Reconnect,
+		Cache: cmp.Or(os.Getenv("CACHE_DIRECTORY"), filepath.Join(dir, "cache")), IsPaused: updates.IsRunning,
 		Folders: []backups.Folder{{Name: "storage", Label: "Storage", Path: storage.Dir, InUse: files.InUse, Prepare: files.Prepare, Restore: files.Restore}},
 		Export:  func(dir string) error { return static.Save(filepath.Join(dir, "sites")) },
 		Import: func(saved string) error {
@@ -241,18 +259,38 @@ func serve(ctx context.Context, dir string) error {
 		return err
 	}
 	handlers := server.New(ctx, server.Parts{
-		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs, StaticSites: static, Storage: files, Backups: saver,
+		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs, StaticSites: static, Storage: files, Backups: saver, Updates: updates,
 		Pool: agentPool, PoolSetup: poolSetup, Store: st, Monitor: mon, Accounts: people, UI: ui,
 	})
 	monitoring := make(chan struct{})
 	go func() { defer close(monitoring); mon.Run(ctx) }()
-	go names.Run(ctx)
-	go webs.Run(ctx)
-	go poolSetup.Run(ctx)
-	go static.Run(ctx)
-	go files.Run(ctx)
 	saving := make(chan struct{})
-	go func() { defer close(saving); saver.Run(ctx) }()
+	go func() {
+		defer close(saving)
+		updates.WaitForEnd(ctx)
+		saver.Run(ctx)
+	}()
+	go updates.Run(ctx)
+	go func() {
+		// What these change is outside of the data, so it would not go back if this version has to.
+		updates.WaitForEnd(ctx)
+		go names.Run(ctx)
+		go webs.Run(ctx)
+		go poolSetup.Run(ctx)
+		go static.Run(ctx)
+		go files.Run(ctx)
+	}()
+	if dir := os.Getenv("RUNTIME_DIRECTORY"); dir != "" { // only as a service
+		go func() {
+			err := update.ServeHealth(ctx, dir, func(ctx context.Context) error {
+				_, err := mon.Snapshot()
+				return errors.Join(err, tun.Answers(ctx))
+			})
+			if ctx.Err() == nil {
+				log.Printf("Updates cannot check this dashboard: %v", err)
+			}
+		}()
+	}
 	go func() {
 		if err := tun.ServeSSH("127.0.0.1:22"); ctx.Err() == nil {
 			log.Printf("SSH qua WireGuard dừng: %v", err)

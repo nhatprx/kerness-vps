@@ -18,6 +18,7 @@ import (
 type fakeSites struct{ *fakeMachine }
 
 func (fakeSites) List() []sites.View      { return []sites.View{} }
+func (f fakeSites) IsBuilding() bool      { return f.isBuilding }
 func (fakeSites) Exists(name string) bool { return name == "blog" || name == "shop" }
 func (f fakeSites) Create(_ context.Context, c sites.Config, env map[string]*string) error {
 	return f.record("create site", c.Name, c.Repository, len(env))

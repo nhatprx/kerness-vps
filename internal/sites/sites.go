@@ -193,6 +193,12 @@ func (m *Manager) Exists(name string) bool {
 	return err == nil
 }
 
+func (m *Manager) IsBuilding() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.now.name != ""
+}
+
 func (m *Manager) index(name string) int {
 	return slices.IndexFunc(m.sites, func(s site) bool { return s.Name == name })
 }

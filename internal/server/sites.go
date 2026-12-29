@@ -20,6 +20,7 @@ import (
 type StaticSites interface {
 	List() []sites.View
 	Exists(name string) bool
+	IsBuilding() bool
 	Create(ctx context.Context, c sites.Config, env map[string]*string) error
 	Update(ctx context.Context, c sites.Config, env map[string]*string) error
 	Delete(ctx context.Context, name string) error

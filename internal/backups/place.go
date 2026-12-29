@@ -8,7 +8,6 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -154,7 +153,7 @@ func (m *Manager) reset(target) {
 	}
 	m.Alert("backup:place", false, "")
 	m.Alert("backup:upkeep", false, "")
-	_ = os.RemoveAll(filepath.Join(m.Dir, "restic-cache"))
+	_ = os.RemoveAll(m.cache())
 }
 
 // Confirm takes the password from where the owner keeps it. Only then do the copies begin.

@@ -1,0 +1,14 @@
+# Puts the old version back when an update was cut off, by a crash or a power cut. The old program does this itself.
+[Unit]
+Description=Recovery after an interrupted update of VPS Control
+StartLimitIntervalSec=0
+# All other units. It does not matter when one of them is not there.
+Before=vps-control.service vps-control-firewall.service vps-control-web.service vps-control-sites.service vps-control-storage.service vps-control-pool.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'old=/var/lib/vps-control-update/previous/files/usr/local/bin/vps-control; [ -e "$old" ] || old=/usr/local/bin/vps-control; exec "$old" recover-update'
+StateDirectory=vps-control-update
+
+[Install]
+WantedBy=multi-user.target

@@ -34,6 +34,7 @@ import (
 	"vps-control/internal/store"
 	"vps-control/internal/system"
 	"vps-control/internal/tunnel"
+	"vps-control/internal/update"
 )
 
 const (
@@ -127,11 +128,33 @@ func (f fakeDomains) RemoveSite(_ context.Context, name string) error {
 }
 func (f fakeDomains) Disconnect(context.Context) error { return f.record("disconnect") }
 
+type fakeUpdates struct{ *fakeMachine }
+
+func (f fakeUpdates) IsRunning() bool { return f.isUpdating }
+
+func (fakeUpdates) State() (update.State, error) {
+	return update.State{Current: "2026.12.01-0000", DeployKey: "ssh-ed25519 public"}, nil
+}
+func (fakeUpdates) Check(context.Context) error { return errors.New("no network") }
+func (f fakeUpdates) Start(_ context.Context, version string) error {
+	if version != "2026.12.29-1030" {
+		return update.ErrNoOffer
+	}
+	return f.record("update", version)
+}
+func (fakeUpdates) CreateKey() error { return update.ErrHasKey }
+func (fakeUpdates) DeleteKey() error { return nil }
+
 // fakeMachine records actions instead of running them. Only OpenTerminal is real.
 type fakeMachine struct {
-	real    system.Machine
-	mu      sync.Mutex
-	actions []string
+	real       system.Machine
+	mu         sync.Mutex
+	actions    []string
+	isUpdating bool
+	isBusy     bool // with a project
+	isBuilding bool // a site
+	isSaving   bool // a backup
+	poolStep   string
 }
 
 func (f *fakeMachine) record(parts ...any) error {
@@ -180,6 +203,7 @@ type fakeProjects struct{ *fakeMachine }
 func (fakeProjects) List(context.Context) (project.List, error) {
 	return project.List{Projects: []project.Project{{Name: "bank"}, {Name: "blog"}, {Name: "shop"}}, Capacity: project.Capacity{CPU: 77}}, nil
 }
+func (f fakeProjects) IsBusy() bool { return f.isBusy }
 func (f fakeProjects) Create(_ context.Context, name, image string, l project.Limits) error {
 	if name == "" {
 		return project.ErrBadName
@@ -245,7 +269,7 @@ func newHandler(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.server = build(ctx, Parts{
-		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, PoolSetup: fakeSetup{f.machine}, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine},
+		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, PoolSetup: fakeSetup{f.machine}, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, UI: ui,
 	})
 	f.sites = f.server.sites()
@@ -770,4 +794,39 @@ func TestDomains(t *testing.T) {
 	if body := f.expect(200, "GET", "/api/events", "") + f.expect(200, "GET", "/api/domains", ""); strings.Contains(body, "a-secret-token") {
 		t.Errorf("an answer contains the token: %s", body)
 	}
+}
+
+func TestUpdate(t *testing.T) {
+	f := newLoggedInServer(t)
+	f.expect(400, "POST", "/api/update", `{"version":"2026.12.28-0000"}`)
+	f.expect(400, "POST", "/api/update/key", "")
+	f.expect(200, "POST", "/api/update/check", "") // a failed check is part of the state
+	for _, isBusy := range []*bool{&f.machine.isBusy, &f.machine.isBuilding, &f.machine.isSaving} {
+		*isBusy = true
+		f.expect(409, "POST", "/api/update", `{"version":"2026.12.29-1030"}`)
+		*isBusy = false
+	}
+	f.machine.poolStep = "Downloading"
+	f.expect(409, "POST", "/api/update", `{"version":"2026.12.29-1030"}`)
+	f.machine.poolStep = ""
+	f.expect(200, "POST", "/api/update", `{"version":"2026.12.29-1030"}`)
+	if got, want := f.machine.recorded(), []string{"update 2026.12.29-1030\n"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("ran %q, want %q", got, want)
+	}
+}
+
+// Going back to the old version would undo these, such as the removal of a device.
+func TestNoChangesWhileAnUpdateIsRunning(t *testing.T) {
+	f := newLoggedInServer(t)
+	f.machine.isUpdating = true
+	for _, r := range f.routes() {
+		if r.method != "GET" && r.path != "/api/logout" {
+			f.expect(503, r.method, r.path, "{}")
+		}
+	}
+	if got := f.machine.recorded(); len(got) != 0 {
+		t.Errorf("ran %q", got)
+	}
+	f.expect(200, "GET", "/api/devices", "")
+	f.expect(200, "POST", "/api/logout", "")
 }

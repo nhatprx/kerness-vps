@@ -46,8 +46,8 @@ func (p fakePool) UI() http.Handler {
 
 type fakeSetup struct{ *fakeMachine }
 
-func (fakeSetup) State(context.Context) poolsetup.State {
-	return poolsetup.State{Condition: poolsetup.Running}
+func (f fakeSetup) State(context.Context) poolsetup.State {
+	return poolsetup.State{Condition: poolsetup.Running, Step: f.poolStep}
 }
 func (f fakeSetup) Install(repository string) error {
 	if repository == "busy/busy" {

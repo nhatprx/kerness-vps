@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -127,6 +128,20 @@ func (s *Server) ServeSSH(sshServer string) error {
 			Join(conn, local)
 		}()
 	}
+}
+
+// Answers checks that the dashboard replies to a request through the tunnel's own network. What it says does not matter.
+func (s *Server) Answers(ctx context.Context) error {
+	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialContext: s.stack.DialContext}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+s.Host()+"/", nil)
+	if err != nil {
+		return err
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	return res.Body.Close()
 }
 
 // Join copies both ways until one side ends, and closes both.

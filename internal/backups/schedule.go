@@ -129,6 +129,9 @@ func (m *Manager) late(of func(*results) map[string]record, subject, what string
 }
 
 func (m *Manager) snapshotRound(ctx context.Context) {
+	if m.IsPaused() {
+		return
+	}
 	now := time.Now()
 	at := m.due(now)
 	free, total, err := m.Projects.Space(ctx)
@@ -150,6 +153,9 @@ func (m *Manager) snapshotRound(ctx context.Context) {
 	}
 	days := m.current().SnapshotDays
 	for _, p := range projects {
+		if m.IsPaused() {
+			return
+		}
 		subject, what := projectTag+p.Project, "The snapshot of "+p.Project
 		if !p.CreatedAt.After(at) {
 			if m.record(ofSnapshots, subject).isDue(at, now) {
@@ -283,7 +289,7 @@ func (m *Manager) subjects(ctx context.Context) ([]subject, error) {
 
 func (m *Manager) copyRound(ctx context.Context) {
 	t, err := m.place()
-	if err != nil {
+	if err != nil || m.IsPaused() {
 		return
 	}
 	m.mu.Lock()
@@ -326,6 +332,9 @@ func (m *Manager) copyRound(ctx context.Context) {
 		return
 	}
 	for _, s := range due {
+		if m.IsPaused() {
+			return
+		}
 		err := m.turn.background(ctx, func(ctx context.Context) error {
 			defer m.setWorking(nil)
 			return s.copy(ctx, t)

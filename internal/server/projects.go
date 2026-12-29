@@ -13,6 +13,7 @@ import (
 
 type Projects interface {
 	List(ctx context.Context) (project.List, error)
+	IsBusy() bool
 	Create(ctx context.Context, name, image string, limits project.Limits) error
 	Configure(ctx context.Context, name string, limits project.Limits) error
 	Start(ctx context.Context, name string) error

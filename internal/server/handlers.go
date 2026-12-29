@@ -11,13 +11,25 @@ import (
 	"time"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/monitor"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
 	"vps-control/internal/tunnel"
 )
 
+// overview is the answer for the page, once or all the time. NewVersion is "" when there is nothing newer.
+type overview struct {
+	monitor.Snapshot
+	NewVersion string `json:"newVersion"`
+}
+
+func (s *server) overview() (overview, error) {
+	now, err := s.Monitor.Snapshot()
+	return overview{now, s.Updates.NewVersion()}, err
+}
+
 func (s *server) snapshot(http.ResponseWriter, *http.Request) (any, error) {
-	return s.Monitor.Snapshot()
+	return s.overview()
 }
 func (s *server) history(_ http.ResponseWriter, r *http.Request) (any, error) {
 	return s.Store.History(r.FormValue("range"), time.Now())

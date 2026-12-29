@@ -14,8 +14,7 @@ type Updates interface {
 	IsRunning() bool
 	Check(ctx context.Context) error
 	Start(ctx context.Context, version string) error
-	CreateKey() error
-	DeleteKey() error
+	NewVersion() string
 }
 
 func (s *server) updateState(http.ResponseWriter, *http.Request) (any, error) {
@@ -52,22 +51,6 @@ func (s *server) startUpdate(_ http.ResponseWriter, r *http.Request) (any, error
 		return nil, err
 	}
 	s.event(r, store.Action, "Started the update to version "+in.Version, true)
-	return s.Updates.State()
-}
-
-func (s *server) createUpdateKey(_ http.ResponseWriter, r *http.Request) (any, error) {
-	if err := s.Updates.CreateKey(); err != nil {
-		return nil, err
-	}
-	s.event(r, store.Auth, "Created the deploy key for updates", true)
-	return s.Updates.State()
-}
-
-func (s *server) deleteUpdateKey(_ http.ResponseWriter, r *http.Request) (any, error) {
-	if err := s.Updates.DeleteKey(); err != nil {
-		return nil, err
-	}
-	s.event(r, store.Auth, "Deleted the deploy key for updates", true)
 	return s.Updates.State()
 }
 

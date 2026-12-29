@@ -68,7 +68,7 @@ func main() {
 	case "recover-update":
 		err = update.Recover(context.Background())
 	case "fetch-release":
-		if err := update.Fetch(ctx, *dir, flag.Arg(1), os.Stdout); err != nil {
+		if err := update.Fetch(ctx, flag.Arg(1), os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -226,7 +226,7 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	updates, err = update.New(dir, st, machine.Begin, notice)
+	updates, err = update.New(st, machine.Begin, notice)
 	if err != nil {
 		return err
 	}

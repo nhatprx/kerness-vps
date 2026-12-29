@@ -146,17 +146,16 @@ type fakeUpdates struct{ *fakeMachine }
 func (f fakeUpdates) IsRunning() bool { return f.isUpdating }
 
 func (fakeUpdates) State() (update.State, error) {
-	return update.State{Current: "2026.12.01-0000", DeployKey: "ssh-ed25519 public"}, nil
+	return update.State{Current: "1.0.0"}, nil
 }
 func (fakeUpdates) Check(context.Context) error { return errors.New("no network") }
 func (f fakeUpdates) Start(_ context.Context, version string) error {
-	if version != "2026.12.29-1030" {
+	if version != "1.2.0" {
 		return update.ErrNoOffer
 	}
 	return f.record("update", version)
 }
-func (fakeUpdates) CreateKey() error { return update.ErrHasKey }
-func (fakeUpdates) DeleteKey() error { return nil }
+func (fakeUpdates) NewVersion() string { return "1.2.0" }
 
 // fakeMachine records actions instead of running them. Only OpenTerminal is real.
 type fakeMachine struct {
@@ -535,12 +534,12 @@ func TestLogoutEndsSessionAndSockets(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	live, term := f.mustDial("/ws/live"), f.mustDial("/ws/terminal")
-	var snapshot struct{ VMName string }
+	var snapshot struct{ VMName, NewVersion string }
 	_, raw, err := live.Read(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.VMName != vpsName {
+	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.VMName != vpsName || snapshot.NewVersion != "1.2.0" {
 		t.Errorf("live sent %s (%v), want a snapshot of %s", raw, err, vpsName)
 	}
 	write(t, ctx, term, message{Type: "size", Cols: 80, Rows: 24})
@@ -947,19 +946,22 @@ func TestDomains(t *testing.T) {
 
 func TestUpdate(t *testing.T) {
 	f := newLoggedInServer(t)
-	f.expect(400, "POST", "/api/update", `{"version":"2026.12.28-0000"}`)
-	f.expect(400, "POST", "/api/update/key", "")
+	f.expect(400, "POST", "/api/update", `{"version":"1.1.0"}`)
+	f.expect(404, "POST", "/api/update/key", "") // of the time when updates needed a deploy key
+	if got := f.expect(200, "GET", "/api/update", "") + f.expect(200, "GET", "/api/snapshot", ""); strings.Contains(got, "deployKey") || !strings.Contains(got, `"newVersion":"1.2.0"`) || !strings.Contains(got, `"vmName"`) {
+		t.Errorf("got %s", got)
+	}
 	f.expect(200, "POST", "/api/update/check", "") // a failed check is part of the state
 	for _, isBusy := range []*bool{&f.machine.isBusy, &f.machine.isBuilding, &f.machine.isSaving} {
 		*isBusy = true
-		f.expect(409, "POST", "/api/update", `{"version":"2026.12.29-1030"}`)
+		f.expect(409, "POST", "/api/update", `{"version":"1.2.0"}`)
 		*isBusy = false
 	}
 	f.machine.poolStep = "Downloading"
-	f.expect(409, "POST", "/api/update", `{"version":"2026.12.29-1030"}`)
+	f.expect(409, "POST", "/api/update", `{"version":"1.2.0"}`)
 	f.machine.poolStep = ""
-	f.expect(200, "POST", "/api/update", `{"version":"2026.12.29-1030"}`)
-	if got, want := f.machine.recorded(), []string{"update 2026.12.29-1030\n"}; !reflect.DeepEqual(got, want) {
+	f.expect(200, "POST", "/api/update", `{"version":"1.2.0"}`)
+	if got, want := f.machine.recorded(), []string{"update 1.2.0\n"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("ran %q, want %q", got, want)
 	}
 }

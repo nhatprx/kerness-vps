@@ -29,7 +29,7 @@ func unpack(archive, dir string) error {
 	if err != nil {
 		return err
 	}
-	left := int64(5 * maxArchive)
+	left := int64(2 * largest)
 	for entries := tar.NewReader(zipped); ; {
 		h, err := entries.Next()
 		if errors.Is(err, io.EOF) {
@@ -56,13 +56,28 @@ func exists(path string) bool { _, err := os.Lstat(path); return err == nil }
 
 // same is also true when neither file is there.
 func same(a, b string) bool {
-	one, err1 := os.ReadFile(a)
-	other, err2 := os.ReadFile(b)
+	one, err1 := os.Open(a)
+	other, err2 := os.Open(b)
+	defer one.Close() // does nothing when there is none
+	defer other.Close()
 	if err1 != nil || err2 != nil {
 		return errors.Is(err1, fs.ErrNotExist) && errors.Is(err2, fs.ErrNotExist)
 	}
-	return bytes.Equal(one, other)
+	// Piece by piece: together, two copies of the larger programs do not fit into the memory of a small VPS.
+	piece, next := make([]byte, 64<<10), make([]byte, 64<<10)
+	for {
+		n, err1 := io.ReadFull(one, piece)
+		m, err2 := io.ReadFull(other, next)
+		if !bytes.Equal(piece[:n], next[:m]) {
+			return false
+		}
+		if err1 != nil || err2 != nil {
+			return isEnd(err1) && isEnd(err2)
+		}
+	}
 }
+
+func isEnd(err error) bool { return err == io.EOF || err == io.ErrUnexpectedEOF }
 
 // replace puts a copy of a file of root in place in one go, so that a power cut leaves either the old or the new one.
 func replace(from, to string) error {

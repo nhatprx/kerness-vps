@@ -80,7 +80,7 @@ type Parts struct {
 // Settings are what the owner chooses.
 type Settings struct {
 	Time         string `json:"time"` // HH:MM
-	Zone         string `json:"zone"` // such as Asia/Tokyo, or "" for the zone of the VPS
+	Zone         string `json:"zone"` // such as Asia/Tokyo, or "" for the zone of the VPS, until the page tells that of the owner
 	SnapshotDays int    `json:"snapshotDays"`
 	CopyDays     int    `json:"copyDays"`
 	UploadMbit   int    `json:"uploadMbit"` // 0 is no limit
@@ -266,7 +266,6 @@ func (m *Manager) State(ctx context.Context) (State, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := State{Settings: m.settings.Settings, SpaceFree: free, SpaceTotal: total, Items: []Item{}, Working: m.working}
-	s.Settings.Zone = cmp.Or(s.Settings.Zone, time.Local.String())
 	// Not simply a day later, because of summer time.
 	s.NextRun = m.settings.scheduled(m.settings.scheduled(time.Now()).Add(36 * time.Hour)).UnixMilli()
 

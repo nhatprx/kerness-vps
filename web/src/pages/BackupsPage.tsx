@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, bytes, dateTime, num, usePoll } from '../lib.ts'
 import type { BackupItem, BackupState } from '../types.ts'
 import type { Action } from '../ui/ActionMenu.tsx'
@@ -23,6 +23,12 @@ export function BackupsPage() {
   const [open, setOpen] = useState<Open | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const { isPending, run } = useAction()
+  // The VPS does not know where its owner lives, and 03:00 there may be a busy hour here.
+  const unzoned = data?.settings.zone === '' ? data.settings : null
+  const needsZone = unzoned !== null
+  useEffect(() => {
+    if (unzoned) api('/backups', 'PUT', { ...unzoned, zone: Intl.DateTimeFormat().resolvedOptions().timeZone }).then(reload, () => {}) // the next visit tries again
+  }, [needsZone])
   if (!data) return <Loading error={error} />
 
   const { settings, items, place, working, nextRun, spaceFree, spaceTotal } = data
@@ -67,7 +73,7 @@ export function BackupsPage() {
       {spaceTotal > 0 && spaceFree < spaceTotal / 10 && <Notice tone="danger">The disk for projects is nearly full. Until there is more space, no snapshots are taken, and the oldest automatic ones are deleted.</Notice>}
       {working && <Notice tone="info">{working.what}…{working.total > 0 && ` ${bytes(working.done)} of ${bytes(working.total)}`}</Notice>}
       <Figures label="Backups" figures={[
-        { name: 'Next backup', value: dateTime(nextRun), detail: `Every day at ${settings.time}, ${settings.zone}. A missed one is made up for.` },
+        { name: 'Next backup', value: dateTime(nextRun), detail: `Every day at ${settings.time}, ${settings.zone || 'in the time zone of the VPS'}. A missed one is made up for.` },
         { name: 'Snapshots', value: bytes(snapshotSize), detail: `Kept for ${days(settings.snapshotDays)}. ${bytes(spaceFree)} of the disk is free.` },
         { name: 'Outside the VPS', value: !place?.confirmed ? 'Off' : place.size > 0 ? bytes(place.size) : 'On', detail: place?.confirmed ? `Kept for ${days(settings.copyDays)}, encrypted` : 'Not set up yet' },
       ]} />

@@ -215,6 +215,7 @@ export interface DynDNS {
 export interface BackupSettings {
   /** HH:MM in `zone`, such as Asia/Tokyo. */
   time: string
+  /** "" until it is known, see BackupsPage. The VPS uses its own until then. */
   zone: string
   snapshotDays: number
   copyDays: number

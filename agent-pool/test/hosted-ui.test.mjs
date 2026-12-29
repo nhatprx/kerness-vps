@@ -95,6 +95,7 @@ test('Codex asks for the address, and says why one was not taken', async () => {
   assert.equal(element('#wzPasteNote').hidden, false);
   assert.equal(element('#wzPasteNote').textContent, 'That address is from a different sign-in attempt');
   assert.equal(element('#wzPasteBox').hidden, false);
+  assert.match(element('#wzWaitText').textContent, /does not load/, 'it says again what to do');
   await paste('http://localhost:1455/auth/callback?code=a&state=new');
   assert.equal(element('#wzPasteNote').hidden, true);
   stream.say({ t: 'Added account "a"\n' });

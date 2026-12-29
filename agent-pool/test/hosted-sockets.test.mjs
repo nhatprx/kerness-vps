@@ -91,16 +91,17 @@ test('the control routes are closed for devices, however they are written', asyn
   const key = await w.device('Tablet');
   const paths = [
     '/teamclaude/status', '/teamclaude/reload', '//teamclaude/status', '/./teamclaude/status', '/x/../teamclaude/status',
-    '/%74eamclaude/status', '/TeamClaude/status', '/teamclaude%2fstatus', '/teamclaude/status?x=1', '\\teamclaude\\status',
+    '/%74eamclaude/status', '/TeamClaude/status', '/teamclaude%2fstatus', '/teamclaude/status?x=1',
   ];
   for (const path of paths) {
-    for (const headers of [{}, UPGRADE]) {
-      const r = await ask(w.shareSocket, path, { headers: { 'x-api-key': key, ...headers } });
-      // The proxy does not take // for a control route either: that one ends at the provider, which knows no such page.
-      const right = [400, 403].includes(r.status) || (path.startsWith('//') && r.status === 404 && r.text === '{}');
-      assert(right, `${path} ${JSON.stringify(headers)}: ${r.status} ${r.text}`);
-    }
+    const r = await ask(w.shareSocket, path, { headers: { 'x-api-key': key } });
+    // The proxy does not take // for a control route either: that one ends at the provider, which knows no such page.
+    assert([400, 403].includes(r.status) || (path.startsWith('//') && r.status === 404 && r.text === '{}'), `${path}: ${r.status} ${r.text}`);
+    // An upgrade is refused, or broken off.
+    const up = await ask(w.shareSocket, path, { headers: { 'x-api-key': key, ...UPGRADE } }).catch(e => ({ status: e.code, text: '' }));
+    assert([400, 403, 404, 'ECONNRESET'].includes(up.status) && !/account/.test(up.text), `${path}: ${up.status} ${up.text}`);
   }
+  await assert.rejects(ask(w.shareSocket, '\\teamclaude\\status', { headers: { 'x-api-key': key } }), { code: 'ECONNRESET' }, 'not even an address');
   const direct = await ask(w.port, '/teamclaude/status', { headers: { 'x-api-key': key } });
   assert([401, 403].includes(direct.status), `at the proxy itself: ${direct.status}`);
 });

@@ -163,8 +163,8 @@ $('#wzPasteSend').onclick = async () => {
   if (!v || !wizard.job) return;
   wizard.pasted = wizard.out.length;
   $('#wzPasteNote').hidden = true;
+  $('#wzWaitText').textContent = 'Checking the code…';       // VPS Control: first, as the answer may say more
   await send(v);
   $('#wzPaste').value = '';
-  $('#wzWaitText').textContent = 'Checking the code…';
 };
 $('#wzPaste').onkeydown = e => { if (e.key === 'Enter') $('#wzPasteSend').click(); };

@@ -75,7 +75,7 @@ func (r restic) run(ctx context.Context, isUrgent bool, line func([]byte), args 
 	var stderr complaints
 	stderr.each = func(count int, reason string) {
 		if count == r.tries {
-			giveUp(errors.New("The place for the backups does not work: " + reason))
+			giveUp(requestError(reason))
 		}
 	}
 	cmd.Stderr = &stderr
@@ -119,6 +119,17 @@ func (r restic) run(ctx context.Context, isUrgent bool, line func([]byte), args 
 		return errWrongPassword
 	}
 	return errors.New("Backup program: " + cmp.Or(lastMessage(stderr.all.String()), stderr.reason, err.Error()))
+}
+
+// requestError is why restic was told to give up.
+type requestError string
+
+func (e requestError) Error() string { return "The place for the backups does not work: " + string(e) }
+
+// isProtected says whether the place refused to delete something because of a rule that the owner made there.
+func isProtected(err error) bool {
+	var refused requestError
+	return errors.As(err, &refused) && strings.Contains(strings.ToLower(string(refused)), "lock")
 }
 
 // complaints collects what restic writes to stderr. Restic says there why a request failed before it tries again, and

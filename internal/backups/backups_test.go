@@ -102,6 +102,16 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
+func TestARequestDuringACopyIsNotForgotten(t *testing.T) {
+	f := newFixture(t)
+	start := time.Now()
+	f.asked = start.Add(time.Minute)
+	f.note(ofCopies, "project:shop", "The copy", start, nil)
+	if !f.record(ofCopies, "project:shop").isDue(f.asked, start.Add(2*time.Minute)) {
+		t.Fatal("The copy from before counts")
+	}
+}
+
 func snapshot(name string, at time.Time, isAutomatic bool) project.Snapshot {
 	return project.Snapshot{Name: name, CreatedAt: at.UnixMilli(), Automatic: isAutomatic}
 }
@@ -334,5 +344,18 @@ func TestResticSaysWhyThePlaceDoesNotWork(t *testing.T) {
 	err := f.look(t.Context(), repository{Endpoint: "https://s3.example.com", Bucket: "b", Folder: "f"})
 	if err == nil || !strings.HasSuffix(err.Error(), ": The specified bucket does not exist") || time.Since(start) > 10*time.Second {
 		t.Fatalf("After %s: %v", time.Since(start), err)
+	}
+}
+
+func TestAProtectedPlaceIsNoFailure(t *testing.T) {
+	for reason, want := range map[string]bool{
+		"The object is locked by the bucket policy.": true, "Access Denied because object protected by object lock.": true, "Access Denied.": false,
+	} {
+		if isProtected(requestError(reason)) != want {
+			t.Errorf("Wrong for %q", reason)
+		}
+	}
+	if isProtected(errors.New("Backup program: repository is already locked")) {
+		t.Error("The lock of restic itself is something else")
 	}
 }

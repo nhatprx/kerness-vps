@@ -15,7 +15,7 @@ Windows chứa VPS: vps-agent ── WireGuard ───────────
 | `vps-setup` | Máy Windows | Bộ cài: tạo VPS và cài hai chương trình còn lại trên Windows |
 | `vps-agent` | Máy Windows chứa VPS | Gửi CPU, RAM, ổ đĩa, nhiệt độ của máy Windows; đổi vCPU và RAM của VPS qua Hyper-V |
 
-Dashboard làm được: tạo và quản lý project, kho file S3 riêng, dùng chung tài khoản Claude và Codex qua Agent Pool, đổi tài nguyên của VPS, xem số liệu và lịch sử 7 ngày, terminal, Docker, dịch vụ hệ thống, theo dõi web, cảnh báo Telegram, tài khoản cho người khác trong nhóm, quản lý thiết bị, nhật ký thao tác.
+Dashboard làm được: tạo và quản lý project, sao lưu tự động, kho file S3 riêng, dùng chung tài khoản Claude và Codex qua Agent Pool, đổi tài nguyên của VPS, xem số liệu và lịch sử 7 ngày, terminal, Docker, dịch vụ hệ thống, theo dõi web, cảnh báo Telegram, tài khoản cho người khác trong nhóm, quản lý thiết bị, nhật ký thao tác.
 
 ## Cài đặt
 
@@ -67,7 +67,7 @@ Từ đó chỉ cần mở http://localhost:8787. Gỡ bằng `bin/vps-connect u
 - Project ra được internet nhưng không tới được project khác, VPS, container Docker của VPS hay mạng trong nhà. Bên ngoài chỉ vào được những cổng bạn gắn tên miền.
 - Docker chạy được bên trong project.
 - Project mới tải hệ điều hành từ images.linuxcontainers.org.
-- Xóa project là xóa hết dữ liệu của nó. Dashboard không tự sao lưu.
+- Xóa project là xóa hết dữ liệu và mọi snapshot của nó. Bản sao ngoài VPS thì vẫn còn, xem *Sao lưu*.
 
 **Đưa web ra internet:** trang *Projects*, menu *Domains* của project. Nhập tên miền và cổng mà app đang nghe, ví dụ `shop.example.com` và `3000`. Khách vào bằng HTTPS, modem không phải mở cổng nào.
 
@@ -98,6 +98,40 @@ Từ đó chỉ cần mở http://localhost:8787. Gỡ bằng `bin/vps-connect u
 - Biến môi trường được lưu trên VPS và không hiện lại. Biến bắt đầu bằng `VITE_` nằm luôn trong web, ai cũng đọc được, nên không dùng cho mật khẩu.
 - Node.js 24, có npm, pnpm và Yarn. Mỗi lần build có tối đa 15 phút. Web tối đa 500 MB và 20.000 file. Không hỗ trợ submodule và Git LFS.
 - Lần build đầu tiên của mỗi tháng lâu hơn vài phút, vì VPS chuẩn bị lại máy build với các bản vá mới.
+
+### Sao lưu
+
+Trang *Backups*. Có hai lớp, và chúng chống hai loại sự cố khác nhau:
+
+| Lớp | Cứu được khi | Không cứu được khi |
+|---|---|---|
+| **Snapshot trên VPS**, tự chụp mỗi ngày | Xóa nhầm, app hỏng, cập nhật lỗi | Ổ đĩa hỏng, mất máy: snapshot nằm cùng ổ đĩa với project |
+| **Bản sao ngoài VPS**, mã hóa rồi gửi lên một bucket S3 | Cả những việc trên, và khi mất cả máy | Mất mật khẩu của bản sao |
+
+Snapshot chạy sẵn, không phải cài gì: 03:00 mỗi ngày, giữ 7 ngày. Đổi ở nút *Schedule*. VPS tắt đúng giờ đó thì nó làm bù khi bật lại. *Restore* trong menu của project có hai cách: tạo project mới bên cạnh, hoặc đưa chính project đó về lúc ấy (mất những gì đổi sau đó, kể cả các snapshot mới hơn).
+
+**Bật bản sao ngoài VPS** (nên làm ngay), tab *Outside the VPS*, *Set up*:
+
+1. Tạo một bucket riêng tư ở Cloudflare R2, Backblaze B2 hay dịch vụ S3 khác, và một khóa chỉ đọc và ghi được bucket đó. NAS ở nhà có S3 cũng được, nhập IP của nó với `http://`.
+2. Nhập vào dashboard, bấm *Connect*. Dashboard thử ngay và nói rõ nếu sai.
+3. Dashboard hiện **mật khẩu mã hóa**. Cất nó ở nơi khác máy này: trình quản lý mật khẩu, hoặc giấy. **Không có mật khẩu này thì bản sao là vô dụng khi máy hỏng, không ai khôi phục được.** Dashboard bắt nhập lại mật khẩu, rồi mới bắt đầu sao lưu.
+
+**Khi mất cả máy:** cài VPS mới như bình thường, vào *Backups*, *Set up* với đúng bucket và folder cũ, nhập mật khẩu đã cất ở ô *Password of existing backups*, rồi bấm *Restore everything*. Project, kho S3, cài đặt, tên miền, người dùng và web tĩnh trở lại. Chỉ làm khi máy cũ đã mất hẳn. Còn phải làm bằng tay: tạo file khóa mới cho các thiết bị (trang *Events* liệt kê), và đăng nhập lại Agent Pool. Mật khẩu dashboard là mật khẩu bạn đặt khi cài máy mới.
+
+- Database đang chạy được lưu như lúc vừa mất điện. PostgreSQL, MySQL và SQLite tự phục hồi từ trạng thái đó khi khởi động.
+- Lần sau chỉ gửi phần đã đổi. Mỗi lần chỉ sao lưu một thứ, với ưu tiên CPU thấp. ZFS không có ưu tiên ổ đĩa, nên nếu mạng nhà hay ổ đĩa chậm đi thì đặt giới hạn upload trong *Schedule*.
+- Mỗi tuần VPS xóa bản cũ, và tải ngẫu nhiên tối đa 500 MB về để kiểm tra. Lỗi, trễ hơn 12 giờ, hoặc không tới được bucket thì có cảnh báo.
+- Ổ đĩa của project còn dưới 10% thì VPS ngừng chụp snapshot và xóa dần snapshot tự động cũ nhất, vì khi đầy thì mọi project đều dừng.
+- Project đã xóa thì bản sao cuối vẫn giữ mãi, tới khi bạn chọn *Delete outside copies*.
+- Không sao lưu: Agent Pool (hai nơi giữ cùng một lần đăng nhập sẽ làm hỏng nhau), file web tĩnh đã build (build lại được), Docker chạy thẳng trên VPS, lịch sử số liệu.
+- Đang sao lưu hay khôi phục thì phải chờ xong mới cập nhật được VPS.
+
+**Chống xóa bản sao:** ai chiếm được VPS thì cũng có khóa của bucket, và xóa được bản sao. Dịch vụ lưu trữ chặn được việc đó:
+
+- Cloudflare R2: trong cài đặt của bucket, thêm ba *lock rule* bằng số ngày giữ bản sao, cho `vps/data/`, `vps/snapshots/` và `vps/keys/` (`vps` là folder đã chọn). Không khóa cả bucket, vì restic phải xóa được `vps/locks/` và `vps/index/`.
+- Backblaze B2: tạo khóa không có quyền `deleteFiles`, và đặt bucket giữ phiên bản cũ đủ số ngày đó. Khi đó xóa chỉ là ẩn đi.
+
+**Ổ đĩa thứ hai trên máy Windows** chưa dùng được. Cần thêm: agent tạo một ổ đĩa ảo trên ổ đó và gắn vào VPS, và VPS được phép định dạng, gắn nó. Nó cũng không chống được mất trộm, cháy hay mã độc trên Windows.
 
 **Thêm thiết bị** ở trang *Devices*. Mỗi file khóa chỉ tải được một lần. File đúng chuẩn WireGuard, nên điện thoại có thể dùng ứng dụng WireGuard chính thức rồi mở `http://10.213.77.1`.
 
@@ -191,14 +225,14 @@ sudo systemctl start vps-control
 
 Lệnh này đặt lại mật khẩu của chủ VPS. Nếu chủ không còn thiết bị nào, nó tạo thêm file khóa `/var/lib/vps-control/first-device.conf`. Thành viên quên mật khẩu thì dùng *Reset password* ở trang *People*.
 
-File của kho S3 nằm trong `/var/lib/vps-control-storage`. Dữ liệu nằm trong `/var/lib/vps-control`: hash mật khẩu, khóa WireGuard, token Telegram và Cloudflare, lịch sử. Không chia sẻ thư mục này.
+File của kho S3 nằm trong `/var/lib/vps-control-storage`. Dữ liệu nằm trong `/var/lib/vps-control`: hash mật khẩu, khóa WireGuard, token Telegram và Cloudflare, khóa của bucket và mật khẩu sao lưu, lịch sử. Không chia sẻ thư mục này.
 
 ### Cập nhật
 
 VPS tự xem có phiên bản mới không, 6 giờ một lần, và báo trong *Events*. Nó không tự cài. Khi bạn bấm *Update* ở trang *Settings*:
 
 - Dashboard ngừng, thường chưa tới một phút, rồi bạn đăng nhập lại. Terminal, SSH và Agent Pool đi qua dashboard bị ngắt. Project vẫn chạy. Web tĩnh ngắt khoảng một giây. Tên miền của project và kho S3 chỉ ngắt một lát khi chính phần đó có thay đổi.
-- Khi VPS đang tạo hay đổi một project, đang build web tĩnh hoặc đang cài Agent Pool thì phải chờ xong mới cập nhật được.
+- Khi VPS đang tạo hay đổi một project, đang build web tĩnh, đang sao lưu hoặc đang cài Agent Pool thì phải chờ xong mới cập nhật được.
 - VPS thử phiên bản mới khoảng 10 giây. Nếu nó không chạy, không trả lời, hoặc mất điện giữa chừng, VPS tự quay về phiên bản cũ cùng dữ liệu cũ. Từ khi bấm *Update* tới khi xong, dashboard không nhận thay đổi nào, nên không có gì bị mất. Chỉ số liệu và nhật ký trong lúc thử là không giữ lại.
 - Gói phần mềm Ubuntu mà phiên bản mới đã cài thêm thì không bị gỡ khi quay về.
 - `vps-agent` và `vps-connect` không được cập nhật theo cách này. Xem bảng ở phần Cài đặt.
@@ -223,7 +257,7 @@ Xóa VPS cùng toàn bộ dữ liệu: xem bảng ở phần Cài đặt, với 
 - **Vào được dashboard bằng tài khoản của chủ gần như có quyền root:** user `vps` chạy dashboard dùng được `sudo` không cần mật khẩu, và nằm trong nhóm `incus-admin` và `docker`. Hãy dùng mật khẩu mạnh.
 - **Code của web tĩnh không chạy trên VPS.** Mỗi lần build nằm trong một container riêng, xong là xóa. Nó ra được internet, nhưng không thấy VPS, mạng nhà, project, khóa GitHub hay biến của site khác. File kết quả do một dịch vụ riêng phát ra, dịch vụ đó chỉ đọc được các file này và không có mạng. Log che giá trị của biến, trừ giá trị ngắn hơn 6 ký tự.
 - **Project dùng chung nhân Linux với VPS.** Root trong project không phải root của VPS, nhưng ngăn cách này yếu hơn máy ảo thật. Không cho người lạ chạy code trong project, và chỉ cho quyền *Manage* với người bạn tin.
-- Lỗ hổng trong thư viện chỉ được vá khi bạn cập nhật: `go get -u ./... && go mod tidy`, chạy test rồi cài lại. Riêng `cloudflared` và Garage thì đổi phiên bản và mã SHA-256 trong `deploy/install.sh`.
+- Lỗ hổng trong thư viện chỉ được vá khi bạn cập nhật: `go get -u ./... && go mod tidy`, chạy test rồi cài lại. Riêng `cloudflared`, Garage và restic thì đổi phiên bản và mã SHA-256 trong `deploy/install.sh`.
 
 ## Giới hạn
 
@@ -255,6 +289,7 @@ go test ./...
 | `internal/sites` | Web tĩnh từ GitHub: theo dõi, build, web server |
 | `internal/domains` | Tên miền của project, qua Cloudflare Tunnel |
 | `internal/storage` | Kho file S3, qua Garage |
+| `internal/backups` | Snapshot, và bản sao ngoài VPS qua restic. Muốn sao lưu thêm một thư mục: thêm một `Folder` ở `cmd/vps-control/main.go`, chú thích ở kiểu `Folder` nói cần gì |
 | `internal/cloudflare` | Phần API của Cloudflare dùng chung |
 | `internal/update`, `cmd/vps-release` | Cập nhật VPS và quay về khi hỏng; ký phiên bản mới. `install.sh` cài thêm file nào thì file đó phải có trong danh sách ở `apply.go` |
 | `internal/dyndns` | Ghi IP mới vào tên miền trên Cloudflare |

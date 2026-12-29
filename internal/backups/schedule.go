@@ -90,15 +90,14 @@ func (r record) isDue(at, now time.Time) bool {
 }
 
 // note keeps how a backup went, and raises or ends the alert about it. what is a whole phrase, such as "The snapshot of shop".
-func (m *Manager) note(of func(*results) map[string]record, subject, what string, err error) {
-	now := time.Now().UnixMilli()
+func (m *Manager) note(of func(*results) map[string]record, subject, what string, start time.Time, err error) {
 	m.mu.Lock()
 	r := of(&m.results)[subject]
-	r.Tried, r.Error = now, ""
 	if err == nil {
-		r.OK = now
+		// What was asked for in the meantime is not in it.
+		r = record{OK: start.UnixMilli(), Tried: start.UnixMilli()}
 	} else {
-		r.Error = err.Error()
+		r.Tried, r.Error = time.Now().UnixMilli(), err.Error()
 	}
 	of(&m.results)[subject] = r
 	saved := m.Store.SetBackupResults(m.results)
@@ -168,7 +167,7 @@ func (m *Manager) snapshotRound(ctx context.Context) {
 					taken = m.Projects.TakeSnapshot(ctx, p.Project, true)
 				}
 				if !errors.Is(taken, project.ErrBusy) && !errors.Is(taken, project.ErrMissing) && ctx.Err() == nil {
-					m.note(ofSnapshots, subject, what, taken)
+					m.note(ofSnapshots, subject, what, now, taken)
 				}
 			}
 			m.late(ofSnapshots, subject, what, at, now)
@@ -183,7 +182,7 @@ func (m *Manager) snapshotRound(ctx context.Context) {
 
 	subject := folderTag + dashboardFolder
 	if m.record(ofSnapshots, subject).isDue(at, now) {
-		m.note(ofSnapshots, subject, "The snapshot of the dashboard settings", m.takeOwnSnapshot())
+		m.note(ofSnapshots, subject, "The snapshot of the dashboard settings", now, m.takeOwnSnapshot())
 	}
 	for _, s := range expired(m.ownSnapshots(), now.AddDate(0, 0, -days)) {
 		_ = m.deleteOwnSnapshot(s.Name)
@@ -339,6 +338,7 @@ func (m *Manager) copyRound(ctx context.Context) {
 		if m.IsPaused() {
 			return
 		}
+		start := time.Now()
 		err := m.turn.background(ctx, func(ctx context.Context) error {
 			defer m.setWorking(nil)
 			return s.copy(ctx, t)
@@ -349,7 +349,7 @@ func (m *Manager) copyRound(ctx context.Context) {
 		case errors.Is(err, project.ErrBusy) || errors.Is(err, project.ErrMissing) || errors.Is(err, context.Canceled):
 			continue // being changed or deleted; it stays due
 		}
-		m.note(ofCopies, s.tag, s.what, err)
+		m.note(ofCopies, s.tag, s.what, start, err)
 		_ = m.turn.background(ctx, func(ctx context.Context) error { return m.refresh(ctx, false) })
 	}
 	if isUpkeepDue {
@@ -384,9 +384,13 @@ func (m *Manager) upkeep(ctx context.Context, t target) {
 		if err := r.run(ctx, false, nil, "unlock"); err != nil {
 			return err
 		}
+		forget := r
+		forget.tries = 20
 		// Counted from the newest copy of each project, so the copies of a deleted project stay.
-		if err := r.run(ctx, false, nil, "forget", "--host", host, "--group-by", "host,tags",
-			"--keep-within", strconv.Itoa(m.current().CopyDays)+"d", "--keep-last", "1", "--prune"); err != nil {
+		// A rule at the place may protect files that are not old enough, such as those of an interrupted copy. They go
+		// some other week.
+		if err := forget.run(ctx, false, nil, "forget", "--host", host, "--group-by", "host,tags",
+			"--keep-within", strconv.Itoa(m.current().CopyDays)+"d", "--keep-last", "1", "--prune"); err != nil && !isProtected(err) {
 			return fmt.Errorf("Could not delete old copies: %w", err)
 		}
 		if err := r.run(ctx, false, nil, "check", "--read-data-subset", checkedData); err != nil {

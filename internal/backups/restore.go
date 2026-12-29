@@ -272,7 +272,9 @@ func (m *Manager) DeleteCopies(ctx context.Context, name string) error {
 	return m.turn.urgent(ctx, func() error {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
-		if err := m.restic(t.repository).run(ctx, true, nil, "forget", "--host", host, "--tag", projectTag+name, "--unsafe-allow-remove-all"); err != nil {
+		program := m.restic(t.repository)
+		program.tries = 4 // a rule at the place may forbid it
+		if err := program.run(ctx, true, nil, "forget", "--host", host, "--tag", projectTag+name, "--unsafe-allow-remove-all"); err != nil {
 			return fmt.Errorf("Could not delete the copies: %w", err)
 		}
 		m.mu.Lock()

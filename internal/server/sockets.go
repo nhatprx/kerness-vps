@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -16,7 +18,41 @@ import (
 const (
 	writeTimeout = 10 * time.Second
 	pingEvery    = 30 * time.Second
+	// Each terminal is a program on the VPS itself, outside of the limits of its project.
+	maxTerminals = 10 // of a person at a time
 )
+
+// firstWithin is how long a new terminal waits for its size. The tests shorten it.
+var firstWithin = 10 * time.Second
+
+var errTooManyTerminals = failure{http.StatusTooManyRequests, fmt.Sprintf("You can have at most %d terminals open. Close one first", maxTerminals)}
+
+// shells counts the open terminals of each person.
+type shells struct {
+	mu   sync.Mutex
+	open map[string]int
+}
+
+func (s *shells) add(person string) (ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.open[person] >= maxTerminals {
+		return false
+	}
+	if s.open == nil {
+		s.open = map[string]int{}
+	}
+	s.open[person]++
+	return true
+}
+
+func (s *shells) done(person string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.open[person]--; s.open[person] == 0 {
+		delete(s.open, person)
+	}
+}
 
 // accept upgrades the request. Accept itself refuses other origins. The context ends when the request is no longer allowed.
 func accept(w http.ResponseWriter, r *http.Request) (*websocket.Conn, context.Context, context.CancelFunc, error) {
@@ -82,6 +118,12 @@ func (s *server) projectTerminal(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) terminal(w http.ResponseWriter, r *http.Request, where string, shell func(context.Context) (command []string, err error)) {
+	person := visitor(r).ID
+	if !s.shells.add(person) {
+		fail(w, errTooManyTerminals)
+		return
+	}
+	defer s.shells.done(person) // after term.Close, which waits for the program
 	conn, ctx, cancel, err := accept(w, r)
 	if err != nil {
 		return
@@ -89,7 +131,9 @@ func (s *server) terminal(w http.ResponseWriter, r *http.Request, where string, 
 	defer cancel()
 	defer conn.CloseNow()
 
-	first, err := readMessage(ctx, conn)
+	firstCtx, done := context.WithTimeout(ctx, firstWithin)
+	first, err := readMessage(firstCtx, conn)
+	done()
 	if err != nil || first.Type != "size" {
 		conn.Close(websocket.StatusPolicyViolation, "")
 		return

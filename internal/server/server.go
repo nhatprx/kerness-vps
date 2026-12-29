@@ -81,6 +81,7 @@ type server struct {
 	sessions *sessions
 	requests requests
 	previews previews
+	shells   shells
 }
 
 // Sites are the handlers of the tunnel's ports.
@@ -129,6 +130,7 @@ func (s *server) routes() *router {
 	private.handle("GET /api/snapshot", ownerOnly, api(s.snapshot))
 	private.handle("GET /api/history", ownerOnly, api(s.history))
 	private.handle("GET /api/events", ownerOnly, api(s.events))
+	private.handle("GET /api/events/people", ownerOnly, api(s.eventPeople))
 	private.handle("GET /api/devices", ownerOnly, api(s.devices))
 	private.handle("POST /api/devices", ownerOnly, api(s.addDevice))
 	private.handle("DELETE /api/devices/{name}", ownerOnly, api(s.removeDevice))

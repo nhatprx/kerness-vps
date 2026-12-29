@@ -483,3 +483,45 @@ func TestOldDevicesAreTheOwners(t *testing.T) {
 		}
 	}
 }
+
+// A device that cannot be deleted because the disk is full stays in the list, so that it can be tried again. It must
+// never be gone from the list only, and back after a restart.
+func TestFailedRemovalCanBeTriedAgain(t *testing.T) {
+	state := newState(t, "192.0.2.1")
+	for _, name := range []string{"mac", "lost"} {
+		if _, err := state.AddDevice(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := state.Save(); err != nil {
+		t.Fatal(err)
+	}
+	server, err := Listen(state, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	const lost = "10.213.77.3:1"
+	blocked := state.path + ".tmp" // a folder in place of the file makes Save fail
+	if err := os.Mkdir(blocked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.RemoveDevice("lost"); err == nil {
+		t.Fatal("removed without saving")
+	}
+	if caller, err := server.Authorize(lost); err != nil || caller.Device != "lost" {
+		t.Errorf("after the failure: %+v, %v", caller, err)
+	}
+	if err := errors.Join(os.Remove(blocked), server.RemoveDevice("lost")); err != nil {
+		t.Fatalf("second try: %v", err)
+	}
+	if _, err := server.Authorize(lost); !errors.Is(err, ErrNoDevice) {
+		t.Errorf("still let in: %v", err)
+	}
+	if report, err := server.device.IpcGet(); err != nil || strings.Count(report, "public_key=") != 1 {
+		t.Errorf("WireGuard still knows the device: %v", err)
+	}
+	if again, err := LoadState(filepath.Dir(state.path)); err != nil || again.find("lost") >= 0 || again.find("mac") < 0 {
+		t.Errorf("after a restart: %v, %v", again.Peers, err)
+	}
+}

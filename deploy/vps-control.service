@@ -19,6 +19,8 @@ CacheDirectory=vps-control
 CacheDirectoryMode=0700
 Restart=always
 RestartSec=5
+# A terminal or a backup that uses up the memory must not take the dashboard with it.
+OOMPolicy=continue
 # One that hangs must not hold up the way back from an update.
 TimeoutStopSec=20
 

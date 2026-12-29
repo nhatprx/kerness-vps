@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"time"
 
 	"vps-control/internal/accounts"
@@ -21,7 +22,25 @@ func (s *server) snapshot(http.ResponseWriter, *http.Request) (any, error) {
 func (s *server) history(_ http.ResponseWriter, r *http.Request) (any, error) {
 	return s.Store.History(r.FormValue("range"), time.Now())
 }
-func (s *server) events(http.ResponseWriter, *http.Request) (any, error) { return s.Store.Events() }
+
+// events are the newest ones, or with "before" those older than the event with that ID. "person" and "kind" leave out all
+// others, so that somebody who causes many events cannot hide what else happened.
+func (s *server) events(_ http.ResponseWriter, r *http.Request) (any, error) {
+	filter := store.EventFilter{Kind: store.EventKind(r.FormValue("kind"))}
+	if before := r.FormValue("before"); before != "" {
+		var err error
+		if filter.Before, err = strconv.ParseInt(before, 10, 64); err != nil || filter.Before < 1 {
+			return nil, badRequest("The data sent is not valid")
+		}
+	}
+	if r.Form.Has("person") { // empty stands for what happened by itself
+		filter.Person = new(r.FormValue("person"))
+	}
+	return s.Store.FindEvents(filter)
+}
+func (s *server) eventPeople(http.ResponseWriter, *http.Request) (any, error) {
+	return s.Store.EventPeople()
+}
 
 // deviceView shows the name of the person, not the ID.
 type deviceView struct {
@@ -73,12 +92,14 @@ func (s *server) removeDevice(_ http.ResponseWriter, r *http.Request) (any, erro
 			return nil, badRequest("You cannot delete the device you are using")
 		}
 	}
-	if err := s.Network.RemoveDevice(name); err != nil {
-		return nil, err
-	}
-	// Its address can go to another device now, which must not get what was still open.
+	err = s.Network.RemoveDevice(name)
+	// Its address can go to another device now, which must not get what was still open. Also after an error: the device
+	// may be gone all the same, and its owner wants it out in any case.
 	s.sessions.endWhere(func(one session) bool { return one.device == name })
 	s.requests.checkAgain()
+	if err != nil {
+		return nil, err
+	}
 	s.event(r, store.Auth, "Deleted device "+name, true)
 	return nil, nil
 }

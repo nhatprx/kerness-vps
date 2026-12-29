@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/creack/pty"
 )
@@ -39,12 +40,17 @@ func (t *Terminal) Resize(cols, rows uint16) error {
 	return pty.Setsize(t.pty, &pty.Winsize{Cols: cols, Rows: rows})
 }
 
-// Close hangs up the way a closed terminal window does, then reaps the shell.
+// closeWithin is for a program that does not end by itself when its terminal closes.
+const closeWithin = 5 * time.Second
+
+// Close hangs up the way a closed terminal window does, and waits until the program is gone.
 func (t *Terminal) Close() error {
 	t.close.Do(func() {
 		_ = t.cmd.Process.Signal(syscall.SIGHUP)
 		_ = t.pty.Close()
-		go func() { _ = t.cmd.Wait() }()
+		kill := time.AfterFunc(closeWithin, func() { _ = t.cmd.Process.Kill() })
+		_ = t.cmd.Wait()
+		kill.Stop()
 	})
 	return nil
 }

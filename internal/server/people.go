@@ -59,7 +59,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 func signInFailure(err error) error {
 	var locked lockedError
 	switch {
-	case errors.As(err, &locked):
+	case errors.As(err, &locked), errors.Is(err, errChecking):
 		return failure{http.StatusTooManyRequests, err.Error()}
 	case errors.Is(err, accounts.ErrWrongPassword), errors.Is(err, accounts.ErrExpired):
 		return failure{http.StatusUnauthorized, err.Error()}

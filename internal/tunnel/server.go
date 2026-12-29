@@ -235,12 +235,14 @@ func (s *Server) remove(name string) error {
 	if i < 0 {
 		return ErrNoDevice
 	}
-	removed := s.state.Peers[i]
-	if err := s.device.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", removed.PublicKey.hex())); err != nil {
+	// Saved first: a device that is gone from the list but not from the file would be let in again after a restart.
+	before := s.state.Peers
+	s.state.Peers = append(before[:i:i], before[i+1:]...)
+	if err := s.state.Save(); err != nil {
+		s.state.Peers = before // still in the list, so that the owner can try again
 		return err
 	}
-	s.state.Peers = append(s.state.Peers[:i:i], s.state.Peers[i+1:]...)
-	return s.state.Save()
+	return s.device.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", before[i].PublicKey.hex()))
 }
 
 func (s *Server) Devices(_ context.Context, remoteAddr string) ([]Device, error) {

@@ -182,6 +182,11 @@ func lastMessage(output string) string {
 	return strings.TrimPrefix(last[:min(len(last), 500)], "Fatal: ")
 }
 
+// unlock takes away the locks of programs that are gone, for example after a power cut. Only deleting needs that.
+func (r restic) unlock(ctx context.Context, isUrgent bool) error {
+	return r.run(ctx, isUrgent, nil, "unlock")
+}
+
 // output is run for a command that answers with one JSON document.
 func (r restic) output(ctx context.Context, isUrgent bool, into any, args ...string) error {
 	var all bytes.Buffer

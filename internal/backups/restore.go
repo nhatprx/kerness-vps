@@ -277,6 +277,9 @@ func (m *Manager) DeleteCopies(ctx context.Context, name string) error {
 		defer cancel()
 		program := m.restic(t.repository)
 		program.tries = 4 // a rule at the place may forbid it
+		if err := program.unlock(ctx, true); err != nil {
+			return err
+		}
 		if err := program.run(ctx, true, nil, "forget", "--host", host, "--tag", projectTag+name, "--unsafe-allow-remove-all"); err != nil {
 			return fmt.Errorf("Could not delete the copies: %w", err)
 		}

@@ -380,8 +380,7 @@ func (m *Manager) upkeep(ctx context.Context, t target) {
 		ctx, cancel := context.WithTimeout(ctx, upkeepWithin)
 		defer cancel()
 		r := m.restic(t.repository)
-		// Takes away locks of programs that are gone, for example after a power cut.
-		if err := r.run(ctx, false, nil, "unlock"); err != nil {
+		if err := r.unlock(ctx, false); err != nil {
 			return err
 		}
 		forget := r

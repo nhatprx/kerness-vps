@@ -11,6 +11,8 @@ LoadCredential=job:/var/lib/vps-control/copy.job
 ExecStart=/usr/local/bin/vps-control copy
 TimeoutStartSec=infinity
 TimeoutStopSec=1min
+# The program tells restic to stop. A second signal would make restic leave its lock behind.
+KillMode=mixed
 RuntimeDirectory=vps-control-copy
 RuntimeDirectoryPreserve=yes
 CacheDirectory=vps-control-copy

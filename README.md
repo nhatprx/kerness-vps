@@ -262,7 +262,7 @@ GOOS=windows go vet ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect
 go test ./...
 ```
 
-Tests of the Hyper-V scripts run real PowerShell against a fake Hyper-V, and are skipped without `pwsh`. Install [PowerShell for Linux](https://learn.microsoft.com/powershell/scripting/install/install-ubuntu) to include them.
+Tests of the Hyper-V scripts run real PowerShell against a fake Hyper-V. On Linux they are skipped without `pwsh`: install [PowerShell for Linux](https://learn.microsoft.com/powershell/scripting/install/install-ubuntu) to include them. Also run them on Windows, with the PowerShell 5.1 that the programs use: `go test ./internal/agent ./internal/setup`. They take a few minutes, need no administrator rights, and cannot reach a real VPS, because `internal/fakewindows` stops a script that has any command without a fake.
 
 To see the dashboard without a VPS (numbers and projects then show errors):
 
@@ -306,6 +306,7 @@ Every release is signed with `~/.vps-control/release.key`. **Bring this file fro
 | `internal/deploykey` | Reads repositories at GitHub |
 | `internal/update` | Updates the VPS, and goes back when they fail |
 | `internal/setup` | The parts of the installer that do not need Windows: disk image, first start, `setup.ps1` |
+| `internal/fakewindows` | Lets tests run the PowerShell scripts without touching Windows |
 | `internal/terminal` | The look of the programs in a terminal window |
 | `internal/agent`, `internal/host` | Both ends of the conversation with the Windows host |
 | `internal/system`, `internal/disk`, `internal/monitor`, `internal/store` | Reading and controlling Linux, its disk, alerts, SQLite |

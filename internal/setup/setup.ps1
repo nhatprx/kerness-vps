@@ -96,10 +96,10 @@ try {
         -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest) `
         -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)) | Out-Null
     }
-    'forget' { Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue }
+    'forget' { Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false }
     'exists' { $result = [bool](Get-VM | Where-Object { $_.Name -eq $request.name }) }
     'create' { New-Vps }
-    'start' { $vm = Get-Vps; if ($vm.State -eq 'Off') { Start-VM -VM $vm } }
+    'start' { $vm = Get-Vps; if ($vm.State -in 'Off', 'Saved') { Start-VM -VM $vm } }
     'ready' {
       # Right after Windows starts, Hyper-V takes a while.
       for ($try = 1; ; $try++) {
@@ -113,12 +113,19 @@ try {
         Start-Sleep -Seconds 3
       }
     }
-    'awake' { powercfg.exe /change standby-timeout-ac 0; powercfg.exe /change hibernate-timeout-ac 0 }
+    'awake' {
+      foreach ($setting in 'standby-timeout-ac', 'hibernate-timeout-ac') {
+        powercfg.exe /change $setting 0 | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "powercfg could not change $setting (code $LASTEXITCODE)" }
+      }
+    }
     'remove' {
       $vm = Get-Vps
-      # Only what this installer made.
-      if ($vm.Path -notlike "$($request.folder)*") { throw 'this virtual machine was not made by VPS Setup' }
-      if ($vm.State -ne 'Off') { Stop-VM -VM $vm -TurnOff -Force }
+      # Only what this installer made. No -like: a folder may have [ in its name, and vps-test is not in vps.
+      if (-not $request.folder -or -not "$($vm.Path)\".StartsWith("$($request.folder)\", [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'this virtual machine was not made by VPS Setup'
+      }
+      if ($vm.State -notin 'Off', 'Saved') { Stop-VM -VM $vm -TurnOff -Force }
       Remove-VM -VM $vm -Force
     }
     'network' {

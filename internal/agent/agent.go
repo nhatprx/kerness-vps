@@ -28,7 +28,8 @@ type Settings struct {
 type VM interface {
 	// Status leaves the limits empty.
 	Status(ctx context.Context) (status host.Status, running bool, err error)
-	// Configure applies c. With restart it shuts the machine down first and starts it afterwards, whatever happens.
+	// Configure applies c. With restart it shuts the machine down first and starts it afterwards, whatever happens:
+	// with what it had before, if it cannot start with c.
 	Configure(ctx context.Context, c host.Config, restart bool) error
 }
 

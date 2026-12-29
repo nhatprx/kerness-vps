@@ -29,6 +29,9 @@ import (
 // The copy of the dashboard's data is made while no dashboard runs, and gets its name in the same way. From then on
 // the new version may have changed the data, so going back also puts the data back, all of it and before the program:
 // an old program could misread new data, and give somebody more rights than the owner did.
+//
+// The copy is used only once. As soon as the data is back it is called "data.done", because the dashboard may run again
+// even when something else could not be put back. A later try then repairs the rest, and leaves the data alone.
 
 const (
 	dataFolder    = "/var/lib/vps-control"
@@ -345,6 +348,11 @@ func (r root) interrupted() Status {
 
 // undo puts everything in "previous" back. It goes on after an error, because half of it is better than nothing.
 func (r root) undo(ctx context.Context, s Status) error {
+	hasData := exists(r.previous("data"))
+	if hasData {
+		// First of all, and at the start of the VPS too: what somebody changes before the old data is back would be lost.
+		_ = r.systemctl(ctx, "stop", dashboardUnit)
+	}
 	now, err := r.files()
 	if err != nil {
 		return err
@@ -370,14 +378,14 @@ func (r root) undo(ctx context.Context, s Status) error {
 	// The new units stop before they are replaced: only they know what they have set up. A unit that stays as it is, with
 	// another program, only restarts at the end, so that sites and domains are away for a moment and not for all of this.
 	var restart []string
-	hasData := exists(r.previous("data"))
 	for _, path := range now {
 		unit, ok := r.unit(path)
 		switch {
 		case !ok:
 		case !slices.Contains(before, path):
 			_ = r.systemctl(ctx, "disable", "--now", unit)
-		case unit == dashboardUnit && hasData, slices.Contains(changed, path):
+		case unit == dashboardUnit && hasData: // stopped already
+		case unit == dashboardUnit && slices.Contains(changed, r.path(program)), slices.Contains(changed, path):
 			_ = r.systemctl(ctx, "stop", unit)
 		case r.isAffected(path, changed):
 			restart = append(restart, unit)
@@ -385,12 +393,16 @@ func (r root) undo(ctx context.Context, s Status) error {
 	}
 	var errs []error
 	if hasData {
-		if err := copyFolder(r.previous("data"), r.path(dataFolder)); err != nil {
+		err := copyFolder(r.previous("data"), r.path(dataFolder))
+		if err == nil {
+			r.sync()
+			err = r.rename(r.previous("data"), r.previous("data.done"))
+		}
+		if err != nil {
 			// Without the old data the old program must not run. The next start of the VPS tries again.
 			s.Stage, s.Error = Undone, s.Error+". Going back did not work: "+err.Error()
 			return errors.Join(err, writeStatus(r.folder(), s))
 		}
-		r.sync()
 	}
 	for _, path := range changed {
 		if slices.Contains(before, path) {
@@ -399,22 +411,24 @@ func (r root) undo(ctx context.Context, s Status) error {
 			errs = append(errs, os.Remove(path))
 		}
 	}
-	if len(changed) > 0 {
-		errs = append(errs, r.systemctl(ctx, "daemon-reload"))
-	}
+	errs = append(errs, r.systemctl(ctx, "daemon-reload")) // also when an earlier try changed the files, and got no further
 	r.sync()
+	// The new program would change the data, which the old one gets with the next try. So the dashboard stays off until then.
+	isOldProgram := same(r.path(program), copyOf(r.path(program)))
 	err = errors.Join(errs...)
 	if s.Stage = Undone; err != nil {
 		s.Error += ". Going back did not work completely: " + err.Error()
 	}
 	err = errors.Join(err, writeStatus(r.folder(), s))
 	if err == nil {
-		// Before the dashboard starts: from then on its data must not be replaced any more.
 		err = errors.Join(r.finish(), r.clean())
 	}
 	// At the start of the VPS the dashboard waits for this program, so this program must not wait for the dashboard.
 	for _, path := range before {
 		if unit, ok := r.unit(path); ok {
+			if unit == dashboardUnit && !isOldProgram {
+				continue
+			}
 			if !slices.Contains(now, path) { // the new version did not have it any more
 				_ = r.systemctl(ctx, "enable", unit)
 			}

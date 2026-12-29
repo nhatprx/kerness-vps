@@ -133,11 +133,11 @@ func explain(ctx context.Context, err error, output string) error {
 	case has("Could not resolve", "Connection timed out", "Connection refused", "Connection reset", "Connection closed", "Network is unreachable", "No route to host", "not responding"):
 		return ErrUnreachable
 	}
-	lines := strings.Split(strings.TrimSpace(output), "\n")
+	first, _, _ := strings.Cut(strings.TrimSpace(output), "\n") // the rest is advice
 	return fmt.Errorf("Git: %.300s", strings.Map(func(r rune) rune {
 		if unicode.IsPrint(r) {
 			return r
 		}
 		return -1
-	}, lines[len(lines)-1]))
+	}, first))
 }

@@ -135,7 +135,7 @@ func TestInstallUpdateRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	v.expect("1.0.0")
-	for name, want := range map[string]string{"start-proxy.mjs": "Turns on the proxy", "node_modules/@fontsource/questrial/files/questrial-latin-400-normal.woff2": "font", "engine/a.js": "a"} {
+	for name, want := range map[string]string{"run.mjs": "Runs Agent Pool", "node_modules/@fontsource/questrial/files/questrial-latin-400-normal.woff2": "font", "engine/a.js": "a"} {
 		raw, err := os.ReadFile(filepath.Join(v.program, name))
 		if err != nil || !strings.Contains(string(raw), want) {
 			t.Errorf("%s: %q, %v", name, raw, err)
@@ -203,6 +203,7 @@ func TestKilledAnywhere(t *testing.T) {
 				if err := v.ask(doInstall, releaseOf("1.0.0")); err != nil {
 					t.Fatal(err)
 				}
+				os.WriteFile(v.unit, []byte("old unit"), 0o644)
 			}
 			healthy, left := v.run, at
 			killed := false
@@ -232,6 +233,9 @@ func TestKilledAnywhere(t *testing.T) {
 			}
 			v.Recover(t.Context())
 			v.expect(want)
+			if raw, _ := os.ReadFile(v.unit); first == (len(raw) > 0) || !first && string(raw) != "old unit" {
+				t.Errorf("killed at %d: the service is %q", at, raw)
+			}
 			if raw, _ := os.ReadFile(v.status); !strings.Contains(string(raw), "cut short") {
 				t.Errorf("status %s", raw)
 			}

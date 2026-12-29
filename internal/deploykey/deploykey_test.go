@@ -63,7 +63,7 @@ func TestExplain(t *testing.T) {
 			t.Errorf("%q = %v", output, err)
 		}
 	}
-	if err := explain(t.Context(), failed, "a\nfatal: \x1b[31mbad\n"); err.Error() != "Git: fatal: [31mbad" {
+	if err := explain(t.Context(), failed, "fatal: \x1b[31mbad\nadvice\n"); err.Error() != "Git: fatal: [31mbad" {
 		t.Errorf("%q", err)
 	}
 	late, cancel := context.WithCancel(t.Context())

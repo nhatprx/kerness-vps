@@ -238,6 +238,7 @@ func (s *Setup) Install(repository string) error {
 		if err := s.fetch.download(downloading, key, repository, tag, file); err != nil {
 			return err
 		}
+		s.setStep("Installing Agent Pool " + tag)
 		return s.handOver(ctx, request{Action: install})
 	})
 }

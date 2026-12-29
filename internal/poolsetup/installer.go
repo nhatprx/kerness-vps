@@ -2,6 +2,7 @@ package poolsetup
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -36,8 +37,8 @@ const (
 //go:embed agent-pool.service
 var unit []byte
 
-//go:embed start-proxy.mjs
-var startProxy []byte
+//go:embed run.mjs
+var runner []byte
 
 // Installer runs as root. What it finds in the inbox may come from anybody who got into the dashboard, so it only
 // takes yes or no from there, and files that end up in the hands of a user without rights.
@@ -172,6 +173,9 @@ func writeWhole(file string, content []byte, mode fs.FileMode) error {
 
 func (i Installer) next() string { return i.program + ".new" }
 
+// savedUnit is where a version keeps its service file while a newer one is tried out: the two belong together.
+func (i Installer) savedUnit() string { return filepath.Join(i.program, service) }
+
 func (i Installer) install(ctx context.Context, inbox *os.Root) error {
 	code, err := open(inbox, codeFile, maxBytes)
 	if err != nil {
@@ -187,22 +191,30 @@ func (i Installer) install(ctx context.Context, inbox *os.Root) error {
 	}
 
 	i.step("Starting Agent Pool")
-	if err := writeWhole(i.unit, unit, 0o644); err != nil {
+	old, err := os.ReadFile(i.unit)
+	isFirst := errors.Is(err, fs.ErrNotExist)
+	if err != nil && !isFirst {
 		return err
 	}
-	if err := errors.Join(i.run(ctx, "systemctl", "daemon-reload"), i.run(ctx, "systemctl", "enable", "-q", service)); err != nil {
-		return fmt.Errorf("Could not set up the service of Agent Pool: %w", err)
+	if _, err := os.Lstat(i.program); errors.Is(err, fs.ErrNotExist) {
+		isFirst = true
+	}
+	if !isFirst {
+		if err := writeWhole(i.savedUnit(), old, 0o644); err != nil {
+			return err
+		}
 	}
 	unix.Sync() // or a power cut leaves empty files behind
-	_, err = os.Lstat(i.program)
-	isFirst := errors.Is(err, fs.ErrNotExist)
 	if isFirst {
-		err = os.Rename(i.next(), i.program)
+		err = errors.Join(os.RemoveAll(i.program), os.Rename(i.next(), i.program))
 	} else {
 		err = swap(i.next(), i.program)
 	}
 	if err != nil {
 		return err
+	}
+	if err := errors.Join(writeWhole(i.unit, unit, 0o644), i.run(ctx, "systemctl", "daemon-reload"), i.run(ctx, "systemctl", "enable", "-q", service)); err != nil {
+		return fmt.Errorf("Could not set up the service of Agent Pool: %w", err)
 	}
 	if err := i.run(ctx, "systemctl", "restart", service); err != nil || !i.answers(ctx) {
 		if isFirst {
@@ -234,6 +246,10 @@ func (i Installer) restore(ctx context.Context) {
 			fmt.Fprintln(os.Stderr, err)
 			return // keeps both, for the next try
 		}
+		if old, err := os.ReadFile(i.savedUnit()); err == nil {
+			_ = writeWhole(i.unit, old, 0o644)
+		}
+		_ = i.run(ctx, "systemctl", "daemon-reload")
 		_ = i.run(ctx, "systemctl", "--no-block", "restart", service)
 	default:
 		_ = i.removeProgram(ctx)
@@ -317,7 +333,7 @@ func (i Installer) unpack(code io.Reader) error {
 			return errNotAgentPool
 		}
 	}
-	if err := errors.Join(write(target, "start-proxy.mjs", strings.NewReader(string(startProxy))), write(target, trial, strings.NewReader(""))); err != nil {
+	if err := errors.Join(write(target, "run.mjs", bytes.NewReader(runner)), write(target, trial, strings.NewReader(""))); err != nil {
 		return err
 	}
 	return i.addFonts(target)

@@ -25,11 +25,6 @@ import (
 	"vps-control/internal/tunnel"
 )
 
-type options struct {
-	vm            string
-	cpu, memoryGB int // 0 leaves the choice to defaultLimits
-}
-
 func programDir() (string, error) {
 	files, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
 	return filepath.Join(files, "VPS Agent"), err
@@ -41,23 +36,16 @@ func install(screen *terminal.Screen, o options) error {
 	if err != nil {
 		return err
 	}
-	source := filepath.Dir(self)
 	dir, err := programDir()
 	if err != nil {
 		return err
 	}
-	if strings.EqualFold(source, dir) {
+	if isInstalled(self, dir) {
 		return errors.New("This is the installed copy. Open vps-agent.exe in the folder that you copied to this PC")
 	}
-	newKey := filepath.Join(source, keyFile)
-	key, err := os.ReadFile(newKey)
-	if errors.Is(err, fs.ErrNotExist) {
-		key, err = os.ReadFile(filepath.Join(dir, keyFile))
-	}
+	newKey := filepath.Join(filepath.Dir(self), keyFile)
+	key, err := readKey(newKey, filepath.Join(dir, keyFile))
 	if err != nil {
-		return fmt.Errorf("There is no file %s next to this program: %w", keyFile, err)
-	}
-	if _, err := tunnel.ParseClient(string(key)); err != nil {
 		return err
 	}
 
@@ -102,6 +90,21 @@ func install(screen *terminal.Screen, o options) error {
 			terminal.Row{Text: fmt.Sprintf("The dashboard may give %s up to %d vCPU and %d GB of memory. You change that on its page Host.", settings.VMName, settings.LimitCPU, settings.LimitMemoryGB)})
 	}
 	return nil
+}
+
+func isInstalled(self, dir string) bool { return strings.EqualFold(filepath.Dir(self), dir) }
+
+// readKey takes the new key, or the installed one when there is no new one.
+func readKey(newKey, installed string) ([]byte, error) {
+	key, err := os.ReadFile(newKey)
+	if errors.Is(err, fs.ErrNotExist) {
+		key, err = os.ReadFile(installed)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("There is no file %s next to this program: %w", keyFile, err)
+	}
+	_, err = tunnel.ParseClient(string(key))
+	return key, err
 }
 
 // replaceService puts the files in place and starts the service with them.
@@ -351,6 +354,17 @@ func waitForConnection(path string) error {
 }
 
 func uninstall(screen *terminal.Screen) error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	dir, err := programDir()
+	if err != nil {
+		return err
+	}
+	if isInstalled(self, dir) { // Windows does not delete a program that runs, so this would stop halfway
+		return errors.New("This is the installed copy, which cannot delete itself. Copy vps-agent.exe to another folder, and run it there")
+	}
 	manager, err := mgr.Connect()
 	if err != nil {
 		return err
@@ -370,10 +384,6 @@ func uninstall(screen *terminal.Screen) error {
 		if err := service.Delete(); err != nil {
 			return err
 		}
-	}
-	dir, err := programDir()
-	if err != nil {
-		return err
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		return err

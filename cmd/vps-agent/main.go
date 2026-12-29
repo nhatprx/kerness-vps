@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -32,6 +33,31 @@ const (
 	logFile      = "agent.log"
 )
 
+type options struct {
+	vm                string
+	cpu, memoryGB     int // 0 leaves the choice to chooseSettings
+	uninstall, noWait bool
+}
+
+func readOptions(args []string) (options, error) {
+	var o options
+	flags := flag.NewFlagSet("vps-agent", flag.ContinueOnError)
+	flags.StringVar(&o.vm, "vm", "", "name of the virtual machine, only needed when Hyper-V has several")
+	flags.IntVar(&o.cpu, "max-cpu", 0, "most vCPUs that the dashboard may set")
+	flags.IntVar(&o.memoryGB, "max-memory", 0, "most GB of memory that the dashboard may set")
+	flags.BoolVar(&o.uninstall, "uninstall", false, "remove the agent from this PC")
+	flags.BoolVar(&o.noWait, "no-wait", false, "close at the end, for the installer")
+	if err := flags.Parse(args); err != nil {
+		return o, err // it has said why
+	}
+	if flags.NArg() > 0 { // uninstall without a hyphen would install
+		err := fmt.Errorf("%q is not an option", flags.Arg(0))
+		fmt.Fprintln(flags.Output(), err)
+		return o, err
+	}
+	return o, nil
+}
+
 func main() {
 	log.SetFlags(log.Ldate | log.Ltime)
 	if service, err := svc.IsWindowsService(); err != nil {
@@ -40,13 +66,14 @@ func main() {
 		runService()
 		return
 	}
-	var o options
-	flag.StringVar(&o.vm, "vm", "", "name of the virtual machine, only needed when Hyper-V has several")
-	flag.IntVar(&o.cpu, "max-cpu", 0, "most vCPUs that the dashboard may set")
-	flag.IntVar(&o.memoryGB, "max-memory", 0, "most GB of memory that the dashboard may set")
-	uninstalling := flag.Bool("uninstall", false, "remove the agent from this PC")
-	flag.BoolVar(&noWait, "no-wait", false, "close at the end, for the installer")
-	flag.Parse()
+	o, err := readOptions(os.Args[1:])
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	if err != nil {
+		os.Exit(2)
+	}
+	noWait = o.noWait
 
 	if elevate.IsNeeded() {
 		if err := elevate.Again(); err != nil {
@@ -55,7 +82,7 @@ func main() {
 		return
 	}
 	screen := terminal.Open(product)
-	if *uninstalling {
+	if o.uninstall {
 		finish(screen, uninstall(screen))
 	}
 	if !noWait {

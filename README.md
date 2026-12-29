@@ -25,7 +25,7 @@ Windows host:    vps-agent ──── WireGuard ──────────
 |---|---|---|
 | `vps-control` | The VPS | The dashboard, with WireGuard built in |
 | `vps-connect` | Windows, macOS, Linux | Opens the dashboard at `http://localhost:8787` with the key file of a device |
-| `vps-setup` | The Windows host | Installs, updates and removes everything |
+| `vps-setup` | The Windows host | Installs, updates and removes everything. It has commands such as `status` and `uninstall` |
 | `vps-agent` | The Windows host | A Windows service. Reports CPU, memory, disk and temperature, and changes the resources of the VPS through Hyper-V |
 | `vps-release` | Where a release is made | Signs new versions |
 
@@ -62,13 +62,21 @@ The password of root is for the window of the VPS in Hyper-V Manager, in case th
 
 | To | Do this |
 |---|---|
-| Update the programs on Windows | Build a newer `vps-setup.exe`, open it and choose *Update* |
+| See all commands | `.\vps-setup.exe help`. Without a command, the program asks what you want to do |
+| Update the programs on Windows | Build a newer `vps-setup.exe` and run `.\vps-setup.exe update` |
 | Update the VPS | For now with `deploy/deploy.sh`, see [Try a change on the VPS](#try-a-change-on-the-vps) |
-| Try setup next to an existing VPS | In PowerShell as administrator: `.\vps-setup.exe -name vps-test` |
-| Remove that trial VPS | `.\vps-setup.exe -remove -name vps-test` |
-| Remove everything | Windows *Settings*, *Apps*, *VPS Control*, *Uninstall*. Or open `vps-setup.exe` and choose *Remove* |
+| See how everything is | `.\vps-setup.exe status` |
+| Turn the VPS on or off | `.\vps-setup.exe start`, or `stop` |
+| See what is on this PC, and change nothing | `.\vps-setup.exe uninstall --check`. As administrator it sees more. It ends with 0 when nothing is there, 3 when something is, and 1 when it could not look |
+| Delete the VPS, and keep the programs | `.\vps-setup.exe delete` |
+| Remove everything | Windows *Settings*, *Apps*, *VPS Control*, *Uninstall*. Or `.\vps-setup.exe uninstall` |
 
-**Removing deletes the VPS with all of its data**, the programs on Windows, the virtual network switch and the downloads. You have to type `delete` to agree. Hyper-V stays on, and Windows still does not go to sleep by itself: change both in the settings of Windows. Copies of your data outside the VPS stay.
+**Both delete the VPS with all of its data.** You have to type `delete` to agree. Copies of your data outside the VPS stay.
+
+- `delete` leaves the keys that VPS Connect has for VPSs on other computers. `uninstall` takes them too.
+- `uninstall` stops before it deletes anything when a drive with a VPS is not connected, or when a virtual machine of yours has a disk in our folder. It asks whether to turn off Hyper-V, and whether Windows may sleep again. `--yes` asks nothing and leaves both as they are.
+- When it finds a link on the way to one of our folders, it leaves what is behind it alone, and says so. Delete the link yourself, then run it again.
+- It cannot remove domains and the tunnel at Cloudflare, the port in the router, deploy keys at GitHub, copies in a bucket, and WireGuard on phones. It names them at the end. Files are deleted, not overwritten.
 
 ## Connect a device
 
@@ -217,7 +225,7 @@ Commands with `sudo` run on the VPS.
 | See the log of the installation | `/var/log/vps-setup.log` |
 | See the log of the agent | `C:\Program Files\VPS Agent\agent.log`, as administrator |
 | Give the agent a new key | Page *Host*: create a key file. Copy `vps-agent.exe` from `C:\Program Files\VPS Agent` next to it, and open the copy |
-| Get in when the dashboard is broken | Hyper-V Manager, open the window of the VPS, sign in as `root` |
+| Get in when the dashboard is broken | `.\vps-setup.exe console` opens the screen of the VPS. Sign in as `root` |
 
 **A forgotten dashboard password:** sign in as root in the Hyper-V window, followed by `su - vps`. SSH and the terminal in the dashboard do not work for this, because both end with the service.
 
@@ -241,7 +249,7 @@ From version 1.0.0 on, the VPS looks for a new version every 6 hours and tells y
 
 ### Limits
 
-- The dashboard cannot start a VPS that is off. Use Hyper-V Manager.
+- The dashboard cannot start a VPS that is off. Use `vps-setup.exe start` on the PC.
 - Nobody sends an alert when the VPS itself is off or offline.
 - The temperature comes from a sensor on the mainboard. Many desktop PCs have none, and then the dashboard shows "–".
 
@@ -336,7 +344,9 @@ Nothing releases a version yet. `deploy/build.sh` only builds the installer, wit
 | `internal/pool`, `internal/poolsetup` | The way to Agent Pool, and its installation |
 | `internal/deploykey` | Reads repositories at GitHub |
 | `internal/update` | Updates the VPS, and goes back when they fail |
+| `internal/usernet` | A network card for a VPS on Linux and macOS that needs no rights. Not used yet |
 | `internal/release` | What a version consists of, its signed list, and how to get it from GitHub |
+| `cmd/vps-setup` | `commands.go` has the commands, `remove.go` the removal, `traces_windows.go` the list of what may be there, and `delete_windows.go` deletes files with administrator rights without following links |
 | `internal/setup` | The parts of the installer that do not need Windows: disk image, first start, `setup.ps1` |
 | `internal/fakewindows`, `internal/unixtest` | Let tests run the PowerShell scripts without touching Windows, and tests of the programs on the VPS run on Windows too |
 | `internal/terminal`, `internal/elevate` | The look of the programs in a terminal window, and administrator rights for them |
@@ -358,6 +368,7 @@ Nothing releases a version yet. `deploy/build.sh` only builds the installer, wit
 - `internal/release` and `cmd/vps-release` use only the standard library, so that no code of others runs next to the key.
 - `npm/release.pub` is a copy of `internal/release/release.pub`, and `npm/LICENSE` one of `LICENSE`.
 - `10.213.76.0/24` is the network between a Linux or macOS computer and its VPS. It must never get into a key file. The port in `tunnel.json` is the one outside; inside the VPS it is always UDP 51820.
+- The names in `cmd/vps-setup/traces_windows.go` may get company, but never change: removal finds what older versions left by them.
 - PowerShell scripts stay ASCII-only, and get their request as data, never as part of a command.
 - To back up another folder, add a `Folder` in `cmd/vps-control/main.go`.
 - `.gitattributes` keeps Unix line endings. Scripts with Windows line endings break the VPS.

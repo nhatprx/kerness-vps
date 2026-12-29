@@ -1,0 +1,6 @@
+# Keys made up for tests, written as file:rule:line so that they hold in every commit. A changed line has to be looked at again.
+agent-pool/test/api-read.test.mjs:generic-api-key:22
+agent-pool/test/support/api-world.mjs:generic-api-key:101
+agent-pool/test/support/bot-world.mjs:generic-api-key:21
+agent-pool/test/support/world.mjs:generic-api-key:34
+agent-pool/test/telegram-quota.test.mjs:generic-api-key:306

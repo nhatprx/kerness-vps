@@ -158,7 +158,8 @@ func newPC() (pc, error) {
 	return p, errors.Join(err1, err2, err3, err4)
 }
 
-// newFolder is for a moment. With administrator rights it is where only administrators can write.
+// newFolder is for a moment. With administrator rights it is where only administrators can write. Everybody can read
+// it there, see reach.
 func (p pc) newFolder() (string, error) {
 	if p.isElevated() {
 		return os.MkdirTemp(p.programFiles, temporary)

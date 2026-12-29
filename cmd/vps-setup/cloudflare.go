@@ -116,6 +116,7 @@ func (a *app) leaveCloudflare(ctx context.Context, isQuiet bool, vpss ...vps) (r
 			rows = append(rows, terminal.Row{Name: "Cloudflare", Text: "The domains, the tunnel and the connection of " + v.Name + " are gone there."})
 			continue
 		case err == nil:
+			gone = append(gone, v.Name)
 			rows = append(rows, terminal.Row{Name: "Cloudflare", Text: "This is left of " + v.Name + ". " + left})
 			continue
 		case errors.Is(err, errSkipped), errors.Is(err, errNoKey):

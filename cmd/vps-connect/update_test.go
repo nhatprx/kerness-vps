@@ -458,6 +458,23 @@ func TestTheConnectionOutlivesAnUpdate(t *testing.T) {
 	}
 }
 
+// The version whose try was cut off starts as the installed one. Windows has this with real tries, but without the tunnel.
+func TestTheVersionFromBeforeGoesOnAndTriesAgain(t *testing.T) {
+	far, key := newVPS(t)
+	far.version = func() string { return `{"version":"1.1.0"}` }
+	far.start(t, "127.0.0.1:1")
+	c := newTurns(t, "", []byte(key), true)
+	write(t, beside(c.program, beforeFile), c.before, 0o700)
+	write(t, c.program, c.after, 0o700)
+	output := asService(t, c.program, c.keyFile)
+	const want = "background 1.1.0, background 1.0.0, try 1.1.0, background 1.1.0"
+	for end := time.Now().Add(30 * time.Second); c.runs() != want; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("it came to %q\n%s", c.runs(), output())
+		}
+	}
+}
+
 // turns is version 1.0.0, installed with this key, and a 1.1.0 that waits at github.
 type turns struct {
 	*github
@@ -697,9 +714,6 @@ func TestUpdateByHand(t *testing.T) {
 		dir, steps := setUp(t, []byte("tried"))
 		write(t, filepath.Join(dir, beforeFile), old, 0o700)
 		offer(t, "1.1.0", []byte("no program"))
-		if runtime.GOOS != "windows" { // where a try is never in the place of the installed program
-			t.Skip()
-		}
 		check(t, t.Context(), exitFailed, "stays", "stop, start mac.conf", steps, dir, old)
 	})
 	t.Run("without GitHub", func(t *testing.T) {

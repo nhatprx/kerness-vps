@@ -30,6 +30,8 @@ const (
 	LocalSites = "localhost:8791"
 	// AddressesPath tells a connected device where else the VPS can be reached.
 	AddressesPath = "/addresses"
+	// VersionPath tells a connected device which version of the programs belongs to this VPS.
+	VersionPath = "/version"
 
 	answerWithin = 4 * time.Second // per address
 	// Every address that does not answer costs time, so a VPS in wrong hands must not add any number of them.
@@ -64,8 +66,11 @@ type Client struct {
 }
 
 // At returns the same client with another address of the VPS.
-func (c Client) At(ip netip.Addr) Client {
-	c.Endpoints = []string{netip.AddrPortFrom(ip, Port).String()}
+func (c Client) At(ip netip.Addr) Client { return c.AtPort(netip.AddrPortFrom(ip, Port)) }
+
+// AtPort is At for a computer that passes another port than the usual one on to its VPS.
+func (c Client) AtPort(address netip.AddrPort) Client {
+	c.Endpoints = []string{address.String()}
 	return c
 }
 
@@ -101,7 +106,7 @@ func ParseClient(file string) (Client, error) {
 		list = values["Endpoint"]
 	}
 	address, err1 := netip.ParsePrefix(values["Address"])
-	endpoints, err2 := parseEndpoints(list)
+	endpoints, err2 := parseEndpoints(list, Port)
 	err := errors.Join(err1, err2, c.PrivateKey.UnmarshalText([]byte(values["PrivateKey"])), c.ServerKey.UnmarshalText([]byte(values["PublicKey"])))
 	if err != nil {
 		return c, errors.New("This is not a valid key file")
@@ -129,8 +134,8 @@ func OpenKeyFile(path string) (*KeyFile, error) {
 	client, err := ParseClient(string(raw))
 	f := &KeyFile{path: path, client: client}
 	if raw, err := os.ReadFile(AddressesFile(path)); err == nil {
-		f.learned, _ = parseEndpoints(strings.TrimSpace(string(raw))) // the key file has addresses as well
-		f.learned = f.learned[max(0, len(f.learned)-maxLearned):]     // the one that worked is last, unless the VPS named it too
+		f.learned, _ = parseEndpoints(strings.TrimSpace(string(raw)), Port) // the key file has addresses as well
+		f.learned = f.learned[max(0, len(f.learned)-maxLearned):]           // the one that worked is last, unless the VPS named it too
 	}
 	return f, err
 }
@@ -217,7 +222,7 @@ func (f *KeyFile) learn(ctx context.Context, conn *Connection) {
 	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 16<<10)).Decode(&list) != nil {
 		return
 	}
-	endpoints, err := parseEndpoints(strings.Join(list, ","))
+	endpoints, err := parseEndpoints(strings.Join(list, ","), Port)
 	if err != nil || len(endpoints) > maxAnnounced {
 		return
 	}

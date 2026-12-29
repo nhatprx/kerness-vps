@@ -1,11 +1,14 @@
 #!/bin/sh
 # Runs as root at every start of the VPS, see vps-setup.service. It installs everything, once, and reports to the installer
-# on Windows over the serial port. The power can go at any moment, so all of this has to work when it runs again.
+# on the computer that runs the VPS: over the serial port of Hyper-V, or the virtio console of QEMU and vfkit.
+# The power can go at any moment, so all of this has to work when it runs again.
 set -eu
 here=$(dirname "$0")
 user=vps
 log=/var/log/vps-setup.log
-say() { echo "@@vps $*" >/dev/ttyS0 2>/dev/null || true; }
+tty=/dev/ttyS0
+[ ! -c /dev/hvc0 ] || tty=/dev/hvc0
+say() { [ ! -c "$tty" ] || echo "@@vps $*" >"$tty" 2>/dev/null || true; } # without the device this would make a file
 finish() {
   code=$?
   [ $code = 0 ] && return
@@ -14,7 +17,7 @@ finish() {
 }
 trap finish EXIT
 
-# Says where the VPS is for as long as it lives: only Windows knows when setup is done there, and until then the router
+# Says where the VPS is for as long as it lives: only the installer knows when setup is done, and until then the router
 # may give the VPS another address.
 announce() {
   find "$here" -mindepth 1 ! -name first-boot.sh ! -name ready -delete # keys, among others

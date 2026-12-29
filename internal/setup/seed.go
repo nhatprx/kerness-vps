@@ -1,12 +1,15 @@
 package setup
 
 import (
+	"cmp"
 	"crypto/rand"
 	_ "embed"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"golang.org/x/crypto/bcrypt"
@@ -27,7 +30,8 @@ var firstBoot []byte
 var setupUnit []byte
 
 // The first login needs no password of its own: this user runs the dashboard, whose rights equal root's anyway.
-// SSH takes keys only, and there are none until the owner adds one. The password of root is for the window of Hyper-V.
+// SSH takes keys only, and there are none until the owner adds one. The password of root is for the screen of the VPS: the
+// window of Hyper-V, or the command "console".
 const userData = `#cloud-config
 hostname: @NAME@
 ssh_pwauth: false
@@ -42,7 +46,7 @@ chpasswd:
   expire: false
   users:
     - {name: root, password: "@ROOT@", type: hash}
-runcmd: # only ever runs once, so a unit does the work. Lets go of the CD, because Windows cannot take it out while it is in use
+runcmd: # only ever runs once, so a unit does the work. Lets go of the CD, because it cannot be taken out while it is in use
   - install -d -m 700 /run/vps-cd /var/lib/vps-setup
   - mount -o ro /dev/disk/by-label/CIDATA /run/vps-cd
   - cp /run/vps-cd/* /var/lib/vps-setup/
@@ -54,9 +58,26 @@ runcmd: # only ever runs once, so a unit does the work. Lets go of the CD, becau
   - systemctl start --no-block vps-setup.service
 `
 
+// CardAddress is the MAC address of the network card that a VPS has on Linux and macOS. Each VPS is alone in its network, so
+// all of them have the same one.
+const CardAddress = "52:54:00:4d:01:01"
+
+// The network that internal/usernet makes on Linux and macOS. There is no DHCP in it.
+const networkConfig = `version: 2
+ethernets:
+  vps:
+    match: {macaddress: "` + CardAddress + `"}
+    set-name: eth0
+    addresses: [10.213.76.2/24]
+    routes: [{to: default, via: 10.213.76.1}]
+    nameservers: {addresses: [10.213.76.1]}
+`
+
 // Seed is what makes a plain Ubuntu into the owner's VPS.
 type Seed struct {
-	CD             []byte // for the first start; holds the private key of the VPS
+	CD []byte // for the first start; holds the private key of the VPS
+	// The keys of the computer that runs the VPS, whatever its system is. It calls 127.0.0.1 when it passes a port on, and
+	// otherwise the address that the VPS says, see tunnel.Client.At and AtPort.
 	Windows, Agent tunnel.Client
 }
 
@@ -65,7 +86,15 @@ type Server struct {
 	Name         string `json:"server"`
 	PasswordHash string `json:"passwordHash"` // of the dashboard
 	RootHash     string `json:"rootHash"`
+	// Port is the UDP port that devices call from outside, or 0 for the usual one.
+	Port uint16 `json:"port,omitempty"`
+	// Computer is the address at home of the computer that runs the VPS, if that passes Port on to the VPS. So it is on Linux
+	// and macOS, where the VPS has no address of its own. Hyper-V connects the VPS to the home network, and this stays empty.
+	Computer netip.Addr `json:"computer,omitzero"`
 }
+
+// The installer keeps folders with these names next to those of the VPSs.
+var ourNames = regexp.MustCompile(`^(keys|drive|agent|seed)-`)
 
 var validName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
 
@@ -73,6 +102,9 @@ var validName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
 func CheckName(name string) error {
 	if !validName.MatchString(name) {
 		return errors.New("Use 1 to 32 small letters, digits and hyphens, with no hyphen at either end")
+	}
+	if ours := ourNames.FindString(name); ours != "" {
+		return errors.New("Names that start with " + ours + " are for the installer itself. Please choose another one")
 	}
 	return nil
 }
@@ -106,22 +138,32 @@ func NewSeed(parent string, server Server, programs map[string][]byte) (Seed, er
 	if err != nil {
 		return s, err
 	}
-	// The address is only known once the VPS runs, see Client.At.
-	if err := state.SetEndpoint("vps.invalid"); err != nil {
+	state.Port = server.Port
+	passedOn := server.Computer.IsValid()
+	address := "vps.invalid" // is only known once the VPS runs, see Client.At
+	if passedOn {
+		address = server.Computer.Unmap().String()
+	}
+	if err := state.SetEndpoint(address); err != nil {
 		return s, err
 	}
-	windows, err1 := state.AddDevice("windows")
+	windows, err1 := state.AddDevice(deviceName(runtime.GOOS))
 	agent, err2 := state.AddAgent()
 	if err := errors.Join(err1, err2); err != nil {
 		return s, err
 	}
-	state.Endpoint = ""
+	if !passedOn {
+		state.Endpoint = ""
+	}
 	if err := errors.Join(state.Save(), config.Save(dir, config.Config{PasswordHash: server.PasswordHash})); err != nil {
 		return s, err
 	}
 	files := map[string][]byte{
 		"user-data": []byte(strings.NewReplacer("@NAME@", server.Name, "@ROOT@", server.RootHash).Replace(userData)), "meta-data": []byte("instance-id: vps-" + strings.ToLower(rand.Text()) + "\n"), "first-boot.sh": firstBoot,
 		"vps-setup.service": setupUnit,
+	}
+	if passedOn {
+		files["network-config"] = []byte(networkConfig)
 	}
 	for name, content := range programs {
 		files[name] = content
@@ -134,5 +176,18 @@ func NewSeed(parent string, server Server, programs map[string][]byte) (Seed, er
 	s.CD = iso("CIDATA", files)
 	s.Windows, err1 = tunnel.ParseClient(windows)
 	s.Agent, err2 = tunnel.ParseClient(agent)
+	if passedOn {
+		// The addresses above also have the one of this computer with the port inside the VPS, where nobody listens.
+		to := netip.AddrPortFrom(server.Computer.Unmap(), cmp.Or(server.Port, tunnel.Port))
+		s.Windows, s.Agent = s.Windows.AtPort(to), s.Agent.AtPort(to)
+	}
 	return s, errors.Join(err1, err2)
+}
+
+// deviceName is what the page Devices calls the computer that runs the VPS.
+func deviceName(system string) string {
+	if system == "darwin" {
+		return "mac"
+	}
+	return system
 }

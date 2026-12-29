@@ -4,14 +4,19 @@ import (
 	"bytes"
 	"compress/flate"
 	"encoding/binary"
+	"io"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"vps-control/internal/config"
+	"vps-control/internal/tunnel"
 )
 
 type memoryDisk struct{ data []byte }
@@ -25,7 +30,7 @@ func (d *memoryDisk) WriteAt(p []byte, at int64) (int, error) {
 }
 
 // An image with one plain, one compressed, one zero and one missing cluster.
-func TestWriteVHD(t *testing.T) {
+func TestWriteDisk(t *testing.T) {
 	const cluster = 1 << 16
 	image := make([]byte, 5*cluster)
 	be := binary.BigEndian
@@ -60,6 +65,10 @@ func TestWriteVHD(t *testing.T) {
 	if !bytes.Equal(disk.data[:megabyte], want) {
 		t.Error("wrong content")
 	}
+	raw := &memoryDisk{}
+	if err := WriteRaw(bytes.NewReader(image), raw, func(int64, int64) {}); err != nil || !bytes.Equal(raw.data, want) {
+		t.Errorf("raw disk: %d bytes, %v", len(raw.data), err)
+	}
 	be.PutUint64(image[72:], 1<<2) // data in another file
 	if err := WriteVHD(bytes.NewReader(image), disk, func(int64, int64) {}); err == nil {
 		t.Error("accepted an image that it cannot read")
@@ -72,49 +81,136 @@ func TestSeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []Server{{"Bad name", "a hash", root}, {"-x", "a hash", root}, {"x\nruncmd:", "a hash", root}, {"box", "a hash", "x\"}"}, {"box", "a hash", ""}} {
+	for _, bad := range []Server{
+		{Name: "Bad name", RootHash: root}, {Name: "-x", RootHash: root}, {Name: "x\nruncmd:", RootHash: root}, {Name: "box", RootHash: "x\"}"}, {Name: "box"},
+		{Name: "box", RootHash: root, Computer: netip.MustParseAddr("10.213.76.1")},
+	} {
 		if _, err := NewSeed(t.TempDir(), bad, nil); err == nil {
-			t.Errorf("accepted %q", bad)
+			t.Errorf("accepted %+v", bad)
 		}
 	}
-	seed, err := NewSeed(t.TempDir(), Server{"box-1", "a hash", root}, map[string][]byte{"vps-control-firewall.service": []byte("unit"), "vps-control": big})
+	seed, err := NewSeed(t.TempDir(), Server{Name: "box-1", PasswordHash: "a hash", RootHash: root}, map[string][]byte{"vps-control-firewall.service": []byte("unit"), "vps-control": big})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if seed.Windows.PrivateKey == seed.Agent.PrivateKey || seed.Windows.ServerKey != seed.Agent.ServerKey {
 		t.Error("wrong keys")
 	}
-	if runtime.GOOS != "darwin" {
-		t.Skip("reading the CD needs hdiutil")
-	}
-	dir := t.TempDir()
-	cd, mount := filepath.Join(dir, "seed.iso"), filepath.Join(dir, "cd")
-	if err := os.WriteFile(cd, seed.CD, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.Command("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, cd).CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	defer exec.Command("hdiutil", "detach", "-force", mount).Run()
-	files, err := os.ReadDir(mount)
-	if err != nil {
-		t.Fatal(err)
-	}
-	read := map[string][]byte{}
-	for _, f := range files {
-		read[strings.ToLower(f.Name())], _ = os.ReadFile(filepath.Join(mount, f.Name()))
-	}
+	read := readCD(t, seed.CD)
 	if !bytes.Equal(read["vps-control"], big) || !bytes.HasPrefix(read["user-data"], []byte("#cloud-config\n")) || len(read) != 8 {
 		t.Errorf("%d files", len(read))
 	}
 	if text := string(read["user-data"]); !strings.Contains(text, "\nhostname: box-1\n") || !strings.Contains(text, `password: "`+root+`"`) || strings.Contains(text, "@") {
 		t.Errorf("user-data:\n%s", text)
 	}
+	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), read["config.json"], 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if c, err := config.Load(dir); err != nil || c.PasswordHash != "a hash" {
 		t.Errorf("config %+v, %v", c, err)
+	}
+	// On Hyper-V the router gives the VPS an address, and the VPS finds its own.
+	if tunnel := string(read["tunnel.json"]); !strings.Contains(tunnel, `"endpoint": ""`) || strings.Contains(tunnel, `"port"`) {
+		t.Errorf("tunnel.json: %s", tunnel)
+	}
+}
+
+// readCD returns the files that Linux finds on the CD.
+func readCD(t *testing.T, cd []byte) map[string][]byte {
+	t.Helper()
+	files := map[string][]byte{}
+	if runtime.GOOS != "darwin" { // read here, so that the rest is tested everywhere. A Mac tells whether it is a CD at all
+		number := func(at int) int { return int(binary.LittleEndian.Uint32(cd[at:])) }
+		at := number(16*sector+156+2) * sector
+		for size := int(cd[at]); size > 0; at, size = at+size, int(cd[at+size]) {
+			if name, isFile := strings.CutSuffix(string(cd[at+33:][:cd[at+32]]), ";1"); isFile {
+				files[strings.ToLower(name)] = cd[number(at+2)*sector:][:number(at+10)]
+			}
+		}
+		return files
+	}
+	dir := t.TempDir()
+	file, mount := filepath.Join(dir, "seed.iso"), filepath.Join(dir, "cd")
+	if err := os.WriteFile(file, cd, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, file).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	defer exec.Command("hdiutil", "detach", "-force", mount).Run()
+	entries, err := os.ReadDir(mount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range entries {
+		files[strings.ToLower(f.Name())], _ = os.ReadFile(filepath.Join(mount, f.Name()))
+	}
+	return files
+}
+
+// On Linux and macOS the VPS has an address that only its computer knows. Devices call the computer, and must never be
+// sent to the other one.
+func TestSeedBehindAComputer(t *testing.T) {
+	root, err := HashRoot("a password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		port uint16
+		want string
+	}{{0, "192.0.2.5:51820"}, {51821, "192.0.2.5:51821"}} {
+		seed, err := NewSeed(t.TempDir(), Server{Name: "web", RootHash: root, Port: tc.port, Computer: netip.MustParseAddr("192.0.2.5")}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, client := range map[string]tunnel.Client{"this computer": seed.Windows, "agent": seed.Agent} {
+			if !slices.Equal(client.Endpoints, []string{tc.want}) {
+				t.Errorf("%s calls %q, want %s", name, client.Endpoints, tc.want)
+			}
+		}
+		read, dir := readCD(t, seed.CD), t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "tunnel.json"), read["tunnel.json"], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		state, err := tunnel.LoadState(dir)
+		if err != nil || state.Endpoint != tc.want || state.Port != tc.port {
+			t.Fatalf("in the VPS: %+v, %v; want %s", state, err, tc.want)
+		}
+		file, err := state.AddDevice("phone")
+		if err != nil || !strings.Contains(file, tc.want) || strings.Contains(file, "10.213.76.") {
+			t.Errorf("a new device: %v\n%s", err, file)
+		}
+		if got := string(read["network-config"]); got != networkConfig || !strings.Contains(got, CardAddress) || strings.Contains(got, "\t") {
+			t.Errorf("network-config:\n%s", got)
+		}
+	}
+	for system, want := range map[string]string{"windows": "windows", "linux": "linux", "darwin": "mac"} {
+		if got := deviceName(system); got != want {
+			t.Errorf("on %s the device is %q", system, got)
+		}
+	}
+}
+
+func TestCheckName(t *testing.T) {
+	for name, ok := range map[string]bool{
+		"vps": true, "a": true, "web-2": true, "keys": true, "my-keys-1": true, "agent7": true, strings.Repeat("a", 32): true,
+		"": false, "-a": false, "a-": false, "Web": false, "a.b": false, "../a": false, "a\n": false, strings.Repeat("a", 33): false,
+		"keys-vps": false, "drive-vps": false, "agent-new": false, "seed-1": false,
+	} {
+		if err := CheckName(name); (err == nil) != ok {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+}
+
+func TestImageFor(t *testing.T) {
+	for processor, want := range map[string]string{
+		"amd64": "ubuntu-26.04-server-cloudimg-amd64.img", "arm64": "ubuntu-26.04-server-cloudimg-arm64.img", "386": "", "riscv64": "",
+	} {
+		if got, err := imageFor(processor); got != want || (err == nil) != (want != "") {
+			t.Errorf("%s: %q, %v", processor, got, err)
+		}
 	}
 }
 
@@ -132,9 +228,33 @@ func TestFollow(t *testing.T) {
 	if err != nil || ip.String() != "192.168.1.8" || len(steps) != 1 || steps[0] != "One" {
 		t.Errorf("%v, %v, %q", ip, err, steps)
 	}
-	for _, output := range []string{"@@vps log no space left\n@@vps failed\n", "cut off"} {
-		if _, err := Follow(strings.NewReader(output), step); err == nil {
-			t.Errorf("%q: no error", output)
+	for output, want := range map[string]string{"@@vps log no space left\n@@vps failed\n": "no space left", "cut off": "stopped"} {
+		if _, err := Follow(strings.NewReader(output), step); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", output, err)
 		}
+	}
+}
+
+// The console of a VPS on Linux or macOS first repeats what it showed before. A failure in that is over when more follows.
+func TestFollowForgetsAnOldFailure(t *testing.T) {
+	before := goesOnWithin
+	goesOnWithin = 200 * time.Millisecond
+	t.Cleanup(func() { goesOnWithin = before })
+	const old = "@@vps step One\n@@vps log old\n@@vps failed\n@@vps failed\n@@vps step Two\n"
+	for says, want := range map[string]string{"@@vps ready 192.0.2.7\n": "", "@@vps log new\n@@vps failed\n": "new"} {
+		console, vps := io.Pipe() // stays open, like the real one
+		go func() {
+			_, _ = io.WriteString(vps, old)
+			time.Sleep(2 * goesOnWithin)
+			_, _ = io.WriteString(vps, says)
+		}()
+		ip, err := Follow(console, func(string) {})
+		if want == "" && (err != nil || ip.String() != "192.0.2.7") {
+			t.Errorf("%v, %v", ip, err)
+		}
+		if want != "" && (err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "old")) {
+			t.Errorf("the new failure: %v", err)
+		}
+		console.Close()
 	}
 }

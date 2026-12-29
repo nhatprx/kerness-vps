@@ -1,5 +1,5 @@
 # Installs the software when the VPS starts for the first time, and goes on with it at the next start if the power went.
-# Later it only tells setup on Windows where the VPS is. See first-boot.sh.
+# Later it only tells the installer outside where the VPS is. See first-boot.sh.
 [Unit]
 Description=Setup of VPS Control
 Wants=network-online.target

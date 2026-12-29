@@ -295,7 +295,7 @@ func TestPatiently(t *testing.T) {
 		t.Fatal(err)
 	}
 	go func() { time.Sleep(120 * time.Millisecond); windows.CloseHandle(disk) }()
-	if err := patiently(folder); err != nil || isThere(folder) {
+	if err := patiently(func() error { return os.RemoveAll(folder) }); err != nil || isThere(folder) {
 		t.Error(err)
 	}
 }
@@ -417,7 +417,7 @@ func TestPrivateDirRefusesWhatOthersMade(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "file")
 	write(t, file, "x")
 	wantError(t, privateDir(file, ""), "did not make")
-	if isMine, err := isOurs(file); isMine || err != nil {
+	if _, isMine, err := isOurs(file); isMine || err != nil {
 		t.Errorf("a file: %v, %v", isMine, err)
 	}
 	if windows.GetCurrentProcessToken().IsElevated() {
@@ -425,7 +425,7 @@ func TestPrivateDirRefusesWhatOthersMade(t *testing.T) {
 	}
 	folder := t.TempDir()
 	wantError(t, privateDir(folder, ""), "did not make")
-	if isMine, err := isOurs(folder); isMine || err != nil {
+	if _, isMine, err := isOurs(folder); isMine || err != nil {
 		t.Errorf("a folder of somebody else: %v, %v", isMine, err)
 	}
 	if err := os.WriteFile(filepath.Join(folder, "x"), nil, 0o600); err != nil {

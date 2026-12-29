@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"golang.org/x/sys/windows/registry"
 
@@ -66,12 +65,20 @@ func (in installer) tracesOf(v vps) []trace {
 		name: "The VPS " + v.Name,
 		found: func(ctx context.Context) ([]finding, error) {
 			all, err := in.list(ctx)
+			var list []finding
 			for _, other := range all {
-				if other.ID == v.ID && other.Folder == v.Folder {
-					return []finding{{text: other.String()}}, err
+				// Its machine may be gone already, and the folder not.
+				if other.Folder == v.Folder && (other.ID == v.ID || other.ID == "") {
+					list = append(list, finding{text: other.String()})
+					break
 				}
 			}
-			return nil, err
+			if in.isForeign(in.dir) {
+				return list, err
+			}
+			name := filepath.Base(v.Folder)
+			files, e := findAll(filepath.Join(in.dir, keysFolder+name), in.driveFile(plan{Name: name}))
+			return append(list, files...), errors.Join(err, e)
 		},
 		remove: func(ctx context.Context, step *terminal.Step) error { return in.removeVPS(ctx, v, step) },
 	}}
@@ -79,6 +86,10 @@ func (in installer) tracesOf(v vps) []trace {
 		traces = append(traces, in.agentTrace(), in.connectTrace(), in.firewallTrace(), in.switchTrace())
 	}
 	return traces
+}
+
+func (in installer) former(name string) vps {
+	return vps{Name: name, Folder: filepath.Join(in.home(plan{Name: name}), name), IsMain: name == usualName}
 }
 
 func (in installer) taskTrace() trace {
@@ -155,9 +166,7 @@ func (in installer) connectTrace() trace {
 				for _, key := range keys { // before the program ends, or it could come back
 					err = errors.Join(err, in.pc.users.deleteValue(p.sid+`\`+key, runValue))
 				}
-				if exists(p.roaming) {
-					err = errors.Join(err, endProgramsIn(p.roaming), patiently(p.roaming))
-				}
+				err = errors.Join(err, p.deleteConnect())
 			}
 			return err
 		},
@@ -280,10 +289,11 @@ func (in installer) presentHomes() (ours, foreign []string) {
 	return ours, foreign
 }
 
-// isForeign is false when Windows does not say, which is so without administrator rights.
+// isForeign is for what somebody sees. openOurs has the last word. Without administrator rights, Windows does not always
+// say whose a folder is. With them it does for every folder that setup has made.
 func (in installer) isForeign(folder string) bool {
-	isOurs, err := in.pc.isOurs(folder)
-	return err == nil && !isOurs
+	_, isOurs, err := in.pc.isOurs(folder)
+	return !isOurs && (err == nil || errors.Is(err, fs.ErrPermission) && in.pc.isElevated())
 }
 
 type machines struct {
@@ -469,9 +479,7 @@ func (in installer) removeVPSs(ctx context.Context, step *terminal.Step) error {
 	}
 	for _, pattern := range []string{keysFolder + "*", driveFile + "*"} { // of a VPS that is gone already
 		files, _ := filepath.Glob(filepath.Join(in.dir, pattern))
-		for _, file := range files {
-			err = errors.Join(err, os.RemoveAll(file))
-		}
+		err = errors.Join(err, in.deleteOurs(files...))
 	}
 	homes, _ := in.presentHomes()
 	for _, home := range homes {
@@ -485,37 +493,36 @@ func (in installer) removeVPSs(ctx context.Context, step *terminal.Step) error {
 // removeVPS forgets the drive last. Without it, another try after a failure would not find the folder.
 func (in installer) removeVPS(ctx context.Context, v vps, step *terminal.Step) error {
 	homes := in.homes()
+	home, name := filepath.Dir(v.Folder), filepath.Base(v.Folder)
+	isInHome := slices.ContainsFunc(homes, func(one string) bool { return strings.EqualFold(home, one) })
+	deleteFolder := func() error { return nil }
+	if isInHome && (v.ID != "" && exists(v.Folder) || isVPSFolder(v.Folder)) {
+		root, err := in.openOurs(home) // before the machine goes, or its files would stay alone
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		deleteFolder = func() error {
+			return errors.Join(patiently(func() error { return deleteIn(root, v.Folder) }), root.Close())
+		}
+	}
 	if v.ID != "" {
 		if err := in.do(ctx, request{Action: "remove", ID: v.ID, Folders: homes}, nil); err != nil {
 			return err
 		}
-	} else if exists(filepath.Join(v.Folder, filepath.Base(v.Folder), "Virtual Machines")) {
+	} else if exists(filepath.Join(v.Folder, name, "Virtual Machines")) {
 		step.Warn("Hyper-V did not show a virtual machine for " + v.Folder + ". If Hyper-V is off now, it may show the old one when you turn it on again. Delete it there")
 	}
-	if !slices.ContainsFunc(homes, func(home string) bool { return strings.EqualFold(filepath.Dir(v.Folder), home) }) {
+	if !isInHome {
 		return nil // the machine was right in one of the homes, and other things are there too
 	}
-	name := filepath.Base(v.Folder)
-	if err := errors.Join(patiently(v.Folder), os.RemoveAll(filepath.Join(in.dir, keysFolder+name))); err != nil {
+	if err := errors.Join(deleteFolder(), in.deleteOurs(filepath.Join(in.dir, keysFolder+name))); err != nil {
 		return err
 	}
-	if home := filepath.Dir(v.Folder); home != in.dir {
+	if home != in.dir {
 		_ = os.Remove(home) // when it is empty now
 	}
-	return in.forgetDrive(plan{Name: name})
-}
-
-var tryAgainAfter = time.Second // tests do not wait that long
-
-// patiently deletes a folder. Hyper-V lets go of a disk a moment after its machine is gone.
-func patiently(folder string) error {
-	for try := 1; ; try++ {
-		err := os.RemoveAll(folder)
-		if err == nil || try == 10 {
-			return err
-		}
-		time.Sleep(tryAgainAfter)
-	}
+	return in.deleteOurs(in.driveFile(plan{Name: name}))
 }
 
 func (in installer) start(ctx context.Context, v vps) error { return in.power(ctx, "start", v) }
@@ -538,26 +545,33 @@ func (in installer) console(_ context.Context, v vps) error {
 
 // --- Files
 
+type file struct {
+	path   string
+	remove func() error
+}
+
 // files returns what setup and the launcher leave outside the folders of VPSs. strange is what somebody else has put into
 // the folder of setup.
-func (in installer) files() (ours, strange []string, err error) {
-	find := func(folder string, patterns ...string) {
+func (in installer) files() (ours []file, strange []string, err error) {
+	find := func(remove func(path string) error, folder string, patterns ...string) {
 		for _, pattern := range patterns {
 			found, _ := filepath.Glob(filepath.Join(literal(folder), pattern)) // the patterns are fine, and there is no other error
-			ours = append(ours, found...)
+			for _, path := range found {
+				ours = append(ours, file{path, func() error { return remove(path) }})
+			}
 		}
 	}
-	find(in.pc.programFiles, temporary+"*", movedFiles)
+	find(os.RemoveAll, in.pc.programFiles, temporary+"*", movedFiles) // only administrators can change something there
 	people, err := in.pc.people()
 	for _, p := range people {
 		_, e := os.ReadDir(p.temp) // Glob does not say when it cannot look
 		if e != nil && !errors.Is(e, fs.ErrNotExist) {
 			err = errors.Join(err, e)
 		}
-		find(p.temp, setupFile, movedFiles, "vps-connect-*", temporary+"*")
+		find(p.delete, p.temp, setupFile, movedFiles, "vps-connect-*", temporary+"*")
 		cache, e := findAll(p.cache)
 		for range cache {
-			ours = append(ours, p.cache)
+			ours = append(ours, file{p.cache, func() error { return p.delete(p.cache) }})
 		}
 		err = errors.Join(err, e)
 	}
@@ -569,7 +583,7 @@ func (in installer) files() (ours, strange []string, err error) {
 		switch name := filepath.Base(path); {
 		case slices.Contains([]string{"ubuntu.img", "plan.json", "hyperv.ps1", "setup.ps1", setupFile}, name),
 			strings.HasPrefix(name, setup.SeedFolder), strings.HasPrefix(name, setup.AgentFolder):
-			ours = append(ours, path)
+			ours = append(ours, file{path, func() error { return in.deleteOurs(path) }})
 		case strings.HasPrefix(name, keysFolder), strings.HasPrefix(name, driveFile), path == in.computerFile():
 			// They go with the VPSs and with the programs.
 		default:
@@ -584,14 +598,14 @@ func literal(folder string) string { return strings.ReplaceAll(folder, "[", "[[]
 
 func (in installer) foundFiles(context.Context) (list []finding, err error) {
 	ours, strange, err := in.files()
-	for _, path := range ours {
-		f := finding{text: path}
-		switch goes, e := in.pc.goesAtRestart(path); {
+	for _, one := range ours {
+		f := finding{text: one.path}
+		switch goes, e := in.pc.goesAtRestart(one.path); {
 		case e != nil:
 			err = errors.Join(err, e)
 		case goes:
 			f.stays = "Windows deletes it at the next restart, because it still runs"
-		case isBelow(in.pc.self, path):
+		case isBelow(in.pc.self, one.path):
 			f.stays = "This program runs from there. The command that started it deletes the folder at the end"
 		}
 		list = append(list, f)
@@ -604,20 +618,17 @@ func (in installer) foundFiles(context.Context) (list []finding, err error) {
 
 func (in installer) removeFiles(context.Context, *terminal.Step) error {
 	ours, _, err := in.files()
-	for _, path := range ours {
-		if goes, e := in.pc.goesAtRestart(path); goes && e == nil || isBelow(in.pc.self, path) {
+	for _, one := range ours {
+		if goes, e := in.pc.goesAtRestart(one.path); goes && e == nil || isBelow(in.pc.self, one.path) {
 			continue
 		}
-		err = errors.Join(err, in.removeFile(path))
+		if strings.EqualFold(one.path, in.pc.self) {
+			err = errors.Join(err, in.removeRunning(one.path))
+		} else {
+			err = errors.Join(err, one.remove())
+		}
 	}
 	return err
-}
-
-func (in installer) removeFile(path string) error {
-	if strings.EqualFold(path, in.pc.self) {
-		return in.removeRunning(path)
-	}
-	return os.RemoveAll(path)
 }
 
 // removeRunning moves this program out of the way, and Windows deletes it when it starts the next time. Under its old
@@ -671,11 +682,13 @@ func (in installer) folderFinding(folder string, entries []os.DirEntry, own stri
 
 func (in installer) removePrograms(context.Context, *terminal.Step) (err error) {
 	if !in.isForeign(in.dir) {
-		err = removeFile(in.computerFile())
+		err = in.deleteOurs(in.computerFile())
 		_ = os.Remove(in.dir) // when it is empty now
 	}
-	if program := filepath.Join(in.programDir(), setupFile); exists(program) {
-		err = errors.Join(err, in.removeFile(program))
+	if program := filepath.Join(in.programDir(), setupFile); strings.EqualFold(program, in.pc.self) {
+		err = errors.Join(err, in.removeRunning(program))
+	} else {
+		err = errors.Join(err, removeFile(program))
 	}
 	_ = os.Remove(in.programDir()) // the same
 	if err != nil {

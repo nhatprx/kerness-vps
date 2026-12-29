@@ -318,6 +318,11 @@ func (a *app) update(ctx context.Context, _ options) (int, error) {
 }
 
 // pick finds a VPS by its name, or the only one.
+// notHere is an error that says that there is no such VPS. Parts of it can still be there, see delete.
+type notHere string
+
+func (e notHere) Error() string { return string(e) }
+
 func (a *app) pick(ctx context.Context, name string) (vps, error) {
 	all, err := a.machine.list(ctx)
 	if err != nil {
@@ -332,9 +337,9 @@ func (a *app) pick(ctx context.Context, name string) (vps, error) {
 	})
 	switch {
 	case len(all) == 0:
-		return vps{}, errors.New("There is no VPS on this computer")
+		return vps{}, notHere("There is no VPS on this computer")
 	case len(fit) == 0:
-		return vps{}, fmt.Errorf("There is no VPS called %q here. There is: %s", name, strings.Join(names, ", "))
+		return vps{}, notHere(fmt.Sprintf("There is no VPS called %q here. There is: %s", name, strings.Join(names, ", ")))
 	case len(fit) > 1:
 		return vps{}, fmt.Errorf("Say which one. There is: %s", strings.Join(names, ", "))
 	}

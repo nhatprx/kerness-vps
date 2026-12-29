@@ -363,13 +363,17 @@ func openFolder(path string, access uint32) (handle windows.Handle, isOurs bool,
 	return handle, !isLink && isFolder && owner.IsWellKnown(windows.WinBuiltinAdministratorsSid), nil
 }
 
-// isOurs is false for a folder that somebody else has prepared.
-func isOurs(path string) (bool, error) {
+// isOurs is false for a folder that somebody else has prepared. this is the folder that the answer is about, because there
+// can be another one at that path a moment later.
+func isOurs(path string) (this os.FileInfo, isOurs bool, err error) {
 	handle, isOurs, err := openFolder(path, 0)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
-	return isOurs, windows.CloseHandle(handle)
+	folder := os.NewFile(uintptr(handle), path)
+	defer folder.Close()
+	this, err = folder.Stat()
+	return this, isOurs && err == nil, err
 }
 
 type request struct {

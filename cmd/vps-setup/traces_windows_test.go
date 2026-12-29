@@ -118,7 +118,10 @@ func installerIn(t *testing.T, dir string) installer {
 		isElevated: func() bool { return true },
 		root:       func(letter string) string { return filepath.Join(drives, letter) },
 		privateDir: func(path, _ string) error { return os.MkdirAll(path, 0o700) },
-		isOurs:     func(string) (bool, error) { return true, nil },
+		isOurs: func(folder string) (os.FileInfo, bool, error) {
+			this, err := os.Lstat(folder)
+			return this, err == nil, err
+		},
 		service:    func(string) (string, error) { return "", nil },
 		isInGroups: func() (bool, error) { return false, nil },
 		runOwn:     func(string, ...string) error { return errors.New("not expected") },
@@ -501,7 +504,11 @@ func TestAFolderOfSomebodyElse(t *testing.T) {
 	w.machine("V", usualName)
 	_ = os.Remove(filepath.Join(w.dir, "drive-vps"))
 	w.save()
-	w.pc.isOurs = func(folder string) (bool, error) { return folder != w.drive("V"), nil }
+	answer := w.pc.isOurs
+	w.pc.isOurs = func(folder string) (os.FileInfo, bool, error) {
+		this, isOurs, err := answer(folder)
+		return this, isOurs && folder != w.drive("V"), err
+	}
 	code, err, shown := w.uninstall("--yes")
 	if code != exitGone || err != nil || !strings.Contains(shown, "somebody else has made it") || !exists(w.drive("V", usualName, "disk.vhdx")) || len(w.saved().Machines) != 1 {
 		t.Errorf("%d, %v\n%s", code, err, shown)

@@ -183,6 +183,10 @@ func (c *computerOf) traces() []trace {
 	return []trace{c.trace("Apps"), c.trace("Task"), c.trace("Service"), c.trace("Files"), c.trace("Cache"), c.trace("Dark")}
 }
 
+func (c *computerOf) former(name string) vps {
+	return vps{Name: name, Folder: filepath.Join("x", name), IsMain: name == usualName}
+}
+
 func (c *computerOf) tracesOf(v vps) []trace {
 	t := c.trace(v.Name)
 	remove := t.remove
@@ -302,6 +306,7 @@ func TestDelete(t *testing.T) {
 		vpss       []vps
 		types      []exchange
 		locked     string
+		there      string // without a VPS
 		code       int
 		err, did   string
 	}{
@@ -313,13 +318,18 @@ func TestDelete(t *testing.T) {
 		{name: "it fails", args: "vps", vpss: []vps{main, web}, types: []exchange{{agree, "delete\n"}}, locked: "renamed", code: exitFailed, err: "in use", did: "obstacles " + main.Folder + "|renamed"},
 		{name: "not agreed", vpss: []vps{web}, types: []exchange{{agree, "no\n"}}, code: exitFailed, err: "Nothing was deleted", did: "obstacles " + web.Folder},
 		{name: "the last one, and only that", vpss: []vps{web}, types: []exchange{{agree, "delete\n"}, {"last VPS", "2\n"}}, did: "obstacles " + web.Folder + "|web"},
-		{name: "the last one, and everything", vpss: []vps{web}, types: []exchange{{agree, "delete\n"}, {"last VPS", "\n"}}, code: exitGone, did: "obstacles " + web.Folder + "|web|Task|Apps"},
+		{name: "the last one, and everything", vpss: []vps{web}, types: []exchange{{agree, "delete\n"}, {"last VPS", "\n"}}, code: exitGone, did: "obstacles " + web.Folder + "|web|obstacles |Task|Apps"},
+		{name: "what an earlier try has left", args: "VPS", vpss: []vps{web}, there: "Service", types: []exchange{{agree, "delete\n"}}, did: "obstacles " + filepath.Join("x", "vps") + "|vps|Service"},
+		{name: "that fails again", args: "vps", there: "Service", types: []exchange{{agree, "delete\n"}}, locked: "Service", code: exitFailed, err: "Run delete vps again", did: "obstacles " + filepath.Join("x", "vps") + "|vps|Service"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			c := &computerOf{vpss: slices.Clone(tc.vpss), there: []string{"Task", "Apps"}, locked: map[string]error{tc.locked: errors.New("in use")}}
 			for _, v := range tc.vpss {
 				c.there = append(c.there, v.Name)
+			}
+			if tc.there != "" {
+				c.there = append(c.there, tc.there)
 			}
 			if strings.Contains(tc.did, "Task") {
 				c.there = c.there[:2] // web is gone from here with its own trace

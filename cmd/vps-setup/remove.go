@@ -159,7 +159,7 @@ func (a *app) removeAll(ctx context.Context, traces []trace, before report, isQu
 		}
 		after = end
 	}
-	return exitFailed, notGone(after, err)
+	return exitFailed, notGone(after, err, "this")
 }
 
 // clear removes these traces, and then looks at all of them again. One that fails is no reason to leave out the others.
@@ -191,7 +191,8 @@ func (a *app) clear(ctx context.Context, work, all []trace) (after report, err e
 	return after, err
 }
 
-func notGone(r report, err error) error {
+// notGone also tells which command to run again.
+func notGone(r report, err error, again string) error {
 	var lines []string
 	for _, row := range append(r.there, r.unseen...) {
 		lines = append(lines, row.Name+": "+row.Text)
@@ -199,7 +200,7 @@ func notGone(r report, err error) error {
 	if err != nil {
 		lines = append(lines, err.Error())
 	}
-	return errors.New("Not everything is gone. This is left:\n" + strings.Join(lines, "\n") + "\nRun this again. What is gone already does no harm")
+	return errors.New("Not everything is gone. This is left:\n" + strings.Join(lines, "\n") + "\nRun " + again + " again. What is gone already does no harm")
 }
 
 func (a *app) farewell(rows []terminal.Row) {
@@ -209,6 +210,13 @@ func (a *app) farewell(rows []terminal.Row) {
 
 func (a *app) delete(ctx context.Context, o options) (int, error) {
 	v, err := a.pick(ctx, o.name)
+	var left report // of a VPS that an earlier try has deleted, before something else failed
+	if name := strings.ToLower(o.name); errors.As(err, new(notHere)) && checkName(name) == nil {
+		v = a.machine.former(name)
+		if left = a.lookWithSign(ctx, "Look for what is left of "+name, a.machine.tracesOf(v)); !left.isClean() {
+			err = nil
+		}
+	}
 	if err != nil {
 		return exitFailed, err
 	}
@@ -216,10 +224,16 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 		return exitFailed, fmt.Errorf("Nothing was deleted. %w", err)
 	}
 	text := "The VPS and ALL data in it will be gone for good: projects, files, settings, and the backups that are on this computer."
-	if v.IsMain {
+	rows := []terminal.Row{{Text: v.String()}}
+	if !left.isClean() {
+		text, rows = "The VPS itself is not here any more. What is left of it on this computer goes as well.", append(left.there, left.unseen...)
+		if v.IsMain { // nothing says for which VPS it is
+			text += " So does VPS Connect, also when it is for a VPS on another computer."
+		}
+	} else if v.IsMain {
 		text += " This computer also loses its connection to it.\nDomains and the tunnel at Cloudflare stay. It is easier to remove them in the dashboard first than at Cloudflare afterwards."
 	}
-	a.screen.Card("Delete "+v.Name, "", terminal.Row{Text: v.String()})
+	a.screen.Card("Delete "+v.Name, "", rows...)
 	a.screen.Say("This cannot be undone", text)
 	if err := a.agree(); err != nil {
 		return failed(err)
@@ -232,7 +246,7 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 		}
 		after, err := a.clear(ctx, part, part)
 		if err != nil || !after.isClean() {
-			return exitFailed, notGone(after, err)
+			return exitFailed, notGone(after, err, "delete "+filepath.Base(v.Folder)) // another name is gone with the machine
 		}
 		stays = append(stays, after.stays...)
 	}
@@ -244,6 +258,9 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 	chosen, err := a.screen.Choose([]terminal.Option{{Name: "Yes", Detail: "remove VPS Control from this computer"}, {Name: "No", Detail: "I will make another VPS"}})
 	if err != nil || chosen == 1 {
 		return failed(err)
+	}
+	if err := a.machine.obstacles(ctx, ""); err != nil { // until now it was only about the one VPS
+		return exitFailed, fmt.Errorf("The programs and settings stay. %w", err)
 	}
 	traces = a.machine.traces()
 	return a.removeAll(ctx, traces, a.lookWithSign(ctx, stepLook, traces), false)
@@ -269,7 +286,12 @@ func exists(path string) bool {
 }
 
 func isBelow(path, folder string) bool {
-	rel, err := filepath.Rel(realPath(folder), realPath(path))
+	return isInside(realPath(path), realPath(folder))
+}
+
+// isInside only looks at the text.
+func isInside(path, folder string) bool {
+	rel, err := filepath.Rel(folder, path)
 	return err == nil && rel != "." && filepath.IsLocal(rel)
 }
 

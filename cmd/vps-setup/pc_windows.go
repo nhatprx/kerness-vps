@@ -26,9 +26,9 @@ type pc struct {
 	users         hive
 	isElevated    func() bool
 	root          func(letter string) string
-	isPresent     func(letter string) bool      // the drive is connected and unlocked
-	privateDir    func(path, more string) error // see there
-	isOurs        func(folder string) (bool, error)
+	isPresent     func(letter string) bool                                       // the drive is connected and unlocked
+	privateDir    func(path, more string) error                                  // see there
+	isOurs        func(folder string) (this os.FileInfo, isOurs bool, err error) // see there
 	people        func() ([]person, error)
 	service       func(name string) (string, error) // its state, or "" without it
 	isInGroups    func() (bool, error)              // the account of vps-agent
@@ -102,14 +102,14 @@ func (h hive) value(path, name string) (string, error) {
 
 // person has an account on this PC and has signed in at least once.
 type person struct {
-	sid, name string
-	// Folders. The first one is of VPS Connect, and the second one of the launcher in npm.
+	sid, name, home string
+	// More folders. The first one is of VPS Connect, and the second one of the launcher in npm.
 	roaming, cache, temp string
 }
 
 func newPerson(sid, folder string) person {
 	data := filepath.Join(folder, "AppData")
-	return person{sid, filepath.Base(folder), filepath.Join(data, "Roaming", product), filepath.Join(data, "Local", product), filepath.Join(data, "Local", "Temp")}
+	return person{sid, filepath.Base(folder), folder, filepath.Join(data, "Roaming", product), filepath.Join(data, "Local", product), filepath.Join(data, "Local", "Temp")}
 }
 
 const profileList = `SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList`
@@ -290,7 +290,25 @@ func isDeletedAtRestart(file string) (bool, error) {
 	return slices.ContainsFunc(list, func(entry string) bool { return strings.EqualFold(entry, `\??\`+file) }), err
 }
 
-// endProgramsIn ends what runs out of this folder. Windows would not delete it otherwise.
+// realFolder is where path in root really is, which is how Windows names the file of a program that runs.
+func realFolder(root *os.Root, path string) (string, error) {
+	rel, err := filepath.Rel(root.Name(), path)
+	if err != nil {
+		return "", err
+	}
+	folder, err := root.Open(rel)
+	if err != nil {
+		return "", err
+	}
+	defer folder.Close()
+	name := make([]uint16, windows.MAX_LONG_PATH)
+	if _, err := windows.GetFinalPathNameByHandle(windows.Handle(folder.Fd()), &name[0], uint32(len(name)), 0); err != nil {
+		return "", err
+	}
+	return strings.TrimPrefix(windows.UTF16ToString(name), `\\?\`), nil
+}
+
+// endProgramsIn ends what runs out of this folder, see realFolder.
 func endProgramsIn(folder string) error {
 	list, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -319,7 +337,7 @@ func endIfIn(id uint32, folder string) error {
 		return nil // has ended, or is a part of Windows
 	}
 	defer windows.CloseHandle(process)
-	if windows.QueryFullProcessImageName(process, 0, &path[0], &size) != nil || !isBelow(windows.UTF16ToString(path[:size]), folder) {
+	if windows.QueryFullProcessImageName(process, 0, &path[0], &size) != nil || !isInside(windows.UTF16ToString(path[:size]), folder) {
 		return nil
 	}
 	// The same process: its number is not given to another one while there is a handle.

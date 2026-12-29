@@ -60,11 +60,36 @@ type installer struct {
 	powerShell string
 }
 
+type options struct {
+	name           string
+	resume, remove bool
+}
+
+func readOptions(args []string) (options, error) {
+	var o options
+	flags := flag.NewFlagSet("vps-setup", flag.ContinueOnError)
+	flags.StringVar(&o.name, "name", usualName, "name of the virtual machine; with another name it is only a VPS for trying out")
+	flags.BoolVar(&o.resume, "resume", false, "continue after Windows has restarted")
+	flags.BoolVar(&o.remove, "remove", false, "remove the VPS called -name, all of its data and the programs on Windows")
+	if err := flags.Parse(args); err != nil {
+		return o, err // it has said why
+	}
+	if flags.NArg() > 0 { // -remove vps-test would mean the main one
+		err := fmt.Errorf("%q is not an option. The name of a VPS goes after -name", flags.Arg(0))
+		fmt.Fprintln(flags.Output(), err)
+		return o, err
+	}
+	return o, nil
+}
+
 func main() {
-	name := flag.String("name", usualName, "name of the virtual machine; with another name it is only a VPS for trying out")
-	resume := flag.Bool("resume", false, "continue after Windows has restarted")
-	remove := flag.Bool("remove", false, "remove the VPS called -name, all of its data and the programs on Windows")
-	flag.Parse()
+	o, err := readOptions(os.Args[1:])
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	if err != nil {
+		os.Exit(2)
+	}
 	if elevate.IsNeeded() { // started with a double click
 		err := elevate.Again()
 		if err == nil {
@@ -73,7 +98,7 @@ func main() {
 		end(terminal.Open(product), fmt.Errorf("Setup needs administrator rights. Open it again, and press Yes when Windows asks (%w)", err))
 	}
 	screen := terminal.Open(product)
-	end(screen, run(screen, *name, *resume, *remove))
+	end(screen, run(screen, o))
 }
 
 const product = "VPS Control"
@@ -98,18 +123,33 @@ func removeCommand(name string) string {
 	return fmt.Sprintf(`  & "%s" -remove -name %s`, self, name)
 }
 
-func run(screen *terminal.Screen, name string, resume, remove bool) error {
-	if !validName.MatchString(name) {
-		return errors.New("The name can only have small letters, digits and hyphens")
+func run(screen *terminal.Screen, o options) error {
+	if err := checkName(o.name); err != nil {
+		return err
 	}
 	in, err := newInstaller(screen)
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
-	if remove {
-		return in.remove(ctx, plan{Name: name})
+	if o.remove {
+		return in.remove(context.Background(), plan{Name: o.name})
 	}
+	return in.run(context.Background(), o.name, o.resume)
+}
+
+func checkName(name string) error {
+	if !validName.MatchString(name) {
+		return errors.New("The name can only have small letters, digits and hyphens")
+	}
+	// The folder of the VPS would be the keys of another one, see key and driveFile.
+	if strings.HasPrefix(name, "keys-") || strings.HasPrefix(name, "drive-") {
+		return errors.New("The name cannot begin with keys- or drive-")
+	}
+	return nil
+}
+
+func (in installer) run(ctx context.Context, name string, resume bool) error {
+	screen := in.screen
 	screen.Card(product, version, terminal.Row{Text: "Your own server, on this PC."})
 	p := plan{Name: name}
 	saved := filepath.Join(in.dir, "plan.json")

@@ -21,6 +21,8 @@ import (
 	"vps-control/internal/terminal"
 )
 
+var tryAgainAfter = time.Second // tests do not wait that long
+
 const (
 	appsKey       = `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\VPS Control`
 	notRegistered = "VPS Control is not in the list of apps of Windows. To remove it, open this setup again: "
@@ -102,12 +104,7 @@ func (in installer) remove(ctx context.Context, p plan) error {
 				}
 			}
 		}
-		home := in.home(p)
-		if err := errors.Join(patiently(in.folder(p)), os.RemoveAll(in.key(p, "")), in.forgetDrive(p)); err != nil {
-			return err
-		}
-		_ = os.Remove(home) // when it is empty now
-		return nil
+		return in.removeFolder(p)
 	})
 	if err != nil {
 		return err
@@ -138,6 +135,16 @@ func (in installer) remove(ctx context.Context, p plan) error {
 	return nil
 }
 
+// removeFolder forgets the drive last. Without it, another try after a failure would not find the folder.
+func (in installer) removeFolder(p plan) error {
+	home := in.home(p)
+	if err := errors.Join(patiently(in.folder(p)), os.RemoveAll(in.key(p, ""))); err != nil {
+		return err
+	}
+	_ = os.Remove(home) // when it is empty now
+	return in.forgetDrive(p)
+}
+
 // patiently deletes a folder. Hyper-V lets go of a disk a moment after its machine is gone.
 func patiently(folder string) error {
 	for try := 1; ; try++ {
@@ -145,7 +152,7 @@ func patiently(folder string) error {
 		if err == nil || try == 10 {
 			return err
 		}
-		time.Sleep(time.Second)
+		time.Sleep(tryAgainAfter)
 	}
 }
 
@@ -193,13 +200,17 @@ func (in installer) removeOwnFiles() error {
 	if err != nil {
 		return err
 	}
-	files := []string{filepath.Join(folder, "vps-setup.exe")}
-	for _, name := range []string{"ubuntu.img", "plan.json", "hyperv.ps1", "setup.ps1", "vps-setup.exe"} {
-		files = append(files, filepath.Join(in.dir, name))
-	}
 	self, err := os.Executable()
 	if err != nil {
 		return err
+	}
+	return in.removeFilesIn(folder, self)
+}
+
+func (in installer) removeFilesIn(folder, self string) (err error) {
+	files := []string{filepath.Join(folder, "vps-setup.exe")}
+	for _, name := range []string{"ubuntu.img", "plan.json", "hyperv.ps1", "setup.ps1", "vps-setup.exe"} {
+		files = append(files, filepath.Join(in.dir, name))
 	}
 	for _, file := range files {
 		if strings.EqualFold(file, self) {

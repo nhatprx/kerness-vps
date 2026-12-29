@@ -109,15 +109,7 @@ func (in installer) create(ctx context.Context, p plan, f facts, d drive, image 
 	if err := os.WriteFile(in.cd(p), seed.CD, 0o600); err != nil {
 		return err
 	}
-	memory := f.memoryGB()
-	r := request{
-		Action: "create", Name: p.Name, Folder: folder, Image: disk, CD: in.cd(p), Pipe: pipeOf(p), MAC: usualMAC, AutoStart: "Start",
-		CPU: max(2, f.Threads-4), MinGB: 2, StartupGB: min(4, memory/2), MaxGB: max(4, memory-max(8, memory/4)),
-		DiskGB: int(d.Free / gigabyte * 4 / 5),
-	}
-	if p.isTrial() { // leaves enough for the main one
-		r.CPU, r.StartupGB, r.MaxGB, r.DiskGB, r.AutoStart = 2, 2, 4, 40, "Nothing"
-	}
+	r := in.machine(p, f, d, disk)
 	undo := func(err error) error {
 		_ = in.do(ctx, request{Action: "remove", Name: p.Name, Folder: folder}, nil) // err says more
 		return err
@@ -149,6 +141,20 @@ func (in installer) create(ctx context.Context, p plan, f facts, d drive, image 
 	}
 	step.Result(fmt.Sprintf("on drive %s:, up to %d GB", d.Letter, r.DiskGB))
 	return nil
+}
+
+// machine is what the VPS gets of this PC.
+func (in installer) machine(p plan, f facts, d drive, disk string) request {
+	memory := f.memoryGB()
+	r := request{
+		Action: "create", Name: p.Name, Folder: in.folder(p), Image: disk, CD: in.cd(p), Pipe: pipeOf(p), MAC: usualMAC, AutoStart: "Start",
+		CPU: max(2, f.Threads-4), MinGB: 2, StartupGB: min(4, memory/2), MaxGB: max(4, memory-max(8, memory/4)),
+		DiskGB: int(d.Free / gigabyte * 4 / 5),
+	}
+	if p.isTrial() { // leaves enough for the main one
+		r.CPU, r.StartupGB, r.MaxGB, r.DiskGB, r.AutoStart = 2, 2, 4, 40, "Nothing"
+	}
+	return r
 }
 
 func (in installer) cd(p plan) string { return filepath.Join(in.folder(p), "setup.iso") }
@@ -216,7 +222,9 @@ func (in installer) finish(ctx context.Context, p plan, steps *terminal.Steps) e
 // address waits until the VPS is ready, unless an earlier try got that far.
 func (in installer) address(p plan, step *terminal.Step) (netip.Addr, error) {
 	if raw, err := os.ReadFile(in.key(p, addressFile)); err == nil {
-		return netip.ParseAddr(string(raw))
+		if ip, err := netip.ParseAddr(string(raw)); err == nil { // a power cut can leave an empty file
+			return ip, nil
+		}
 	}
 	ip, err := follow(pipeOf(p), step)
 	if err != nil {

@@ -25,15 +25,17 @@ Trên máy Windows, mở **PowerShell** và dán:
 irm https://raw.githubusercontent.com/nhatprx/vps-setup/main/cai.ps1 | iex
 ```
 
+Khi kho [vps-setup](https://github.com/nhatprx/vps-setup) đang để riêng tư thì dòng trên không tải được. Hãy đăng nhập GitHub trong trình duyệt, tải `vps-setup.exe` ở [trang phát hành](https://github.com/nhatprx/vps-setup/releases) rồi bấm đúp. Nếu Windows báo chương trình lạ, chọn *More info*, *Run anyway*.
+
 Bấm **Yes** khi Windows hỏi quyền, đặt mật khẩu dashboard. Windows khởi động lại một lần để bật Hyper-V, sau khi đăng nhập thì bộ cài tự chạy tiếp và mở dashboard khi xong.
 
 **Cần có:** Windows 10 hoặc 11 bản Pro 64-bit, ảo hóa bật trong BIOS, 8 GB RAM, trống 60 GB ở ổ đĩa Windows, máy cắm dây mạng.
 
-Bộ cài tải từ kho [vps-setup](https://github.com/nhatprx/vps-setup), nên kho đó phải công khai lúc cài. Trong đó không có khóa hay mật khẩu nào, tất cả được tạo trên máy của bạn.
+Trong bộ cài và kho đó không có khóa hay mật khẩu nào, tất cả được tạo trên máy của bạn.
 
 | Muốn | Cách làm |
 |---|---|
-| Cập nhật chương trình trên Windows | Chạy lại đúng dòng trên |
+| Cập nhật chương trình trên Windows | Chạy lại đúng dòng trên, hoặc tải và mở `vps-setup.exe` mới |
 | Thử bộ cài mà không đụng VPS chính | Chạy `$env:VPS_SETUP='-name vps-test'` trước, rồi chạy dòng trên |
 | Xóa một VPS và toàn bộ dữ liệu của nó | Chạy `$env:VPS_SETUP='-remove -name vps-test'` trước, rồi chạy dòng trên |
 
@@ -126,9 +128,11 @@ Các lệnh có `sudo` chạy trên VPS.
 
 | Việc | Cách làm |
 |---|---|
-| Cập nhật dashboard sau khi sửa code | Trên Mac: `deploy/deploy.sh vps@vps`. Cần Go 1.27, Node.js 22.18 trở lên và SSH vào VPS (xem dưới). Mật khẩu và dữ liệu được giữ nguyên |
-| Phát hành bộ cài mới | Trên Mac: `deploy/release.sh --publish` |
+| Cập nhật VPS | Trang *Settings*, nút *Update*. Xem phần dưới |
+| Cập nhật VPS khi dashboard hỏng, hoặc thử code chưa phát hành | Trên Mac: `deploy/deploy.sh vps@vps`. Cần Go 1.27, Node.js 22.18 trở lên và SSH vào VPS (xem dưới). Mật khẩu và dữ liệu được giữ nguyên |
+| Phát hành phiên bản mới | Trên Mac: viết điểm mới vào `deploy/notes.txt`, rồi `deploy/release.sh --publish` |
 | Đổi khóa của agent | Trang *Host*: tạo file khóa mới, chép `vps-agent.exe` từ `C:\Program Files\VPS Agent` ra cạnh file đó rồi mở |
+| Xem log cập nhật | `sudo journalctl -u "vps-control-update@*" -u vps-control-recover` |
 | Xem log dashboard | `sudo journalctl -u vps-control -n 50` (thêm `-f` để xem liên tục) |
 | Xem log agent | `C:\Program Files\VPS Agent\agent.log`, cần quyền quản trị viên |
 | Xem log cài đặt lần đầu | `/var/log/vps-setup.log` |
@@ -165,6 +169,19 @@ Lệnh này đặt lại mật khẩu của chủ VPS. Nếu chủ không còn t
 
 Dữ liệu nằm trong `/var/lib/vps-control`: hash mật khẩu, khóa WireGuard, token Telegram và Cloudflare, lịch sử. Không chia sẻ thư mục này.
 
+### Cập nhật
+
+VPS tự xem có phiên bản mới không, 6 giờ một lần, và báo trong *Events*. Nó không tự cài. Khi bạn bấm *Update* ở trang *Settings*:
+
+- Dashboard ngừng, thường chưa tới một phút, rồi bạn đăng nhập lại. Terminal, SSH và Agent Pool đi qua dashboard bị ngắt. Project vẫn chạy.
+- VPS thử phiên bản mới khoảng 10 giây. Nếu nó không chạy, không trả lời, hoặc mất điện giữa chừng, VPS tự quay về phiên bản cũ cùng dữ liệu cũ. Trong lúc thử, dashboard không nhận thay đổi nào, nên không có gì bị mất. Chỉ số liệu và nhật ký của khoảng đó là không giữ lại.
+- Gói phần mềm Ubuntu mà phiên bản mới đã cài thêm thì không bị gỡ khi quay về.
+- `vps-agent` và `vps-connect` không được cập nhật theo cách này. Xem bảng ở phần Cài đặt.
+
+**Khi kho `vps-setup` để riêng tư**, làm một lần: trang *Settings*, *Create deploy key*, chép khóa vào GitHub (kho `vps-setup`, *Settings*, *Deploy keys*, *Add deploy key*, không chọn *Allow write access*), rồi bấm *Check now*. Khóa này chỉ đọc được đúng kho đó và không hết hạn. Nếu kho công khai thì không cần khóa.
+
+**Khóa phát hành**, tạo một lần trên Mac: `go run ./cmd/vps-release key`, rồi commit `internal/update/release.pub`. Khóa bí mật nằm ở `~/.vps-control/release.key`. Hãy sao lưu nó, và không đưa cho ai: ai có nó thì cài được mọi thứ lên VPS. Mất hoặc lộ khóa thì xóa file đó, tạo khóa mới, commit, rồi cập nhật VPS một lần bằng `deploy/deploy.sh`.
+
 ### Gỡ cài đặt
 
 Xóa VPS cùng toàn bộ dữ liệu: xem bảng ở phần Cài đặt, với tên `vps`. Gỡ agent, trong PowerShell quyền quản trị viên: `& "C:\Program Files\VPS Agent\vps-agent.exe" -uninstall`. Gỡ kết nối: `& "$env:APPDATA\VPS Control\vps-connect.exe" uninstall`.
@@ -176,6 +193,7 @@ Xóa VPS cùng toàn bộ dữ liệu: xem bảng ở phần Cài đặt, với 
 - **Agent không mở cổng nào trên Windows.** Khóa của nó chỉ dùng được cho việc của agent, không vào được dashboard. Nó chỉ gửi số liệu của máy, và đổi tài nguyên của đúng một máy ảo trong trần đặt trên Windows. Dù VPS bị chiếm quyền cũng không vượt được trần đó.
 - **File khóa giống chìa khóa nhà:** không gửi qua chat hay đưa lên git. Mất thiết bị thì xóa nó ở trang *Devices*, khóa mất hiệu lực ngay.
 - **Web của project đi qua Cloudflare Tunnel.** `cloudflared` chỉ gọi ra ngoài, chạy bằng user riêng không có quyền gì, và không tới được VPS hay mạng trong nhà. Nó vào project qua một file socket cho từng cổng, nên tường lửa của project vẫn đóng. Ai chiếm được tài khoản Cloudflare của bạn thì đổi được web mà khách thấy, nhưng không vào được mạng nhà.
+- **VPS chỉ tin chữ ký, không tin GitHub.** Phiên bản mới phải được ký bằng khóa trên Mac của bạn, và phải mới hơn bản đang có. Root tự kiểm tra lại mọi thứ. Ai chiếm được kho phát hành cũng không cài được gì lên VPS và không đưa bản cũ trở lại được, nhưng giấu được bản mới. Vì vậy nếu bạn vừa phát hành mà VPS không thấy, hãy kiểm tra kho. Bộ cài cho Windows thì không có chữ ký này: chỉ tải nó từ đúng kho của bạn.
 - **Vào được dashboard bằng tài khoản của chủ gần như có quyền root:** user `vps` chạy dashboard dùng được `sudo` không cần mật khẩu, và nằm trong nhóm `incus-admin` và `docker`. Hãy dùng mật khẩu mạnh.
 - **Project dùng chung nhân Linux với VPS.** Root trong project không phải root của VPS, nhưng ngăn cách này yếu hơn máy ảo thật. Không cho người lạ chạy code trong project, và chỉ cho quyền *Manage* với người bạn tin.
 - Lỗ hổng trong thư viện chỉ được vá khi bạn cập nhật: `go get -u ./... && go mod tidy`, chạy test rồi cài lại. Riêng `cloudflared` thì đổi phiên bản và mã SHA-256 trong `deploy/install.sh`.
@@ -207,6 +225,8 @@ go test ./...
 | `internal/pool` | Đường tới Agent Pool |
 | `internal/domains` | Tên miền của project, qua Cloudflare Tunnel |
 | `internal/cloudflare` | Phần API của Cloudflare dùng chung |
+| `internal/update`, `cmd/vps-release` | Cập nhật VPS và quay về khi hỏng; ký phiên bản mới. `install.sh` cài thêm file nào thì file đó phải có trong danh sách ở `apply.go` |
+| `internal/github` | Đọc một kho trên GitHub bằng deploy key |
 | `internal/dyndns` | Ghi IP mới vào tên miền trên Cloudflare |
 | `internal/system`, `internal/monitor`, `internal/store` | Đọc và điều khiển Linux, cảnh báo, SQLite |
 | `web/` | Giao diện React |

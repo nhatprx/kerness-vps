@@ -29,7 +29,7 @@ export function UpdatePanel() {
   const change = (path: string, method: string) => run(async () => { await api(`/update${path}`, method); await reload() })
   const askUpdate = (version: string) => setConfirmation({
     title: `Update to ${version}?`, button: 'Update',
-    text: 'The dashboard stops for up to a minute, and you sign in again afterwards. Open terminals close, and SSH and Agent Pool connections from your devices break off. '
+    text: 'The dashboard stops, usually for less than a minute, and you sign in again afterwards. Open terminals close, and SSH and Agent Pool connections from your devices break off. '
       + 'Projects keep running. Their websites can pause for a few seconds. '
       + `If the new version does not work, the VPS goes back to ${current || 'the old one'} by itself. You cannot change anything in the dashboard until it is finished.`,
     action: async () => { await api('/update', 'POST', { version }); await reload() },
@@ -82,12 +82,13 @@ export function UpdatePanel() {
 
 function Progress({ run, isRunning, isAway }: { run: UpdateRun; isRunning: boolean; isAway: boolean }) {
   const { stage, version, from, error, at } = run
+  const reason = error && `${error.replace(/\.$/, '')}.`
   if (isRunning) return <Notice tone="info">Updating to {version}. {isAway ? 'The dashboard is starting again…' : PROGRESS[stage]}</Notice>
   const when = dateTime(at)
   switch (stage) {
     case 'done': return <p className="text-mini text-text-muted">Updated from {from} to {version} on {when}.</p>
-    case 'undone': return <Notice tone="danger">The update to {version} on {when} did not work, so the VPS went back to {from}. {error}</Notice>
-    case 'refused': return <Notice tone="warning">The update to {version} on {when} did not start, and nothing was changed. {error}</Notice>
+    case 'undone': return <Notice tone="danger">The update to {version} on {when} did not work, so the VPS went back to {from}. {reason}</Notice>
+    case 'refused': return <Notice tone="warning">The update to {version} on {when} did not start, and nothing was changed. {reason}</Notice>
     default: return <Notice tone="danger">The update to {version} on {when} did not end. The log of vps-control-update on the Services page says why.</Notice>
   }
 }

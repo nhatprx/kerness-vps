@@ -6,6 +6,8 @@ Biến một máy Windows thành nơi chạy VPS Linux có dashboard riêng. M�
 irm https://raw.githubusercontent.com/nhatprx/vps-setup/main/cai.ps1 | iex
 ```
 
+Nếu dòng trên không tải được vì kho này đang để riêng tư: tải `vps-setup.exe` ở mục *Releases* rồi bấm đúp.
+
 Bấm **Yes** khi Windows hỏi quyền, rồi đặt mật khẩu cho dashboard. Windows khởi động lại một lần để bật Hyper-V, sau khi đăng nhập thì bộ cài tự chạy tiếp. Chạy lại dòng này khi đã cài xong sẽ cập nhật các chương trình trên Windows.
 
 **Cần có:** Windows 10 hoặc 11 bản Pro 64-bit, ảo hóa bật trong BIOS, 8 GB RAM, trống 60 GB ở ổ đĩa Windows, máy cắm dây mạng.

@@ -159,8 +159,10 @@ func (r root) apply(ctx context.Context, version string) error {
 
 func (r root) replaceDashboard(ctx context.Context, version, user string, enter func(Stage) error) error {
 	install := func(what string) error {
-		_, err := r.run(ctx, "sh", r.folder("work", "install.sh"), user, what)
-		return err
+		if _, err := r.run(ctx, "sh", r.folder("work", "install.sh"), user, what); err != nil {
+			return fmt.Errorf("The installation failed: %w", err)
+		}
+		return nil
 	}
 	for _, step := range []func() error{
 		func() error { return enter(Installing) },

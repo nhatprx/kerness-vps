@@ -28,8 +28,10 @@ const GROUPS = [
 
 export type Page = (typeof GROUPS)[number]['pages'][number]
 
-export const groupsFor = (isOwner: boolean) =>
-  GROUPS.map(({ name, pages }) => ({ name, pages: (pages as readonly Page[]).filter(page => isOwner || 'forMembers' in page) })).filter(({ pages }) => pages.length > 0)
+/** Without `hasPool` the page Agent Pool is left out, for a version that comes without it. */
+export const groupsFor = (isOwner: boolean, hasPool = true) =>
+  GROUPS.map(({ name, pages }) => ({ name, pages: (pages as readonly Page[]).filter(page => (isOwner || 'forMembers' in page) && (hasPool || page.id !== 'pool')) }))
+    .filter(({ pages }) => pages.length > 0)
 
 /** `project` is set for the terminal of a project, at `#terminal/NAME`, and `site` for one site, at `#sites/NAME`. */
 export interface Route { page: Page; project: string | null; site: string | null }

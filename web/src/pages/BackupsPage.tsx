@@ -101,7 +101,7 @@ export function BackupsPage() {
           ]} />
         <p className="shrink-0 text-micro text-text-muted">
           A running database is saved as if the power had gone out at that moment. PostgreSQL, MySQL and SQLite recover from that by themselves when they start.
-          Not included: the built files of sites, which are built again, and Agent Pool, because two places with the same sign-ins lock each other out. Sign in there again on a new VPS.
+          Not included: the connection to Cloudflare, and the built files of sites, which are built again.
         </p>
       </>}
       {tab === 'place' && <OutsidePlace place={place} days={settings.copyDays} isPending={isPending} onSetUp={() => setOpen('place')} onShowPassword={showPassword}
@@ -138,5 +138,5 @@ const days = (count: number) => `${num(count)} day${count === 1 ? '' : 's'}`
 
 function describe({ kind, name, exists }: BackupItem) {
   if (kind === 'project') return exists ? 'Project' : 'Deleted project'
-  return name === 'dashboard' ? 'Settings, people, devices, domains and sites' : 'All buckets, files and keys'
+  return { dashboard: 'Settings, people, devices, domains and sites', pool: 'Accounts, device keys and settings' }[name] ?? 'All buckets, files and keys'
 }

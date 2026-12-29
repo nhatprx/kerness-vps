@@ -55,6 +55,7 @@ const (
 	keyDynDNS        = "dyndns"
 	keyDomains       = "domains"
 	keyPool          = "pool"
+	keyStorage       = "storage"
 	keyPeople        = "people"
 )
 
@@ -227,6 +228,10 @@ func (s *Store) SetDomains(value any) error { return s.save(keyDomains, value) }
 // Pool holds where Agent Pool comes from.
 func (s *Store) Pool(value any) error    { return s.load(keyPool, value) }
 func (s *Store) SetPool(value any) error { return s.save(keyPool, value) }
+
+// Storage holds the access keys that Storage has paused.
+func (s *Store) Storage(value any) error    { return s.load(keyStorage, value) }
+func (s *Store) SetStorage(value any) error { return s.save(keyStorage, value) }
 
 // People holds the members and the hashes of their passwords.
 func (s *Store) People(value any) error    { return s.load(keyPeople, value) }

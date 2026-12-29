@@ -28,6 +28,7 @@ import (
 	"vps-control/internal/poolsetup"
 	"vps-control/internal/project"
 	"vps-control/internal/server"
+	"vps-control/internal/storage"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
 	"vps-control/internal/tunnel"
@@ -194,6 +195,12 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	files, err := storage.New(st, projects, storage.Garage{
+		Token: filepath.Join(dir, storage.TokenFile), Program: storage.Program, Admin: storage.AdminSocket, Act: machine.ServiceAction,
+	}, notice)
+	if err != nil {
+		return err
+	}
 	people, err := accounts.New(st, cfg.PasswordHash, func(hash string) error {
 		cfg.PasswordHash = hash
 		return config.Save(dir, cfg)
@@ -203,7 +210,7 @@ func serve(ctx context.Context, dir string) error {
 	}
 	mon = monitor.New(name, st, machine, windows)
 	sites := server.New(ctx, server.Parts{
-		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs,
+		Network: tun, Machine: machine, Projects: projects, Windows: windows, DynDNS: names, Domains: webs, Storage: files,
 		Pool: agentPool, PoolSetup: poolSetup, Store: st, Monitor: mon, Accounts: people, UI: ui,
 	})
 	monitoring := make(chan struct{})
@@ -211,6 +218,7 @@ func serve(ctx context.Context, dir string) error {
 	go names.Run(ctx)
 	go webs.Run(ctx)
 	go poolSetup.Run(ctx)
+	go files.Run(ctx)
 	go func() {
 		if err := tun.ServeSSH("127.0.0.1:22"); ctx.Err() == nil {
 			log.Printf("SSH qua WireGuard dừng: %v", err)

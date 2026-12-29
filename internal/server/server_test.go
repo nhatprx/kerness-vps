@@ -187,6 +187,9 @@ func (f fakeProjects) Start(_ context.Context, name string) error   { return f.r
 func (f fakeProjects) Stop(_ context.Context, name string) error    { return f.record("stop", name) }
 func (f fakeProjects) Restart(_ context.Context, name string) error { return f.record("restart", name) }
 func (f fakeProjects) Delete(_ context.Context, name string) error  { return f.record("delete", name) }
+func (f fakeProjects) SetStorage(_ context.Context, name string, on bool) error {
+	return f.record("storage of", name, on)
+}
 func (f fakeProjects) Shell(_ context.Context, name string) ([]string, error) {
 	return []string{"sh", "-c", "echo shell of " + name + "; cat"}, nil
 }
@@ -236,7 +239,7 @@ func newHandler(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.server = build(ctx, Parts{
-		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, PoolSetup: fakeSetup{f.machine}, Domains: fakeDomains{f.machine},
+		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{}, Pool: f.pool, PoolSetup: fakeSetup{f.machine}, Domains: fakeDomains{f.machine}, Storage: fakeStorage{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, UI: ui,
 	})
 	f.sites = f.server.sites()
@@ -754,7 +757,7 @@ func TestDomains(t *testing.T) {
 	f.expect(200, "PUT", "/api/projects/shop/domains/shop.example.com", `{"port":3000,"token":"a-secret-token"}`)
 	f.expect(200, "DELETE", "/api/projects/shop/domains/shop.example.com", "")
 	f.expect(200, "DELETE", "/api/domains", "")
-	want := []string{"domain {shop.example.com shop 3000}\n", "remove domain shop shop.example.com\n", "disconnect\n"}
+	want := []string{"domain {shop.example.com shop 3000 false}\n", "remove domain shop shop.example.com\n", "disconnect\n"}
 	if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
 		t.Errorf("did %q, want %q", got, want)
 	}

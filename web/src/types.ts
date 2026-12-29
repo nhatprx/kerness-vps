@@ -56,6 +56,8 @@ export interface Project {
   limits: ProjectLimits
   /** null while it is not running. */
   usage: ProjectUsage | null
+  /** Whether it can reach Storage. */
+  storage: boolean
 }
 export interface ProjectLimits { cpu: number; memoryGB: number; diskGB: number }
 /** cpu is a percentage of the project's own limit. memory and disk are bytes. disk is null until it is known. */
@@ -68,8 +70,23 @@ export interface ProjectList {
 }
 
 /** A domain name that leads to a port of a project. */
-export interface Domain { name: string; project: string; port: number }
+export interface Domain { name: string; project: string; port: number; /** It leads to Storage, and to no project. */ storage?: boolean }
 export interface DomainState { domains: Domain[]; hasToken: boolean; connected: boolean; error: string | null }
+
+export type StorageRight = 'read' | 'write'
+/** Rights by the name of the bucket. */
+export type StorageRights = Record<string, StorageRight>
+export interface Bucket { name: string; createdAt: number; bytes: number; objects: number; limitGB: number; origins: string[] }
+export interface StorageKey { id: string; name: string; createdAt: number; rights: StorageRights }
+export interface StorageState {
+  buckets: Bucket[]
+  keys: StorageKey[]
+  /** How much can still be promised to buckets. */
+  roomGB: number
+  /** No app can write, because the disk is nearly full. */
+  paused: boolean
+  region: string
+}
 
 /** temperature is in degrees Celsius, and null when Windows does not know it. memUsed includes what the VPS holds. */
 export interface Machine {

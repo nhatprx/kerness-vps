@@ -11,6 +11,7 @@ import { PoolPage } from '../pages/PoolPage.tsx'
 import { ProjectsPage } from '../pages/ProjectsPage.tsx'
 import { ServicesPage } from '../pages/ServicesPage.tsx'
 import { SettingsPage } from '../pages/SettingsPage.tsx'
+import { StoragePage } from '../pages/StoragePage.tsx'
 import { TerminalPage } from '../pages/TerminalPage.tsx'
 import type { Me, Snapshot } from '../types.ts'
 import { IconButton } from '../ui/IconButton.tsx'
@@ -30,6 +31,7 @@ function pageOf({ page, project }: Route, snap: Snapshot, me: Me): ReactNode {
   switch (page.id) {
     case 'overview': return <OverviewPage snap={snap} />
     case 'projects': return <ProjectsPage me={me} />
+    case 'storage': return <StoragePage />
     case 'host': return <HostPage machine={snap.machine} />
     case 'terminal': return <TerminalPage key={project} project={project} />
     case 'docker': return <DockerPage />

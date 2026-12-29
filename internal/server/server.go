@@ -66,6 +66,7 @@ type Parts struct {
 	Pool      Pool
 	PoolSetup PoolSetup
 	Domains   Domains
+	Storage   Storage
 	Store     *store.Store
 	Monitor   *monitor.Monitor
 	UI        fs.FS
@@ -136,9 +137,19 @@ func (s *server) routes() *router {
 	private.handle("POST /api/projects/{project}/state", onProject(accounts.Manage), api(s.setProjectState))
 	private.handle("DELETE /api/projects/{project}", ownerOnly, api(s.deleteProject))
 	private.handle("GET /api/domains", anyMember, api(s.domains))
-	private.handle("PUT /api/projects/{project}/domains/{domain}", onProject(accounts.Manage), api(s.setDomain))
-	private.handle("DELETE /api/projects/{project}/domains/{domain}", onProject(accounts.Manage), api(s.removeDomain))
+	private.handle("PUT /api/projects/{project}/domains/{domain}", ownerOnly, api(s.setDomain)) // a name of the owner's in wrong hands could host a fake page
+	private.handle("DELETE /api/projects/{project}/domains/{domain}", ownerOnly, api(s.removeDomain))
 	private.handle("DELETE /api/domains", ownerOnly, api(s.disconnectDomains))
+	private.handle("GET /api/storage", ownerOnly, api(s.storage))
+	private.handle("POST /api/storage/buckets", ownerOnly, api(s.createBucket))
+	private.handle("PUT /api/storage/buckets/{name}", ownerOnly, api(s.configureBucket))
+	private.handle("DELETE /api/storage/buckets/{name}", ownerOnly, api(s.deleteBucket))
+	private.handle("POST /api/storage/keys", ownerOnly, api(s.createStorageKey))
+	private.handle("PUT /api/storage/keys/{id}", ownerOnly, api(s.setStorageRights))
+	private.handle("DELETE /api/storage/keys/{id}", ownerOnly, api(s.deleteStorageKey))
+	private.handle("PUT /api/storage/domains/{domain}", ownerOnly, api(s.setStorageDomain))
+	private.handle("DELETE /api/storage/domains/{domain}", ownerOnly, api(s.removeStorageDomain))
+	private.handle("PUT /api/projects/{project}/storage", ownerOnly, api(s.setProjectStorage))
 	private.handle("GET /api/host", ownerOnly, api(s.hostState))
 	private.handle("PUT /api/host", ownerOnly, api(s.configureHost))
 	private.handle("POST /api/host/agent", ownerOnly, api(s.replaceAgent))

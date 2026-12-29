@@ -20,12 +20,10 @@ import (
 	"time"
 	"unicode"
 
+	"vps-control/internal/release"
 	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
 )
-
-// version is set when a release is built. It is empty in a build for development.
-var version string
 
 const usage = `This is how to use it:
   vps-connect connect KEY_FILE.conf            run in the background, always
@@ -58,7 +56,7 @@ func main() {
 	if len(args) == 1 {
 		switch args[0] {
 		case "version":
-			fmt.Println(cmp.Or(version, "development"))
+			fmt.Println(cmp.Or(release.Version, "development"))
 			return
 		case "help", "-h", "--help":
 			fmt.Println(usage)
@@ -197,7 +195,7 @@ func update(ctx context.Context, screen *terminal.Screen) error {
 // installAndOpen keeps the key under this name, if it can.
 func installAndOpen(ctx context.Context, screen *terminal.Screen, keyFile, name string) error {
 	const installing, connecting = "Install VPS Connect", "Connect to your VPS"
-	screen.Card("VPS Connect", version, terminal.Row{Text: "Opens the dashboard of your VPS on this computer."})
+	screen.Card("VPS Connect", release.Version, terminal.Row{Text: "Opens the dashboard of your VPS on this computer."})
 	steps := screen.Steps(installing, connecting)
 	defer steps.End()
 	var installed string

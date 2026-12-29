@@ -22,6 +22,12 @@ CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER CAP_FS
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 NoNewPrivileges=yes
 ProtectSystem=strict
+# "strict" leaves /dev writable. Mounting needs /dev/zfs, and projects that come back may have device files, which are
+# made (m) but never opened.
+DevicePolicy=closed
+DeviceAllow=/dev/zfs rw
+DeviceAllow=char-* m
+DeviceAllow=block-* m
 ReadWritePaths=-/var/lib/vps-control-storage
 ProtectHome=yes
 PrivateTmp=yes

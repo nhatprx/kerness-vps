@@ -192,8 +192,9 @@ func (v *supervisor) startWith(ctx context.Context, share Share) error {
 			v.failed(err)
 			return err
 		}
-		words := &v.vm.words
+		words := &v.vm.words // lives forgets a virtual machine that has ended
 		if err = v.lives(ctx, v.settle); err == nil {
+			words.live()
 			log.Printf("The VPS runs, with %s", share)
 			v.tell(Running, nil)
 			return nil
@@ -239,11 +240,12 @@ func (v *supervisor) endOld(ctx context.Context) error {
 	}
 }
 
+// old finds them by the disk alone, because on some systems QEMU is started by a script.
 func (v *supervisor) old() ([]int, error) {
 	all, err := processes()
 	var old []int
 	for pid, command := range all {
-		if strings.HasPrefix(command, v.Hypervisor+" ") && strings.Contains(command+" ", " "+v.h.disk(v.Settings)+" ") {
+		if strings.Contains(command+" ", " "+v.h.disk(v.Settings)+" ") {
 			old = append(old, pid)
 		}
 	}
@@ -322,7 +324,7 @@ func (v *supervisor) boot(share Share) error {
 		if err == nil {
 			m.why = errors.New("The VPS was shut down")
 		} else {
-			m.why = errors.New(strings.TrimSpace(fmt.Sprintf("The virtual machine ended: %v. %s", err, m.words.String())))
+			m.why = errors.New(strings.TrimSuffix(fmt.Sprintf("The virtual machine ended, %v: %s", err, m.words.String()), ": "))
 		}
 	}()
 	v.vm = m
@@ -476,10 +478,12 @@ func pause(ctx context.Context, d time.Duration) {
 	}
 }
 
-// words passes on what the hypervisor says to the log, and keeps the end of it, because that is the reason when it fails.
+// words is what the hypervisor says. The end of it is the reason when it fails. Once the VPS runs it also goes to the log;
+// before, that would only say the same thing again for each try.
 type words struct {
-	mu   sync.Mutex
-	text []byte
+	mu     sync.Mutex
+	text   []byte
+	isLive bool
 }
 
 func (w *words) Write(b []byte) (int, error) {
@@ -487,8 +491,17 @@ func (w *words) Write(b []byte) (int, error) {
 	defer w.mu.Unlock()
 	w.text = append(w.text, b...)
 	w.text = w.text[max(0, len(w.text)-1000):]
-	_, _ = log.Writer().Write(b)
+	if w.isLive {
+		_, _ = log.Writer().Write(b)
+	}
 	return len(b), nil
+}
+
+func (w *words) live() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, _ = log.Writer().Write(w.text)
+	w.isLive = true
 }
 
 func (w *words) String() string {

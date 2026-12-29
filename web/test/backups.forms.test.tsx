@@ -123,6 +123,24 @@ test('the password has to be typed back, and a wrong one is refused', async () =
   ])
 })
 
+test('a place that has backups already waits for the owner, who can start new ones', async () => {
+  let isWaiting = true
+  const sent = await open({
+    'GET /backups': () => ({ ...state, place: { ...place, waiting: isWaiting } }),
+    'POST /backups/place/start': () => { isWaiting = false; return { ok: true } },
+  })
+  screen.getByText('Waiting for you')
+  click('Choose')
+  button('Restore everything')
+  click('Start new backups here')
+  dialog('Start new backups here?')
+  expect(sent()).toEqual([])
+  click('Start')
+  await waitFor(() => expect(screen.queryByText('Waiting for you')).toBeNull())
+  expect(screen.queryByRole('button', { name: 'Start new backups here' })).toBeNull()
+  expect(sent()).toEqual([{ method: 'POST', path: '/backups/place/start', body: undefined }])
+})
+
 test('Test asks the server, is blocked meanwhile, and says why it failed', async () => {
   const wait = held(undefined)
   const sent = await open({ 'POST /backups/place/test': async () => { await wait.answer(); return refuse(502, 'No route to the bucket')() } })

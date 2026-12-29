@@ -26,6 +26,8 @@ The code in this repository: the programs in `cmd/` and `internal/`, the dashboa
 The section [Security](README.md#security) of the README says what the design protects, and where its limits are. These limits are known, so they are not vulnerabilities by themselves:
 
 - The owner's account is as strong as root.
+- A program at another port of `localhost`, or somebody else on the same computer, can get at the sign-in under the conditions that the README describes.
+- A phone uses plain HTTP inside the tunnel, so signing in while WireGuard is off is not safe.
 - Projects share the Linux kernel with the VPS, so do not let strangers run code in a project.
 - `vps-setup.exe` has no code signature.
 - Somebody who takes over your Cloudflare account can change what visitors see, and somebody who takes over the release repository can hide a version.

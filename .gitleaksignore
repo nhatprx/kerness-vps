@@ -4,3 +4,8 @@ agent-pool/test/support/api-world.mjs:generic-api-key:101
 agent-pool/test/support/bot-world.mjs:generic-api-key:21
 agent-pool/test/support/world.mjs:generic-api-key:34
 agent-pool/test/telegram-quota.test.mjs:generic-api-key:306
+e2e/tests/cloudflare.spec.ts:generic-api-key:27
+# IDs of permissions at Cloudflare. They are the same for everybody, and public.
+internal/cloudflare/oauth.go:generic-api-key:43
+internal/cloudflare/oauth.go:generic-api-key:44
+internal/cloudflare/oauth.go:generic-api-key:45

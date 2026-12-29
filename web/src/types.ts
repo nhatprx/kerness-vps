@@ -1,0 +1,111 @@
+// The JSON that the server sends. The Go structs named after each type are the source.
+
+export interface GuestMetrics {
+  hostname: string
+  os: string
+  cpu: number
+  cores: number
+  load: number[]
+  memTotal: number
+  memUsed: number
+  swapTotal: number
+  swapUsed: number
+  diskTotal: number
+  diskUsed: number
+  rx: number
+  tx: number
+  uptimeSec: number
+}
+export interface SiteStatus { url: string; ok: boolean | null; status: number | null; latencyMs: number | null; error: string | null; checkedAt: number | null }
+export interface EventRow { id: number; ts: number; kind: 'action' | 'alert' | 'recovery' | 'auth'; message: string; ok: boolean }
+
+export interface Snapshot {
+  ts: number
+  vmName: string
+  guest: GuestMetrics | null
+  guestError: string | null
+  /** The Windows machine that runs the VPS. null while its agent is not connected. */
+  machine: Machine | null
+  sites: SiteStatus[]
+  activeAlerts: string[]
+  lastEvent: EventRow | null
+}
+
+export interface HistoryPoint { ts: number; cpu: number | null; mem: number | null; disk: number | null; rx: number | null; tx: number | null }
+export type HistoryRange = '1h' | '24h' | '7d'
+
+export type PowerAction = 'shutdown' | 'restart'
+export type Verb = 'start' | 'stop' | 'restart'
+
+/** A project is one Incus instance with its own network. */
+export interface Project {
+  name: string
+  state: 'running' | 'stopped' | 'other'
+  /** What is being done to it right now, such as "Đang tạo". No other action is accepted meanwhile. */
+  busy: string | null
+  image: string
+  ip: string | null
+  createdAt: number
+  limits: ProjectLimits
+  /** null while it is not running. */
+  usage: ProjectUsage | null
+}
+export interface ProjectLimits { cpu: number; memoryGB: number; diskGB: number }
+/** cpu is a percentage of the project's own limit. memory and disk are bytes. disk is null until it is known. */
+export interface ProjectUsage { cpu: number; memory: number; disk: number | null }
+export interface ProjectList {
+  projects: Project[]
+  /** What one project may be given at most, and the images it can start from. diskFreeGB is what the pool has left. */
+  capacity: { cpu: number; memoryGB: number; diskGB: number; diskFreeGB: number }
+  images: { id: string; label: string }[]
+}
+
+/** temperature is in degrees Celsius, and null when Windows does not know it. memUsed includes what the VPS holds. */
+export interface Machine {
+  cpu: number
+  memTotal: number
+  memUsed: number
+  temperature: number | null
+  disks: { name: string; total: number; used: number }[]
+}
+
+/** The Windows machine that runs the VPS, as told by its agent. */
+export interface Host { connected: boolean; status: HostStatus | null }
+export interface HostStatus {
+  vmName: string
+  cpu: number
+  /** false: the VPS holds all its memory, and Windows never gets any back. */
+  dynamicMemory: boolean
+  minGB: number
+  maxGB: number
+  /** Bytes that the VPS holds right now. */
+  memoryAssigned: number
+  hostCPU: number
+  hostMemory: number
+  /** The most that the agent accepts. */
+  limitCPU: number
+  limitMemoryGB: number
+}
+export interface HostConfig { cpu: number; minGB: number; maxGB: number }
+
+export interface Device { name: string; ip: string; agent: boolean; current: boolean; online: boolean; lastSeen: number | null; createdAt: number }
+export interface Container { id: string; name: string; image: string; state: string; status: string; ports: string; cpu: string | null; mem: string | null }
+export interface Service { name: string; active: string; sub: string; description: string }
+export interface Process { pid: number; user: string; cpu: number; mem: number; rss: number; command: string }
+
+export interface Settings {
+  cpuPercent: number
+  memPercent: number
+  diskPercent: number
+  sustainMinutes: number
+  telegramChatId: string
+  sites: string[]
+}
+export interface SettingsView extends Settings { hasTelegramToken: boolean }
+
+export interface DynDNS {
+  name: string
+  hasToken: boolean
+  ip: string
+  error: string | null
+}

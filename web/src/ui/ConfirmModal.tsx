@@ -1,0 +1,28 @@
+import { useState } from 'react'
+import { LabelledField } from './LabelledField.tsx'
+import { Modal } from './Modal.tsx'
+import { useAction } from './useAction.ts'
+
+export interface Confirmation {
+  title: string
+  text: string
+  button: string
+  isDanger?: boolean
+  /** Has to be typed first. For what cannot be undone. */
+  typeName?: string
+  action: () => Promise<unknown>
+}
+
+/** Stays open when the action fails, so it can be tried again. */
+export function ConfirmModal({ confirmation, onClose }: { confirmation: Confirmation; onClose: () => void }) {
+  const { title, text, button, isDanger, typeName, action } = confirmation
+  const [typed, setTyped] = useState('')
+  const { isPending, run } = useAction()
+  const submit = async () => { if (await run(action)) onClose() }
+  return (
+    <Modal title={title} submitLabel={button} isDanger={isDanger} isPending={isPending || (!!typeName && typed !== typeName)} onSubmit={submit} onClose={onClose}>
+      <p>{text}</p>
+      {typeName && <LabelledField label={`Gõ "${typeName}" để xác nhận`} autoComplete="off" autoCapitalize="none" spellCheck={false} value={typed} onChange={e => setTyped(e.target.value)} />}
+    </Modal>
+  )
+}

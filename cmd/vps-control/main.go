@@ -1,0 +1,195 @@
+// Command vps-control is a dashboard for the Linux machine it runs on, reachable only through its own WireGuard tunnel.
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"vps-control/internal/config"
+	"vps-control/internal/dyndns"
+	"vps-control/internal/host"
+	"vps-control/internal/monitor"
+	"vps-control/internal/project"
+	"vps-control/internal/server"
+	"vps-control/internal/store"
+	"vps-control/internal/system"
+	"vps-control/internal/tunnel"
+	"vps-control/web"
+)
+
+func main() {
+	log.SetFlags(0) // journald adds timestamps
+	dir := flag.String("data", "/var/lib/vps-control", "thư mục dữ liệu")
+	flag.Usage = func() {
+		fmt.Fprintf(flag.CommandLine.Output(), "Cách dùng: %s [tùy chọn] setup|serve\n", os.Args[0])
+		flag.PrintDefaults()
+	}
+	flag.Parse()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var err error
+	switch flag.Arg(0) {
+	case "setup":
+		err = setup(*dir)
+	case "serve":
+		err = serve(ctx, *dir)
+	default:
+		flag.Usage()
+		os.Exit(2)
+	}
+	if err != nil {
+		log.Fatalf("Lỗi: %v", err)
+	}
+}
+
+// firstKey is the key file that setup makes when there is no device yet. A VPS from vps-setup has some already.
+const firstKey = "first-device.conf"
+
+func setup(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	current, _ := config.Load(dir) // empty on first use
+	state, err := tunnel.LoadState(dir)
+	if err != nil {
+		return err
+	}
+	password, err := config.AskPassword(current.PasswordHash != "")
+	if err != nil {
+		return err
+	}
+	if err := askEndpoint(state); err != nil {
+		return err
+	}
+	if len(state.Peers) == 0 {
+		file, err := state.AddDevice("first")
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, firstKey), []byte(file), 0o600); err != nil {
+			return err
+		}
+	}
+	if err := state.Save(); err != nil {
+		return err
+	}
+	if password != "" {
+		current.PasswordHash = config.HashPassword(password)
+	}
+	return config.Save(dir, current)
+}
+
+func askEndpoint(state *tunnel.State) error {
+	in := bufio.NewScanner(os.Stdin)
+	for {
+		fmt.Printf("Địa chỉ để thiết bị gọi tới VPS, IP hoặc tên miền, nhiều địa chỉ thì cách nhau bằng dấu phẩy [%s]: ", state.Endpoint)
+		if !in.Scan() {
+			return errors.Join(errors.New("chưa nhập địa chỉ"), in.Err())
+		}
+		answer := strings.TrimSpace(in.Text())
+		if answer == "" && state.Endpoint != "" {
+			return nil
+		}
+		err := state.SetEndpoint(answer)
+		if err == nil {
+			return nil
+		}
+		fmt.Printf("  Lỗi: %v\n", err)
+	}
+}
+
+func serve(ctx context.Context, dir string) error {
+	cfg, err := config.Load(dir)
+	if err != nil {
+		return err
+	}
+	st, err := store.Open(filepath.Join(dir, "dashboard.db"))
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	ui, err := fs.Sub(web.Dist, "dist")
+	if err != nil {
+		return err
+	}
+	name, err := os.Hostname()
+	if err != nil {
+		return err
+	}
+	state, err := tunnel.LoadState(dir)
+	if err != nil {
+		return err
+	}
+	tun, err := tunnel.Listen(state, tunnel.Port)
+	if err != nil {
+		return err
+	}
+	defer tun.Close()
+	listener, err := tun.HTTP()
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	var mon *monitor.Monitor
+	notice := func(message string, ok bool) {
+		kind := store.Action
+		if !ok { // nobody is waiting for the answer any more, so it has to draw attention itself
+			kind = store.Alert
+		}
+		mon.Event(kind, message, ok)
+	}
+	windows, err := host.NewHub(st, notice)
+	if err != nil {
+		return err
+	}
+	names, err := dyndns.New(st, tun, notice)
+	if err != nil {
+		return err
+	}
+	machine := system.New(windows.MemoryCeiling)
+	mon = monitor.New(name, st, machine, windows)
+	srv := &http.Server{
+		Handler: server.New(ctx, server.Parts{
+			Network: tun, Machine: machine, Projects: project.New(project.Socket, machine.MemoryTotal), Windows: windows, DynDNS: names,
+			Store: st, Monitor: mon, PasswordHash: cfg.PasswordHash, UI: ui,
+		}),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+	monitoring := make(chan struct{})
+	go func() { defer close(monitoring); mon.Run(ctx) }()
+	go names.Run(ctx)
+	go func() {
+		if err := tun.ServeSSH("127.0.0.1:22"); ctx.Err() == nil {
+			log.Printf("SSH qua WireGuard dừng: %v", err)
+		}
+	}()
+	context.AfterFunc(ctx, func() {
+		deadline, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(deadline)
+	})
+	log.Printf("Đang chờ thiết bị ở cổng UDP %d", tunnel.Port)
+	err = srv.Serve(listener)
+	stop()
+	<-monitoring
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}

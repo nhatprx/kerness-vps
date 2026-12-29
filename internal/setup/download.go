@@ -1,0 +1,132 @@
+package setup
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+const (
+	imageDir  = "https://cloud-images.ubuntu.com/releases/26.04/release/"
+	imageFile = "ubuntu-26.04-server-cloudimg-amd64.img"
+
+	attempts = 4
+	stalled  = time.Minute
+)
+
+// Download fetches Ubuntu from its makers and compares it with the checksum they publish.
+func Download(ctx context.Context, path string, progress func(done, total int64)) error {
+	want, err := checksum(ctx, imageDir+"SHA256SUMS", imageFile)
+	if err != nil {
+		return err
+	}
+	if got, err := hashFile(path); err == nil && got == want {
+		return nil // from an earlier try
+	}
+	for range attempts {
+		if err = fetch(ctx, imageDir+imageFile, path, progress); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("tải Ubuntu: %w", err)
+	}
+	got, err := hashFile(path)
+	if err != nil {
+		return err
+	}
+	if got != want {
+		return errors.Join(errors.New("file Ubuntu tải về không khớp mã kiểm tra. Hãy chạy lại"), os.Remove(path))
+	}
+	return nil
+}
+
+func get(ctx context.Context, url string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode != http.StatusOK {
+		res.Body.Close()
+		return nil, fmt.Errorf("%s trả lời %d", req.URL.Host, res.StatusCode)
+	}
+	return res, nil
+}
+
+func checksum(ctx context.Context, url, file string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, stalled)
+	defer cancel()
+	res, err := get(ctx, url)
+	if err != nil {
+		return "", fmt.Errorf("tải mã kiểm tra của Ubuntu: %w", err)
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(res.Body, megabyte))
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.Lines(string(raw)) {
+		if sum, name, ok := strings.Cut(strings.TrimSpace(line), " *"); ok && name == file && len(sum) == 2*sha256.Size {
+			return sum, nil
+		}
+	}
+	return "", errors.New("không thấy mã kiểm tra của " + file)
+}
+
+func fetch(ctx context.Context, url, path string, progress func(done, total int64)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	res, err := get(ctx, url)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	file, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	timeout := time.AfterFunc(stalled, cancel) // a connection that stops sending would otherwise wait for ever
+	defer timeout.Stop()
+	var done int64
+	buffer := make([]byte, megabyte)
+	for {
+		n, err := res.Body.Read(buffer)
+		timeout.Reset(stalled)
+		if _, err := file.Write(buffer[:n]); err != nil {
+			return err
+		}
+		done += int64(n)
+		progress(done, res.ContentLength)
+		if errors.Is(err, io.EOF) {
+			return file.Close()
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func hashFile(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}

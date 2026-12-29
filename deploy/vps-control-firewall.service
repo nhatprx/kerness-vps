@@ -1,0 +1,20 @@
+# Docker and ufw drop traffic of networks that they do not know. This lets the projects' networks out to the
+# internet, and answers back in. What a project may reach is limited by the network ACL that vps-control creates.
+[Unit]
+Description=Firewall rules for VPS Control projects
+After=docker.service ufw.service incus.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/iptables -w -I FORWARD -i vc-+ -j ACCEPT
+ExecStart=/usr/sbin/iptables -w -I FORWARD -o vc-+ -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+ExecStart=/usr/sbin/iptables -w -I INPUT -i vc-+ -p udp -m multiport --dports 53,67 -j ACCEPT
+ExecStart=/usr/sbin/iptables -w -I INPUT -i vc-+ -p tcp --dport 53 -j ACCEPT
+ExecStop=/usr/sbin/iptables -w -D FORWARD -i vc-+ -j ACCEPT
+ExecStop=/usr/sbin/iptables -w -D FORWARD -o vc-+ -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+ExecStop=/usr/sbin/iptables -w -D INPUT -i vc-+ -p udp -m multiport --dports 53,67 -j ACCEPT
+ExecStop=/usr/sbin/iptables -w -D INPUT -i vc-+ -p tcp --dport 53 -j ACCEPT
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,76 @@
+import { useState, type ReactNode } from 'react'
+import { ActionMenu, type Action } from './ActionMenu.tsx'
+import { Pagination } from './Pagination.tsx'
+
+interface Column<Item> {
+  name: string
+  width?: string
+  /** Aligned to the right, so that amounts can be compared. */
+  isNumber?: boolean
+  /** Shown in full on several lines, for text that somebody must read. */
+  isWrapped?: boolean
+  show: (item: Item) => ReactNode
+}
+interface Props<Item> {
+  label: string
+  /** The first column names the row. */
+  columns: Column<Item>[]
+  items: Item[]
+  idOf: (item: Item) => string | number
+  nameOf?: (item: Item) => string
+  actionsOf?: (item: Item) => Action[]
+  /** In place of the rows when there are none. */
+  empty: ReactNode
+  /** Only a list that is always short goes without pages. */
+  isPaged?: boolean
+}
+
+/** Every list. It scrolls inside its frame, and where the frame is narrow each row becomes a card. */
+export function Table<Item>({ label, columns, items, idOf, nameOf, actionsOf, empty, isPaged }: Props<Item>) {
+  const [paging, setPaging] = useState({ page: 1, size: 25 })
+  const page = Math.min(paging.page, Math.max(1, Math.ceil(items.length / paging.size)))
+  const rows = isPaged ? items.slice((page - 1) * paging.size, page * paging.size) : items
+  const padding = 'px-2 first:pl-4 last:pr-4 @max-3xl:px-0 @max-3xl:first:pl-0 @max-3xl:last:pr-0'
+  return (
+    <div className="@container flex shrink-0 flex-col overflow-hidden rounded-frame border border-line lg:min-h-60 lg:flex-1 lg:shrink">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <table aria-label={label} className="w-full table-fixed text-left text-mini text-text-secondary @max-3xl:block">
+          <thead className="sticky top-0 z-10 bg-panel text-micro text-text-muted shadow-[inset_0_-1px_var(--color-line)] @max-3xl:hidden">
+            <tr className="h-10.5">
+              {columns.map(({ name, width = '', isNumber }) => <th key={name} scope="col" className={`font-normal ${padding} ${width} ${isNumber ? 'text-right' : ''}`}>{name}</th>)}
+              {actionsOf && <th scope="col" className={`w-20 text-right font-normal ${padding}`}>Thao tác</th>}
+            </tr>
+          </thead>
+          <tbody className="@max-3xl:block">
+            {items.length === 0 && <tr className="@max-3xl:block"><td colSpan={columns.length + 1} className="h-40 px-4 py-6 text-center text-text-muted @max-3xl:block">{empty}</td></tr>}
+            {rows.map(item => (
+              <tr key={idOf(item)} className="h-10.5 border-t border-line first:border-t-0 hover:bg-hover @max-3xl:grid @max-3xl:h-auto @max-3xl:grid-cols-[minmax(0,1fr)_auto] @max-3xl:items-center @max-3xl:gap-x-3 @max-3xl:gap-y-1.5 @max-3xl:px-4 @max-3xl:py-3">
+                {columns.map(({ name, isNumber, isWrapped, show }, i) => {
+                  const shown = show(item)
+                  const card = i === 0 ? 'order-1' : 'order-3 col-span-full @max-3xl:flex items-center justify-between gap-4 text-right'
+                  return (
+                    <td key={name} title={typeof shown === 'string' && !isWrapped ? shown : undefined}
+                      className={`${padding} ${card} ${isWrapped ? 'py-2 wrap-anywhere @max-3xl:py-0' : 'truncate'} ${i === 0 ? 'text-text' : '@min-3xl:text-left'} ${isNumber ? 'tabular-nums @min-3xl:text-right' : ''}`}>
+                      {i > 0 && <span aria-hidden className="shrink-0 text-text-muted @min-3xl:hidden">{name}</span>}
+                      {i > 0 ? <div className={`min-w-0 ${isWrapped ? '' : 'truncate'}`}>{shown}</div> : shown}
+                    </td>
+                  )
+                })}
+                {actionsOf && <td className={`order-2 ${padding}`}><ActionMenu label={`Thao tác với ${nameOf?.(item) ?? idOf(item)}`} actions={actionsOf(item)} /></td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {isPaged && <Pagination label={label} total={items.length} paging={{ ...paging, page }} onChange={setPaging} />}
+    </div>
+  )
+}
+
+/** A name with a quieter line under it. */
+export const TwoLines = ({ main, sub }: { main: ReactNode; sub: string }) => (
+  <div className="min-w-0 py-1.5 @max-3xl:py-0">
+    <p className="truncate text-text">{main}</p>
+    <p title={sub} className="truncate text-micro text-text-muted">{sub}</p>
+  </div>
+)

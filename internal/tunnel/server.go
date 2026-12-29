@@ -1,0 +1,250 @@
+package tunnel
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.zx2c4.com/wireguard/conn"
+	"golang.zx2c4.com/wireguard/device"
+	"golang.zx2c4.com/wireguard/tun/netstack"
+)
+
+const (
+	httpPort = 80
+	sshPort  = 22
+	// WireGuard renews its keys every two minutes while in use, so silence for longer means offline.
+	onlineWithin = 3 * time.Minute
+)
+
+// Server is the VPS side of the tunnel.
+type Server struct {
+	device *device.Device
+	stack  *netstack.Net
+
+	mu    sync.Mutex
+	state *State
+}
+
+type Device struct {
+	Name      string `json:"name"`
+	IP        string `json:"ip"`
+	Agent     bool   `json:"agent"`
+	Current   bool   `json:"current"` // the device that is asking
+	Online    bool   `json:"online"`
+	LastSeen  *int64 `json:"lastSeen"` // null when it has not connected since the dashboard started
+	CreatedAt int64  `json:"createdAt"`
+}
+
+func Listen(state *State, port int) (*Server, error) {
+	var settings strings.Builder
+	fmt.Fprintf(&settings, "private_key=%s\nlisten_port=%d\n", state.PrivateKey.hex(), port)
+	for _, p := range state.Peers {
+		settings.WriteString(p.allow())
+	}
+	dev, stack, err := start(ServerIP, settings.String())
+	if err != nil {
+		return nil, err
+	}
+	return &Server{device: dev, stack: stack, state: state}, nil
+}
+
+// allow lets a peer in, and only from its own address: WireGuard drops packets that claim another one.
+func (p peer) allow() string {
+	return fmt.Sprintf("public_key=%s\nallowed_ip=%s/32\n", p.PublicKey.hex(), p.IP)
+}
+
+func start(ip netip.Addr, settings string) (*device.Device, *netstack.Net, error) {
+	tun, stack, err := netstack.CreateNetTUN([]netip.Addr{ip}, nil, mtu)
+	if err != nil {
+		return nil, nil, err
+	}
+	dev := device.NewDevice(tun, conn.NewDefaultBind(), device.NewLogger(device.LogLevelError, "WireGuard: "))
+	if err := errors.Join(dev.IpcSet(settings), dev.Up()); err != nil {
+		dev.Close()
+		return nil, nil, fmt.Errorf("khởi động WireGuard: %w", err)
+	}
+	return dev, stack, nil
+}
+
+func (s *Server) Host() string { return ServerIP.String() }
+func (s *Server) Close()       { s.device.Close() }
+
+// HTTP accepts connections that arrive through the tunnel. No socket is opened on the VPS itself.
+func (s *Server) HTTP() (net.Listener, error) {
+	return s.stack.ListenTCP(&net.TCPAddr{Port: httpPort})
+}
+
+// ServeSSH passes connections to port 22 on to the SSH server of the VPS, so that SSH needs no open port either.
+// The SSH server still asks for its own key.
+func (s *Server) ServeSSH(sshServer string) error {
+	listener, err := s.stack.ListenTCP(&net.TCPAddr{Port: sshPort})
+	if err != nil {
+		return err
+	}
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return err
+		}
+		if agent, err := s.Authorize(conn.RemoteAddr().String()); err != nil || agent {
+			conn.Close()
+			continue
+		}
+		go func() {
+			local, err := net.DialTimeout("tcp", sshServer, answerWithin)
+			if err != nil {
+				conn.Close()
+				return
+			}
+			Join(conn, local)
+		}()
+	}
+}
+
+// Join copies both ways until one side ends, and closes both.
+func Join(a, b net.Conn) {
+	var once sync.Once
+	end := func() { a.Close(); b.Close() }
+	go func() { defer once.Do(end); _, _ = io.Copy(a, b) }()
+	defer once.Do(end)
+	_, _ = io.Copy(b, a)
+}
+
+// Authorize accepts registered devices only. WireGuard already guarantees that the address is genuine;
+// this also cuts off requests still in flight when a device is removed.
+func (s *Server) Authorize(remoteAddr string) (agent bool, err error) {
+	remote, err := netip.ParseAddrPort(remoteAddr)
+	if err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.state.Peers {
+		if p.IP == remote.Addr() {
+			return p.Agent, nil
+		}
+	}
+	return false, ErrNoDevice
+}
+
+// AddDevice lets a new device in and returns its configuration file.
+func (s *Server) AddDevice(name string) (file string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.add(func() (string, error) { return s.state.AddDevice(name) })
+}
+
+// ReplaceAgent returns a new configuration file for the Windows agent. The previous one stops working.
+func (s *Server) ReplaceAgent() (file string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.remove(AgentName); err != nil && !errors.Is(err, ErrNoDevice) {
+		return "", err
+	}
+	return s.add(s.state.AddAgent)
+}
+
+func (s *Server) add(register func() (string, error)) (file string, err error) {
+	before := s.state.Peers
+	if file, err = register(); err != nil {
+		return "", err
+	}
+	if err = s.state.Save(); err == nil {
+		err = s.device.IpcSet(s.state.Peers[len(before)].allow())
+	}
+	if err != nil {
+		s.state.Peers = before
+		return "", errors.Join(err, s.state.Save())
+	}
+	return file, nil
+}
+
+// RemoveDevice cuts a device off at once.
+func (s *Server) RemoveDevice(name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.remove(name)
+}
+
+func (s *Server) remove(name string) error {
+	i := s.state.find(name)
+	if i < 0 {
+		return ErrNoDevice
+	}
+	removed := s.state.Peers[i]
+	if err := s.device.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", removed.PublicKey.hex())); err != nil {
+		return err
+	}
+	s.state.Peers = append(s.state.Peers[:i:i], s.state.Peers[i+1:]...)
+	return s.state.Save()
+}
+
+func (s *Server) Devices(_ context.Context, remoteAddr string) ([]Device, error) {
+	report, err := s.device.IpcGet()
+	if err != nil {
+		return nil, err
+	}
+	seen := handshakes(report)
+	remote, _ := netip.ParseAddrPort(remoteAddr)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := []Device{}
+	for _, p := range s.state.Peers {
+		d := Device{Name: p.Name, IP: p.IP.String(), Agent: p.Agent, Current: p.IP == remote.Addr(), CreatedAt: p.CreatedAt.UnixMilli()}
+		if at, ok := seen[p.PublicKey.hex()]; ok {
+			ms := at.UnixMilli()
+			d.LastSeen, d.Online = &ms, time.Since(at) < onlineWithin
+		}
+		list = append(list, d)
+	}
+	return list, nil
+}
+
+// handshakes reads each peer's last handshake from WireGuard's status report.
+func handshakes(report string) map[string]time.Time {
+	seen := map[string]time.Time{}
+	peer := ""
+	for line := range strings.Lines(report) {
+		name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+		switch name {
+		case "public_key":
+			peer = value
+		case "last_handshake_time_sec":
+			if sec, err := strconv.ParseInt(value, 10, 64); err == nil && sec > 0 {
+				seen[peer] = time.Unix(sec, 0)
+			}
+		}
+	}
+	return seen
+}
+
+// Addresses tells devices where to call from now on.
+func (s *Server) Addresses() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.endpoints()
+}
+
+// Endpoint returns the addresses that the owner has set.
+func (s *Server) Endpoint() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.Endpoint
+}
+
+func (s *Server) SetEndpoint(addresses string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.state.SetEndpoint(addresses); err != nil {
+		return err
+	}
+	return s.state.Save()
+}

@@ -1,0 +1,306 @@
+package tunnel
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func newState(t *testing.T, endpoint string) *State {
+	t.Helper()
+	s, err := LoadState(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetEndpoint(endpoint); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	c, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	return c.LocalAddr().(*net.UDPAddr).Port
+}
+
+func get(t *testing.T, file string, wait time.Duration) (string, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "key.conf")
+	if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key, err := OpenKeyFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), wait)
+	defer cancel()
+	conn, err := key.Connect(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	req, _ := http.NewRequestWithContext(ctx, "GET", "http://dashboard/", nil)
+	res, err := (&http.Client{Transport: &http.Transport{DialContext: conn.Dial}}).Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	return string(body), err
+}
+
+// Runs both ends of the real tunnel over loopback.
+func TestTunnel(t *testing.T) {
+	port := freePort(t)
+	state := newState(t, (&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}).String())
+	mac, err := state.AddDevice("mac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := Listen(state, port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	listener, err := server.HTTP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	go http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		agent, err := server.Authorize(r.RemoteAddr)
+		if err != nil {
+			w.WriteHeader(403)
+			return
+		}
+		if r.URL.Path == AddressesPath {
+			json.NewEncoder(w).Encode(server.Addresses())
+			return
+		}
+		if agent {
+			io.WriteString(w, "agent ")
+		}
+		list, _ := server.Devices(r.Context(), r.RemoteAddr)
+		for _, d := range list {
+			if d.Current && d.Online {
+				io.WriteString(w, "hello "+d.Name)
+			}
+		}
+	}))
+
+	if got, err := get(t, mac, 10*time.Second); err != nil || got != "hello mac" {
+		t.Fatalf("first device: %q, %v", got, err)
+	}
+	ipad, err := server.AddDevice("ipad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := get(t, ipad, 10*time.Second); err != nil || got != "hello ipad" {
+		t.Fatalf("device added while running: %q, %v", got, err)
+	}
+	stranger, err := newState(t, state.Endpoint).AddDevice("stranger")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Right server key, unknown device key.
+	forged, _ := ParseClient(stranger)
+	forged.ServerKey, _ = state.PrivateKey.public()
+	if got, err := get(t, forged.String(), 2*time.Second); err == nil {
+		t.Errorf("an unknown key got %q", got)
+	}
+	// A known device that claims another device's address.
+	spoofed, _ := ParseClient(ipad)
+	spoofed.Address = netip.MustParseAddr("10.213.77.2")
+	if got, err := get(t, spoofed.String(), 2*time.Second); err == nil {
+		t.Errorf("a spoofed address got %q", got)
+	}
+	if err := server.RemoveDevice("ipad"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := get(t, ipad, 2*time.Second); err == nil {
+		t.Errorf("a removed device got %q", got)
+	}
+	if got, err := get(t, mac, 10*time.Second); err != nil || got != "hello mac" {
+		t.Errorf("the other device after a removal: %q, %v", got, err)
+	}
+
+	oldAgent, err := server.ReplaceAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	newAgent, err := server.ReplaceAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := get(t, newAgent, 10*time.Second); err != nil || got != "agent hello "+AgentName {
+		t.Errorf("the agent: %q, %v", got, err)
+	}
+	if got, err := get(t, oldAgent, 2*time.Second); err == nil {
+		t.Errorf("the replaced agent key got %q", got)
+	}
+
+	saved, err := LoadState(filepath.Dir(state.path))
+	if err != nil || len(saved.Peers) != 2 || !saved.Peers[1].Agent || saved.PrivateKey != state.PrivateKey {
+		t.Errorf("saved state: %d devices, %v", len(saved.Peers), err)
+	}
+	raw, _ := os.ReadFile(state.path)
+	macKey, _ := ParseClient(mac)
+	if strings.Contains(string(raw), macKey.PrivateKey.String()) {
+		t.Error("a device's private key was stored on the server")
+	}
+	if info, err := os.Stat(state.path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v, %v; want 600", info.Mode(), err)
+	}
+}
+
+func TestAddDevice(t *testing.T) {
+	s := newState(t, "vps.example.com")
+	for _, name := range []string{"", "Mac", "a b", "-a", "../x", "a\nb", strings.Repeat("a", 32)} {
+		if _, err := s.AddDevice(name); !errors.Is(err, ErrBadName) {
+			t.Errorf("AddDevice(%q) = %v", name, err)
+		}
+	}
+	for _, name := range []string{"a", "b"} {
+		if _, err := s.AddDevice(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.AddDevice("a"); !errors.Is(err, ErrNameTaken) {
+		t.Errorf("duplicate name: %v", err)
+	}
+	if _, err := s.AddDevice(AgentName); !errors.Is(err, ErrNameTaken) {
+		t.Errorf("a device took the agent's name: %v", err)
+	}
+	if s.Peers[0].IP == s.Peers[1].IP {
+		t.Error("two devices share an address")
+	}
+}
+
+func TestSetEndpoint(t *testing.T) {
+	for in, want := range map[string]string{
+		"203.0.113.5": "203.0.113.5:51820", "vps.example.com:443": "vps.example.com:443",
+		"192.0.2.1, vps.example.com ,192.0.2.1": "192.0.2.1:51820, vps.example.com:51820", "192.0.2.1,,": "", "192.0.2.1, a b": "",
+		"2001:db8::1": "[2001:db8::1]:51820", "[2001:db8::1]:9": "[2001:db8::1]:9",
+		"": "", "a b": "", "host:0": "", "host:99999": "", "x\nPostUp = id": "", "https://a.example": "",
+	} {
+		s := &State{}
+		err := s.SetEndpoint(in)
+		if s.Endpoint != want || (err == nil) != (want != "") {
+			t.Errorf("SetEndpoint(%q) = %q, %v; want %q", in, s.Endpoint, err, want)
+		}
+	}
+}
+
+// A device tries every address, and learns new ones from the VPS.
+func TestDeviceFollowsTheVPS(t *testing.T) {
+	port := freePort(t)
+	works := (&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}).String()
+	state := newState(t, "127.0.0.1:9, "+works)
+	file, err := state.AddDevice("mac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := Listen(state, port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	listener, err := server.HTTP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	go http.Serve(listener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `["vps.example.com:51820"]`)
+	}))
+	client, _ := ParseClient(file)
+	client.Endpoints = []string{"127.0.0.1:9", works} // leaves out the address of this machine
+	path := filepath.Join(t.TempDir(), "key.conf")
+	if err := os.WriteFile(path, []byte(client.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key, err := OpenKeyFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := key.Connect(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if conn.Endpoint != works || conn.Check(t.Context()) != nil {
+		t.Errorf("connected to %s", conn.Endpoint)
+	}
+	saved, err := OpenKeyFile(path)
+	if want := []string{"vps.example.com:51820", works}; err != nil || !slices.Equal(saved.client.Endpoints, want) || saved.client.PrivateKey != client.PrivateKey {
+		t.Errorf("saved %v, %v; want %v", saved.client.Endpoints, err, want)
+	}
+}
+
+// SSH goes through the tunnel for devices, and not for the agent.
+func TestSSH(t *testing.T) {
+	port := freePort(t)
+	state := newState(t, (&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}).String())
+	mac, err1 := state.AddDevice("mac")
+	agent, err2 := state.AddAgent()
+	server, err3 := Listen(state, port)
+	sshd, err4 := net.Listen("tcp", "127.0.0.1:0")
+	if err := errors.Join(err1, err2, err3, err4); err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	defer sshd.Close()
+	go func() {
+		for {
+			c, err := sshd.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer c.Close(); io.Copy(c, c) }()
+		}
+	}()
+	web, err := server.HTTP() // what clients use to see whether the VPS answers
+	if err != nil {
+		t.Fatal(err)
+	}
+	go http.Serve(web, http.NotFoundHandler())
+	go server.ServeSSH(sshd.Addr().String())
+
+	for file, want := range map[string]string{mac: "hello", agent: ""} {
+		client, err := ParseClient(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := (&KeyFile{filepath.Join(t.TempDir(), "k"), client}).Connect(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ssh, err := conn.DialSSH(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ssh.SetDeadline(time.Now().Add(5 * time.Second))
+		ssh.Write([]byte("hello"))
+		got := make([]byte, 5)
+		n, _ := io.ReadFull(ssh, got)
+		if string(got[:n]) != want {
+			t.Errorf("got %q, want %q", got[:n], want)
+		}
+		ssh.Close()
+		conn.Close()
+	}
+}

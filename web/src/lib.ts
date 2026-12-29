@@ -54,4 +54,5 @@ export function duration(sec: number): string {
   if (h) return `${h} giờ ${m} phút`
   return m ? `${m} phút` : `${Math.floor(sec)} giây`
 }
+export const time = (ts: number) => new Date(ts).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
 export const dateTime = (ts: number) => new Date(ts).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })

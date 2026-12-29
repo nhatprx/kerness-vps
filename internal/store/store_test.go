@@ -1,0 +1,132 @@
+package store
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+)
+
+var now = time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+
+func open(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func addCPU(t *testing.T, s *Store, at time.Time, cpu float64) {
+	t.Helper()
+	if err := s.AddMetrics(Point{TS: at.UnixMilli(), CPU: &cpu}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHistoryAveragesBucketsAndLeavesGapsNull(t *testing.T) {
+	s := open(t)
+	bucket := now.Add(-10 * time.Minute)
+	addCPU(t, s, bucket, 20)
+	addCPU(t, s, bucket.Add(10*time.Second), 40)
+
+	points, err := s.History("1h", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(points) != 120 {
+		t.Fatalf("got %d points, want 120", len(points))
+	}
+	for i, p := range points {
+		if want := now.Add(-time.Hour + time.Duration(i)*30*time.Second).UnixMilli(); p.TS != want {
+			t.Fatalf("point %d has ts %d, want %d", i, p.TS, want)
+		}
+		if p.TS == bucket.UnixMilli() {
+			if p.CPU == nil || *p.CPU != 30 {
+				t.Errorf("cpu = %v, want the average 30", p.CPU)
+			}
+		} else if p.CPU != nil {
+			t.Errorf("point %d is %v, want null", i, *p.CPU)
+		}
+		if p.Mem != nil {
+			t.Errorf("point %d has memory that was never recorded", i)
+		}
+	}
+	if _, err := s.History("1y", now); !errors.Is(err, ErrBadRange) {
+		t.Errorf("unknown range: err = %v, want ErrBadRange", err)
+	}
+}
+
+func TestSettingsAndTokenSurviveReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := s.Settings(); err != nil || v.CPUPercent == 0 || v.Sites == nil {
+		t.Errorf("defaults = %+v, %v", v, err)
+	}
+	want := Settings{CPUPercent: 11, MemPercent: 22, DiskPercent: 33, SustainMinutes: 4, TelegramChatID: "-100", Sites: []string{"https://a.example"}}
+	if err := errors.Join(s.SaveSettings(want), s.SetTelegramToken("1:a"), s.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got, err := s.Settings(); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("settings = %+v, %v; want %+v", got, err, want)
+	}
+	if token, err := s.TelegramToken(); err != nil || token != "1:a" {
+		t.Errorf("token = %q, %v", token, err)
+	}
+}
+
+func TestDatabaseFilesArePrivate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, file := range []string{path, path + "-wal"} {
+		info, err := os.Stat(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode := info.Mode().Perm(); mode != 0o600 {
+			t.Errorf("%s: mode = %o, want 600", filepath.Base(file), mode)
+		}
+	}
+}
+
+func TestPrune(t *testing.T) {
+	s := open(t)
+	addCPU(t, s, now.AddDate(0, 0, -9), 1)
+	addCPU(t, s, now.AddDate(0, 0, -7), 2)
+	old, err := s.AddEvent(Action, "old", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE events SET ts = ? WHERE id = ?`, now.AddDate(0, 0, -91).UnixMilli(), old.ID); err != nil {
+		t.Fatal(err)
+	}
+	recent, err := s.AddEvent(Alert, "recent", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Prune(now); err != nil {
+		t.Fatal(err)
+	}
+	var metrics int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM metrics`).Scan(&metrics); err != nil || metrics != 1 {
+		t.Errorf("%d metrics left (%v), want 1", metrics, err)
+	}
+	if events, err := s.Events(); err != nil || !reflect.DeepEqual(events, []Event{recent}) {
+		t.Errorf("events = %+v, %v; want only %+v", events, err, recent)
+	}
+}

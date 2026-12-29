@@ -1,0 +1,757 @@
+package server
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"testing/synctest"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"vps-control/internal/config"
+	"vps-control/internal/dyndns"
+	"vps-control/internal/host"
+	"vps-control/internal/monitor"
+	"vps-control/internal/project"
+	"vps-control/internal/store"
+	"vps-control/internal/system"
+	"vps-control/internal/tunnel"
+)
+
+const (
+	password = "a long test password"
+	vpsName  = "my-vps"
+)
+
+var passwordHash = sync.OnceValue(func() string { return config.HashPassword(password) })
+
+// routes lists everything that needs a session.
+var routes = []struct{ method, path string }{
+	{"GET", "/api/snapshot"},
+	{"GET", "/api/history"},
+	{"GET", "/api/events"},
+	{"GET", "/api/devices"},
+	{"POST", "/api/devices"},
+	{"DELETE", "/api/devices/ipad"},
+	{"GET", "/api/endpoint"},
+	{"PUT", "/api/endpoint"},
+	{"GET", "/api/dyndns"},
+	{"PUT", "/api/dyndns"},
+	{"POST", "/api/vm/power"},
+	{"GET", "/api/projects"},
+	{"POST", "/api/projects"},
+	{"PUT", "/api/projects/shop"},
+	{"POST", "/api/projects/shop/state"},
+	{"DELETE", "/api/projects/shop"},
+	{"GET", "/api/host"},
+	{"PUT", "/api/host"},
+	{"POST", "/api/host/agent"},
+	{"GET", "/api/containers"},
+	{"POST", "/api/containers"},
+	{"GET", "/api/containers/logs"},
+	{"GET", "/api/services"},
+	{"POST", "/api/services"},
+	{"GET", "/api/services/logs"},
+	{"GET", "/api/processes"},
+	{"GET", "/api/settings"},
+	{"PUT", "/api/settings"},
+	{"POST", "/api/settings/telegram-test"},
+	{"GET", "/ws/live"},
+	{"GET", "/ws/terminal"},
+	{"POST", "/api/logout"}, // last: it ends the session
+}
+
+type fakeNetwork struct {
+	host   string
+	refuse error
+	agent  bool
+}
+
+func (n *fakeNetwork) Host() string                   { return n.host }
+func (n *fakeNetwork) Authorize(string) (bool, error) { return n.agent, n.refuse }
+func (n *fakeNetwork) ReplaceAgent() (string, error)  { return "file of the agent", nil }
+func (n *fakeNetwork) Devices(context.Context, string) ([]tunnel.Device, error) {
+	return []tunnel.Device{{Name: "mac", Current: true}, {Name: "ipad"}}, nil
+}
+func (n *fakeNetwork) AddDevice(name string) (string, error) {
+	if name == "ipad" {
+		return "", tunnel.ErrNameTaken
+	}
+	return "file of " + name, nil
+}
+func (n *fakeNetwork) RemoveDevice(string) error { return nil }
+func (n *fakeNetwork) Addresses() []string       { return []string{"192.0.2.7:51820"} }
+func (n *fakeNetwork) Endpoint() string          { return "vps.example.com:51820" }
+func (n *fakeNetwork) SetEndpoint(string) error  { return nil }
+
+type fakeNames struct{}
+
+func (fakeNames) State() dyndns.State { return dyndns.State{Name: "vps.example.com", HasToken: true} }
+func (fakeNames) Configure(_ context.Context, name, _ string) error {
+	if name == "bad" {
+		return dyndns.ErrBadName
+	}
+	return nil
+}
+
+// fakeMachine records actions instead of running them. Only OpenTerminal is real.
+type fakeMachine struct {
+	real    system.Machine
+	mu      sync.Mutex
+	actions []string
+}
+
+func (f *fakeMachine) record(parts ...any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.actions = append(f.actions, fmt.Sprintln(parts...))
+	return nil
+}
+
+func (f *fakeMachine) recorded() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.actions
+}
+
+func (*fakeMachine) Metrics() (system.Metrics, error) { return system.Metrics{}, nil }
+func (*fakeMachine) Containers(context.Context, bool) ([]system.Container, error) {
+	return []system.Container{}, nil
+}
+func (f *fakeMachine) Power(_ context.Context, action system.PowerAction) error {
+	return f.record("power", action)
+}
+func (f *fakeMachine) ContainerAction(_ context.Context, name string, verb system.Verb) error {
+	return f.record("container", name, verb)
+}
+func (*fakeMachine) ContainerLogs(context.Context, string) (string, error) {
+	return "", system.ErrBadName
+}
+func (*fakeMachine) Services(context.Context) ([]system.Service, error) {
+	return []system.Service{}, nil
+}
+func (f *fakeMachine) ServiceAction(_ context.Context, name string, verb system.Verb) error {
+	return f.record("service", name, verb)
+}
+func (*fakeMachine) ServiceLogs(context.Context, string) (string, error) { return "logs", nil }
+func (*fakeMachine) Processes(context.Context) ([]system.Process, error) {
+	return []system.Process{}, nil
+}
+func (f *fakeMachine) OpenTerminal(cols, rows uint16, command ...string) (*system.Terminal, error) {
+	return f.real.OpenTerminal(cols, rows, command...)
+}
+
+// fakeProjects records actions on the machine that it belongs to.
+type fakeProjects struct{ *fakeMachine }
+
+func (fakeProjects) List(context.Context) (project.List, error) { return project.List{}, nil }
+func (f fakeProjects) Create(_ context.Context, name, image string, l project.Limits) error {
+	if name == "" {
+		return project.ErrBadName
+	}
+	return f.record("create", name, image, l)
+}
+func (f fakeProjects) Configure(_ context.Context, name string, l project.Limits) error {
+	return f.record("configure", name, l)
+}
+func (f fakeProjects) Start(_ context.Context, name string) error   { return f.record("start", name) }
+func (f fakeProjects) Stop(_ context.Context, name string) error    { return f.record("stop", name) }
+func (f fakeProjects) Restart(_ context.Context, name string) error { return f.record("restart", name) }
+func (f fakeProjects) Delete(_ context.Context, name string) error  { return f.record("delete", name) }
+func (f fakeProjects) Shell(_ context.Context, name string) ([]string, error) {
+	return []string{"echo", "shell of " + name}, nil
+}
+
+// fakeWindows needs a restart for every change.
+type fakeWindows struct{ *fakeMachine }
+
+func (fakeWindows) Serve(ctx context.Context, conn *websocket.Conn) {
+	_ = conn.Write(ctx, websocket.MessageText, []byte("hello agent"))
+}
+func (fakeWindows) Machine() *host.Machine                    { return nil }
+func (fakeWindows) State(context.Context) (host.State, error) { return host.State{}, nil }
+func (f fakeWindows) Configure(_ context.Context, c host.Config, restart bool) (bool, error) {
+	if !restart {
+		return false, host.ErrNeedsRestart
+	}
+	return true, f.record("host", c)
+}
+
+type fixture struct {
+	t       *testing.T
+	network *fakeNetwork
+	machine *fakeMachine
+	store   *store.Store
+	handler http.Handler
+	url     string
+	client  *http.Client // trusts the test certificate and keeps cookies
+}
+
+// newHandler builds the real handler without a listener, for use inside synctest.
+func newHandler(t *testing.T) *fixture {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	f := &fixture{t: t, network: &fakeNetwork{host: "vps.test"}, machine: &fakeMachine{}, store: st}
+	ui := fstest.MapFS{"index.html": {Data: []byte("the page")}}
+	f.handler = New(ctx, Parts{
+		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, DynDNS: fakeNames{},
+		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), PasswordHash: passwordHash(), UI: ui,
+	})
+	return f
+}
+
+// newServer serves the handler over TLS, so that the test client treats it as any other site.
+func newServer(t *testing.T) *fixture {
+	t.Helper()
+	f := newHandler(t)
+	srv := httptest.NewUnstartedServer(f.handler)
+	f.network.host = srv.Listener.Addr().String()
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	f.url, f.client = srv.URL, srv.Client()
+	f.client.Jar, _ = cookiejar.New(nil)
+	return f
+}
+
+func newLoggedInServer(t *testing.T) *fixture {
+	t.Helper()
+	f := newServer(t)
+	f.expect(200, "POST", "/api/login", loginBody(password))
+	return f
+}
+
+func loginBody(password string) string { return fmt.Sprintf(`{"password":%q}`, password) }
+
+func (f *fixture) request(method, path, body string) *http.Request {
+	f.t.Helper()
+	req, err := http.NewRequest(method, f.url+path, strings.NewReader(body))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return req
+}
+
+func (f *fixture) send(req *http.Request) (*http.Response, string) {
+	f.t.Helper()
+	res, err := f.client.Do(req)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return res, string(body)
+}
+
+func (f *fixture) expect(status int, method, path, body string) string {
+	f.t.Helper()
+	res, got := f.send(f.request(method, path, body))
+	if res.StatusCode != status {
+		f.t.Errorf("%s %s %s = %d %s, want %d", method, path, body, res.StatusCode, got, status)
+	}
+	return got
+}
+
+func (f *fixture) dial(path, origin string) (*websocket.Conn, *http.Response, error) {
+	ctx, cancel := context.WithTimeout(f.t.Context(), 10*time.Second)
+	defer cancel()
+	header := http.Header{}
+	if origin != "" {
+		header.Set("Origin", origin)
+	}
+	conn, res, err := websocket.Dial(ctx, f.url+path, &websocket.DialOptions{HTTPClient: f.client, HTTPHeader: header})
+	if err == nil {
+		f.t.Cleanup(func() { conn.CloseNow() })
+	}
+	return conn, res, err
+}
+
+func (f *fixture) mustDial(path string) *websocket.Conn {
+	f.t.Helper()
+	conn, _, err := f.dial(path, f.url)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return conn
+}
+
+func TestPrivateRoutesNeedSession(t *testing.T) {
+	f := newServer(t)
+	for _, r := range routes {
+		f.expect(401, r.method, r.path, "{}")
+		// The same path with the first letter percent-encoded: /%61pi/... and /%77s/...
+		f.expect(401, r.method, fmt.Sprintf("/%%%x%s", r.path[1], r.path[2:]), "{}")
+	}
+	f.expect(401, "GET", "/api/no-such-route", "")
+	for _, path := range []string{"/ws/live", "/%77s/live", "/ws/terminal", "/%77s/terminal"} {
+		if _, res, err := f.dial(path, f.url); err == nil || res == nil || res.StatusCode != 401 {
+			t.Errorf("websocket %s: err = %v, want a 401", path, err)
+		}
+	}
+	req := f.request("GET", "/api/snapshot", "")
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: "forged"})
+	if res, _ := f.send(req); res.StatusCode != 401 {
+		t.Errorf("forged cookie = %d, want 401", res.StatusCode)
+	}
+	if got := f.machine.recorded(); len(got) != 0 {
+		t.Errorf("actions ran without a session: %q", got)
+	}
+	if got := f.expect(200, "GET", "/", ""); got != "the page" {
+		t.Errorf("the login page is not public: %q", got)
+	}
+}
+
+// This keeps the table above honest: a renamed route would answer 401 there and 404 here.
+func TestRoutesExist(t *testing.T) {
+	f := newLoggedInServer(t)
+	for _, r := range routes {
+		res, body := f.send(f.request(r.method, r.path, "{}"))
+		switch res.StatusCode {
+		case 401, 403, 404, 405:
+			t.Errorf("%s %s = %d %s", r.method, r.path, res.StatusCode, body)
+		}
+	}
+}
+
+func TestAbsoluteFormRequestTarget(t *testing.T) {
+	f := newServer(t)
+	for _, tc := range []struct {
+		host, path string
+		want       int
+	}{
+		{f.network.host, "/api/snapshot", 401},
+		{f.network.host, "/%61pi/snapshot", 401},
+		{f.network.host, "/ws/terminal", 401},
+		{"evil.example", "/api/snapshot", 403},
+	} {
+		conn, err := tls.Dial("tcp", f.network.host, f.client.Transport.(*http.Transport).TLSClientConfig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		// The allowed Host header must not rescue a target that names another host.
+		fmt.Fprintf(conn, "GET https://%s%s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", tc.host, tc.path, f.network.host)
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != tc.want {
+			t.Errorf("https://%s%s = %d, want %d", tc.host, tc.path, res.StatusCode, tc.want)
+		}
+	}
+}
+
+func TestUnknownHostsAndDevicesAreRefused(t *testing.T) {
+	f := newLoggedInServer(t)
+	for _, path := range []string{"/", "/api/snapshot", "/ws/live"} {
+		req := f.request("GET", path, "")
+		req.Host = "evil.example"
+		if res, _ := f.send(req); res.StatusCode != 403 {
+			t.Errorf("wrong Host on %s = %d, want 403", path, res.StatusCode)
+		}
+	}
+	f.network.refuse = errors.New("secret reason")
+	for _, path := range []string{"/", "/api/snapshot", "/ws/live"} {
+		if body := f.expect(403, "GET", path, ""); strings.Contains(body, "secret reason") {
+			t.Errorf("%s tells a stranger why it was refused: %s", path, body)
+		}
+	}
+	f.expect(403, "POST", "/api/login", loginBody(password))
+}
+
+func TestCrossOriginIsRefused(t *testing.T) {
+	f := newLoggedInServer(t)
+	for _, header := range [][2]string{{"Origin", "https://evil.example"}, {"Sec-Fetch-Site", "cross-site"}} {
+		req := f.request("POST", "/api/vm/power", `{"action":"restart"}`)
+		req.Header.Set(header[0], header[1])
+		if res, _ := f.send(req); res.StatusCode != 403 {
+			t.Errorf("POST with %s = %d, want 403", header, res.StatusCode)
+		}
+	}
+	if got := f.machine.recorded(); len(got) != 0 {
+		t.Errorf("a cross-origin request ran %q", got)
+	}
+	for _, path := range []string{"/ws/live", "/ws/terminal"} {
+		if _, res, err := f.dial(path, "https://evil.example"); err == nil || res == nil || res.StatusCode != 403 {
+			t.Errorf("cross-origin websocket %s: err = %v, want a 403", path, err)
+		}
+	}
+}
+
+func TestLoginLockAndSessionLifetime(t *testing.T) {
+	passwordHash() // a sync.Once must not first run inside the bubble
+	synctest.Test(t, func(t *testing.T) {
+		f := newHandler(t)
+		do := func(method, path, body string, cookies ...*http.Cookie) *http.Response {
+			req := httptest.NewRequest(method, "https://vps.test"+path, strings.NewReader(body))
+			for _, c := range cookies {
+				req.AddCookie(c)
+			}
+			rec := httptest.NewRecorder()
+			f.handler.ServeHTTP(rec, req)
+			return rec.Result()
+		}
+		login := func(password string, want int) *http.Response {
+			t.Helper()
+			res := do("POST", "/api/login", loginBody(password))
+			if res.StatusCode != want {
+				t.Errorf("login with %q = %d, want %d", password, res.StatusCode, want)
+			}
+			return res
+		}
+		for range maxFailures {
+			login("wrong", 401)
+		}
+		login(password, 429)
+		time.Sleep(lockTime - time.Second)
+		login(password, 429)
+		time.Sleep(2 * time.Second)
+
+		cookies := login(password, 200).Cookies()
+		if len(cookies) != 1 {
+			t.Fatalf("cookies = %v, want one", cookies)
+		}
+		c := cookies[0]
+		if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+			t.Errorf("unsafe cookie: %v", c)
+		}
+		time.Sleep(sessionLife - time.Second)
+		if res := do("GET", "/api/snapshot", "", c); res.StatusCode != 200 {
+			t.Errorf("just before the deadline = %d, want 200", res.StatusCode)
+		}
+		time.Sleep(2 * time.Second)
+		if res := do("GET", "/api/snapshot", "", c); res.StatusCode != 401 {
+			t.Errorf("after the deadline = %d, want 401", res.StatusCode)
+		}
+	})
+}
+
+func TestLogoutEndsSessionAndSockets(t *testing.T) {
+	useShell(t)
+	f := newLoggedInServer(t)
+	req := f.request("GET", "/api/snapshot", "")
+	cookie := f.client.Jar.Cookies(req.URL)[0]
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	live, term := f.mustDial("/ws/live"), f.mustDial("/ws/terminal")
+	var snapshot struct{ VMName string }
+	_, raw, err := live.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &snapshot); err != nil || snapshot.VMName != vpsName {
+		t.Errorf("live sent %s (%v), want a snapshot of %s", raw, err, vpsName)
+	}
+	write(t, ctx, term, message{Type: "size", Cols: 80, Rows: 24})
+	if _, _, err := term.Read(ctx); err != nil { // the prompt: the shell is running
+		t.Fatal(err)
+	}
+
+	f.expect(200, "POST", "/api/logout", "")
+	for name, conn := range map[string]*websocket.Conn{"live": live, "terminal": term} {
+		if _, err := readAll(ctx, conn); ctx.Err() != nil {
+			t.Errorf("%s socket is still open after logout: %v", name, err)
+		}
+	}
+	// The browser forgot the cookie; the server must have forgotten it too.
+	req.AddCookie(cookie)
+	if res, _ := f.send(req); res.StatusCode != 401 {
+		t.Errorf("old cookie after logout = %d, want 401", res.StatusCode)
+	}
+}
+
+func TestPower(t *testing.T) {
+	f := newLoggedInServer(t)
+	for _, body := range []string{
+		`{"action":"shutdown"}`, `{"action":"shutdown","confirm":""}`, `{"action":"shutdown","confirm":"MY-VPS"}`, `{"action":"explode"}`, `{}`, `not json`,
+	} {
+		f.expect(400, "POST", "/api/vm/power", body)
+	}
+	if got := f.machine.recorded(); len(got) != 0 {
+		t.Fatalf("invalid requests ran %q", got)
+	}
+	f.expect(200, "POST", "/api/vm/power", `{"action":"shutdown","confirm":"`+vpsName+`"}`)
+	f.expect(200, "POST", "/api/vm/power", `{"action":"restart"}`)
+	if got, want := f.machine.recorded(), []string{"power shutdown\n", "power restart\n"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("ran %q, want %q", got, want)
+	}
+}
+
+// settingsBody is a valid request with some fields replaced. A nil value is sent as null.
+func settingsBody(t *testing.T, change map[string]any) string {
+	t.Helper()
+	fields := map[string]any{"cpuPercent": 90, "memPercent": 90, "diskPercent": 85, "sustainMinutes": 5, "telegramChatId": "1", "sites": []string{}}
+	for k, v := range change {
+		fields[k] = v
+	}
+	raw, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestTelegramToken(t *testing.T) {
+	const token = "123456:very-Secret_token"
+	f := newLoggedInServer(t)
+	for _, step := range []struct {
+		name   string
+		change map[string]any
+		want   string
+	}{
+		{"set", map[string]any{"telegramToken": token}, token},
+		{"absent keeps it", nil, token},
+		{"null removes it", map[string]any{"telegramToken": nil}, ""},
+	} {
+		body := f.expect(200, "PUT", "/api/settings", settingsBody(t, step.change))
+		if stored, err := f.store.TelegramToken(); err != nil || stored != step.want {
+			t.Errorf("%s: stored %q (%v), want %q", step.name, stored, err, step.want)
+		}
+		if has := fmt.Sprintf(`"hasTelegramToken":%v`, step.want != ""); !strings.Contains(body, has) {
+			t.Errorf("%s: reply %s lacks %s", step.name, body, has)
+		}
+		for _, path := range []string{"/api/settings", "/api/snapshot", "/api/events"} {
+			body += f.expect(200, "GET", path, "")
+		}
+		if strings.Contains(body, token) {
+			t.Errorf("%s: a reply contains the token: %s", step.name, body)
+		}
+	}
+}
+
+func TestInvalidSettingsAreRefused(t *testing.T) {
+	f := newLoggedInServer(t)
+	before, err := f.store.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []map[string]any{
+		{"cpuPercent": 9}, {"memPercent": 101}, {"diskPercent": "85"}, {"sustainMinutes": 0}, {"sustainMinutes": 61},
+		{"telegramChatId": strings.Repeat("1", 65)}, {"telegramToken": "no-colon"}, {"telegramToken": "1:a/../b"}, {"telegramToken": 5},
+		{"sites": []string{"ftp://a.example"}}, {"sites": []string{"file:///etc/passwd"}}, {"sites": []string{"https://"}}, {"sites": make([]string, 51)},
+		{"unknown": 1},
+	} {
+		f.expect(400, "PUT", "/api/settings", settingsBody(t, change))
+	}
+	if after, err := f.store.Settings(); err != nil || !reflect.DeepEqual(after, before) {
+		t.Errorf("settings changed to %+v (%v)", after, err)
+	}
+}
+
+func useShell(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("HOME", t.TempDir()) // no personal profile
+}
+
+func write(t *testing.T, ctx context.Context, conn *websocket.Conn, m message) {
+	t.Helper()
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Write(ctx, websocket.MessageText, raw); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// readAll returns everything received until the connection closes.
+func readAll(ctx context.Context, conn *websocket.Conn) (string, error) {
+	var out strings.Builder
+	for {
+		_, raw, err := conn.Read(ctx)
+		if err != nil {
+			return out.String(), err
+		}
+		out.Write(raw)
+	}
+}
+
+func TestTerminal(t *testing.T) {
+	useShell(t)
+	f := newLoggedInServer(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	conn := f.mustDial("/ws/terminal")
+	write(t, ctx, conn, message{Type: "size", Cols: 101, Rows: 41})
+	// The sum proves that the shell ran the line; the terminal echoes only the text itself.
+	write(t, ctx, conn, message{Type: "data", Data: "echo sum=$((40+2)); stty size; exit\n"})
+	out, err := readAll(ctx, conn)
+	if status := websocket.CloseStatus(err); status != websocket.StatusNormalClosure {
+		t.Errorf("after the shell exits: %v, want a normal closure", err)
+	}
+	for _, want := range []string{"sum=42", "41 101"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output %q lacks %q", out, want)
+		}
+	}
+
+	conn = f.mustDial("/ws/terminal")
+	write(t, ctx, conn, message{Type: "data", Data: "echo hi\n"})
+	if _, err := readAll(ctx, conn); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Errorf("without a size first: %v, want a policy violation", err)
+	}
+}
+
+// A program that never reads its input fills the terminal's buffer; logout must still end the shell.
+func TestLogoutEndsStuckTerminal(t *testing.T) {
+	useShell(t)
+	f := newLoggedInServer(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	conn := f.mustDial("/ws/terminal")
+	conn.SetReadLimit(-1)
+	write(t, ctx, conn, message{Type: "size", Cols: 80, Rows: 24})
+	write(t, ctx, conn, message{Type: "data", Data: "stty raw -echo; echo rea''dy; sleep 60\n"})
+	for out := ""; !strings.Contains(out, "ready"); {
+		_, raw, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out += string(raw)
+	}
+	for range 4 {
+		write(t, ctx, conn, message{Type: "data", Data: strings.Repeat("x", 100<<10)})
+	}
+	time.Sleep(200 * time.Millisecond) // let the server reach the blocking write
+	f.expect(http.StatusOK, "POST", "/api/logout", "")
+	for {
+		events, err := f.store.Events()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if events[0].Message == "Đóng terminal" {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("the terminal is still open after logout")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func TestDevices(t *testing.T) {
+	f := newLoggedInServer(t)
+	if body := f.expect(200, "POST", "/api/devices", `{"name":"phone"}`); !strings.Contains(body, "file of phone") {
+		t.Errorf("new device: %s", body)
+	}
+	f.expect(400, "POST", "/api/devices", `{"name":"ipad"}`)
+	f.expect(400, "DELETE", "/api/devices/mac", "") // the device in use
+	f.expect(200, "DELETE", "/api/devices/ipad", "")
+}
+
+func TestLocalhostOfConnectIsAllowed(t *testing.T) {
+	f := newServer(t)
+	req := f.request("GET", "/api/snapshot", "")
+	req.Host = tunnel.LocalHost
+	if res, _ := f.send(req); res.StatusCode != 401 {
+		t.Errorf("status = %d, want 401", res.StatusCode)
+	}
+}
+
+// The agent's key opens its own endpoint and nothing else, and other keys do not open that endpoint.
+func TestAgentAndDashboardAreSeparate(t *testing.T) {
+	f := newLoggedInServer(t)
+	if _, res, err := f.dial(host.Path, ""); err == nil || res == nil || res.StatusCode != 404 {
+		t.Errorf("a device reached the agent's endpoint: %v", err)
+	}
+	f.network.agent = true
+	for _, r := range routes {
+		f.expect(403, r.method, r.path, "{}")
+	}
+	f.expect(403, "GET", "/", "")
+	f.expect(403, "POST", "/api/login", loginBody(password))
+	if got := f.machine.recorded(); len(got) != 0 {
+		t.Errorf("the agent ran %q", got)
+	}
+	conn, _, err := f.dial(host.Path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, raw, err := conn.Read(t.Context()); err != nil || string(raw) != "hello agent" {
+		t.Errorf("the agent's endpoint: %q, %v", raw, err)
+	}
+}
+
+// Programs ask for the addresses without a password, but a stranger gets nothing.
+func TestAddresses(t *testing.T) {
+	f := newServer(t)
+	for _, agent := range []bool{false, true} {
+		f.network.agent = agent
+		if body := f.expect(200, "GET", tunnel.AddressesPath, ""); !strings.Contains(body, "192.0.2.7:51820") {
+			t.Errorf("addresses: %s", body)
+		}
+	}
+	f.network.refuse = tunnel.ErrNoDevice
+	f.expect(403, "GET", tunnel.AddressesPath, "")
+}
+
+func TestProjects(t *testing.T) {
+	useShell(t)
+	f := newLoggedInServer(t)
+	f.expect(200, "POST", "/api/projects", `{"name":"shop","image":"debian/13","limits":{"cpu":2,"memoryGB":3,"diskGB":10}}`)
+	f.expect(400, "POST", "/api/projects", `{"name":""}`)
+	f.expect(200, "PUT", "/api/projects/shop", `{"cpu":1,"memoryGB":2,"diskGB":20}`)
+	f.expect(200, "POST", "/api/projects/shop/state", `{"verb":"restart"}`)
+	f.expect(400, "POST", "/api/projects/shop/state", `{"verb":"explode"}`)
+	f.expect(400, "DELETE", "/api/projects/shop", `{"confirm":"shoe"}`)
+	f.expect(200, "DELETE", "/api/projects/shop", `{"confirm":"shop"}`)
+	want := []string{"create shop debian/13 {2 3 10}\n", "configure shop {1 2 20}\n", "restart shop\n", "delete shop\n"}
+	if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
+		t.Errorf("ran %q, want %q", got, want)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	conn := f.mustDial("/ws/terminal?project=shop")
+	write(t, ctx, conn, message{Type: "size", Cols: 80, Rows: 24})
+	if out, _ := readAll(ctx, conn); !strings.Contains(out, "shell of shop") {
+		t.Errorf("terminal of a project: %q", out)
+	}
+}
+
+func TestHostAsksBeforeRestart(t *testing.T) {
+	f := newLoggedInServer(t)
+	if body := f.expect(409, "PUT", "/api/host", `{"cpu":8,"minGB":2,"maxGB":16}`); !strings.Contains(body, `"needsRestart":true`) {
+		t.Errorf("reply: %s", body)
+	}
+	if body := f.expect(200, "PUT", "/api/host", `{"cpu":8,"minGB":2,"maxGB":16,"restart":true}`); !strings.Contains(body, `"restarting":true`) {
+		t.Errorf("reply: %s", body)
+	}
+	if got, want := f.machine.recorded(), []string{"host {8 2 16}\n"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("ran %q, want %q", got, want)
+	}
+}
+
+func TestDynDNS(t *testing.T) {
+	f := newLoggedInServer(t)
+	f.expect(400, "PUT", "/api/dyndns", `{"name":"bad"}`)
+	f.expect(200, "PUT", "/api/dyndns", `{"name":"vps.example.com","token":"a-secret-token"}`)
+	if body := f.expect(200, "GET", "/api/events", ""); strings.Contains(body, "a-secret-token") {
+		t.Errorf("the log contains the token: %s", body)
+	}
+}

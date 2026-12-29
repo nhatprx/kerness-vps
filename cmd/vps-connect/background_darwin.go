@@ -1,0 +1,83 @@
+package main
+
+import (
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const label = "vps-control.connect"
+
+func agentFile() (string, error) {
+	home, err := os.UserHomeDir()
+	return filepath.Join(home, "Library", "LaunchAgents", label+".plist"), err
+}
+
+func service() string { return fmt.Sprintf("gui/%d/%s", os.Getuid(), label) }
+
+func isRunning() bool { return exec.Command("launchctl", "print", service()).Run() == nil }
+
+func startBackground(program, key, logFile string) error {
+	file, err := agentFile()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	var text strings.Builder
+	text.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>` + label + `</string>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><true/>
+<key>ProgramArguments</key><array>`)
+	for _, arg := range []string{program, "background", key} {
+		text.WriteString("<string>" + escape(arg) + "</string>")
+	}
+	text.WriteString("</array>\n<key>StandardErrorPath</key><string>" + escape(logFile) + "</string>\n</dict></plist>\n")
+	if err := os.WriteFile(file, []byte(text.String()), 0o644); err != nil {
+		return err
+	}
+	if out, err := exec.Command("launchctl", "bootstrap", fmt.Sprintf("gui/%d", os.Getuid()), file).CombinedOutput(); err != nil {
+		return fmt.Errorf("launchctl: %w %s", err, out)
+	}
+	return nil
+}
+
+func escape(s string) string {
+	var b strings.Builder
+	_ = xml.EscapeText(&b, []byte(s)) // a strings.Builder never fails
+	return b.String()
+}
+
+func stopBackground() error {
+	if !isRunning() {
+		return nil
+	}
+	_ = exec.Command("launchctl", "bootout", service()).Run()
+	for range 50 { // launchctl returns before the program has ended
+		if !isRunning() {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return errors.New("không dừng được bản đang chạy ngầm")
+}
+
+func forgetBackground() error {
+	file, err := agentFile()
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(file); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}

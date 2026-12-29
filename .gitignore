@@ -2,3 +2,7 @@ node_modules/
 web/dist/
 data/
 *.log
+bin/
+.DS_Store
+cmd/vps-setup/payload/*
+!cmd/vps-setup/payload/README

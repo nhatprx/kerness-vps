@@ -1,0 +1,225 @@
+// Package tunnel is the only way to reach the dashboard: a WireGuard network that lives inside the program.
+// It needs no account, no outside service and no root rights.
+package tunnel
+
+import (
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"vps-control/internal/config"
+)
+
+const (
+	// Port is the UDP port that WireGuard listens on.
+	Port = 51820
+	// mtu leaves room for WireGuard to run inside another VPN whose own MTU is 1280.
+	mtu       = 1200
+	keepAlive = 25 // seconds; keeps the path through home routers open
+)
+
+var (
+	subnet = netip.MustParsePrefix("10.213.77.0/24")
+	// ServerIP is the dashboard's address inside the tunnel.
+	ServerIP = subnet.Addr().Next()
+
+	deviceName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
+
+	ErrBadName     = errors.New("tên thiết bị chỉ gồm chữ thường không dấu, số và dấu gạch ngang, tối đa 31 ký tự")
+	ErrNameTaken   = errors.New("đã có thiết bị trùng tên")
+	ErrNoDevice    = errors.New("không tìm thấy thiết bị")
+	ErrBadEndpoint = errors.New("địa chỉ phải là IP hoặc tên miền, có thể kèm cổng, cách nhau bằng dấu phẩy, ví dụ 203.0.113.5, vps.example.com:51820")
+	errFull        = errors.New("đã hết địa chỉ cho thiết bị mới")
+)
+
+// key is a WireGuard key: 32 bytes, written as base64 in files.
+type key [32]byte
+
+func (k key) MarshalText() ([]byte, error) { return []byte(k.String()), nil }
+func (k key) String() string               { return base64.StdEncoding.EncodeToString(k[:]) }
+func (k key) hex() string                  { return hex.EncodeToString(k[:]) }
+
+func (k *key) UnmarshalText(text []byte) error {
+	raw, err := base64.StdEncoding.DecodeString(string(text))
+	if err != nil || len(raw) != len(k) {
+		return errors.New("khóa WireGuard không hợp lệ")
+	}
+	copy(k[:], raw)
+	return nil
+}
+
+func newKey() (key, error) {
+	private, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return key{}, err
+	}
+	return key(private.Bytes()), nil
+}
+
+func (k key) public() (key, error) {
+	private, err := ecdh.X25519().NewPrivateKey(k[:])
+	if err != nil {
+		return key{}, err
+	}
+	return key(private.PublicKey().Bytes()), nil
+}
+
+type peer struct {
+	Name      string     `json:"name"`
+	PublicKey key        `json:"publicKey"`
+	IP        netip.Addr `json:"ip"`
+	CreatedAt time.Time  `json:"createdAt"`
+	// Agent marks the agent on the Windows machine. It may only use its own endpoint, not the dashboard.
+	Agent bool `json:"agent,omitempty"`
+}
+
+// AgentName is the device name of the Windows agent.
+const AgentName = "windows-agent"
+
+// State is everything the tunnel remembers. Devices' private keys are never part of it.
+type State struct {
+	PrivateKey key    `json:"privateKey"`
+	Endpoint   string `json:"endpoint"` // where devices call, as host:port, with commas between several
+	Peers      []peer `json:"peers"`
+
+	path string
+}
+
+// LoadState returns an empty, unsaved state when dir has none.
+func LoadState(dir string) (*State, error) {
+	s := &State{path: filepath.Join(dir, "tunnel.json")}
+	raw, err := os.ReadFile(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		s.PrivateKey, err = newKey()
+		return s, err
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, s); err != nil {
+		return nil, fmt.Errorf("đọc %s: %w", s.path, err)
+	}
+	return s, nil
+}
+
+func (s *State) Save() error { return config.WriteJSON(s.path, s) }
+
+// SetEndpoint accepts one or more addresses with commas in between, each with or without a port.
+func (s *State) SetEndpoint(addresses string) error {
+	list, err := parseEndpoints(addresses)
+	if err == nil {
+		s.Endpoint = strings.Join(list, ", ")
+	}
+	return err
+}
+
+const maxEndpoints = 8
+
+func parseEndpoints(addresses string) ([]string, error) {
+	var list []string
+	for address := range strings.SplitSeq(addresses, ",") {
+		address = strings.TrimSpace(address)
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			host, port = strings.Trim(address, "[]"), strconv.Itoa(Port)
+		}
+		number, err := strconv.ParseUint(port, 10, 16)
+		_, ipErr := netip.ParseAddr(host)
+		if err != nil || number == 0 || (ipErr != nil && !hostname.MatchString(host)) {
+			return nil, ErrBadEndpoint
+		}
+		if endpoint := net.JoinHostPort(host, port); !slices.Contains(list, endpoint) {
+			list = append(list, endpoint)
+		}
+	}
+	if len(list) > maxEndpoints {
+		return nil, ErrBadEndpoint
+	}
+	return list, nil
+}
+
+// endpoints starts with the VPS's own address, which is the shortest way for devices in the same network.
+func (s *State) endpoints() []string {
+	list, _ := parseEndpoints(s.Endpoint) // was checked when it was set
+	if own := ownAddress(); own != "" && !slices.Contains(list, own) {
+		list = append([]string{own}, list...)
+	}
+	return list
+}
+
+// ownAddress is the address that the VPS uses towards the internet, or "" without a network. It sends nothing.
+func ownAddress() string {
+	conn, err := net.Dial("udp4", "192.0.2.1:9") // an address reserved for documentation
+	if err != nil {
+		return ""
+	}
+	defer conn.Close()
+	return net.JoinHostPort(conn.LocalAddr().(*net.UDPAddr).IP.String(), strconv.Itoa(Port))
+}
+
+var hostname = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
+
+// AddDevice registers a device and returns its configuration file, which holds the only copy of its private key.
+func (s *State) AddDevice(name string) (file string, err error) {
+	if name == AgentName {
+		return "", ErrNameTaken
+	}
+	return s.add(name, false)
+}
+
+// AddAgent is AddDevice for the Windows agent.
+func (s *State) AddAgent() (file string, err error) { return s.add(AgentName, true) }
+
+func (s *State) add(name string, agent bool) (file string, err error) {
+	if !deviceName.MatchString(name) {
+		return "", ErrBadName
+	}
+	if s.find(name) >= 0 {
+		return "", ErrNameTaken
+	}
+	ip, err := s.freeIP()
+	if err != nil {
+		return "", err
+	}
+	private, err := newKey()
+	if err != nil {
+		return "", err
+	}
+	public, err := private.public()
+	if err != nil {
+		return "", err
+	}
+	server, err := s.PrivateKey.public()
+	if err != nil {
+		return "", err
+	}
+	s.Peers = append(s.Peers, peer{Name: name, PublicKey: public, IP: ip, CreatedAt: time.Now(), Agent: agent})
+	return Client{PrivateKey: private, Address: ip, ServerKey: server, Endpoints: s.endpoints()}.String(), nil
+}
+
+func (s *State) find(name string) int {
+	return slices.IndexFunc(s.Peers, func(p peer) bool { return p.Name == name })
+}
+
+func (s *State) freeIP() (netip.Addr, error) {
+	last := netip.MustParseAddr("10.213.77.254")
+	for ip := ServerIP.Next(); ip.Compare(last) <= 0; ip = ip.Next() {
+		if !slices.ContainsFunc(s.Peers, func(p peer) bool { return p.IP == ip }) {
+			return ip, nil
+		}
+	}
+	return netip.Addr{}, errFull
+}

@@ -1,0 +1,219 @@
+// Package store keeps history, events and settings in SQLite.
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+type Point struct {
+	TS   int64    `json:"ts"`
+	CPU  *float64 `json:"cpu"`
+	Mem  *float64 `json:"mem"`
+	Disk *float64 `json:"disk"`
+	RX   *float64 `json:"rx"`
+	TX   *float64 `json:"tx"`
+}
+
+type EventKind string
+
+const (
+	Action   EventKind = "action"
+	Alert    EventKind = "alert"
+	Recovery EventKind = "recovery"
+	Auth     EventKind = "auth"
+)
+
+type Event struct {
+	ID      int64     `json:"id"`
+	TS      int64     `json:"ts"`
+	Kind    EventKind `json:"kind"`
+	Message string    `json:"message"`
+	OK      bool      `json:"ok"`
+}
+
+type Settings struct {
+	CPUPercent     int      `json:"cpuPercent"`
+	MemPercent     int      `json:"memPercent"`
+	DiskPercent    int      `json:"diskPercent"`
+	SustainMinutes int      `json:"sustainMinutes"`
+	TelegramChatID string   `json:"telegramChatId"`
+	Sites          []string `json:"sites"`
+}
+
+const (
+	keySettings      = "settings"
+	keyTelegramToken = "telegramToken"
+	keyHost          = "host"
+	keyDynDNS        = "dyndns"
+)
+
+var ranges = map[string]struct{ span, bucket time.Duration }{
+	"1h":  {time.Hour, 30 * time.Second},
+	"24h": {24 * time.Hour, 10 * time.Minute},
+	"7d":  {7 * 24 * time.Hour, time.Hour},
+}
+
+var ErrBadRange = errors.New("khoảng thời gian không hợp lệ")
+
+type Store struct{ db *sql.DB }
+
+func Open(path string) (*Store, error) {
+	// Create the file first so that it, and SQLite's side files, are private from the start.
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	f.Close()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	_, err = db.Exec(`
+		PRAGMA journal_mode = WAL;
+		CREATE TABLE IF NOT EXISTS metrics (ts INTEGER PRIMARY KEY, cpu REAL, mem REAL, disk REAL, rx REAL, tx REAL);
+		CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL, ok INTEGER NOT NULL);
+		CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);`)
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("mở database: %w", err)
+	}
+	return &Store{db}, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) AddMetrics(p Point) error {
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO metrics VALUES (?,?,?,?,?,?)`, p.TS, p.CPU, p.Mem, p.Disk, p.RX, p.TX)
+	return err
+}
+
+// History returns one point per bucket. Empty buckets stay null so that charts show downtime as a gap.
+func (s *Store) History(name string, now time.Time) ([]Point, error) {
+	r, ok := ranges[name]
+	if !ok {
+		return nil, ErrBadRange
+	}
+	bucket, end := r.bucket.Milliseconds(), now.UnixMilli()
+	start := (end - r.span.Milliseconds()) / bucket * bucket
+	var points []Point
+	for t := start; t <= end-bucket; t += bucket {
+		points = append(points, Point{TS: t})
+	}
+	rows, err := s.db.Query(`SELECT (ts - ?1) / ?2, AVG(cpu), AVG(mem), AVG(disk), AVG(rx), AVG(tx) FROM metrics WHERE ts >= ?1 GROUP BY 1`, start, bucket)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var i int
+		var p Point
+		if err := rows.Scan(&i, &p.CPU, &p.Mem, &p.Disk, &p.RX, &p.TX); err != nil {
+			return nil, err
+		}
+		if i < len(points) {
+			p.TS = points[i].TS
+			points[i] = p
+		}
+	}
+	return points, rows.Err()
+}
+
+func (s *Store) AddEvent(kind EventKind, message string, ok bool) (Event, error) {
+	e := Event{TS: time.Now().UnixMilli(), Kind: kind, Message: message, OK: ok}
+	res, err := s.db.Exec(`INSERT INTO events (ts, kind, message, ok) VALUES (?,?,?,?)`, e.TS, e.Kind, e.Message, e.OK)
+	if err != nil {
+		return e, err
+	}
+	e.ID, err = res.LastInsertId()
+	return e, err
+}
+
+func (s *Store) Events() ([]Event, error) {
+	rows, err := s.db.Query(`SELECT id, ts, kind, message, ok FROM events ORDER BY id DESC LIMIT 200`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	events := []Event{}
+	for rows.Next() {
+		var e Event
+		if err := rows.Scan(&e.ID, &e.TS, &e.Kind, &e.Message, &e.OK); err != nil {
+			return nil, err
+		}
+		events = append(events, e)
+	}
+	return events, rows.Err()
+}
+
+func (s *Store) Prune(now time.Time) error {
+	_, err1 := s.db.Exec(`DELETE FROM metrics WHERE ts < ?`, now.AddDate(0, 0, -8).UnixMilli())
+	_, err2 := s.db.Exec(`DELETE FROM events WHERE ts < ?`, now.AddDate(0, 0, -90).UnixMilli())
+	return errors.Join(err1, err2)
+}
+
+func (s *Store) get(key string) (string, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM kv WHERE key = ?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return v, err
+}
+
+func (s *Store) set(key, value string) error {
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO kv VALUES (?,?)`, key, value)
+	return err
+}
+
+func (s *Store) Settings() (Settings, error) {
+	v := Settings{CPUPercent: 90, MemPercent: 90, DiskPercent: 85, SustainMinutes: 5, Sites: []string{}}
+	raw, err := s.get(keySettings)
+	if err != nil || raw == "" {
+		return v, err
+	}
+	return v, json.Unmarshal([]byte(raw), &v)
+}
+
+func (s *Store) SaveSettings(v Settings) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return s.set(keySettings, string(raw))
+}
+
+// TelegramToken returns "" when no token is stored.
+func (s *Store) TelegramToken() (string, error)  { return s.get(keyTelegramToken) }
+func (s *Store) SetTelegramToken(t string) error { return s.set(keyTelegramToken, t) }
+
+// Host reads the last known state of the Windows machine into value, which stays as it is when there is none.
+func (s *Store) Host(value any) error    { return s.load(keyHost, value) }
+func (s *Store) SetHost(value any) error { return s.save(keyHost, value) }
+
+// DynDNS holds the domain name that follows the VPS, and the token to change it.
+func (s *Store) DynDNS(value any) error    { return s.load(keyDynDNS, value) }
+func (s *Store) SetDynDNS(value any) error { return s.save(keyDynDNS, value) }
+
+func (s *Store) load(key string, value any) error {
+	raw, err := s.get(key)
+	if err != nil || raw == "" {
+		return err
+	}
+	return json.Unmarshal([]byte(raw), value)
+}
+
+func (s *Store) save(key string, value any) error {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	return s.set(key, string(raw))
+}

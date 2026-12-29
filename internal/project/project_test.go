@@ -1,0 +1,219 @@
+package project
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fakeIncus answers like the daemon does and remembers what it was asked. Real behaviour is tested on a VPS.
+type fakeIncus struct {
+	mu        sync.Mutex
+	requests  []string
+	instances map[string]map[string]any
+	fail      string // the request, as "METHOD path", that ends in a failed operation
+}
+
+func (f *fakeIncus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	request := r.Method + " " + r.URL.Path
+	reply := func(kind string, metadata any) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"type": kind, "operation": "/1.0/operations/" + kind, "metadata": metadata})
+	}
+	notFound := func() {
+		_ = json.NewEncoder(w).Encode(map[string]any{"type": "error", "error_code": 404, "error": "Not Found"})
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/1.0/instances/")
+	switch {
+	case strings.HasPrefix(r.URL.Path, "/1.0/operations/"):
+		if strings.Contains(r.URL.Path, "failing") {
+			reply("sync", map[string]any{"status_code": 400, "err": "no such image"})
+		} else {
+			reply("sync", map[string]any{"status_code": 200})
+		}
+		return
+	case strings.HasPrefix(r.URL.Path, "/1.0/storage-pools/"):
+		reply("sync", map[string]any{"space": map[string]any{"used": 10 << 30, "total": 100 << 30}})
+		return
+	case request == "GET /1.0/instances":
+		reply("sync", slices.Collect(func(yield func(map[string]any) bool) {
+			for _, i := range f.instances {
+				if !yield(i) {
+					return
+				}
+			}
+		}))
+		return
+	case r.Method == "GET":
+		if i, ok := f.instances[name]; ok {
+			reply("sync", i)
+		} else {
+			notFound()
+		}
+		return
+	}
+	f.requests = append(f.requests, request)
+	switch {
+	case request == f.fail:
+		_ = json.NewEncoder(w).Encode(map[string]any{"type": "async", "operation": "/1.0/operations/failing"})
+	case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/1.0/instances/") && f.instances[name] == nil:
+		notFound()
+	default:
+		reply("async", nil)
+	}
+}
+
+func newManager(t *testing.T) (*Manager, *fakeIncus) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "incus") // t.TempDir is too long for a socket on macOS
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "s")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeIncus{instances: map[string]map[string]any{
+		"shop": {"name": "shop", "status": "Running", "config": map[string]string{imageKey: "debian/13", "limits.cpu": "2", "limits.memory": "3GiB"},
+			"devices": map[string]any{"root": map[string]string{"size": "20GiB"}},
+			"state": map[string]any{"cpu": map[string]any{"usage": 1}, "disk": map[string]any{"root": map[string]any{"usage": 8 << 30}},
+				"network": map[string]any{"eth0": map[string]any{"addresses": []any{map[string]string{"family": "inet", "address": "10.1.2.3", "scope": "global"}}}}}},
+		"someone-elses": {"name": "someone-elses", "status": "Running", "config": map[string]string{}},
+	}}
+	srv := &http.Server{Handler: fake}
+	go srv.Serve(listener)
+	t.Cleanup(func() { srv.Close() })
+	return New(socket, func() uint64 { return 16<<30 - 300<<20 }), fake
+}
+
+func TestList(t *testing.T) {
+	m, _ := newManager(t)
+	list, err := m.List(t.Context())
+	if err != nil || len(list.Projects) != 1 {
+		t.Fatalf("%+v, %v; want only our own project", list, err)
+	}
+	p := list.Projects[0]
+	if p.Name != "shop" || p.Limits != (Limits{2, 3, 20}) || p.Image != "Debian 13" || p.IP == nil || *p.IP != "10.1.2.3" || p.Usage == nil {
+		t.Errorf("project %+v", p)
+	}
+	if list.Capacity.MemoryGB != 16 || list.Capacity.DiskGB != 100 || list.Capacity.DiskFreeGB != 90 {
+		t.Errorf("capacity %+v", list.Capacity)
+	}
+}
+
+func TestCreate(t *testing.T) {
+	m, fake := newManager(t)
+	ok := Limits{1, 1, 10}
+	for _, tc := range []struct {
+		name, image string
+		limits      Limits
+	}{
+		{"Shop", "debian/13", ok}, {"1a", "debian/13", ok}, {"a-", "debian/13", ok}, {"../a", "debian/13", ok}, {strings.Repeat("a", 31), "debian/13", ok},
+		{"new", "evil/1", ok}, {"new", "debian/13", Limits{0, 1, 10}}, {"new", "debian/13", Limits{1, 17, 10}}, {"new", "debian/13", Limits{1, 1, 101}},
+		{"shop", "debian/13", ok}, {"someone-elses", "debian/13", ok},
+	} {
+		var input InputError
+		if err := m.Create(t.Context(), tc.name, tc.image, tc.limits); !errors.As(err, &input) {
+			t.Errorf("Create(%+v) = %v, want an InputError", tc, err)
+		}
+	}
+	if len(fake.requests) != 0 {
+		t.Fatalf("refused requests still did %q", fake.requests)
+	}
+	if err := m.Create(t.Context(), "new", "debian/13", ok); err != nil {
+		t.Error(err)
+	}
+	network := "/1.0/networks/" + bridge("new")
+	if len(bridge("new")) > 15 {
+		t.Errorf("Linux does not allow the interface name %q", bridge("new"))
+	}
+	fake.requests, fake.fail = nil, "POST /1.0/instances"
+	if err := m.Create(t.Context(), "new", "debian/13", ok); err == nil || !strings.Contains(err.Error(), "no such image") {
+		t.Errorf("failed creation: %v", err)
+	}
+	if !slices.Contains(fake.requests, "DELETE "+network) {
+		t.Errorf("the network was left behind: %q", fake.requests)
+	}
+}
+
+func TestOnlyOwnProjectsAreTouched(t *testing.T) {
+	m, fake := newManager(t)
+	ctx := t.Context()
+	for _, name := range []string{"someone-elses", "missing", "../networks/x", ""} {
+		_, shell := m.Shell(ctx, name)
+		for i, err := range []error{m.Configure(ctx, name, Limits{1, 1, 10}), m.Start(ctx, name), m.Stop(ctx, name), m.Restart(ctx, name), m.Delete(ctx, name), shell} {
+			if !errors.Is(err, errMissing) {
+				t.Errorf("action %d on %q = %v", i, name, err)
+			}
+		}
+	}
+	if len(fake.requests) != 0 {
+		t.Errorf("did %q", fake.requests)
+	}
+}
+
+func TestDiskCannotShrinkBelowUse(t *testing.T) {
+	m, fake := newManager(t)
+	if err := m.Configure(t.Context(), "shop", Limits{1, 1, 7}); err == nil || len(fake.requests) != 0 {
+		t.Errorf("err = %v, requests %q", err, fake.requests)
+	}
+	if err := m.Configure(t.Context(), "shop", Limits{1, 1, 9}); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestOneActionAtATime(t *testing.T) {
+	m, _ := newManager(t)
+	end, err := m.begin("shop", job{label: "Đang thử"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Stop(t.Context(), "shop"); !errors.Is(err, errBusy) {
+		t.Errorf("a second action: %v", err)
+	}
+	if list, err := m.List(t.Context()); err != nil || list.Projects[0].Busy == nil {
+		t.Errorf("the list does not show the action: %+v, %v", list, err)
+	}
+	end()
+	if err := m.Stop(t.Context(), "shop"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestCPUPercent(t *testing.T) {
+	m := New("", nil)
+	start := time.Now()
+	for _, tc := range []struct {
+		after time.Duration
+		used  int64
+		want  float64
+	}{
+		{0, 5e9, 0},                 // nothing to compare with
+		{4 * time.Second, 9e9, 50},  // 4 s of CPU in 4 s, on 2 cores
+		{5 * time.Second, 99e9, 50}, // too soon after the last reading
+		{8 * time.Second, 1e9, 0},   // restarted: the counter began again
+	} {
+		if got := m.cpuPercent("shop", tc.used, 2, start.Add(tc.after)); fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Errorf("after %v: %v, want %v", tc.after, got, tc.want)
+		}
+	}
+}
+
+func TestMissingIncus(t *testing.T) {
+	m := New(filepath.Join(t.TempDir(), "none"), nil)
+	if _, err := m.List(t.Context()); err == nil || !strings.Contains(err.Error(), "chưa cài Incus") {
+		t.Errorf("err = %v", err)
+	}
+}

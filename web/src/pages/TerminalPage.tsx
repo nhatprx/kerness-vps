@@ -1,0 +1,57 @@
+import '@xterm/xterm/css/xterm.css'
+import { FitAddon } from '@xterm/addon-fit'
+import { Terminal } from '@xterm/xterm'
+import { ArrowLeft } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { wsUrl } from '../lib.ts'
+import { Button, buttonClass } from '../ui/Button.tsx'
+import { Panel } from '../ui/Panel.tsx'
+import { DotStatus } from '../ui/Status.tsx'
+
+const STATES = {
+  opening: { tone: 'info', text: 'Đang kết nối' },
+  open: { tone: 'success', text: 'Đã kết nối' },
+  closed: { tone: 'neutral', text: 'Phiên đã đóng' },
+} as const
+
+/** The terminal of the VPS, or of one project. */
+export function TerminalPage({ project }: { project: string | null }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [session, setSession] = useState(0)
+  const [state, setState] = useState<keyof typeof STATES>('opening')
+  useEffect(() => {
+    const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name)
+    const term = new Terminal({
+      cursorBlink: true, fontSize: 14, fontFamily: token('--font-mono'), scrollback: 5000,
+      theme: { background: token('--color-terminal'), foreground: token('--color-terminal-text') },
+    })
+    const fit = new FitAddon()
+    term.loadAddon(fit)
+    term.open(box.current!)
+    fit.fit()
+    const ws = new WebSocket(wsUrl(`/ws/terminal${project ? `?project=${project}` : ''}`))
+    ws.binaryType = 'arraybuffer'
+    const send = (message: object) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)) }
+    const size = () => send({ t: 'size', cols: term.cols, rows: term.rows })
+    let isLive = true
+    ws.onopen = () => { setState('open'); size(); term.focus() }
+    ws.onmessage = e => term.write(new Uint8Array(e.data as ArrayBuffer))
+    ws.onclose = () => { if (isLive) { term.write('\r\n\x1b[33mPhiên terminal đã đóng.\x1b[0m\r\n'); setState('closed') } }
+    term.onData(d => send({ t: 'data', d }))
+    term.onResize(size)
+    const observer = new ResizeObserver(() => fit.fit())
+    observer.observe(box.current!)
+    return () => { isLive = false; observer.disconnect(); ws.close(); term.dispose() }
+  }, [session, project])
+  const { tone, text } = STATES[state]
+  return (
+    <Panel title={project ? `Bên trong project ${project}` : 'Bên trong VPS'} className="min-h-80 flex-1" bodyClass="bg-terminal p-3"
+      actions={<div className="flex items-center gap-3">
+        <span role="status"><DotStatus tone={tone}>{text}</DotStatus></span>
+        {state === 'closed' && <Button look="primary" onClick={() => { setState('opening'); setSession(n => n + 1) }}>Kết nối lại</Button>}
+        {project && <a href="#projects" className={buttonClass()}><ArrowLeft aria-hidden size={16} />Về Project</a>}
+      </div>}>
+      <div ref={box} className="h-full" />
+    </Panel>
+  )
+}

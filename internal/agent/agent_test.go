@@ -1,0 +1,189 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"vps-control/internal/host"
+	"vps-control/internal/store"
+)
+
+// fakeVM is a machine whose restart also cuts the agent's connection, as the real one does.
+type fakeVM struct {
+	mu      sync.Mutex
+	now     host.Status
+	calls   []bool // the restart argument of each change
+	failure error
+}
+
+func (f *fakeVM) Status(context.Context) (host.Status, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.now, true, nil
+}
+
+func (f *fakeVM) Configure(_ context.Context, c host.Config, restart bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, restart)
+	if f.failure != nil {
+		return f.failure
+	}
+	f.now.CPU, f.now.MinGB, f.now.MaxGB, f.now.DynamicMemory = c.CPU, float64(c.MinGB), float64(c.MaxGB), true
+	return nil
+}
+
+type fakeSensors struct{}
+
+func (fakeSensors) Read() (host.Machine, error) { return host.Machine{CPU: 12, MemUsed: 5}, nil }
+
+type fixture struct {
+	hub     *host.Hub
+	store   *store.Store
+	vm      *fakeVM
+	notices chan string
+}
+
+// connect runs a real agent against a real hub, without the tunnel, and reconnects like Run does.
+func connect(t *testing.T) fixture {
+	t.Helper()
+	f := fixture{vm: &fakeVM{now: host.Status{VMName: "vps", CPU: 4, MinGB: 16, MaxGB: 16}}, notices: make(chan string, 1)}
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if f.hub, err = host.NewHub(st, func(message string, ok bool) { f.notices <- message }); err != nil {
+		t.Fatal(err)
+	}
+	f.store = st
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		f.hub.Serve(r.Context(), conn)
+	}))
+	ctx, cancel := context.WithCancel(context.Background())
+	var running sync.WaitGroup
+	t.Cleanup(func() { cancel(); running.Wait(); srv.Close() })
+	a := New(Settings{VMName: "vps", LimitCPU: 8, LimitMemoryGB: 24}, f.vm, fakeSensors{})
+	running.Go(func() {
+		for ctx.Err() == nil {
+			if conn, _, err := websocket.Dial(ctx, srv.URL, nil); err == nil {
+				_ = a.Serve(ctx, conn)
+			}
+		}
+	})
+	f.waitForStatus(t)
+	return f
+}
+
+func (f fixture) waitForStatus(t *testing.T) host.Status {
+	t.Helper()
+	for range 200 {
+		if s, err := f.hub.State(t.Context()); err == nil && s.Connected && s.Status != nil {
+			return *s.Status
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the agent did not connect")
+	return host.Status{}
+}
+
+func TestChanges(t *testing.T) {
+	f := connect(t)
+	ctx := t.Context()
+	if s := f.waitForStatus(t); s.LimitCPU != 8 || s.LimitMemoryGB != 24 || f.hub.MemoryCeiling() != 16<<30 {
+		t.Errorf("status %+v, ceiling %d", s, f.hub.MemoryCeiling())
+	}
+	for _, c := range []host.Config{{CPU: 9, MinGB: 2, MaxGB: 16}, {CPU: 0, MinGB: 2, MaxGB: 16}, {CPU: 4, MinGB: 2, MaxGB: 25}, {CPU: 4, MinGB: 8, MaxGB: 4}, {CPU: 4, MaxGB: 4}} {
+		if _, err := f.hub.Configure(ctx, c, true); err == nil || errors.Is(err, host.ErrNeedsRestart) {
+			t.Errorf("%+v was accepted: %v", c, err)
+		}
+	}
+	want := host.Config{CPU: 8, MinGB: 2, MaxGB: 16}
+	if _, err := f.hub.Configure(ctx, want, false); !errors.Is(err, host.ErrNeedsRestart) {
+		t.Errorf("a change that needs a restart: %v", err)
+	}
+	if len(f.vm.calls) != 0 {
+		t.Fatalf("changes were made without leave: %v", f.vm.calls)
+	}
+	if restarting, err := f.hub.Configure(ctx, want, true); err != nil || !restarting {
+		t.Fatalf("restart: %v, %v", restarting, err)
+	}
+	// The result arrives on a new connection.
+	if got := <-f.notices; !strings.Contains(got, "8 vCPU") {
+		t.Errorf("notice %q", got)
+	}
+	if s := f.waitForStatus(t); s.CPU != 8 || !s.DynamicMemory || s.MinGB != 2 {
+		t.Errorf("after the restart: %+v", s)
+	}
+	// Now a wider range works at once.
+	if restarting, err := f.hub.Configure(ctx, host.Config{CPU: 8, MinGB: 1, MaxGB: 24}, false); err != nil || restarting {
+		t.Errorf("live change: %v, %v", restarting, err)
+	}
+	if f.hub.MemoryCeiling() != 24<<30 {
+		t.Error("the hub does not know the new ceiling")
+	}
+	if again, err := host.NewHub(f.store, nil); err != nil || again.MemoryCeiling() != 24<<30 {
+		t.Errorf("after a restart the dashboard forgot the ceiling: %v", err)
+	}
+	if !reflect.DeepEqual(f.vm.calls, []bool{true, false}) {
+		t.Errorf("changes: %v", f.vm.calls)
+	}
+}
+
+func TestFailedRestartIsReported(t *testing.T) {
+	f := connect(t)
+	f.vm.failure = errors.New("out of memory")
+	if _, err := f.hub.Configure(t.Context(), host.Config{CPU: 8, MinGB: 2, MaxGB: 16}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-f.notices; !strings.Contains(got, "out of memory") {
+		t.Errorf("notice %q", got)
+	}
+}
+
+func TestOffline(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	hub, err := host.NewHub(st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err := hub.State(t.Context()); err != nil || s.Connected || s.Status != nil {
+		t.Errorf("state %+v, %v", s, err)
+	}
+	if _, err := hub.Configure(t.Context(), host.Config{}, false); !errors.Is(err, host.ErrOffline) {
+		t.Errorf("configure: %v", err)
+	}
+}
+
+func TestReadingsReachTheDashboard(t *testing.T) {
+	f := connect(t)
+	for range 200 {
+		if m := f.hub.Machine(); m != nil {
+			if m.CPU != 12 || m.MemUsed != 5 {
+				t.Errorf("reading %+v", m)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("no reading arrived")
+}

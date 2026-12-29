@@ -1,0 +1,309 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"time"
+
+	"vps-control/internal/store"
+	"vps-control/internal/system"
+)
+
+func (s *server) login(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Password string `json:"password"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	token, justLocked, err := s.sessions.login(in.Password)
+	if justLocked {
+		s.Monitor.Event(store.Auth, "Khóa đăng nhập tạm thời vì sai mật khẩu nhiều lần", false)
+	}
+	var locked lockedError
+	if errors.As(err, &locked) {
+		return nil, failure{http.StatusTooManyRequests, err.Error()}
+	}
+	if err != nil {
+		return nil, failure{http.StatusUnauthorized, err.Error()}
+	}
+	s.Monitor.Event(store.Auth, "Đăng nhập dashboard", true)
+	http.SetCookie(w, sessionCookie(token, int(sessionLife.Seconds())))
+	return nil, nil
+}
+
+func (s *server) logout(w http.ResponseWriter, r *http.Request) (any, error) {
+	currentSession(r).end()
+	http.SetCookie(w, sessionCookie("", -1))
+	return nil, nil
+}
+
+// sessionCookie is not marked Secure: the browser sees plain HTTP, and WireGuard does the encryption.
+func sessionCookie(value string, maxAge int) *http.Cookie {
+	return &http.Cookie{Name: cookieName, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteStrictMode}
+}
+
+func (s *server) snapshot(http.ResponseWriter, *http.Request) (any, error) {
+	return s.Monitor.Snapshot()
+}
+func (s *server) history(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return s.Store.History(r.FormValue("range"), time.Now())
+}
+func (s *server) events(http.ResponseWriter, *http.Request) (any, error) { return s.Store.Events() }
+func (s *server) devices(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return s.Network.Devices(r.Context(), r.RemoteAddr)
+}
+
+func (s *server) addDevice(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	file, err := s.Network.AddDevice(in.Name)
+	if err != nil {
+		return nil, err
+	}
+	s.Monitor.Event(store.Auth, "Thêm thiết bị "+in.Name, true)
+	return map[string]string{"file": file}, nil
+}
+
+func (s *server) removeDevice(_ http.ResponseWriter, r *http.Request) (any, error) {
+	name := r.PathValue("name")
+	devices, err := s.Network.Devices(r.Context(), r.RemoteAddr)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range devices {
+		if d.Name == name && d.Current {
+			return nil, badRequest("Không thể xóa thiết bị bạn đang dùng")
+		}
+	}
+	if err := s.Network.RemoveDevice(name); err != nil {
+		return nil, err
+	}
+	s.Monitor.Event(store.Auth, "Xóa thiết bị "+name, true)
+	return nil, nil
+}
+
+func (s *server) dynDNS(http.ResponseWriter, *http.Request) (any, error) {
+	return s.DynDNS.State(), nil
+}
+
+func (s *server) setDynDNS(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Name  string `json:"name"`
+		Token string `json:"token"` // empty keeps the stored one
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if err := s.DynDNS.Configure(r.Context(), in.Name, in.Token); err != nil {
+		return nil, err
+	}
+	message := "Tắt tự cập nhật IP"
+	if in.Name != "" {
+		message = "Bật tự cập nhật IP cho " + in.Name
+	}
+	s.Monitor.Event(store.Auth, message, true)
+	return s.dynDNS(w, r)
+}
+
+type endpoint struct {
+	Endpoint string `json:"endpoint"`
+}
+
+func (s *server) endpoint(http.ResponseWriter, *http.Request) (any, error) {
+	return endpoint{s.Network.Endpoint()}, nil
+}
+
+func (s *server) setEndpoint(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in endpoint
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if err := s.Network.SetEndpoint(in.Endpoint); err != nil {
+		return nil, err
+	}
+	s.Monitor.Event(store.Auth, "Đổi địa chỉ gọi tới VPS thành "+s.Network.Endpoint(), true)
+	return s.endpoint(w, r)
+}
+
+func (s *server) containers(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return s.Machine.Containers(r.Context(), true)
+}
+func (s *server) services(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return s.Machine.Services(r.Context())
+}
+func (s *server) processes(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return s.Machine.Processes(r.Context())
+}
+
+type logText struct {
+	Text string `json:"text"`
+}
+
+func (s *server) containerLogs(_ http.ResponseWriter, r *http.Request) (any, error) {
+	text, err := s.Machine.ContainerLogs(r.Context(), r.FormValue("name"))
+	return logText{text}, err
+}
+func (s *server) serviceLogs(_ http.ResponseWriter, r *http.Request) (any, error) {
+	text, err := s.Machine.ServiceLogs(r.Context(), r.FormValue("name"))
+	return logText{text}, err
+}
+
+// logged records the outcome of an action. The work outlives the request: closing the tab must not abort it.
+func (s *server) logged(r *http.Request, label string, work func(context.Context) error) error {
+	err := work(context.WithoutCancel(r.Context()))
+	if err != nil {
+		label += ": " + err.Error()
+	}
+	s.Monitor.Event(store.Action, label, err == nil)
+	return err
+}
+
+func (s *server) power(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Action  system.PowerAction `json:"action"`
+		Confirm string             `json:"confirm"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	label, ok := map[system.PowerAction]string{system.Restart: "Khởi động lại VPS", system.Shutdown: "Tắt VPS"}[in.Action]
+	if !ok {
+		return nil, badRequest("Thao tác không hợp lệ")
+	}
+	// Nothing on the VPS can turn it back on, so shutting down needs its name, checked here and not only in the UI.
+	if in.Action == system.Shutdown && in.Confirm != s.Monitor.Name() {
+		return nil, badRequest("Tên VPS xác nhận không khớp")
+	}
+	return nil, s.logged(r, label, func(ctx context.Context) error { return s.Machine.Power(ctx, in.Action) })
+}
+
+type target struct {
+	Name string      `json:"name"`
+	Verb system.Verb `json:"verb"`
+}
+
+var verbLabel = map[system.Verb]string{"start": "Chạy", "stop": "Dừng", "restart": "Khởi động lại"}
+
+func decodeTarget(r *http.Request) (target, error) {
+	var t target
+	if err := decode(r, &t); err != nil {
+		return t, err
+	}
+	if !t.Verb.Valid() {
+		return t, badRequest("Thao tác không hợp lệ")
+	}
+	return t, nil
+}
+
+func (s *server) containerAction(_ http.ResponseWriter, r *http.Request) (any, error) {
+	t, err := decodeTarget(r)
+	if err != nil {
+		return nil, err
+	}
+	s.Monitor.ExpectContainer(t.Name, t.Verb == "stop")
+	err = s.logged(r, verbLabel[t.Verb]+" container "+t.Name, func(ctx context.Context) error {
+		return s.Machine.ContainerAction(ctx, t.Name, t.Verb)
+	})
+	if err != nil && t.Verb == "stop" {
+		s.Monitor.ExpectContainer(t.Name, false)
+	}
+	return nil, err
+}
+
+func (s *server) serviceAction(_ http.ResponseWriter, r *http.Request) (any, error) {
+	t, err := decodeTarget(r)
+	if err != nil {
+		return nil, err
+	}
+	return nil, s.logged(r, verbLabel[t.Verb]+" service "+t.Name, func(ctx context.Context) error {
+		return s.Machine.ServiceAction(ctx, t.Name, t.Verb)
+	})
+}
+
+// settingsView never contains the Telegram token itself.
+type settingsView struct {
+	store.Settings
+	HasTelegramToken bool `json:"hasTelegramToken"`
+}
+
+func (s *server) settings(http.ResponseWriter, *http.Request) (any, error) {
+	settings, err := s.Store.Settings()
+	if err != nil {
+		return nil, err
+	}
+	token, err := s.Store.TelegramToken()
+	return settingsView{Settings: settings, HasTelegramToken: token != ""}, err
+}
+
+var telegramToken = regexp.MustCompile(`^\d+:[A-Za-z0-9_-]+$`)
+
+func validate(v store.Settings) error {
+	for _, p := range []int{v.CPUPercent, v.MemPercent, v.DiskPercent} {
+		if p < 10 || p > 100 {
+			return badRequest("Ngưỡng cảnh báo phải từ 10 đến 100")
+		}
+	}
+	if v.SustainMinutes < 1 || v.SustainMinutes > 60 {
+		return badRequest("Thời gian kéo dài phải từ 1 đến 60 phút")
+	}
+	if len(v.TelegramChatID) > 64 || len(v.Sites) > 50 {
+		return badRequest("Chat ID quá dài hoặc có quá nhiều địa chỉ web")
+	}
+	for _, site := range v.Sites {
+		u, err := url.Parse(site)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(site) > 500 {
+			return badRequest("Địa chỉ web không hợp lệ: " + site)
+		}
+	}
+	return nil
+}
+
+func (s *server) saveSettings(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		store.Settings
+		// Absent keeps the stored token, null removes it.
+		TelegramToken json.RawMessage `json:"telegramToken"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if err := validate(in.Settings); err != nil {
+		return nil, err
+	}
+	var token *string
+	if in.TelegramToken != nil {
+		if err := json.Unmarshal(in.TelegramToken, &token); err != nil || (token != nil && !telegramToken.MatchString(*token)) {
+			return nil, badRequest("Bot token không hợp lệ")
+		}
+		if token == nil {
+			token = new("")
+		}
+	}
+	slices.Sort(in.Sites)
+	in.Sites = append([]string{}, slices.Compact(in.Sites)...)
+	if err := s.Store.SaveSettings(in.Settings); err != nil {
+		return nil, err
+	}
+	if token != nil {
+		if err := s.Store.SetTelegramToken(*token); err != nil {
+			return nil, err
+		}
+	}
+	s.Monitor.Event(store.Action, "Lưu cài đặt", true)
+	go s.Monitor.CheckSites(s.sessions.base)
+	return s.settings(w, r)
+}
+
+func (s *server) testTelegram(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return nil, s.Monitor.SendTelegram(r.Context(), "✅ ["+s.Monitor.Name()+"] Tin nhắn thử từ dashboard")
+}

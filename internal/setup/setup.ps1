@@ -1,0 +1,95 @@
+# Runs one action for the installer and prints one JSON answer. The request comes in as data, never as code.
+# Keep this file ASCII-only: Windows PowerShell 5.1 misreads UTF-8 without a BOM.
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$WarningPreference = 'SilentlyContinue' # warnings would end up in the answer
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+
+$feature = 'Microsoft-Hyper-V-All'
+$task = 'VPS Setup'
+
+function Get-Facts {
+  $system = Get-CimInstance Win32_ComputerSystem
+  $cpu = @(Get-CimInstance Win32_Processor)[0]
+  @{
+    edition = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').EditionID
+    memory = $system.TotalPhysicalMemory
+    threads = $system.NumberOfLogicalProcessors
+    # Once Hyper-V runs, Windows itself is a guest of it and the processor no longer reports the setting.
+    virtualization = [bool]($system.HypervisorPresent -or $cpu.VirtualizationFirmwareEnabled)
+    hyperV = (Get-WindowsOptionalFeature -Online -FeatureName $feature).State.ToString() -eq 'Enabled' -and [bool](Get-Service vmms -ErrorAction SilentlyContinue)
+    freeDisk = (Get-PSDrive $env:SystemDrive.Substring(0, 1)).Free
+  }
+}
+
+function New-Vps {
+  $folder = $request.folder
+  $disk = Join-Path $folder 'disk.vhdx'
+  if (Get-VM | Where-Object { $_.Name -eq $request.name }) { throw "a virtual machine named '$($request.name)' exists already" }
+  Convert-VHD -Path $request.image -DestinationPath $disk -VHDType Dynamic
+  Resize-VHD -Path $disk -SizeBytes ([int64]$request.diskGB * 1GB)
+
+  # Every Windows 10 and 11 has this switch, under a name that depends on the language.
+  $standard = Get-VMSwitch -Id 'c08cb7b8-9b3c-408e-8e30-5e16a3aeb444'
+  $vm = New-VM -Name $request.name -Generation 2 -Path $folder -VHDPath $disk -MemoryStartupBytes ([int64]$request.startupGB * 1GB) -SwitchName $standard.Name
+  Set-VMProcessor -VM $vm -Count $request.cpu
+  Set-VMMemory -VM $vm -DynamicMemoryEnabled $true -MinimumBytes ([int64]$request.minGB * 1GB) -MaximumBytes ([int64]$request.maxGB * 1GB) -Buffer 20
+  # The VPS runs whenever Windows does. A checkpoint would quietly eat the disk.
+  Set-VM -VM $vm -AutomaticStartAction Start -AutomaticStopAction ShutDown -CheckpointType Disabled
+  Set-VMFirmware -VM $vm -EnableSecureBoot On -SecureBootTemplate 'MicrosoftUEFICertificateAuthority'
+  # The usual address keeps the settings in the modem valid after a new installation.
+  $mac = $request.mac
+  if (@(Get-VM | Where-Object { $_.Name -ne $request.name } | Get-VMNetworkAdapter).MacAddress -contains $mac) {
+    $mac = '00155D{0:X6}' -f (Get-Random -Minimum 0x100000 -Maximum 0xFFFFFF)
+  }
+  Set-VMNetworkAdapter -VMNetworkAdapter @(Get-VMNetworkAdapter -VM $vm)[0] -StaticMacAddress $mac
+  Add-VMDvdDrive -VM $vm -Path $request.cd
+  Set-VMFirmware -VM $vm -FirstBootDevice @(Get-VMHardDiskDrive -VM $vm)[0]
+  Set-VMComPort -VM $vm -Number 1 -Path $request.pipe
+}
+
+function Get-Vps {
+  $found = @(Get-VM | Where-Object { $_.Name -eq $request.name })
+  if ($found.Count -ne 1) { throw "there must be exactly one virtual machine named '$($request.name)', found $($found.Count)" }
+  $found[0]
+}
+
+try {
+  $request = $env:VPS_AGENT_REQUEST | ConvertFrom-Json
+  $result = $null
+  switch -CaseSensitive ($request.action) {
+    'facts' { $result = Get-Facts }
+    'enable' { $result = (Enable-WindowsOptionalFeature -Online -FeatureName $feature -All -NoRestart -WarningAction SilentlyContinue).RestartNeeded }
+    'resume' {
+      # A task instead of a Run key: it starts with administrator rights, without asking again.
+      $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+      Register-ScheduledTask -TaskName $task -Force `
+        -Action (New-ScheduledTaskAction -Execute $request.program -Argument '-resume') `
+        -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $me) `
+        -Principal (New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest) `
+        -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)) | Out-Null
+    }
+    'forget' { Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue }
+    'exists' { $result = [bool](Get-VM | Where-Object { $_.Name -eq $request.name }) }
+    'create' { New-Vps }
+    'start' { Start-VM -VM (Get-Vps) }
+    'eject' {
+      $vm = Get-Vps
+      Get-VMDvdDrive -VM $vm | Remove-VMDvdDrive
+      if ($vm.State -eq 'Off') { Set-VMComPort -VM $vm -Number 1 -Path $null }
+    }
+    'awake' { powercfg.exe /change standby-timeout-ac 0; powercfg.exe /change hibernate-timeout-ac 0 }
+    'remove' {
+      $vm = Get-Vps
+      # Only what this installer made.
+      if ($vm.Path -notlike "$($request.folder)*") { throw 'this virtual machine was not made by VPS Setup' }
+      if ($vm.State -ne 'Off') { Stop-VM -VM $vm -TurnOff -Force }
+      Remove-VM -VM $vm -Force
+    }
+    default { throw 'unknown action' }
+  }
+  $answer = @{ result = $result }
+} catch {
+  $answer = @{ error = $_.Exception.Message }
+}
+ConvertTo-Json -InputObject $answer -Depth 4 -Compress

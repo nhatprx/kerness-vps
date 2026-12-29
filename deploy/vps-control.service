@@ -1,0 +1,16 @@
+[Unit]
+Description=VPS Control dashboard
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# @USER@ is replaced by install.sh. The dashboard and its terminal run as this ordinary user.
+User=@USER@
+ExecStart=/usr/local/bin/vps-control serve
+StateDirectory=vps-control
+StateDirectoryMode=0700
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

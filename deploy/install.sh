@@ -1,0 +1,57 @@
+#!/bin/sh
+# Runs on the VPS as root: install.sh USER. Comes with the installer for a new VPS, and with deploy.sh for updates.
+# The settings in /var/lib/vps-control exist by then.
+set -eu
+user=$1
+here=$(dirname "$0")
+[ "$(id -u)" = 0 ] || { echo "Cần chạy bằng sudo" >&2; exit 1; }
+[ "$user" != root ] || { echo "Hãy dùng một user thường, không dùng root" >&2; exit 1; }
+id "$user" >/dev/null
+
+# Incus runs the projects, and ZFS gives each of them a disk with a size of its own.
+if ! command -v incus >/dev/null || ! command -v zpool >/dev/null; then
+  echo "Đang cài Incus và ZFS…"
+  export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
+  apt-get update -qq
+  apt-get -o DPkg::Lock::Timeout=300 install -y -qq incus zfsutils-linux iptables >/dev/null
+fi
+# By default ZFS caches in up to half of the memory, and then Windows never gets it back.
+cache=$((1024 * 1024 * 1024))
+echo "options zfs zfs_arc_max=$cache" >/etc/modprobe.d/vps-control.conf
+modprobe zfs
+echo "$cache" >/sys/module/zfs/parameters/zfs_arc_max
+if ! incus storage show projects >/dev/null 2>&1; then
+  # Three quarters of the free disk at most. The file only takes up what the projects really use.
+  size=$(df --output=avail -BG /var/lib | tail -1 | tr -dc 0-9)
+  incus storage create projects zfs size=$((size * 3 / 4))GiB volume.zfs.use_refquota=true
+fi
+install -m 644 "$here/vps-control-firewall.service" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable -q vps-control-firewall
+systemctl restart vps-control-firewall
+
+if ufw status 2>/dev/null | grep -q "^Status: active"; then ufw allow 51820/udp >/dev/null; fi
+
+for group in docker incus-admin systemd-journal; do
+  if getent group "$group" >/dev/null; then usermod -aG "$group" "$user"; fi
+done
+
+# The first use of the incus command prints advice for beginners. Get that over with, or it shows up in a terminal.
+runuser -u "$user" -- incus list >/dev/null 2>&1 || true
+
+# Validate the rule before it goes live: a broken file in sudoers.d can disable sudo.
+rule=$(mktemp)
+trap 'rm -f "$rule"' EXIT
+cat >"$rule" <<RULE
+$user ALL=(root) NOPASSWD: /usr/bin/systemctl start *, /usr/bin/systemctl stop *, /usr/bin/systemctl restart *, /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff
+RULE
+visudo -cqf "$rule" >/dev/null
+install -m 440 -o root -g root "$rule" /etc/sudoers.d/vps-control
+
+sed "s/@USER@/$user/" "$here/vps-control.service" >/etc/systemd/system/vps-control.service
+systemctl daemon-reload
+install -m 755 "$here/vps-control" /usr/local/bin/vps-control
+install -d -m 700 -o "$user" -g "$(id -gn "$user")" /var/lib/vps-control
+systemctl enable -q vps-control
+# A little later, because this very session may come in through the dashboard's own tunnel. deploy.sh checks the result.
+systemd-run --quiet --collect --on-active=2 systemctl restart vps-control

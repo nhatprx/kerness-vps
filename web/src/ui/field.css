@@ -1,0 +1,42 @@
+/* The look of every input. Its height, width and text come beside it. In focus its own thin line turns to the focus color, with a
+   soft ring around it. The outline is only seen where the system replaces all colors. */
+@utility field {
+  border: 1px solid var(--color-field-line);
+  border-radius: var(--radius-control);
+  background-color: var(--color-control);
+  color: var(--color-text);
+  transition: border-color var(--default-transition-duration) var(--ease-standard),
+    box-shadow var(--default-transition-duration) var(--ease-standard);
+
+  &:hover:not(:disabled) {
+    border-color: var(--color-field-line-hover);
+  }
+
+  &:focus-visible {
+    --ring: var(--color-focus-ring);
+
+    border-color: var(--color-focus);
+    box-shadow: 0 0 0 3px var(--ring);
+    outline: 1px solid transparent;
+  }
+
+  /* `base.css` paints over the browser's own color the same way. */
+  &:autofill:focus-visible {
+    box-shadow: 0 0 0 3px var(--ring), inset 0 0 0 100px var(--color-overlay);
+  }
+
+  &[aria-invalid='true'] {
+    border-color: var(--color-danger-mark);
+  }
+
+  &[aria-invalid='true']:focus-visible {
+    --ring: var(--color-danger-ring);
+  }
+
+  &:disabled {
+    border-color: var(--color-line);
+    background-color: var(--color-neutral-soft);
+    color: var(--color-text-muted);
+    cursor: not-allowed;
+  }
+}

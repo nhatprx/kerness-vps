@@ -80,6 +80,8 @@ jobs:
         run: |
           "$RUNNER_TEMP/other/deploy/build.sh" 0.0.1 "$RUNNER_TEMP/again"
           diff --recursive --brief out "$RUNNER_TEMP/again"
+      - name: The npm package starts what was built
+        run: VPS_FILES=$PWD/out go test ./internal/release
       - name: Build it without Agent Pool, which nothing else may need
         run: |
           rm -rf "$RUNNER_TEMP/other/agent-pool"

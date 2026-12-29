@@ -2,8 +2,8 @@
 # Builds the files of a release: deploy/build.sh [VERSION FOLDER [FILE...]]
 # It needs web/dist from "npm run build", and node_modules for the font of Agent Pool. The same source and Go always give
 # the same files. The workflow "Release" runs it, signs the files and publishes them.
-# Without a version it does everything for your own use, into bin/release. Those files are not signed, and there is no
-# update to them: for a newer version, get the newer code and build again. With FILEs it only makes these.
+# Without a version it does everything for your own use, into bin/release. Those files are not signed. The next release
+# counts as newer than they are, so a VPS made with them gets it like any other. With FILEs it only makes these.
 set -eu
 export LC_ALL=C CGO_ENABLED=0
 if [ $# -ge 2 ]; then
@@ -24,6 +24,9 @@ else
   exit 2
 fi
 only=$*
+# On a Mac it is not the usual one, and has another name.
+tar=$(command -v gtar || echo tar)
+"$tar" --version 2>/dev/null | grep -q GNU || { echo "This needs GNU tar. On a Mac: brew install gnu-tar" >&2; exit 1; }
 [ -f web/dist/index.html ] || { echo "There is no web/dist. Run: npm ci --ignore-scripts && npm run build" >&2; exit 1; }
 payload=cmd/vps-setup/payload
 work=$(mktemp -d)
@@ -43,7 +46,7 @@ build() {
 }
 # pack FILE FOLDER: nothing about this computer or the time gets into it. Windows has no modes, so all are the same.
 pack() {
-  (cd "$2" && tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=755 -cf - -- *) >"$1"
+  (cd "$2" && "$tar" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=755 -cf - -- *) >"$1"
 }
 # vps ARCH: everything that a VPS gets, in $work/ARCH
 vps() {
@@ -77,7 +80,8 @@ for system in windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 d
   file=vps-setup-$os-$arch$end
   [ $system != windows/arm64 ] || continue # nobody could try Hyper-V there
   wanted "$file" || continue
-  if ! GOOS=$os GOARCH=$arch go list ./cmd/vps-setup ./cmd/vps-agent >/dev/null 2>&1; then
+  # For Windows it must always work, so there the build itself says what is wrong.
+  if [ "$os" != windows ] && ! GOOS=$os GOARCH=$arch go list ./cmd/vps-setup ./cmd/vps-agent >/dev/null 2>&1; then
     echo "There is no vps-setup for $system yet."
     continue
   fi

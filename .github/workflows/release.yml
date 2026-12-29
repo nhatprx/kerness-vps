@@ -149,7 +149,7 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           deploy/build.sh "$VERSION" out
-          count=$(find out -type f | wc -l)
+          count=$(find out -mindepth 1 | wc -l)
           [ "$count" = 14 ] || { ls out; echo "::error::A release has 14 files, and here are $count"; exit 1; }
       - id: sum
         env:
@@ -202,6 +202,7 @@ jobs:
           test -n "$SUM1"
           test "$SUM1" = "$SUM2"
           for copy in 1 2; do
+            test "$(find "made/build-$copy" -mindepth 1 | wc -l)" = 14 # "*" does not see a hidden file
             test "$(cd "made/build-$copy" && LC_ALL=C sha256sum -- * | sha256sum | cut -c1-64)" = "$SUM1"
           done
       - name: Build the program that signs, without anything from the internet
@@ -258,6 +259,9 @@ jobs:
             echo "$tag is out already"
             exit
           fi
+          # The approval can come weeks later, and another version may be out since then. A VPS never goes back to an older one.
+          last=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
+          go run ./cmd/vps-release newer "$VERSION" "${last#v}"
           [ "$state" = none ] || gh release delete "$tag" --yes # left by a try that failed
           gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$VERSION" --notes-file deploy/notes.txt files/*
           gh release download "$tag" --dir uploaded

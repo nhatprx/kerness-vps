@@ -50,10 +50,10 @@ The VPS is an Ubuntu 26.04 virtual machine in Hyper-V. Inside it, [Incus](https:
    ```sh
    git clone https://github.com/nhatprx/vps-controller
    cd vps-controller
-   deploy/build.sh     # makes bin/release/vps-setup.exe
+   deploy/build.sh     # makes bin/release/vps-setup-windows-amd64.exe
    ```
 
-   Copy `vps-setup.exe` to a folder of Windows, such as *Downloads*.
+   Copy it under the name `vps-setup.exe` to a folder of Windows, such as *Downloads*.
 2. Double-click it, and press **Yes** when Windows asks. If Windows warns about an unknown program, choose *More info*, *Run anyway*: the program has no signature.
 3. Answer the questions: the name of the server, the drive, a password for the dashboard, and a password for root.
 4. Windows restarts once to turn on Hyper-V. Sign in again, and setup goes on by itself. It opens the dashboard when it is done.
@@ -187,11 +187,12 @@ Snapshots need no setup: 03:00 every night, kept for 7 days. Open the page *Back
 2. On the tab *Outside the VPS*, choose *Set up* and enter them.
 3. The dashboard shows the **encryption password**. Keep it somewhere else than on this PC. **Nobody can restore the copies without it.** Copies only start after you have typed it in again.
 
-**After the loss of the whole PC:** install a new VPS, open *Backups*, *Set up*, enter the same bucket and folder and the password that you kept, and choose *Restore everything*. Projects, files, settings, domains, people and sites come back. The new VPS makes no copies of its own until that worked, or until you choose *Start new backups here*. By hand, you create new key files for your devices, connect Cloudflare again and sign in to Agent Pool again. The domains then come back by themselves. Only do this when the old VPS is gone for good.
+**After the loss of the whole PC:** install a new VPS, open *Backups*, *Set up*, enter the same bucket and folder and the password that you kept, and choose *Restore everything*. Projects, files, settings, domains, people, sites and the accounts of Agent Pool come back. The new VPS makes no copies of its own until that worked, or until you choose *Start new backups here*. By hand, you create new key files for your devices, connect Cloudflare again, and turn Agent Pool on. Some of its sign-ins may be too old and ask you to sign in again. The domains then come back by themselves. Only do this when the old VPS is gone for good.
 
 - Restoring the settings of the dashboard also takes domain names off the internet that the backup does not have.
 - A running database is saved as if the power had gone out. PostgreSQL, MySQL and SQLite recover from that.
-- Not in the backups: the connection to Cloudflare, Agent Pool, built files of sites, Docker containers directly on the VPS, and the history of the charts.
+- Agent Pool is only in the copies outside the VPS, with its sign-ins and keys. A sign-in from an older copy can be too old, and then you sign in again.
+- Not in the backups: the connection to Cloudflare, built files of sites, Docker containers directly on the VPS, and the history of the charts.
 - Somebody who takes over the VPS also has the key of the bucket. To protect the copies from deletion, add *lock rules* at R2 for `vps/data/`, `vps/snapshots/` and `vps/keys/` (`vps` is the folder), or use a key without `deleteFiles` at Backblaze B2. Do not lock the whole bucket: restic has to delete files in `vps/locks/` and `vps/index/`.
 
 ### Agent Pool
@@ -200,7 +201,7 @@ Agent Pool puts your Claude and Codex accounts behind one address, spreads the w
 
 **It is for the accounts and devices of one person.** The [terms of Anthropic](https://code.claude.com/docs/en/legal-and-compliance) and those of OpenAI apply to every account in it. Sharing a personal subscription with other people breaks them, and a provider can end an account. So people of the dashboard never get access to it.
 
-**It cannot be turned on from the dashboard yet.** Version 1.0.0 will install and update it together with the VPS, and turn it on when you ask for it. Until then, the page *Agent Pool* still asks for a repository of its own, which is not public: leave it as it is. The dashboard works fully without Agent Pool. [agent-pool/README.md](agent-pool/README.md) says how to try and test it by itself.
+It is installed and updated together with the VPS, and is off until you press *Turn on* on the page *Agent Pool*. The dashboard works fully without it. *Delete everything* deletes its accounts and keys from the VPS. The copies outside the VPS stay until you choose *Delete outside copies* on the page *Backups*. [agent-pool/README.md](agent-pool/README.md) says how to try and test it by itself.
 
 ### People
 
@@ -239,7 +240,7 @@ Data is in `/var/lib/vps-control` (settings, keys, tokens, history) and `/var/li
 
 ### Updates
 
-There is no release yet, so the VPS finds no new version. *Settings* may show an error about that, and a part *Access to new versions* that is of no use any more: do not create a key there. For now, update the VPS with `deploy/deploy.sh`, see [Try a change on the VPS](#try-a-change-on-the-vps).
+There is no release yet, so the VPS finds no new version, and *Settings* may show an error about that. For now, update the VPS with `deploy/deploy.sh`, see [Try a change on the VPS](#try-a-change-on-the-vps).
 
 From version 1.0.0 on, the VPS looks for a new version every 6 hours and tells you in *Events*. It never installs one by itself. When you press *Update*:
 
@@ -319,7 +320,7 @@ There is no automatic way back here, unlike with the *Update* button.
 
 ### Release a version
 
-Nothing releases a version yet. `deploy/build.sh` only builds the installer, without a signature. The parts for it are there:
+No version is out yet. The workflow *Release* makes one from the version in `package.json`, and only after the owner has approved it. It does nothing until the environment `release` is set up at GitHub: with the owner as the only reviewer, without a way around for administrators, for the branch `main` only, and with the secret `RELEASE_KEY`. The parts for it:
 
 - `internal/release` says what a version consists of: files, and one signed list of them. Versions look like `1.0.0`.
 - `vps-release` signs that list and checks it. It takes the secret key from `VPS_RELEASE_KEY`, from `-key FILE`, or from `~/.vps-control/release.key`, one key per line. `go run ./cmd/vps-release check` says which of them this version trusts.
@@ -341,7 +342,7 @@ Nothing releases a version yet. `deploy/build.sh` only builds the installer, wit
 | `internal/sites` | Static sites: watching, building, serving |
 | `internal/storage` | S3 storage, through Garage |
 | `internal/backups` | Schedule, and copies outside the VPS with restic |
-| `internal/pool`, `internal/poolsetup` | The way to Agent Pool, and its installation |
+| `internal/pool` | Agent Pool on and off, and the way to it |
 | `internal/deploykey` | Reads repositories at GitHub |
 | `internal/update` | Updates the VPS, and goes back when they fail |
 | `internal/usernet` | A network card for a VPS on Linux and macOS that needs no rights. Not used yet |

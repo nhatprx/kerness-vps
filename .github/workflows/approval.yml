@@ -41,6 +41,10 @@ jobs:
             jq -e "$1" <<<"$environment" >/dev/null || { echo "::error::The environment \"$NAME\" $2"; exit 1; }
           }
           wants '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length > 0' 'does not ask anybody for an approval'
+          wants '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[].reviewer.login] | all(. == env.GITHUB_REPOSITORY_OWNER)' 'can be approved by somebody who is not the owner'
           wants '.can_admins_bypass == false' 'lets administrators go on without an approval'
-          wants '.deployment_branch_policy != null' 'can be used from every branch, and not only from main'
+          # "Protected branches only" is not enough: every branch is allowed as long as none is protected.
+          wants '.deployment_branch_policy.custom_branch_policies == true' 'has no list of the branches that may use it'
+          branches=$(gh api "repos/$GITHUB_REPOSITORY/environments/$NAME/deployment-branch-policies" --jq '[.branch_policies[] | "\(.type // "branch") \(.name)"] | join(", ")')
+          [ "$branches" = 'branch main' ] || { echo "::error::The environment \"$NAME\" can be used from \"$branches\", and not only from the branch main"; exit 1; }
           echo "ready=true" >>"$GITHUB_OUTPUT"

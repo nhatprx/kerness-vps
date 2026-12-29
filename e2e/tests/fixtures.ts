@@ -76,7 +76,7 @@ export const test = base.extend<Fixtures, { vps: Vps }>({
 export const PAGES = {
   overview: 'Overview', projects: 'Projects', sites: 'Sites', storage: 'Storage', backups: 'Backups', host: 'Host',
   terminal: 'Terminal', docker: 'Docker', services: 'Services', pool: 'Agent Pool',
-  people: 'People', devices: 'Devices', events: 'Events', settings: 'Settings',
+  people: 'People', devices: 'Devices', events: 'Events', cloudflare: 'Cloudflare', settings: 'Settings',
 }
 
 /** Goes to a page by its address, and waits until it shows its data or why there is none. */

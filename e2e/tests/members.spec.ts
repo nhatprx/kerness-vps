@@ -38,9 +38,10 @@ async function firstSignIn(page: Page, name: string, temporary: string) {
 /** Everything that the pages of the owner ask for, and some of what they do. */
 const OWNERS = [
   ...['people', 'snapshot', 'history?range=1h', 'events', 'devices', 'endpoint', 'dyndns', 'backups', 'sites', 'storage', 'host', 'pool',
-    'containers', 'services', 'processes', 'settings', 'update'].map(path => ['GET', path] as const),
+    'containers', 'services', 'processes', 'settings', 'update', 'cloudflare'].map(path => ['GET', path] as const),
   ['POST', 'people'], ['POST', 'devices'], ['DELETE', 'devices/first'], ['PUT', 'endpoint'], ['POST', 'vm/power'], ['POST', 'projects'], ['PUT', 'projects/shop'],
   ['DELETE', 'projects/shop'], ['PUT', 'projects/shop/domains/example.com'], ['POST', 'projects/shop/snapshots'], ['PUT', 'settings'], ['POST', 'update'],
+  ...['sign-in', 'finish', 'token', 'repair', 'disconnect'].map(path => ['POST', `cloudflare/${path}`] as const), ['PUT', 'cloudflare/client'],
 ] as const
 
 /** What the browser of a member gets when it asks for more than the pages offer. */

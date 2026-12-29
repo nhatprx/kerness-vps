@@ -69,7 +69,7 @@ func point(ctx context.Context, client cloudflare.Client, s settings, ip netip.A
 	switch isMarked := now.Comment == cloudflare.Mark || strings.HasPrefix(now.Comment, cloudflare.Mark+" "); {
 	case len(found) > 1 || now.Type != "A" || !isMarked:
 		return cloudflare.InputError("The name " + s.Name + " is already used for something else. Choose a name that does not exist yet")
-	case now.Comment != s.Mark && !takeOver:
+	case !s.isOurs(now.Comment) && !takeOver:
 		return cloudflare.OtherVPSError(s.Name)
 	}
 	id := now.ID

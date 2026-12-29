@@ -108,8 +108,19 @@ type settings struct {
 	Leaving []Domain `json:"leaving"`
 	// Repair is true while Cloudflare may have something else than what is here.
 	Repair bool `json:"repair,omitempty"`
-	// Old are tunnels that do not exist any more. Records that lead there are still ours, until Repair has changed them.
-	Old []string `json:"old,omitempty"`
+	// Old are the tunnels of before. Records that lead there are still ours, until all of them are changed or deleted.
+	Old []oldTunnel `json:"old,omitempty"`
+}
+
+type oldTunnel struct {
+	Account string `json:"account"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	IsGone  bool   `json:"gone,omitempty"` // when Cloudflare does not have it any more
+}
+
+func (t oldTunnel) path() string {
+	return "/accounts/" + url.PathEscape(t.Account) + "/cfd_tunnel/" + url.PathEscape(t.ID)
 }
 
 // State is what the owner sees. It never contains a token.
@@ -146,17 +157,53 @@ func New(store Store, cloud Cloud, projects Projects, connector Connector, notic
 }
 
 // Reload reads the settings again after they were restored from a backup. Cloudflare may have something else by now, or
-// may not be connected yet, so Run repairs it as soon as it can.
+// may not be connected yet, so Run repairs it as soon as it can. What the backup does not know is taken off the internet:
+// nobody could see or remove it any more.
 func (m *Manager) Reload() error {
 	m.busy.Lock()
 	defer m.busy.Unlock()
+	now := m.current()
 	var s settings
 	if err := m.store.Domains(&s); err != nil {
 		return err
 	}
+	var names []string
+	for _, d := range append(now.Domains, now.Leaving...) {
+		if slices.Contains(s.Domains, d) || slices.Contains(s.Leaving, d) {
+			continue
+		}
+		s.Leaving = append(s.Leaving, d)
+		if s.index(d.Name) < 0 && now.index(d.Name) >= 0 {
+			names = append(names, d.Name)
+		}
+	}
+	for _, t := range now.Old {
+		s.remember(t)
+	}
+	s.remember(oldTunnel{Account: now.Account, ID: now.Tunnel, Name: now.Name})
 	defer m.hurry()
-	return m.wantRepair(s)
+	if err := m.wantRepair(s); err != nil {
+		return err
+	}
+	if len(names) > 0 {
+		m.notice("The backup does not have these domains, so the VPS takes them off the internet: "+strings.Join(names, ", "), true)
+	}
+	if now.Tunnel == "" || now.Tunnel == s.Tunnel {
+		return nil
+	}
+	// Right now, because the connection to Cloudflare may have ended, and then all else waits.
+	ctx, cancel := context.WithTimeout(context.Background(), stepWithin)
+	defer cancel()
+	if err := m.connector.Stop(ctx); err != nil {
+		m.notice(stillRuns, false)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.connected, m.err = false, nil
+	return nil
 }
+
+const stillRuns = "The tunnel program is still running. Stop " + unit + " on the Services page"
 
 // Reconnect leads the domains of a project to it again, after it was restored from a backup. Those of sites, Storage and
 // Agent Pool have no project, so "" stands for them. What Cloudflare needs for it goes on in the background.
@@ -213,11 +260,12 @@ func (m *Manager) Accepts(ctx context.Context, client cloudflare.Client, zones [
 	if len(names) == 0 || s.Account == "" || slices.ContainsFunc(zones, func(z cloudflare.Zone) bool { return z.Account.ID == s.Account }) {
 		return nil
 	}
-	_, err := client.Tunnel(ctx, s.Account, s.Tunnel)
-	if cloudflare.IsMissing(err) || cloudflare.IsDenied(err) {
-		return refuse("Choose the Cloudflare account that has %s, or disconnect first", names[0].Name)
+	if s.Tunnel != "" {
+		if _, err := client.Tunnel(ctx, s.Account, s.Tunnel); !cloudflare.IsMissing(err) && !cloudflare.IsDenied(err) {
+			return err
+		}
 	}
-	return err
+	return refuse("Choose the Cloudflare account that has %s, or disconnect first", names[0].Name)
 }
 
 func (m *Manager) State() State {
@@ -238,6 +286,17 @@ func (m *Manager) current() settings {
 	s := m.settings
 	s.Domains, s.Leaving, s.Old = slices.Clone(s.Domains), slices.Clone(s.Leaving), slices.Clone(s.Old)
 	return s
+}
+
+// remember keeps a tunnel of before, until nothing is left of it.
+func (s *settings) remember(t oldTunnel) {
+	if t.ID != "" && t.ID != s.Tunnel && !s.isOld(t.ID) {
+		s.Old = append(s.Old, t)
+	}
+}
+
+func (s settings) isOld(tunnel string) bool {
+	return slices.ContainsFunc(s.Old, func(t oldTunnel) bool { return t.ID == tunnel })
 }
 
 func (m *Manager) save(s settings) error {
@@ -264,7 +323,7 @@ func (s settings) record(name string) cloudflare.Record {
 // isOurs tells whether this VPS made a record: the mark is the same everywhere, but nobody else has our tunnel.
 func (s settings) isOurs(r cloudflare.Record) bool {
 	tunnel := strings.TrimSuffix(r.Content, tunnelHost)
-	return isMarked(r) && tunnel != "" && (tunnel == s.Tunnel || slices.Contains(s.Old, tunnel))
+	return isMarked(r) && tunnel != "" && (tunnel == s.Tunnel || s.isOld(tunnel))
 }
 
 func isMarked(r cloudflare.Record) bool {
@@ -337,9 +396,6 @@ func (m *Manager) Set(ctx context.Context, d Domain, takeOver bool) error {
 		if err := m.createTunnel(ctx, client, &next, zone.Account.ID); err != nil {
 			return err
 		}
-		if isElsewhere {
-			m.notice("The tunnel "+next.Name+" is still in the Cloudflare account that was connected before. It leads nowhere. Delete it there", true)
-		}
 		before = m.current()
 	}
 
@@ -402,7 +458,7 @@ func (s settings) find(ctx context.Context, client cloudflare.Client, zone, name
 	return found[0], nil
 }
 
-// createTunnel makes a tunnel, or finds the one that it has made when it was cut off.
+// createTunnel makes a tunnel, or finds the one that it has made when it was cut off. The one of now becomes an old one.
 func (m *Manager) createTunnel(ctx context.Context, client cloudflare.Client, s *settings, account string) error {
 	tunnels := "/accounts/" + url.PathEscape(account) + "/cfd_tunnel"
 	var made cloudflare.Tunnel
@@ -419,7 +475,8 @@ func (m *Manager) createTunnel(ctx context.Context, client cloudflare.Client, s 
 			return cloudflare.Lacks(cloudflare.TunnelRight, err)
 		}
 		for _, t := range found {
-			if t.Name == s.Name && t.ID != s.Tunnel && (t.DeletedAt == nil || *t.DeletedAt == "") {
+			isGone := slices.ContainsFunc(s.Old, func(old oldTunnel) bool { return old.ID == t.ID && old.IsGone })
+			if t.Name == s.Name && t.ID != s.Tunnel && !isGone && (t.DeletedAt == nil || *t.DeletedAt == "") {
 				made = t
 			}
 		}
@@ -432,10 +489,10 @@ func (m *Manager) createTunnel(ctx context.Context, client cloudflare.Client, s 
 	if made.ID == "" {
 		return errors.New("Cloudflare did not say which tunnel it made")
 	}
-	if s.Tunnel != "" {
-		s.Old = append(s.Old, s.Tunnel)
-	}
+	before := oldTunnel{Account: s.Account, ID: s.Tunnel, Name: s.Name}
 	s.Account, s.Tunnel = account, made.ID
+	s.remember(before)
+	s.Old = slices.DeleteFunc(s.Old, func(t oldTunnel) bool { return t.ID == made.ID }) // after a restore, it may be found there
 	return m.save(*s)
 }
 
@@ -547,7 +604,7 @@ func (m *Manager) leave(ctx context.Context, isLeaving func(Domain) bool) error 
 // internet.
 func (m *Manager) tidy(ctx context.Context) error {
 	s := m.current()
-	if len(s.Leaving) == 0 {
+	if len(s.Leaving) == 0 && len(s.Old) == 0 {
 		return nil
 	}
 	var first error
@@ -561,25 +618,88 @@ func (m *Manager) tidy(ctx context.Context) error {
 			keep(err)
 		}
 	}
-	if s.Tunnel != "" { // after disconnecting, only a port can be left
-		client, err := m.cloud.Client(ctx)
-		if err != nil {
-			return cmp.Or(first, err)
+	if len(s.Old) > 0 && len(s.Domains) == 0 { // it may still be connected to one of them
+		keep(m.connector.Stop(ctx))
+	}
+	if s.Tunnel == "" && len(s.Old) == 0 { // after disconnecting, only a port can be left
+		if first == nil {
+			s.Leaving = nil
+			first = m.save(s)
 		}
-		if err := m.route(ctx, client, s); !errors.Is(err, errNoTunnel) || len(s.Domains) > 0 { // without domains, nobody needs the tunnel
+		return first
+	}
+	client, err := m.cloud.Client(ctx)
+	if err != nil {
+		return cmp.Or(first, err)
+	}
+	if s.Tunnel != "" && len(s.Leaving) > 0 {
+		// Without domains nobody needs the tunnel, so it may be deleted, or in an account that is not connected.
+		if err := m.route(ctx, client, s); len(s.Domains) > 0 || !errors.Is(err, errNoTunnel) && !errors.As(err, new(cloudflare.InputError)) {
 			keep(err)
 		}
-		for _, d := range s.Leaving {
-			if s.index(d.Name) < 0 {
-				keep(m.deleteRecord(ctx, client, s, d.Name))
-			}
+	}
+	for _, d := range s.Leaving {
+		if s.index(d.Name) < 0 {
+			keep(m.deleteRecord(ctx, client, s, d.Name))
 		}
 	}
 	if first != nil {
 		return first
 	}
-	s.Leaving = nil
-	return m.save(s)
+	left := s.Old
+	if !s.Repair { // it needs to know them, and may even take one of them again
+		left, err = m.deleteOld(ctx, client, s.Old)
+	}
+	if len(s.Leaving) > 0 || len(left) < len(s.Old) { // saving has Run look again soon, so only when there is news
+		s.Leaving, s.Old = nil, left
+		return cmp.Or(m.save(s), err)
+	}
+	return err
+}
+
+// deleteOld removes the tunnels of before from Cloudflare. left are those that need another try.
+func (m *Manager) deleteOld(ctx context.Context, client cloudflare.Client, old []oldTunnel) (left []oldTunnel, first error) {
+	for _, t := range old {
+		if t.IsGone {
+			continue
+		}
+		zones, err := client.Zones(ctx)
+		if err != nil {
+			err = cloudflare.Lacks(cloudflare.ZoneRight, err)
+		} else if err = deleteTunnel(ctx, client, zones, t); errors.Is(err, errOtherAccount) { // trying again would never help
+			m.notice("The tunnel "+t.Name+" may still be in the Cloudflare account that was connected before. It leads nowhere. Delete it there", true)
+			continue
+		}
+		if err != nil {
+			left, first = append(left, t), cmp.Or(first, err)
+		}
+	}
+	return left, first
+}
+
+var errOtherAccount = errors.New("The tunnel is in a Cloudflare account that is not connected")
+
+// deleteTunnel also succeeds when it was deleted before. zones show which accounts are connected.
+func deleteTunnel(ctx context.Context, client cloudflare.Client, zones []cloudflare.Zone, t oldTunnel) error {
+	// Cloudflare does not delete a tunnel while it still remembers a connection.
+	_ = client.Call(ctx, http.MethodDelete, t.path()+"/connections", nil, nil)
+	err := client.Call(ctx, http.MethodDelete, t.path(), nil, nil)
+	if err == nil {
+		return nil
+	}
+	if !cloudflare.IsMissing(err) && !cloudflare.IsDenied(err) { // perhaps only the answer got lost
+		if _, now := client.Tunnel(ctx, t.Account, t.ID); !cloudflare.IsMissing(now) {
+			return err
+		}
+		return nil
+	}
+	if !slices.ContainsFunc(zones, func(z cloudflare.Zone) bool { return z.Account.ID == t.Account }) {
+		return errOtherAccount
+	}
+	if cloudflare.IsMissing(err) {
+		return nil
+	}
+	return cloudflare.Lacks(cloudflare.TunnelRight, err)
 }
 
 func (m *Manager) deleteRecord(ctx context.Context, client cloudflare.Client, s settings, name string) error {
@@ -689,7 +809,7 @@ func (m *Manager) repair(ctx context.Context) error {
 	if first != nil {
 		return first
 	}
-	s.Repair, s.Old = false, nil
+	s.Repair = false // tidy still needs the old tunnels, to know the records of domains that are leaving
 	if err := m.save(s); err != nil {
 		return err
 	}
@@ -715,8 +835,10 @@ func (m *Manager) findTunnel(ctx context.Context, client cloudflare.Client, s *s
 		if !cloudflare.IsMissing(err) {
 			return cloudflare.Lacks(cloudflare.TunnelRight, err)
 		}
+		gone := oldTunnel{Account: s.Account, ID: s.Tunnel, Name: s.Name, IsGone: true}
+		s.Tunnel = ""
+		s.remember(gone)
 		if len(s.Domains) == 0 {
-			s.Old, s.Tunnel = append(s.Old, s.Tunnel), ""
 			return m.save(*s)
 		}
 	}
@@ -755,9 +877,7 @@ func (m *Manager) Disconnect(ctx context.Context) (left []string, err error) {
 			open = append(open, d)
 		}
 	}
-	if s.Tunnel != "" {
-		left = m.erase(ctx, step, s)
-	}
+	left = m.erase(ctx, step, s)
 	if err := m.save(settings{Leaving: open}); err != nil {
 		return left, err
 	}
@@ -767,36 +887,40 @@ func (m *Manager) Disconnect(ctx context.Context) (left []string, err error) {
 	return left, nil
 }
 
-// erase removes the records and the tunnel, and stops cloudflared.
+// erase removes the records and the tunnels, and stops cloudflared.
 func (m *Manager) erase(ctx context.Context, step func(func(ctx context.Context) error) error, s settings) (left []string) {
-	var zones, unread []cloudflare.Zone
-	var names []string
-	client, failed := m.cloud.Client(ctx)
-	if failed == nil {
-		_ = step(func(ctx context.Context) (err error) { zones, err = client.Zones(ctx); return err })
-		names, unread = client.Sweep(ctx, zones, s.isOurs)
+	tunnels := slices.DeleteFunc(slices.Clone(s.Old), func(t oldTunnel) bool { return t.IsGone })
+	if s.Tunnel != "" {
+		tunnels = append(tunnels, oldTunnel{Account: s.Account, ID: s.Tunnel, Name: s.Name})
 	}
-	for _, d := range s.Leaving {
-		if zone, ok := cloudflare.ZoneOf(zones, d.Name); !ok || slices.Contains(unread, zone) {
-			names = append(names, d.Name)
+	var client cloudflare.Client
+	var zones []cloudflare.Zone
+	var failed error
+	if s.Tunnel != "" || len(s.Old) > 0 { // without any, there never was a record
+		var names []string
+		var unread []cloudflare.Zone
+		if client, failed = m.cloud.Client(ctx); failed == nil {
+			_ = step(func(ctx context.Context) (err error) { zones, err = client.Zones(ctx); return err })
+			names, unread = client.Sweep(ctx, zones, s.isOurs)
+		}
+		for _, d := range s.Leaving {
+			if zone, ok := cloudflare.ZoneOf(zones, d.Name); !ok || slices.Contains(unread, zone) {
+				names = append(names, d.Name)
+			}
+		}
+		if len(names) > 0 {
+			slices.Sort(names)
+			left = append(left, "These DNS records may still be at Cloudflare. Delete them there: "+strings.Join(slices.Compact(names), ", "))
 		}
 	}
-	if len(names) > 0 {
-		slices.Sort(names)
-		left = append(left, "These DNS records may still be at Cloudflare. Delete them there: "+strings.Join(slices.Compact(names), ", "))
-	}
+	// Also without a tunnel here, because nobody would look for one that still runs.
 	if err := step(m.connector.Stop); err != nil {
-		left = append(left, "The tunnel program is still running. Stop "+unit+" on the Services page")
+		left = append(left, stillRuns)
 	}
-	if failed == nil {
-		// Cloudflare does not delete a tunnel while it still remembers a connection.
-		_ = step(func(ctx context.Context) error {
-			return client.Call(ctx, http.MethodDelete, s.path()+"/connections", nil, nil)
-		})
-		failed = step(func(ctx context.Context) error { return client.Call(ctx, http.MethodDelete, s.path(), nil, nil) })
-	}
-	if failed != nil && !cloudflare.IsMissing(failed) {
-		left = append(left, "The tunnel "+cmp.Or(s.Name, s.Tunnel)+" is still at Cloudflare. Delete it there")
+	for _, t := range tunnels {
+		if failed != nil || step(func(ctx context.Context) error { return deleteTunnel(ctx, client, zones, t) }) != nil {
+			left = append(left, "The tunnel "+cmp.Or(t.Name, t.ID)+" may still be at Cloudflare. Delete it there")
+		}
 	}
 	return left
 }
@@ -833,7 +957,7 @@ func (m *Manager) check(ctx context.Context) {
 	isRepairing := s.Repair && !time.Now().Before(m.repairAt)
 	isResting := m.connected && time.Since(m.checked) < restEvery
 	m.mu.Unlock()
-	if s.Tunnel == "" && len(s.Domains) == 0 && len(s.Leaving) == 0 || isResting && !isRepairing {
+	if s.Tunnel == "" && len(s.Domains) == 0 && len(s.Leaving) == 0 && len(s.Old) == 0 || isResting && !isRepairing {
 		return
 	}
 	connected, err := m.look(ctx, isRepairing)

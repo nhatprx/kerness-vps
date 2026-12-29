@@ -43,7 +43,11 @@ type settings struct {
 	Name string `json:"name"` // "" means off
 	// Mark is on the records made here. It stays when this is turned off: the record stays too, and is ours the next time.
 	Mark string `json:"mark"`
+	// Old are the marks from before a backup with another one was restored. Their records are still ours.
+	Old []string `json:"old,omitempty"`
 }
+
+func (s settings) isOurs(mark string) bool { return mark == s.Mark || slices.Contains(s.Old, mark) }
 
 // State is what the owner sees.
 type State struct {
@@ -85,6 +89,14 @@ func (u *Updater) Reload() error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	s.Mark = cmp.Or(s.Mark, u.settings.Mark) // from before it was turned on for the first time
+	for _, mark := range append([]string{u.settings.Mark}, u.settings.Old...) {
+		if mark != "" && !s.isOurs(mark) {
+			s.Old = append(s.Old, mark)
+		}
+	}
+	if err := u.store.SetDynDNS(s); err != nil {
+		return err
+	}
 	u.settings, u.updated, u.err = s, time.Time{}, nil
 	return nil
 }
@@ -131,7 +143,7 @@ func (u *Updater) Configure(ctx context.Context, name string, takeOver bool) err
 	u.mu.Lock()
 	now := u.settings
 	u.mu.Unlock()
-	next := settings{Name: name, Mark: now.Mark}
+	next := settings{Name: name, Mark: now.Mark, Old: now.Old}
 	if name == "" {
 		return u.use(next, netip.Addr{})
 	}
@@ -190,13 +202,13 @@ func (u *Updater) Disconnect(ctx context.Context, remove bool) (left string, err
 		}
 		left = u.erase(ctx, s)
 	}
-	return left, u.use(settings{Mark: s.Mark}, netip.Addr{})
+	return left, u.use(settings{Mark: s.Mark, Old: s.Old}, netip.Addr{})
 }
 
 func (u *Updater) erase(ctx context.Context, s settings) string {
 	var zones, unread []cloudflare.Zone
 	var names []string
-	isOurs := func(r cloudflare.Record) bool { return r.Type == "A" && r.Comment == s.Mark }
+	isOurs := func(r cloudflare.Record) bool { return r.Type == "A" && s.isOurs(r.Comment) }
 	client, err := u.cloud.Client(ctx)
 	if err == nil {
 		ctx, cancel := context.WithTimeout(ctx, callWithin)
@@ -211,7 +223,7 @@ func (u *Updater) erase(ctx context.Context, s settings) string {
 		names = append(names, s.Name)
 	}
 	if len(names) == 0 && (err != nil || len(unread) > 0) { // turned off before, so its name is not known any more
-		return "There may still be DNS records with the comment " + s.Mark + " at Cloudflare. Delete them there"
+		return "There may still be DNS records with the comment " + strings.Join(append([]string{s.Mark}, s.Old...), " or ") + " at Cloudflare. Delete them there"
 	}
 	if len(names) == 0 {
 		return ""

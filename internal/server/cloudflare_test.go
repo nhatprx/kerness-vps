@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -286,4 +287,28 @@ func TestCloudflareIsForTheOwner(t *testing.T) {
 	if got := lan.expect(200, "GET", "/api/domains", ""); strings.Contains(got, "oken") || strings.Contains(got, "loudflare") {
 		t.Errorf("a member learns of the connection: %s", got)
 	}
+}
+
+// With the real store, as main does it. The backup is from after an earlier disconnect, so it says that there are no domains.
+func TestDisconnectAfterARestore(t *testing.T) {
+	f := newCloudFixture(t)
+	token := `{"token":"` + f.cloud.Token("dns.write argotunnel.write zone.read") + `"}`
+	everything := `{"removeDomains":true,"removeAddress":true}`
+	f.do(200, "POST", "/api/cloudflare/token", token)
+	f.do(200, "PUT", "/api/storage/domains/files.example.com", `{}`)
+	f.do(200, "POST", "/api/cloudflare/disconnect", everything)
+	backup := filepath.Join(t.TempDir(), "dashboard.db")
+	if err := f.store.SaveCopy(backup); err != nil {
+		t.Fatal(err)
+	}
+	f.do(200, "POST", "/api/cloudflare/token", token)
+	f.do(200, "PUT", "/api/storage/domains/files.example.com", `{}`)
+	if err := errors.Join(f.store.Import(backup), f.webs.Reload()); err != nil {
+		t.Fatal(err)
+	}
+	f.do(200, "POST", "/api/cloudflare/disconnect", everything)
+	if len(f.cloud.Records()) != 0 || slices.ContainsFunc(f.cloud.Tunnels(), func(t cloudflaretest.Tunnel) bool { return t.DeletedAt == nil }) {
+		t.Errorf("left behind: %+v, %+v", f.cloud.Records(), f.cloud.Tunnels())
+	}
+	f.hasNoSecrets()
 }

@@ -388,3 +388,20 @@ func TestWithoutName(t *testing.T) {
 		t.Errorf("%q, %v", f.network.list, err)
 	}
 }
+
+// The backup of another VPS brings its own mark, but the record of this one is still there.
+func TestDisconnectAfterARestoreWithAnotherMark(t *testing.T) {
+	f := setup(t)
+	f.configure("vps.example.com")
+	f.store.raw = []byte(`{"name":"","mark":"vps-control 0a1b2c3d"}`)
+	if err := f.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	f.open()
+	f.configure("vps.example.com") // no other VPS has it
+	f.configure("")
+	f.cloud.AddRecord(cloudflaretest.Record{Zone: "z1", Type: "A", Name: "old.example.com", Content: "203.0.113.5", Comment: f.settings.Old[0]})
+	if left, err := f.Disconnect(t.Context(), true); left != "" || err != nil || len(f.cloud.Records()) != 1 {
+		t.Errorf("%q, %v, %+v", left, err, f.cloud.Records())
+	}
+}

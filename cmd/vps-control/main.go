@@ -264,7 +264,8 @@ func serve(ctx context.Context, dir string) error {
 				return err
 			}
 			defer old.Close()
-			if err := errors.Join(st.Import(filepath.Join(saved, "dashboard.db")), people.Restore(old), static.Restore(old, filepath.Join(saved, "sites")), names.Reload(), webs.Reload()); err != nil {
+			// The names of now are only in memory after the import, so they are saved before all that takes longer.
+			if err := errors.Join(st.Import(filepath.Join(saved, "dashboard.db")), names.Reload(), webs.Reload(), people.Restore(old), static.Restore(old, filepath.Join(saved, "sites"))); err != nil {
 				return err
 			}
 			missingCloudflare(cloud.State(), names.State(), webs.State(), notice)

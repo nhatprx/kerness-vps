@@ -375,9 +375,31 @@ func TestAnotherAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.set("shop.example.org", "shop", 3000)
+	f.check(t.Context())
 	tunnels := f.cloud.Tunnels()
-	if len(tunnels) != 2 || tunnels[1].Account != "a2" || f.settings.Tunnel != tunnels[1].ID || len(f.events) != 1 || !strings.Contains(f.events[0], tunnels[0].Name) {
-		t.Errorf("tunnels %+v, events %q", tunnels, f.events)
+	if len(tunnels) != 2 || tunnels[0].DeletedAt == nil || tunnels[1].Account != "a2" || f.tunnel().ID != f.settings.Tunnel || !f.isConnected() || f.settings.Old != nil || len(f.alerts)+len(f.events) != 0 {
+		t.Errorf("tunnels %+v, settings %+v, alerts %q, events %q", tunnels, f.settings, f.alerts, f.events)
+	}
+}
+
+// Then only the owner can delete the old tunnel.
+func TestAnotherAccountWithoutTheOldOne(t *testing.T) {
+	f := setup(t)
+	d := Domain{Name: "shop.example.com", Project: "shop", Port: 3000}
+	f.setTo(d)
+	if err := f.Remove(t.Context(), d); err != nil {
+		t.Fatal(err)
+	}
+	old := f.cloud
+	f.cloud = cloudflaretest.New(t)
+	f.cloud.SetZones(cloudflaretest.Zone{ID: "z3", Name: "example.org", Status: "active", Account: "a2"})
+	f.connection.client = cloudflare.Client{API: f.cloud.URL, Token: f.cloud.Token(allRights)}
+	f.set("shop.example.org", "shop", 3000)
+	for range 3 {
+		f.check(t.Context())
+	}
+	if len(f.events) != 1 || !strings.Contains(f.events[0], old.Tunnels()[0].Name) || f.settings.Old != nil || !slices.Equal(f.names(), []string{"shop.example.org"}) {
+		t.Errorf("events %q, settings %+v", f.events, f.settings)
 	}
 }
 

@@ -95,7 +95,10 @@ function Pool({ pool, onChanged }: { pool: PoolState; onChanged: () => Promise<v
       {open === 'log' && <LogModal name="Agent Pool" path={`/services/logs?name=${SERVICE}`} onClose={close} />}
       {open === 'erase' && <ConfirmModal onClose={close} confirmation={{
         title: 'Delete everything in Agent Pool?', button: 'Delete', isDanger: true, typeName: 'delete',
-        text: `All Claude and Codex sign-ins, device keys and settings of Agent Pool are deleted${domain && `, and ${domain} no longer leads here`}. Devices and projects cannot use your accounts any more. This cannot be undone.`,
+        text: `All Claude and Codex sign-ins, device keys and settings of Agent Pool are deleted from this VPS${domain && `, and ${domain} no longer leads here`}. Devices and projects cannot use your accounts any more. Without a copy outside the VPS, this cannot be undone.\n\n`
+          // Deleting looks like the way out when somebody got hold of the VPS or a device, and it is not.
+          + 'Copies outside the VPS keep the sign-ins and device keys, and the last copy always stays. "Restore everything" on the Backups page brings them back. '
+          + 'If the sign-ins must stop working, also end them at Anthropic and OpenAI.',
         action: async () => {
           try {
             if (condition !== 'off') await api('/pool/off', 'POST')

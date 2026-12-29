@@ -28,7 +28,7 @@ export function ScheduleModal({ current, onSaved, onClose }: ScheduleProps) {
     <Modal title="Schedule" size="medium" submitLabel="Save" isPending={isPending} onSubmit={save} onClose={onClose}>
       <SettingRow label="Every day at" hint={`In your time zone, ${zone}. Choose a quiet hour in which the PC is on.`} type="time" required value={time} onChange={setTime} />
       <SettingRow label="Keep snapshots for" hint="More days need more space on the VPS. A snapshot only takes the space of what has changed since." unit="days" type="number" required min={1} max={90} value={snapshotDays} onChange={setSnapshotDays} />
-      <SettingRow label="Keep outside copies for" hint="The last copy of each project always stays, also after the project is deleted." unit="days" type="number" required min={1} max={3650} value={copyDays} onChange={setCopyDays} />
+      <SettingRow label="Keep outside copies for" hint="The last copy of each project and of Agent Pool always stays, also after you delete them." unit="days" type="number" required min={1} max={3650} value={copyDays} onChange={setCopyDays} />
       <SettingRow label="Limit the upload to" hint="In Mbit/s, so that the internet at home does not get slow. 0 is no limit." type="number" required min={0} max={10000} value={uploadMbit} onChange={setUploadMbit} />
     </Modal>
   )

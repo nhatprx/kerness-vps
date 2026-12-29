@@ -76,15 +76,25 @@ export function UpdatePanel() {
   )
 }
 
-/** A build for development has no version to compare with. */
-const isBehind = ({ version }: HostPrograms, current: string) => current !== '' && version !== current
+/** What counts for the order, as numbers: as texts, 1.10.0 would be older than 1.9.0. A build before a release, such as 1.2.0-dev.202701020304, is older than that release. */
+const parse = (version: string) => {
+  const [numbers, build] = version.split('-dev.')
+  return [...numbers.split('.'), build ?? Infinity].map(Number)
+}
+const isOlder = (version: string, other: string) => {
+  const a = parse(version), b = parse(other), at = a.findIndex((number, i) => number !== b[i])
+  return at >= 0 && a[at] < b[at]
+}
+/** They can also be newer than the VPS: the installer brings them up to date without it. A build for development has no version to compare with. */
+const isBehind = ({ version }: HostPrograms, current: string) => current !== '' && (version === '' || isOlder(version, current))
 /** One that says nothing more for longer than it may take was cut off. */
 const isOnTheWay = ({ isConnected, run }: HostPrograms) =>
   isConnected && !!run && !['done', 'refused', 'undone'].includes(run.stage) && Date.now() - run.at < 20 * 60_000
 
 function describe(programs: HostPrograms, current: string) {
   const { version, isConnected } = programs
-  return [version || 'Version not known', isBehind(programs, current) ? '' : current && 'up to date', isConnected ? '' : 'not connected now'].filter(Boolean).join(', ')
+  const compared = !current || isBehind(programs, current) ? '' : version === current ? 'up to date' : 'newer than the VPS'
+  return [version || 'Version not known', compared, isConnected ? '' : 'not connected now'].filter(Boolean).join(', ')
 }
 
 /** The programs on the computer that the VPS runs on. They get their new version themselves, and the VPS can only ask them to look for it. */
@@ -99,7 +109,7 @@ function Programs({ programs, current, isPending, onUpdate }: { programs: HostPr
       {run?.stage === 'refused' && <Notice tone="warning">The programs on the host computer were not updated on {dateTime(run.at)}. {reason}</Notice>}
       {isConnected && <section className="flex flex-wrap items-center justify-between gap-3 text-mini">
         {canUpdate ? <>
-          <p className="min-w-0 flex-1 basis-60 text-text-muted">The programs on the host computer have another version than the VPS. They update themselves, and the VPS keeps running.</p>
+          <p className="min-w-0 flex-1 basis-60 text-text-muted">The programs on the host computer are older than those on the VPS. They update themselves, and the VPS keeps running.</p>
           <Button disabled={isPending} onClick={onUpdate}>Update host programs</Button>
         </> : <p className="text-text-muted">The programs on the host computer are too old to update themselves. Open the newest installer once on that computer. After that it works from here.</p>}
       </section>}

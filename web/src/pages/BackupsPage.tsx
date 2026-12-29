@@ -108,7 +108,7 @@ export function BackupsPage() {
         onTest={() => run(() => api('/backups/place/test', 'POST'), 'The place works').then(reload)}
         onRestore={() => setConfirmation({
           title: 'Restore everything?', button: 'Restore',
-          text: 'For a new VPS, after the old one is gone. The dashboard settings, people, sites, Storage and all projects that are not here come back from their last copies. What exists here stays as it is. Do not do this while the old VPS still runs: both would then answer for the same domains.',
+          text: 'For a new VPS, after the old one is gone. The dashboard settings, people, sites, Storage, Agent Pool with its sign-ins and device keys, and all projects that are not here come back from their last copies, also what was deleted on purpose. What exists here stays as it is. Do not do this while the old VPS still runs: both would then answer for the same domains.',
           action: async () => start('/backups/restore', 'POST', undefined, 'Everything is back. See the Events page for what is left to do'),
         })}
         onStart={() => setConfirmation({

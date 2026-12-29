@@ -102,7 +102,9 @@ test('everything is deleted only after "delete" is typed, and it is turned off b
   const sent = await poolPage({}, { 'POST /pool/off': { ok: true }, 'POST /pool/erase': { ok: true } })
   click('Delete everything')
   const ask = await dialog('Delete everything in Agent Pool?')
-  within(ask).getByText(/agents\.example\.com no longer leads here/)
+  within(ask).getByText(/deleted from this VPS, and agents\.example\.com no longer leads here/)
+  // The copies outside still have everything, so nobody may take this for the end of a stolen sign-in.
+  within(ask).getByText(/Copies outside the VPS keep the sign-ins and device keys, and the last copy always stays\..*also end them at Anthropic and OpenAI\./s)
   for (const wrong of ['', 'delet', 'Delete']) {
     type('Type "delete" to confirm', wrong)
     expect(button('Delete', ask).disabled, wrong).toBe(true)

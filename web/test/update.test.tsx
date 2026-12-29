@@ -145,11 +145,17 @@ describe('the programs on the host computer', () => {
     [{ ...old, version: '' }, 'Version not known', true],
     [{ ...old, isConnected: false }, '1.0.0, not connected now', false],
     [{ ...old, canUpdate: false }, '1.0.0', false],
+    [{ ...old, version: '1.2.0' }, '1.2.0, newer than the VPS', false],
+    [{ ...old, version: '1.10.0' }, '1.10.0, newer than the VPS', false],
+    [{ ...old, version: '1.2.0', run: run('refused', 'It is not newer') }, '1.2.0, newer than the VPS', false],
+    [{ ...old, version: '1.1.0-dev.202612300900' }, '1.1.0-dev.202612300900', true],
+    [{ ...old, version: '1.1.1-dev.202612300900' }, '1.1.1-dev.202612300900, newer than the VPS', false],
   ])('%o', async ([programs, words, canAsk]) => {
     const { text } = await show(withPrograms(programs))
     expect(fact()).toBe(words)
     expect(!!button('Update host programs')).toBe(canAsk)
     expect(text().includes('Open the newest installer once on that computer')).toBe(programs?.canUpdate === false)
+    expect(text()).not.toContain('were not updated')
   })
 
   test('are asked to look for their new version, without saying which', async () => {
@@ -161,6 +167,21 @@ describe('the programs on the host computer', () => {
     expect(button('Update host programs')).toBeNull()
     // The VPS itself is not busy with it.
     expect(button('Check for updates')).toBeTruthy()
+  })
+
+  test('are compared with the VPS as numbers', async () => {
+    await show({ ...withPrograms({ ...old, version: '1.9.0' }), current: '1.10.0' })
+    expect(fact()).toBe('1.9.0')
+    expect(button('Update host programs')).toBeTruthy()
+  })
+
+  test('are not followed closely when they are newer than the VPS', async () => {
+    vi.useFakeTimers()
+    const requests = serve({ 'GET /update': withPrograms({ ...old, version: '1.2.0' }) })
+    render(<ToastProvider><UpdatePanel /></ToastProvider>)
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    await act(() => vi.advanceTimersByTimeAsync(59_000))
+    expect(requests).toHaveLength(1)
   })
 
   test('are followed closely while they are behind', async () => {

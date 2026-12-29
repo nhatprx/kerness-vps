@@ -72,6 +72,13 @@ for (const name of Object.keys(LOOKS)) {
     await check('host-undone')
     vps.state = { ...vps.state, programs: { ...vps.state.programs, version: '1.2.0', run } }
     await expect(panel).toContainText('1.2.0, up to date', { timeout: 10_000 })
+    // The installer on the host computer can be ahead of the VPS.
+    vps.state = { ...vps.state, programs: { ...vps.state.programs, version: '1.3.0' } }
+    await open(owner, 'overview')
+    await open(owner, 'settings')
+    await expect(panel).toContainText('1.3.0, newer than the VPS')
+    await expect(panel.getByRole('button', { name: 'Update host programs' })).toHaveCount(0)
+    await check('host-newer')
     expect(vps.sent).toEqual([['update/check', null], ['update/check', null], ['update', { version: '1.2.0' }], ['update/programs', null]])
   })
 }

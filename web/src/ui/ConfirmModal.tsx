@@ -22,7 +22,7 @@ export function ConfirmModal({ confirmation, onClose }: { confirmation: Confirma
   const submit = async () => { if (await run(action)) close() }
   return (
     <Modal title={title} submitLabel={button} isDanger={isDanger} isPending={isPending || (!!typeName && typed !== typeName)} onSubmit={submit} onClose={onClose}>
-      <p>{text}</p>
+      <p className="whitespace-pre-line">{text}</p>
       {typeName && <LabelledField label={`Type "${typeName}" to confirm`} autoComplete="off" autoCapitalize="none" spellCheck={false} value={typed} onChange={e => setTyped(e.target.value)} />}
     </Modal>
   )

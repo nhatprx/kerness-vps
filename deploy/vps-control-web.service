@@ -1,0 +1,38 @@
+# Carries visitors from Cloudflare to the web apps in projects. It only makes outgoing connections. Without a token,
+# so as long as no project has a domain, it does not start.
+[Unit]
+Description=Cloudflare Tunnel for the domains of projects
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/var/lib/vps-control/cloudflared.token
+StartLimitIntervalSec=0
+
+[Service]
+User=vps-control-web
+LoadCredential=token:/var/lib/vps-control/cloudflared.token
+ExecStart=/usr/local/lib/vps-control/cloudflared tunnel --no-autoupdate --grace-period 5s run --token-file %d/token
+Restart=always
+RestartSec=5
+
+# Where visitors are sent is a setting at Cloudflare. Whoever gets hold of that account must not reach the VPS or the
+# home network through it, so only the internet and the VPS's own DNS are open. Projects are reached by socket files.
+IPAddressAllow=127.0.0.53
+IPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

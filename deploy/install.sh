@@ -30,6 +30,34 @@ systemctl daemon-reload
 systemctl enable -q vps-control-firewall
 systemctl restart vps-control-firewall
 
+# cloudflared brings visitors to the projects that have a domain. The checksums are from Cloudflare's release notes:
+# https://github.com/cloudflare/cloudflared/releases
+version=2026.12.2
+case $(uname -m) in
+  x86_64) arch=amd64 sum=758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2 ;;
+  *) arch=arm64 sum=4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947 ;;
+esac
+getent passwd vps-control-web >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin vps-control-web
+install -d -m 750 -o root -g vps-control-web /var/lib/vps-control-web
+install -d -m 755 /usr/local/lib/vps-control
+program=/usr/local/lib/vps-control/cloudflared
+if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
+  echo "Downloading cloudflared…"
+  # The rest of the VPS works without it, so a failure here does not end the installation.
+  if curl -fsSL --retry 3 -o "$program.new" "https://github.com/cloudflare/cloudflared/releases/download/$version/cloudflared-linux-$arch" &&
+    echo "$sum  $program.new" | sha256sum -c --status; then
+    chmod 755 "$program.new"
+    mv "$program.new" "$program"
+  else
+    rm -f "$program.new"
+    echo "Could not install cloudflared, so domains for projects do not work yet. Run this again later." >&2
+  fi
+fi
+install -m 644 "$here/vps-control-web.service" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable -q vps-control-web
+systemctl restart vps-control-web || true
+
 if ufw status 2>/dev/null | grep -q "^Status: active"; then ufw allow 51820/udp >/dev/null; fi
 
 for group in docker incus-admin systemd-journal; do

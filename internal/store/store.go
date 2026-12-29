@@ -52,6 +52,7 @@ const (
 	keyTelegramToken = "telegramToken"
 	keyHost          = "host"
 	keyDynDNS        = "dyndns"
+	keyDomains       = "domains"
 )
 
 var ranges = map[string]struct{ span, bucket time.Duration }{
@@ -201,6 +202,10 @@ func (s *Store) SetHost(value any) error { return s.save(keyHost, value) }
 // DynDNS holds the domain name that follows the VPS, and the token to change it.
 func (s *Store) DynDNS(value any) error    { return s.load(keyDynDNS, value) }
 func (s *Store) SetDynDNS(value any) error { return s.save(keyDynDNS, value) }
+
+// Domains holds the domain names of projects, and the token that sets them up at Cloudflare.
+func (s *Store) Domains(value any) error    { return s.load(keyDomains, value) }
+func (s *Store) SetDomains(value any) error { return s.save(keyDomains, value) }
 
 func (s *Store) load(key string, value any) error {
 	raw, err := s.get(key)

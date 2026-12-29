@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 
+	"vps-control/internal/cloudflare"
 	"vps-control/internal/dyndns"
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
@@ -56,6 +57,7 @@ type Parts struct {
 	Projects     Projects
 	Windows      Windows
 	DynDNS       DynDNS
+	Domains      Domains
 	Store        *store.Store
 	Monitor      *monitor.Monitor
 	PasswordHash string
@@ -89,6 +91,10 @@ func New(ctx context.Context, parts Parts) http.Handler {
 	private.Handle("PUT /api/projects/{name}", api(s.configureProject))
 	private.Handle("POST /api/projects/{name}/state", api(s.setProjectState))
 	private.Handle("DELETE /api/projects/{name}", api(s.deleteProject))
+	private.Handle("GET /api/domains", api(s.domains))
+	private.Handle("PUT /api/domains/{name}", api(s.setDomain))
+	private.Handle("DELETE /api/domains/{name}", api(s.removeDomain))
+	private.Handle("DELETE /api/domains", api(s.disconnectDomains))
 	private.Handle("GET /api/host", api(s.hostState))
 	private.Handle("PUT /api/host", api(s.configureHost))
 	private.Handle("POST /api/host/agent", api(s.replaceAgent))
@@ -200,7 +206,7 @@ func fail(w http.ResponseWriter, err error) {
 		status = f.status
 	case errors.As(err, &input), errors.Is(err, system.ErrBadName), errors.Is(err, store.ErrBadRange),
 		errors.Is(err, tunnel.ErrBadName), errors.Is(err, tunnel.ErrNameTaken), errors.Is(err, tunnel.ErrNoDevice), errors.Is(err, tunnel.ErrBadEndpoint),
-		errors.Is(err, dyndns.ErrBadName), errors.Is(err, dyndns.ErrBadToken):
+		errors.Is(err, cloudflare.ErrBadName), errors.Is(err, cloudflare.ErrBadToken):
 		status = http.StatusBadRequest
 	}
 	reply(w, status, body)

@@ -84,7 +84,7 @@ func (e InputError) Error() string { return string(e) }
 const (
 	ErrBadName = InputError("tên project gồm chữ thường không dấu, số và dấu gạch ngang, bắt đầu bằng chữ, tối đa 30 ký tự")
 	errTaken   = InputError("đã có project trùng tên")
-	errMissing = InputError("không tìm thấy project")
+	ErrMissing = InputError("không tìm thấy project")
 	errBusy    = InputError("project đang bận, hãy đợi xong rồi thử lại")
 	errStopped = InputError("project đang tắt")
 )
@@ -96,6 +96,7 @@ type Manager struct {
 	incus *incus
 	// memoryBytes is the most memory that the VPS can have.
 	memoryBytes func() uint64
+	webGroup    func() (id string, err error)
 
 	mu      sync.Mutex
 	jobs    map[string]job
@@ -116,7 +117,7 @@ type sample struct {
 }
 
 func New(socket string, memoryBytes func() uint64) *Manager {
-	return &Manager{incus: newIncus(socket), memoryBytes: memoryBytes, jobs: map[string]job{}, samples: map[string]sample{}}
+	return &Manager{incus: newIncus(socket), memoryBytes: memoryBytes, webGroup: webGroup, jobs: map[string]job{}, samples: map[string]sample{}}
 }
 
 // begin reserves a project for one action. The returned function ends it.
@@ -388,11 +389,11 @@ func (m *Manager) ensureACL(ctx context.Context) error {
 func (m *Manager) own(ctx context.Context, name string) (instance, error) {
 	var i instance
 	if !validName.MatchString(name) {
-		return i, errMissing
+		return i, ErrMissing
 	}
 	err := m.incus.call(ctx, http.MethodGet, instancePath(name)+"?recursion=1", nil, &i)
 	if isStatus(err, http.StatusNotFound) || (err == nil && i.Config[imageKey] == "") {
-		return i, errMissing
+		return i, ErrMissing
 	}
 	return i, err
 }

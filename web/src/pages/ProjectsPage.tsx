@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, bytes, num, usePoll } from '../lib.ts'
-import type { Project, ProjectLimits, ProjectList, Verb } from '../types.ts'
+import type { DomainState, Project, ProjectLimits, ProjectList, Verb } from '../types.ts'
 import type { Action } from '../ui/ActionMenu.tsx'
 import { Button } from '../ui/Button.tsx'
 import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
@@ -9,6 +9,7 @@ import { Loading, Notice } from '../ui/Notice.tsx'
 import { Status } from '../ui/Status.tsx'
 import { Table, TwoLines } from '../ui/Table.tsx'
 import { useAction } from '../ui/useAction.ts'
+import { DomainLink, DomainsModal } from './ProjectDomains.tsx'
 import { LimitsModal, NewProjectModal } from './ProjectForms.tsx'
 
 const STATES = {
@@ -19,9 +20,11 @@ const STATES = {
 
 export function ProjectsPage() {
   const { data, error, reload } = usePoll<ProjectList>('/projects', 5000)
+  const { data: web, error: webError, reload: reloadWeb } = usePoll<DomainState>('/domains', 5000)
   const { run } = useAction()
   const [isCreating, setIsCreating] = useState(false)
   const [changing, setChanging] = useState<Project | null>(null)
+  const [publishing, setPublishing] = useState<string | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   if (!data) return <Loading error={error} />
 
@@ -38,19 +41,22 @@ export function ProjectsPage() {
     const { name, state, busy } = project
     if (busy) return []
     const limits = { name: 'Đổi tài nguyên', onSelect: () => setChanging(project) }
+    const domains = { name: 'Domains', onSelect: () => setPublishing(name) }
     const remove = { name: 'Xóa', onSelect: () => ask({
       title: `Xóa project ${name}?`, button: 'Xóa', isDanger: true, typeName: name,
       text: 'Máy Linux này và toàn bộ dữ liệu bên trong sẽ mất hẳn, không lấy lại được.',
     }, () => start(`/projects/${name}`, 'DELETE', { confirm: name })) }
-    if (state === 'stopped') return [limits, { name: 'Chạy', onSelect: () => setState(name, 'start') }, remove]
+    if (state === 'stopped') return [limits, domains, { name: 'Chạy', onSelect: () => setState(name, 'start') }, remove]
     return [
       ...(state === 'running' ? [{ name: 'Terminal', onSelect: () => { location.hash = `terminal/${name}` } }] : []),
       limits,
+      domains,
       { name: 'Khởi động lại', onSelect: () => ask({ title: `Khởi động lại ${name}?`, text: 'Mọi app trong project này sẽ gián đoạn trong giây lát.', button: 'Khởi động lại' }, () => setState(name, 'restart')) },
       { name: 'Dừng', onSelect: () => ask({ title: `Dừng ${name}?`, text: 'Mọi app trong project này sẽ ngừng cho tới khi bạn chạy lại. Dữ liệu vẫn còn.', button: 'Dừng' }, () => setState(name, 'stop')) },
       remove,
     ]
   }
+  const lost = web?.domains.filter(({ project }) => !data.projects.some(({ name }) => name === project)) ?? []
   const create = <Button look="primary" onClick={() => setIsCreating(true)}>Tạo project</Button>
   return (
     <>
@@ -59,6 +65,13 @@ export function ProjectsPage() {
         {data.projects.length > 0 && create}
       </div>
       {error && <Notice tone="danger">{error}</Notice>}
+      {(web?.error ?? webError) && <Notice tone="warning">Domains: {web?.error ?? webError}</Notice>}
+      {lost.map(({ name, project }) => (
+        <Notice key={name} tone="warning">
+          {name} leads to the project {project}, which does not exist any more.{' '}
+          <button type="button" className="underline underline-offset-2" onClick={() => run(() => api(`/domains/${name}`, 'DELETE')).then(reloadWeb)}>Remove this domain</button>
+        </Notice>
+      ))}
       <Promised data={data} />
       <Table label="Project" items={data.projects} idOf={({ name }) => name} nameOf={({ name }) => name} actionsOf={actionsOf}
         empty={<div className="flex flex-col items-center gap-3">
@@ -69,6 +82,10 @@ export function ProjectsPage() {
         columns={[
           { name: 'Project', show: ({ name, image }) => <TwoLines main={name} sub={data.images.find(({ id }) => id === image)?.label ?? image} /> },
           { name: 'Trạng thái', width: 'w-44', show: ({ state, busy }) => <Status tone={busy ? 'info' : STATES[state].tone}>{busy ? `${busy}…` : STATES[state].text}</Status> },
+          { name: 'Domains', width: 'w-44', show: ({ name }) => {
+            const mine = web?.domains.filter(({ project }) => project === name) ?? []
+            return mine.length > 0 ? <div className="flex min-w-0 flex-col">{mine.map(domain => <DomainLink key={domain.name} domain={domain} />)}</div> : '–'
+          } },
           { name: 'CPU', width: 'w-34', show: ({ limits, usage }) => <Share label="CPU" percent={usage?.cpu} text={usage ? `${num(usage.cpu)}% của ${limits.cpu} CPU` : `${limits.cpu} CPU`} /> },
           { name: 'RAM', width: 'w-34', show: ({ limits, usage }) => <Size label="RAM" used={usage?.memory} limitGB={limits.memoryGB} /> },
           { name: 'Ổ đĩa', width: 'w-34', show: ({ limits, usage }) => <Size label="Ổ đĩa" used={usage?.disk} limitGB={limits.diskGB} /> },
@@ -76,6 +93,7 @@ export function ProjectsPage() {
         ]} />
       {isCreating && <NewProjectModal list={data} onClose={() => setIsCreating(false)} onCreate={project => { setIsCreating(false); start('/projects', 'POST', project) }} />}
       {changing && <LimitsModal project={changing} capacity={data.capacity} onClose={() => setChanging(null)} onSaved={reload} />}
+      {publishing && web && <DomainsModal project={publishing} state={web} onChanged={reloadWeb} onClose={() => setPublishing(null)} />}
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
     </>
   )

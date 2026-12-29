@@ -60,6 +60,10 @@ export interface ProjectList {
   images: { id: string; label: string }[]
 }
 
+/** A domain name that leads to a port of a project. */
+export interface Domain { name: string; project: string; port: number }
+export interface DomainState { domains: Domain[]; hasToken: boolean; connected: boolean; error: string | null }
+
 /** temperature is in degrees Celsius, and null when Windows does not know it. memUsed includes what the VPS holds. */
 export interface Machine {
   cpu: number

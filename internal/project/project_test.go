@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 type fakeIncus struct {
 	mu        sync.Mutex
 	requests  []string
+	body      []byte // of the last change
 	instances map[string]map[string]any
 	fail      string // the request, as "METHOD path", that ends in a failed operation
 }
@@ -63,6 +65,7 @@ func (f *fakeIncus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.requests = append(f.requests, request)
+	f.body, _ = io.ReadAll(r.Body)
 	switch {
 	case request == f.fail:
 		_ = json.NewEncoder(w).Encode(map[string]any{"type": "async", "operation": "/1.0/operations/failing"})
@@ -95,7 +98,9 @@ func newManager(t *testing.T) (*Manager, *fakeIncus) {
 	srv := &http.Server{Handler: fake}
 	go srv.Serve(listener)
 	t.Cleanup(func() { srv.Close() })
-	return New(socket, func() uint64 { return 16<<30 - 300<<20 }), fake
+	m := New(socket, func() uint64 { return 16<<30 - 300<<20 })
+	m.webGroup = func() (string, error) { return "990", nil }
+	return m, fake
 }
 
 func TestList(t *testing.T) {
@@ -153,8 +158,8 @@ func TestOnlyOwnProjectsAreTouched(t *testing.T) {
 	ctx := t.Context()
 	for _, name := range []string{"someone-elses", "missing", "../networks/x", ""} {
 		_, shell := m.Shell(ctx, name)
-		for i, err := range []error{m.Configure(ctx, name, Limits{1, 1, 10}), m.Start(ctx, name), m.Stop(ctx, name), m.Restart(ctx, name), m.Delete(ctx, name), shell} {
-			if !errors.Is(err, errMissing) {
+		for i, err := range []error{m.Configure(ctx, name, Limits{1, 1, 10}), m.Start(ctx, name), m.Stop(ctx, name), m.Restart(ctx, name), m.Delete(ctx, name), m.SetPorts(ctx, name, []int{80}), shell} {
+			if !errors.Is(err, ErrMissing) {
 				t.Errorf("action %d on %q = %v", i, name, err)
 			}
 		}
@@ -215,5 +220,38 @@ func TestMissingIncus(t *testing.T) {
 	m := New(filepath.Join(t.TempDir(), "none"), nil)
 	if _, err := m.List(t.Context()); err == nil || !strings.Contains(err.Error(), "chưa cài Incus") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestSetPorts(t *testing.T) {
+	m, fake := newManager(t)
+	shop := fake.instances["shop"]
+	devices := func() map[string]map[string]string {
+		var sent struct {
+			Config  map[string]string
+			Devices map[string]map[string]string
+		}
+		if err := json.Unmarshal(fake.body, &sent); err != nil || sent.Config[imageKey] == "" || sent.Devices["root"]["size"] != "20GiB" {
+			t.Fatalf("the rest of the project was lost: %s", fake.body)
+		}
+		return sent.Devices
+	}
+	if err := m.SetPorts(t.Context(), "shop", []int{80, 3000}); err != nil {
+		t.Fatal(err)
+	}
+	got := devices()
+	if d := got["web-3000"]; len(got) != 3 || d["listen"] != "unix:/var/lib/vps-control-web/shop.3000.sock" || d["connect"] != "tcp:127.0.0.1:3000" || d["mode"] != "0660" || d["gid"] != "990" {
+		t.Errorf("devices %v", got)
+	}
+	shop["devices"], fake.requests = got, nil
+	if err := m.SetPorts(t.Context(), "shop", []int{80, 3000}); err != nil || len(fake.requests) != 0 {
+		t.Errorf("no change, but did %q, %v", fake.requests, err)
+	}
+	if err := m.SetPorts(t.Context(), "shop", nil); err != nil || len(devices()) != 1 {
+		t.Errorf("%v, %s", err, fake.body)
+	}
+	// Linux allows 107 characters for the path of a socket.
+	if path := WebSocket(strings.Repeat("a", 30), 65535); len(path) > 107 {
+		t.Errorf("%s is too long", path)
 	}
 }

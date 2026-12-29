@@ -1,0 +1,22 @@
+name: Idea
+description: Something that would make VPS Control better
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Everybody can read what you write here.** Do not paste keys, tokens or passwords.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do, and cannot today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?
+  - type: textarea
+    id: other
+    attributes:
+      label: What do you do instead now?

@@ -1,0 +1,37 @@
+# Security
+
+## Report a vulnerability
+
+Please report it in private, so that it can be fixed before others learn of it: open the tab *Security* of this repository and choose [*Report a vulnerability*](https://github.com/nhatprx/vps-controller/security/advisories/new). That is GitHub's private vulnerability reporting. You need a GitHub account. Do not open an issue or a pull request for it.
+
+Tell us:
+
+- which version you use, and on which system
+- what somebody can do with it, and what they need for that, for example the key file of a device or an account of a person
+- the steps to see it happen
+
+Do not paste real keys, tokens, passwords, key files of devices or addresses of your own server, also not in a private report. Replace them with made-up ones. Only test on a server and accounts of your own.
+
+## What is in scope
+
+The code in this repository: the programs in `cmd/` and `internal/`, the dashboard in `web/`, and the scripts and systemd units in `deploy/`. For example:
+
+- getting into the dashboard or the VPS without both the key file of a device and a password
+- a person who does more than their access allows, or who keeps access that was taken away
+- getting from a project, a site build or a public website to the VPS, to other projects or to the home network
+- making a VPS install a version that is not signed with the release key, or one older than its own
+- making the agent on Windows do more than change its one virtual machine within its limits
+- secrets that end up in a log, a backup without encryption or a place that others can read
+
+The section [Security](README.md#security) of the README says what the design protects, and where its limits are. These limits are known, so they are not vulnerabilities by themselves:
+
+- The owner's account is as strong as root.
+- Projects share the Linux kernel with the VPS, so do not let strangers run code in a project.
+- `vps-setup.exe` has no code signature.
+- Somebody who takes over your Cloudflare account can change what visitors see, and somebody who takes over the release repository can hide a version.
+
+A flaw in a program that VPS Control uses, such as Incus, Garage, restic, `cloudflared`, WireGuard or [Agent Pool](https://github.com/Rokotix/agent-pool), belongs to that project. Report it here too when the way VPS Control installs, pins or connects it makes the flaw matter.
+
+## Which versions get fixes
+
+Only the newest release. A fix comes as a new version, and older ones are not patched. Update the VPS under *Settings*, and the programs on Windows with a newer `vps-setup.exe`.

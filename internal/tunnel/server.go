@@ -115,7 +115,7 @@ func (s *Server) ServeSSH(sshServer string) error {
 		if err != nil {
 			return err
 		}
-		if caller, err := s.Authorize(conn.RemoteAddr().String()); err != nil || !caller.IsOwners() {
+		if !s.isOwners(conn) {
 			conn.Close()
 			continue
 		}
@@ -128,6 +128,15 @@ func (s *Server) ServeSSH(sshServer string) error {
 			Join(conn, local)
 		}()
 	}
+}
+
+func (s *Server) isOwners(conn net.Conn) bool {
+	remote := conn.RemoteAddr()
+	if remote == nil { // the other end reset it before it was accepted
+		return false
+	}
+	caller, err := s.Authorize(remote.String())
+	return err == nil && caller.IsOwners()
 }
 
 // Answers checks that the dashboard replies to a request through the tunnel's own network. What it says does not matter.

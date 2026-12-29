@@ -16,7 +16,7 @@ src=${src:-$PWD}
 
 [ -d node_modules ] || npm ci --no-audit --no-fund
 npm run build
-CGO_ENABLED=0 GOOS=linux go build -o "$out/bin/" ./cmd/vps-control ./cmd/vps-connect
+CGO_ENABLED=0 GOOS=linux go build -o "$out/bin/" ./cmd/vps-control ./cmd/vps-connect ./e2e/cloudflare
 docker build --quiet --tag vps-e2e "$src/e2e"
 
 # The rights are for the other computers in the tests: each gets a network of its own inside this container.

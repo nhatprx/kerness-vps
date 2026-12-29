@@ -1,7 +1,8 @@
 // Runs the real programs, the way they run on a VPS and on the computers of its people.
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { Cloudflare } from './cloudflare.ts'
 import { Incus } from './incus.ts'
 
 const BIN = '/out/bin'
@@ -23,8 +24,8 @@ class Program {
   hasEnded = false
   private process: ChildProcess
   private end: Promise<void>
-  constructor(command: string, ...args: string[]) {
-    this.process = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+  constructor(command: string, args: string[], env: Record<string, string>) {
+    this.process = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } })
     for (const stream of [this.process.stdout!, this.process.stderr!]) stream.on('data', text => { this.log += text })
     this.end = new Promise(done => this.process.on('exit', () => { this.hasEnded = true; done() }))
   }
@@ -44,6 +45,7 @@ export interface Computer {
 
 export class Vps {
   readonly incus = new Incus()
+  readonly cloudflare = new Cloudflare()
   private dir = mkdtempSync('/tmp/vps-')
   private programs: Program[] = []
   private computers = 0
@@ -51,12 +53,24 @@ export class Vps {
   /** The computer of the owner shares the network of the VPS, so that all tests can use it without saying so. */
   async start() {
     run(`ip address replace ${ADDRESS}/32 dev lo`)
+    const trusted = await this.startCloudflare()
     const data = join(this.dir, 'data')
     const { status, stderr } = spawnSync(join(BIN, 'vps-control'), ['-data', data, 'setup'], { input: `${PASSWORD}\n${PASSWORD}\n${ADDRESS}\n`, encoding: 'utf8' })
     if (status !== 0) throw new Error(`setup failed: ${stderr}`)
-    const program = this.program(join(BIN, 'vps-control'), '-data', data, 'serve')
+    const program = this.program(join(BIN, 'vps-control'), ['-data', data, 'serve'], { SSL_CERT_FILE: trusted })
     await until('vps-control', () => program.log.includes('Waiting for devices'), program)
     await this.connect(readFileSync(join(data, 'first-device.conf'), 'utf8'))
+  }
+
+  /** The addresses of Cloudflare lead to our own one here, and its certificate is the only one that the VPS trusts. */
+  private async startCloudflare() {
+    run('ip address replace 1.1.1.1/32 dev lo')
+    const names = '127.0.0.1 api.cloudflare.com dash.cloudflare.com\n'
+    if (!readFileSync('/etc/hosts', 'utf8').includes(names)) appendFileSync('/etc/hosts', names)
+    const certificate = join(this.dir, 'cloudflare.pem')
+    const program = this.program(join(BIN, 'cloudflare'), [certificate])
+    await until('Cloudflare', () => program.log.includes('Ready'), program)
+    return certificate
   }
 
   async stop() {
@@ -68,7 +82,7 @@ export class Vps {
   /** Makes a computer with a network, and so with a localhost, of its own, and connects it with a key file. */
   async addComputer(keyFile: string): Promise<Computer> {
     const id = ++this.computers
-    const computer = this.program('unshare', '--net', 'sleep', 'infinity')
+    const computer = this.program('unshare', ['--net', 'sleep', 'infinity'])
     await until('The computer', () => readlinkSync(`/proc/${computer.pid}/ns/net`) !== readlinkSync('/proc/self/ns/net'), computer)
     const enter = `nsenter --target ${computer.pid} --net`
     run(`
@@ -85,13 +99,13 @@ export class Vps {
     const file = join(this.dir, `${this.programs.length}.conf`)
     writeFileSync(file, keyFile, { mode: 0o600 })
     const [command, ...args] = [...enter, join(BIN, 'vps-connect'), file]
-    const program = this.program(command!, ...args)
+    const program = this.program(command!, args)
     await until('vps-connect', () => program.log.includes('Keep this window open'), program)
     return program
   }
 
-  private program(command: string, ...args: string[]) {
-    const program = new Program(command, ...args)
+  private program(command: string, args: string[], env: Record<string, string> = {}) {
+    const program = new Program(command, args, env)
     this.programs.push(program)
     return program
   }

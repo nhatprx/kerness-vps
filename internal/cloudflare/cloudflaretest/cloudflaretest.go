@@ -110,12 +110,17 @@ type Cloud struct {
 // New starts a Cloudflare with the domain example.com, on this computer only.
 func New(t testing.TB) *Cloud {
 	t.Helper()
-	c := &Cloud{Grace: 10 * time.Second, now: time.Now(), codes: map[string]*code{}, access: map[string]*accessToken{}, refresh: map[string]*refreshToken{},
-		calls: map[string]int{}, faults: map[string][]Fault{}, failAt: map[int]Fault{}, zones: []Zone{{"z1", "example.com", "active", "a1", "Home"}}}
+	c := Make()
 	srv := httptest.NewServer(c)
 	c.URL = srv.URL
 	t.Cleanup(srv.Close)
 	return c
+}
+
+// Make is New for somebody else to serve. It needs the URL then.
+func Make() *Cloud {
+	return &Cloud{Grace: 10 * time.Second, now: time.Now(), codes: map[string]*code{}, access: map[string]*accessToken{}, refresh: map[string]*refreshToken{},
+		calls: map[string]int{}, faults: map[string][]Fault{}, failAt: map[int]Fault{}, zones: []Zone{{"z1", "example.com", "active", "a1", "Home"}}}
 }
 
 // Now is the time at this Cloudflare. It stands still until Wait.

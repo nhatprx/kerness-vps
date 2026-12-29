@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -36,6 +37,7 @@ type pc struct {
 	atRestart     func(file string) error           // deletes it then
 	goesAtRestart func(file string) (bool, error)
 	sleep         sleepSettings
+	restart       func() error // of Windows, in a moment
 }
 
 // hive is a part of the registry.
@@ -124,6 +126,7 @@ func newPC() (pc, error) {
 		isElevated: func() bool { return !elevate.IsNeeded() },
 		root:       func(letter string) string { return letter + `:\` },
 		privateDir: privateDir, isOurs: isOurs, service: serviceState, isInGroups: isAgentInGroups, atRestart: deleteAtRestart, goesAtRestart: isDeletedAtRestart, sleep: windowsSleep,
+		restart: func() error { return exec.Command("shutdown.exe", "/r", "/t", "3").Run() },
 	}
 	p.isPresent = func(letter string) bool {
 		root, err := windows.UTF16PtrFromString(p.root(letter))

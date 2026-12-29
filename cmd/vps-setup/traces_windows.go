@@ -488,6 +488,11 @@ func (in installer) removeVPS(ctx context.Context, v vps, step *terminal.Step) e
 	if home != in.dir {
 		_ = os.Remove(home) // when it is empty now
 	}
+	if strings.EqualFold(name, usualName) && !exists(in.planFile()) {
+		if err := in.markFinished(); err != nil { // there is nothing to go on with any more
+			return err
+		}
+	}
 	return in.deleteOurs(in.driveFile(plan{Name: name}))
 }
 
@@ -547,7 +552,7 @@ func (in installer) files() (ours []file, strange []string, err error) {
 	_, others, e := in.contents(in.dir)
 	for _, path := range others {
 		switch name := filepath.Base(path); {
-		case slices.Contains([]string{"ubuntu.img", "plan.json", "hyperv.ps1", "setup.ps1", setupFile}, name),
+		case slices.Contains([]string{"ubuntu.img", "plan.json", "hyperv.ps1", "setup.ps1", setupFile}, strings.TrimSuffix(name, newFile)), name == filepath.Base(in.computerFile())+newFile,
 			strings.HasPrefix(name, setup.SeedFolder), strings.HasPrefix(name, setup.AgentFolder):
 			ours = append(ours, file{path, func() error { return in.deleteOurs(path) }})
 		case strings.HasPrefix(name, keysFolder), strings.HasPrefix(name, driveFile), path == in.computerFile():
@@ -712,7 +717,7 @@ func (in installer) aboutHyperV(ctx context.Context, isQuiet bool, before comput
 	if err := in.do(ctx, request{Action: "facts"}, &f); err != nil {
 		return nil, nil, err
 	}
-	if isKnown && before.HyperVWasOn || f.Feature != "Enabled" && f.Feature != "EnablePending" {
+	if isKnown && before.HyperVWasOn || !isOn(f.Feature) {
 		return nil, nil, nil
 	}
 	stays := []terminal.Row{{Name: "Hyper-V", Text: "It is a part of Windows and stays on. You can turn it off under \"Turn Windows features on or off\"."}}

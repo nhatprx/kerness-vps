@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"vps-control/internal/release"
 	"vps-control/internal/terminal"
 )
 
@@ -32,6 +33,7 @@ type options struct {
 	name, keyFile      string
 	port               int
 	check, yes, window bool
+	now                bool
 }
 
 type command struct {
@@ -64,6 +66,8 @@ func commands() []command {
 		{name: "version", text: "Shows the version", needsRights: never, run: (*app).version},
 		{name: "exit", text: "Ends this program", needsRights: never, run: func(*app, context.Context, options) (int, error) { return exitDone, nil }},
 		{name: "resume", isHidden: true, needsRights: always, run: (*app).resume},
+		{name: "programs", isHidden: true, needsRights: always, run: (*app).programs},
+		{name: "service", args: "[now]", isHidden: true, needsRights: always, run: (*app).service},
 	}
 }
 
@@ -77,6 +81,10 @@ func (a *app) run(ctx context.Context, args []string) (int, error) {
 		return exitWrongUse, err
 	case !a.machine.isHere():
 		return a.do(ctx, []string{"add"})
+	case a.machine.isUnfinished():
+		if code, isDone, err := a.offer(ctx); isDone || err != nil {
+			return code, err
+		}
 	}
 	return a.prompt(ctx)
 }
@@ -133,6 +141,9 @@ func parse(args []string, slash string) (command, options, error) {
 			if !slices.Contains(c.flags, flag) || hasValue && flag != "--port" {
 				return c, o, fmt.Errorf("%s does not know %s. %w", c.name, rest[0], usage)
 			}
+		case c.args == "[now]" && rest[0] == "now":
+			o.now = true
+			continue
 		case !strings.HasPrefix(strings.TrimLeft(c.args, "["), "NAME") && !strings.Contains(c.args, "KEY_FILE") || o.name+o.keyFile != "":
 			return c, o, usage // for example uninstall vps-test, which is not to remove everything
 		case c.name == "connect":
@@ -247,7 +258,7 @@ func split(line string) ([]string, error) {
 // prompt has no more rights than the person who types. Each command asks for them when it needs them.
 func (a *app) prompt(ctx context.Context) (int, error) {
 	a.slash = "/"
-	a.screen.Card(product, version, append(a.machine.status(), a.dashboardRow(ctx))...)
+	a.screen.Card(product, release.Version, append(a.machine.status(), a.dashboardRow(ctx))...)
 	a.screen.Say("What do you want to do?", "Type a command, such as /status, /open, /update or /uninstall. /help shows all of them.")
 	var names []string
 	for _, c := range commands() {
@@ -286,7 +297,7 @@ func (a *app) help(context.Context, options) (int, error) {
 			rows = append(rows, terminal.Row{Name: strings.TrimSpace(a.slash + c.name + " " + c.args), Text: c.text})
 		}
 	}
-	a.screen.Card(product, version, rows...)
+	a.screen.Card(product, release.Version, rows...)
 	if a.slash == "" {
 		a.screen.Say("How to use it", "Put a command after the name of the program. Without one, it asks what you want to do.\n  "+npx+" status")
 	}
@@ -294,7 +305,7 @@ func (a *app) help(context.Context, options) (int, error) {
 }
 
 func (a *app) version(context.Context, options) (int, error) {
-	fmt.Println(cmp.Or(version, "development"))
+	fmt.Println(cmp.Or(release.Version, "development"))
 	return exitDone, nil
 }
 
@@ -307,11 +318,37 @@ func (a *app) add(ctx context.Context, o options) (int, error) {
 			return exitFailed, errors.New("One computer cannot have several VPSs yet. To make the first one, leave the name out")
 		}
 	}
+	if a.machine.isUnfinished() {
+		code, _, err := a.offer(ctx)
+		return code, err
+	}
 	return failed(a.machine.add(ctx, o))
+}
+
+// offer is for an installation that did not get to its end. isDone is false when everything is to stay as it is.
+func (a *app) offer(ctx context.Context) (code int, isDone bool, err error) {
+	a.screen.Say("The installation did not get to its end", "What do you want to do? Use the arrows, then Enter.")
+	chosen, err := a.screen.Choose([]terminal.Option{{Name: "Continue", Detail: "go on where it stopped"}, {Name: "Remove", Detail: "delete everything that it has put on this computer"},
+		{Name: "Nothing", Detail: "leave everything as it is"}})
+	if err != nil {
+		code, err = failed(err)
+		return code, true, err
+	}
+	if chosen == 2 {
+		return exitDone, false, nil
+	}
+	code, err = a.do(ctx, []string{[]string{"resume", "uninstall"}[chosen]})
+	return code, true, err
 }
 
 func (a *app) resume(ctx context.Context, _ options) (int, error) {
 	return failed(a.machine.resume(ctx))
+}
+func (a *app) programs(ctx context.Context, _ options) (int, error) {
+	return failed(a.machine.installPrograms(ctx))
+}
+func (a *app) service(ctx context.Context, o options) (int, error) {
+	return failed(a.machine.runService(ctx, o.now))
 }
 func (a *app) update(ctx context.Context, _ options) (int, error) {
 	return failed(a.machine.update(ctx))
@@ -425,7 +462,7 @@ func (a *app) status(ctx context.Context, _ options) (int, error) {
 	for _, v := range list {
 		rows = append(rows, terminal.Row{Name: v.Name, Text: v.String()})
 	}
-	a.screen.Card(product, version, rows...)
+	a.screen.Card(product, release.Version, rows...)
 	if !isHidden || !a.screen.HasKeyboard() || !a.machine.isHere() {
 		return exitDone, nil
 	}

@@ -33,9 +33,6 @@ const (
 	exitInterrupted    = 130
 )
 
-// version is set by deploy/build.sh.
-var version string
-
 //go:embed payload
 var payload embed.FS
 

@@ -24,17 +24,20 @@ type vps struct {
 
 // machine is what one operating system knows about its VPSs. The commands and their texts are the same everywhere.
 type machine interface {
-	isHere() bool // whether add has begun its work on this computer. Works without administrator rights
+	isHere() bool       // whether add has begun its work on this computer. Works without administrator rights
+	isUnfinished() bool // it did not get to its end. Works without them too
 	needsRights() bool
 	status() []terminal.Row // what everybody can see
 	list(context.Context) ([]vps, error)
 	add(context.Context, options) error // asks what it needs
-	resume(context.Context) error
+	resume(context.Context) error       // goes on with an installation, and asks nothing that was answered before
 	start(context.Context, vps) error
 	stop(context.Context, vps) error
 	console(context.Context, vps) error
 	update(context.Context) error
-	open(address string) error // in the browser, without administrator rights
+	installPrograms(context.Context) error          // the part of update that is for the computer, and not for a person
+	runService(ctx context.Context, now bool) error // started by the system. With now, it looks for a new version of the programs
+	open(address string) error                      // in the browser, without administrator rights
 	// connect installs VPS Connect without the rights that this program has. When it does not need to, isDone is false.
 	connect(ctx context.Context, keyFile string) (isDone bool, err error)
 

@@ -53,7 +53,19 @@ func answerFrom(file string, r request) string {
 	var result any
 	switch r.Action {
 	case "facts":
-		result = map[string]any{"feature": s.Feature}
+		result = map[string]any{"feature": s.Feature, "edition": "Professional", "memory": 32 * int64(gigabyte), "threads": 20, "virtualization": true, "hyperV": s.Feature == "Enabled", "cables": 1}
+	case "drives":
+		result = []any{map[string]any{"letter": "C", "kind": "SSD", "free": 20 * int64(gigabyte), "size": 99 * int64(gigabyte), "isSystem": true},
+			map[string]any{"letter": "V", "kind": "SSD", "free": 100 * int64(gigabyte), "size": 100 * int64(gigabyte)}}
+	case "enable":
+		s.Feature = "EnablePending"
+	case "resume":
+		s.Task = true
+	case "ready", "start":
+	case "shared":
+		result = false
+	case "exists":
+		result = slices.ContainsFunc(s.Machines, func(m fakeMachine) bool { return m.Name == r.Name })
 	case "task":
 		result = s.Task
 	case "forget":
@@ -85,7 +97,9 @@ func answerFrom(file string, r request) string {
 		}
 		result = map[string]any{"mine": mine, "strangers": strangers, "others": others}
 	case "remove":
-		i := slices.IndexFunc(s.Machines, func(m fakeMachine) bool { return m.ID == r.ID && isOurs(m.Path) })
+		i := slices.IndexFunc(s.Machines, func(m fakeMachine) bool {
+			return m.ID == r.ID && m.Name != r.Name && isOurs(m.Path) || r.ID == "" && m.Name == r.Name && isOurs(m.Path)
+		})
 		if i < 0 {
 			return `{"error":"not ours"}`
 		}
@@ -127,6 +141,7 @@ func installerIn(t *testing.T, dir string) installer {
 		service:    func(string) (string, error) { return "", nil },
 		isInGroups: func() (bool, error) { return false, nil },
 		runOwn:     func(string, ...string) error { return errors.New("not expected") },
+		restart:    func() error { return errors.New("not expected") },
 	}
 	p.isPresent = func(letter string) bool { return exists(p.root(letter)) }
 	p.people = func() ([]person, error) { return peopleIn(p.machine) }

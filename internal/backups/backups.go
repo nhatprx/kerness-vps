@@ -130,6 +130,7 @@ type Manager struct {
 	Parts
 	program string // restic
 	worker  worker
+	used    func(ctx context.Context, dataset string) (uint64, error)
 	wait    time.Duration // after a start, so that the VPS and its projects come first
 
 	// changing is held while the place outside is set up or left.
@@ -150,7 +151,7 @@ type Manager struct {
 }
 
 func New(parts Parts) (*Manager, error) {
-	m := &Manager{Parts: parts, program: Program, worker: &unitWorker{dir: parts.Dir}, wait: 2 * time.Minute, started: time.Now(), turn: newTurn()}
+	m := &Manager{Parts: parts, program: Program, worker: &unitWorker{dir: parts.Dir}, used: used, wait: 2 * time.Minute, started: time.Now(), turn: newTurn()}
 	m.Folders = append([]Folder{m.dashboard()}, parts.Folders...)
 	m.settings.Settings = Settings{Time: "03:00", SnapshotDays: 7, CopyDays: 30}
 	if err := errors.Join(parts.Store.Backups(&m.settings), parts.Store.BackupResults(&m.results)); err != nil {

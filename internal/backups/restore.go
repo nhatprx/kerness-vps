@@ -15,15 +15,24 @@ import (
 	"vps-control/internal/project"
 )
 
+// description is what is kept with the copy of a project.
+type description struct {
+	project.Saved
+	// Used is how much of the disk the files took, in bytes. Their sizes say something else when there are holes or hard
+	// links in them, and ZFS compresses. It is 0 in copies from before this was kept.
+	Used uint64 `json:"used"`
+}
+
 func (m *Manager) copyProject(ctx context.Context, t target, name string) error {
 	return m.Projects.Read(ctx, name, func(ctx context.Context, saved project.Saved, snapshot string) error {
-		description, err := json.Marshal(saved)
+		size, _ := m.used(ctx, snapshot) // a copy without it is better than none
+		about, err := json.Marshal(description{saved, size})
 		if err != nil {
 			return err
 		}
 		progress := m.progress("Copying " + name)
 		progress(0, 0)
-		return m.worker.run(ctx, job{ID: newID(), Subject: projectTag + name, Dataset: snapshot, Description: description, Repository: t.repository, UploadKBps: m.uploadKBps()}, progress)
+		return m.worker.run(ctx, job{ID: newID(), Subject: projectTag + name, Dataset: snapshot, Description: about, Repository: t.repository, UploadKBps: m.uploadKBps()}, progress)
 	})
 }
 
@@ -92,13 +101,6 @@ func (m *Manager) restoreCopy(ctx context.Context, name, id, as string) error {
 	if err != nil {
 		return err
 	}
-	free, _, err := m.Projects.Space(ctx)
-	if err != nil {
-		return err
-	}
-	if c.Size > free {
-		return refuse("This copy has %d GB, and only %d GB of the disk for projects is free", c.Size>>30+1, free>>30)
-	}
 	defer m.setWorking(nil)
 	progress := m.progress("Restoring " + as)
 	progress(0, c.Size)
@@ -106,12 +108,22 @@ func (m *Manager) restoreCopy(ctx context.Context, name, id, as string) error {
 	if err != nil {
 		return err
 	}
-	var saved project.Saved
+	var saved description
 	if err := json.Unmarshal(raw, &saved); err != nil {
 		return errors.New("The description of the project in this copy is damaged")
 	}
+	free, _, err := m.Projects.Space(ctx)
+	if err != nil {
+		return err
+	}
+	if saved.Used > free {
+		return refuse("This copy needs %d GB, and only %d GB of the disk for projects is free", saved.Used>>30+1, free>>30)
+	}
+	if saved.Used == 0 && c.Size > free { // it may fit all the same, and nobody else can find out
+		m.Event(fmt.Sprintf("The files of %s have %d GB, and only %d GB of the disk for projects is free. Restoring stops if they do not fit", name, c.Size>>30+1, free>>30), false)
+	}
 	isSame := as == name
-	err = m.Projects.Write(ctx, as, saved, isSame, func(ctx context.Context, dataset string) error {
+	err = m.Projects.Write(ctx, as, saved.Saved, isSame, func(ctx context.Context, dataset string) error {
 		return m.worker.run(ctx, job{ID: newID(), Subject: projectTag + name, Dataset: dataset, Restore: c.ID, From: path.Join(c.path, diskDir), Repository: t.repository}, progress)
 	})
 	if err != nil || !isSame {

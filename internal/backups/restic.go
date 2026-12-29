@@ -217,6 +217,17 @@ type Copy struct {
 	path    string
 }
 
+// used asks ZFS how much of the disk the files of a snapshot take.
+func used(ctx context.Context, snapshot string) (uint64, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "zfs", "get", "-Hp", "-o", "value", "referenced", snapshot).Output()
+	if err != nil {
+		return 0, fmt.Errorf("Could not read the size of the project: %w", err)
+	}
+	return strconv.ParseUint(strings.TrimSpace(string(out)), 10, 64)
+}
+
 func (r restic) copies(ctx context.Context, isUrgent bool) ([]Copy, error) {
 	var found []struct {
 		ID      string    `json:"id"`

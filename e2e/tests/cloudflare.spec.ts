@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { act, expect, open, shot, sticksOut, test } from './fixtures.ts'
+import { act, expect, lookLike, LOOKS, open, shot, sticksOut, test } from './fixtures.ts'
 
 const LOGIN = 'https://dash.cloudflare.com/oauth2/auth'
 
@@ -165,14 +165,9 @@ async function serveConnected(page: Page) {
   return { end: () => { state = { ...state, error: 'Cloudflare ended the connection. Connect again on the page Cloudflare. Your domains keep working' } } }
 }
 
-for (const [name, look] of Object.entries({ light: {}, dark: { colorScheme: 'dark' }, phone: { width: 360 } } as Record<string, { colorScheme?: 'dark'; width?: number }>)) {
+for (const name of Object.keys(LOOKS)) {
   test(`the page Cloudflare of a connected VPS, ${name}`, async ({ owner }) => {
-    if (look.colorScheme) await owner.emulateMedia({ colorScheme: look.colorScheme })
-    if (look.width) await owner.setViewportSize({ width: look.width, height: 740 })
-    const check = async (what: string) => {
-      await shot(owner, `cloudflare-${what}-${name}`)
-      expect.soft(await sticksOut(owner), what).toEqual([])
-    }
+    const check = await lookLike(owner, name, 'cloudflare')
     const vps = await serveConnected(owner)
     await open(owner, 'cloudflare')
     const main = owner.getByRole('main')

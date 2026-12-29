@@ -72,10 +72,10 @@ export const test = base.extend<Fixtures, { vps: Vps }>({
   },
 })
 
-/** The id of each page and its name, as in the sidebar. */
+/** The id of each page and its name, as in the sidebar. Agent Pool is not on this VPS, so it is not in there: see pool.spec.ts. */
 export const PAGES = {
   overview: 'Overview', projects: 'Projects', sites: 'Sites', storage: 'Storage', backups: 'Backups', host: 'Host',
-  terminal: 'Terminal', docker: 'Docker', services: 'Services', pool: 'Agent Pool',
+  terminal: 'Terminal', docker: 'Docker', services: 'Services',
   people: 'People', devices: 'Devices', events: 'Events', cloudflare: 'Cloudflare', settings: 'Settings',
 }
 
@@ -86,6 +86,20 @@ export async function open(page: Page, id: string) {
 }
 
 export const shot = (page: Page, name: string) => page.screenshot({ path: `/out/shots/${name}.png` })
+
+/** The three ways in which a page has to look right. */
+export const LOOKS: Record<string, { colorScheme?: 'dark'; width?: number }> = { light: {}, dark: { colorScheme: 'dark' }, phone: { width: 360 } }
+
+/** Makes the browser look like that, and returns what takes a picture and sees that nothing sticks out. */
+export async function lookLike(page: Page, name: string, topic: string) {
+  const { colorScheme, width } = LOOKS[name]!
+  if (colorScheme) await page.emulateMedia({ colorScheme })
+  if (width) await page.setViewportSize({ width, height: 740 })
+  return async (what: string) => {
+    await shot(page, `${topic}-${what}-${name}`)
+    expect.soft(await sticksOut(page), what).toEqual([])
+  }
+}
 
 export const signIn = async (page: Page, name: string, password: string) => {
   await page.getByLabel('Name').fill(name)

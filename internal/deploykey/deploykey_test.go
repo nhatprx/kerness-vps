@@ -20,8 +20,8 @@ import (
 
 func TestCheck(t *testing.T) {
 	for name, ok := range map[string]bool{
-		"Rokotix/agent-pool": true, "a/b.c_d-e": true,
-		"": false, "agent-pool": false, "a/b/c": false, "-a/b": false, "a/..": false, "a/.": false, "a/...": false, "a/b.git": false,
+		"owner/my-site": true, "a/b.c_d-e": true,
+		"": false, "my-site": false, "a/b/c": false, "-a/b": false, "a/..": false, "a/.": false, "a/...": false, "a/b.git": false,
 		"a/b c": false, "a/b\n": false, "a/$(id)": false, "a/'b": false, "--upload-pack=x/b": false, "https://github.com/a/b": false, "../b": false,
 	} {
 		if err := Check(name); (err == nil) != ok {

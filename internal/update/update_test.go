@@ -13,6 +13,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,24 +23,25 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
-	"vps-control/internal/deploykey"
+	"vps-control/internal/release"
 	"vps-control/internal/unixtest"
 )
 
 const (
-	oldVersion = "2026.12.01-0000"
-	newVersion = "2026.12.02-0000"
+	oldVersion = "1.9.0"
+	newVersion = "1.10.0"
 )
 
 // owner makes a key that this package trusts during the test.
 func owner(t *testing.T) ed25519.PrivateKey {
 	t.Helper()
 	public, private, _ := ed25519.GenerateKey(nil)
-	before, version := publicKey, Version
-	publicKey, Version = base64.StdEncoding.EncodeToString(public)+"\n", oldVersion
-	t.Cleanup(func() { publicKey, Version = before, version })
+	undo, version := release.UseForTest(base64.StdEncoding.EncodeToString(public)+"\n", "http://127.0.0.1:9"), release.Version
+	release.Version = oldVersion
+	t.Cleanup(func() { undo(); release.Version = version })
 	return private
 }
 
@@ -63,14 +67,22 @@ func archive(t *testing.T, files map[string]string, add ...tar.Header) []byte {
 	return out.Bytes()
 }
 
-func releaseOf(version string, archive []byte) Release {
-	sum := sha256.Sum256(archive)
-	return Release{Version: version, Arch: runtime.GOARCH, Size: int64(len(archive)), SHA256: hex.EncodeToString(sum[:]), Notes: "Better"}
+// releaseOf has a file for each kind of VPS, and one for another computer. Only that for this VPS is archive.
+func releaseOf(version string, archive []byte) release.Release {
+	other := release.VPS("other")
+	return release.Release{Version: version, Notes: "Better", Files: map[string]release.File{
+		forThis: fileOf(archive), other: fileOf([]byte(other)), release.Program("vps-connect", "darwin", "arm64"): fileOf([]byte("connect")),
+	}}
 }
 
-func seal(t *testing.T, r Release, key ed25519.PrivateKey) []byte {
+func fileOf(content []byte) release.File {
+	sum := sha256.Sum256(content)
+	return release.File{Size: int64(len(content)), SHA256: hex.EncodeToString(sum[:])}
+}
+
+func seal(t *testing.T, r release.Release, key ed25519.PrivateKey) []byte {
 	t.Helper()
-	raw, err := Seal(r, key)
+	raw, err := release.Seal(r, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +104,7 @@ func TestOnlyTheOwnersReleasesCount(t *testing.T) {
 	key := owner(t)
 	good := releaseOf(newVersion, []byte("archive"))
 	sealed := seal(t, good, key)
-	if r, err := serve(sealed, nil).latest(t.Context()); err != nil || r != good {
+	if r, err := serve(sealed, nil).latest(t.Context()); err != nil || r.Version != good.Version || !maps.Equal(r.Files, good.Files) {
 		t.Errorf("a good release: %+v, %v", r, err)
 	}
 	_, stranger, _ := ed25519.GenerateKey(nil)
@@ -101,47 +113,34 @@ func TestOnlyTheOwnersReleasesCount(t *testing.T) {
 		"changed":       bytes.Replace(sealed, []byte("Better"), []byte("Worse!"), 1),
 		"not signed":    []byte(`{"release":"{}"}`),
 		"empty":         nil,
-		"far too long":  append(sealed, bytes.Repeat([]byte(" "), maxManifest)...),
-		"plain release": []byte(`{"version":"2027.01.01-0000"}`),
+		"far too long":  append(slices.Clone(sealed), bytes.Repeat([]byte(" "), 2<<20)...),
+		"plain release": []byte(`{"version":"2.0.0"}`),
 	} {
 		if r, err := serve(raw, nil).latest(t.Context()); err == nil {
 			t.Errorf("%s: accepted %+v", name, r)
 		}
 	}
-	publicKey = "\n"
-	if _, err := serve(sealed, nil).latest(t.Context()); !errors.Is(err, errNoKey) {
+	defer release.UseForTest("\n", "")()
+	if _, err := serve(sealed, nil).latest(t.Context()); err == nil || !strings.Contains(err.Error(), "without a release key") {
 		t.Errorf("without a public key: %v", err)
-	}
-}
-
-func TestSealRefusesHalfARelease(t *testing.T) {
-	key := owner(t)
-	for _, change := range []func(*Release){
-		func(r *Release) { r.Version = "1.0" }, func(r *Release) { r.Notes = " \n" }, func(r *Release) { r.SHA256 = "ab" }, func(r *Release) { r.Size = 0 }, func(r *Release) { r.Arch = "" },
-		func(r *Release) { r.Size = maxArchive + 1 },
-	} {
-		r := releaseOf(newVersion, []byte("archive"))
-		if change(&r); r.check() == nil {
-			t.Errorf("%+v passed", r)
-		}
-		if _, err := Seal(r, key); err == nil {
-			t.Errorf("signed %+v", r)
-		}
 	}
 }
 
 func TestIsNews(t *testing.T) {
 	for _, tc := range []struct {
-		version, arch, installed string
+		version, file, installed string
 		want                     bool
 	}{
-		{newVersion, runtime.GOARCH, oldVersion, true},
-		{oldVersion, runtime.GOARCH, oldVersion, false},
-		{oldVersion, runtime.GOARCH, newVersion, false},
-		{newVersion, "other", oldVersion, false},
-		{newVersion, runtime.GOARCH, "", false}, // a build without a version
+		{newVersion, forThis, oldVersion, true},
+		{oldVersion, forThis, oldVersion, false},
+		{oldVersion, forThis, newVersion, false},
+		{newVersion, release.VPS("other"), oldVersion, false},
+		{newVersion, release.Program("vps-setup", "linux", runtime.GOARCH), oldVersion, false},
+		{newVersion, forThis, "", false}, // a build without a version
+		{newVersion, forThis, "2026.12.29-1611", false},
+		{newVersion, forThis, newVersion + "-dev.202612290930", true}, // from deploy.sh, before the release
 	} {
-		if got := (Release{Version: tc.version, Arch: tc.arch}).isNews(tc.installed); got != tc.want {
+		if got := isNews(release.Release{Version: tc.version, Files: map[string]release.File{tc.file: {}}}, tc.installed); got != tc.want {
 			t.Errorf("%+v = %v", tc, got)
 		}
 	}
@@ -221,11 +220,11 @@ type vps struct {
 
 type powerCut struct{}
 
-func newVPS(t *testing.T, release Release, archive []byte, key ed25519.PrivateKey) *vps {
+func newVPS(t *testing.T, r release.Release, archive []byte, key ed25519.PrivateKey) *vps {
 	unixtest.Needs(t, "flock and owners of files")
 	v := &vps{t: t}
 	v.root = root{top: t.TempDir(), installed: oldVersion, sync: v.cut}
-	v.fetch = func(string) fetcher { return serve(seal(t, release, key), archive) }
+	v.fetch = func(string) fetcher { return serve(seal(t, r, key), archive) }
 	v.run = func(_ context.Context, name string, args ...string) (string, error) {
 		v.cut()
 		v.calls = append(v.calls, strings.ReplaceAll(strings.Join(append([]string{name}, args...), " "), v.top, ""))
@@ -316,8 +315,8 @@ func (v *vps) survives(work func() error) (err error, ok bool) {
 }
 
 const (
-	allOld = "2026.12.01-0000 old unit /usr/local/bin/vps-control old web false old tool old data false\n"
-	allNew = "2026.12.02-0000 new unit new web true new tool new data true\n"
+	allOld = "1.9.0 old unit /usr/local/bin/vps-control old web false old tool old data false\n"
+	allNew = "1.10.0 new unit new web true new tool new data true\n"
 )
 
 func TestUpdateAndGoingBack(t *testing.T) {
@@ -360,9 +359,11 @@ func TestRefusalsChangeNothing(t *testing.T) {
 	key := owner(t)
 	_, stranger, _ := ed25519.GenerateKey(nil)
 	content := archive(t, map[string]string{"install.sh": "x"})
-	older := "2026.11.01-0000"
+	older := "1.8.9"
+	forAnother := releaseOf(newVersion, content)
+	delete(forAnother.Files, forThis)
 	for name, tc := range map[string]struct {
-		release Release
+		release release.Release
 		archive []byte
 		key     ed25519.PrivateKey
 		ask     string
@@ -372,12 +373,14 @@ func TestRefusalsChangeNothing(t *testing.T) {
 		"older":                  {releaseOf(older, content), content, key, older},
 		"the same":               {releaseOf(oldVersion, content), content, key, oldVersion},
 		"older under a new name": {releaseOf(older, content), content, key, newVersion},
-		"newer than asked for":   {releaseOf("2026.12.03-0000", content), content, key, newVersion},
+		"newer than asked for":   {releaseOf("1.10.1", content), content, key, newVersion},
+		"a build":                {releaseOf(newVersion, content), content, key, "1.10.0-dev.202612290930"},
+		"for another processor":  {forAnother, content, key, newVersion},
 		"not a version":          {releaseOf(newVersion, content), content, key, "-data"},
 		"something in it":        {releaseOf(newVersion, archive(t, map[string]string{"../x": ""})), archive(t, map[string]string{"../x": ""}), key, newVersion},
 	} {
 		v := newVPS(t, tc.release, tc.archive, tc.key)
-		if err := v.apply(t.Context(), tc.ask); (err != nil) != (name == "not a version") {
+		if err := v.apply(t.Context(), tc.ask); (err != nil) != (name == "not a version" || name == "a build") {
 			t.Errorf("%s: %v", name, err)
 		}
 		if got := v.state(); got != allOld || !v.started || exists(v.previous()) || exists(v.folder("work")) {
@@ -388,7 +391,7 @@ func TestRefusalsChangeNothing(t *testing.T) {
 				t.Errorf("%s: ran %s", name, call)
 			}
 		}
-		if s, _ := readStatus(v.folder()); name != "not a version" && (s == nil || s.Stage != Refused || s.Error == "") {
+		if s, _ := readStatus(v.folder()); name != "not a version" && name != "a build" && (s == nil || s.Stage != Refused || s.Error == "") {
 			t.Errorf("%s: %+v", name, s)
 		}
 	}
@@ -483,7 +486,7 @@ func TestDashboardTellsEachThingOnce(t *testing.T) {
 	notices := make(chan string, 10)
 	var begun []string
 	open := func() *Updater {
-		u, err := New(dir, st, func(_ context.Context, unit string) error { begun = append(begun, unit); return nil }, func(message string, _ bool) { notices <- message })
+		u, err := New(st, func(_ context.Context, unit string) error { begun = append(begun, unit); return nil }, func(message string, _ bool) { notices <- message })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -491,7 +494,7 @@ func TestDashboardTellsEachThingOnce(t *testing.T) {
 		return u
 	}
 	u := open()
-	if err := u.Start(t.Context(), newVersion); !errors.Is(err, ErrNoOffer) {
+	if err := u.Start(t.Context(), newVersion); !errors.Is(err, ErrNoOffer) || u.NewVersion() != "" {
 		t.Errorf("started what is not on offer: %v", err)
 	}
 	for range 2 {
@@ -505,8 +508,11 @@ func TestDashboardTellsEachThingOnce(t *testing.T) {
 	if got := <-notices; !strings.Contains(got, newVersion) {
 		t.Error(got)
 	}
-	if err := u.Start(t.Context(), "2026.12.05-0000"); !errors.Is(err, ErrNoOffer) {
+	if err := u.Start(t.Context(), "1.10.5"); !errors.Is(err, ErrNoOffer) {
 		t.Errorf("started another version: %v", err)
+	}
+	if got := u.NewVersion(); got != newVersion {
+		t.Errorf("the new version is %q", got)
 	}
 	if err := u.Start(t.Context(), newVersion); err != nil {
 		t.Fatal(err)
@@ -541,34 +547,123 @@ func TestDashboardTellsEachThingOnce(t *testing.T) {
 	}
 }
 
-func TestDeployKey(t *testing.T) {
-	owner(t)
-	dir := t.TempDir()
-	u, err := New(dir, &memory{}, nil, nil)
+// All of it comes from the releases at GitHub over plain HTTP, without Git and without a key.
+func TestFetch(t *testing.T) {
+	key := owner(t)
+	content := []byte("the archive")
+	files := map[string][]byte{
+		"/latest/download/release.json": seal(t, releaseOf(newVersion, content), key), "/download/v" + newVersion + "/" + forThis: content,
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if raw, ok := files[r.URL.Path]; ok {
+			w.Write(raw)
+			return
+		}
+		t.Errorf("asked for %s", r.URL)
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	public := base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey))
+	defer release.UseForTest(public, server.URL)()
+	fetch := fetcher(Fetch)
+	newest, err := fetch.latest(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.folder = dir
-	if err := u.CreateKey(); err != nil {
+	path := filepath.Join(t.TempDir(), "archive")
+	if err := fetch.download(t.Context(), newest, path); err != nil {
 		t.Fatal(err)
 	}
-	if err := u.CreateKey(); !errors.Is(err, ErrHasKey) {
-		t.Errorf("replaced a key: %v", err)
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, content) {
+		t.Errorf("%q, %v", got, err)
 	}
-	info, err := os.Stat(filepath.Join(dir, keyFile))
-	if err != nil || !unixtest.HasMode(info, 0o600) {
-		t.Errorf("%v %v", info, err)
+	if err := Fetch(t.Context(), "../../x", io.Discard); err == nil {
+		t.Error("asked for something that is not a version")
 	}
-	s, err := u.State()
-	raw, _ := json.Marshal(s)
-	if err != nil || !strings.HasPrefix(s.DeployKey, "ssh-ed25519 ") || strings.Contains(string(raw), "PRIVATE") {
-		t.Errorf("%s, %v", raw, err)
-	}
-	if err := u.DeleteKey(); err != nil {
+}
+
+// Nobody but this VPS has a file for it, so the owner is not told about anything, and there is no error either.
+func TestCheckWithoutAFileForThisVPS(t *testing.T) {
+	key := owner(t)
+	r := releaseOf(newVersion, []byte("x"))
+	delete(r.Files, forThis)
+	u, err := New(&memory{}, nil, func(message string, _ bool) { t.Errorf("told %q", message) })
+	if err != nil {
 		t.Fatal(err)
 	}
-	if s, err := u.State(); err != nil || s.DeployKey != "" {
+	u.folder, u.fetch = t.TempDir(), serve(seal(t, r, key), nil)
+	if err := u.Check(t.Context()); err != nil {
+		t.Error(err)
+	}
+	if s, err := u.State(); err != nil || s.Offer != nil || s.Error != nil || s.CheckedAt == nil || u.NewVersion() != "" {
 		t.Errorf("%+v, %v", s, err)
+	}
+	raw, err := json.Marshal(State{})
+	if err != nil || strings.Contains(strings.ToLower(string(raw)), "key") {
+		t.Errorf("a trace of a deploy key: %s", raw)
+	}
+}
+
+// At once after the start, and then about every 6 hours, but not all VPSs in the same second.
+func TestRunLooksAgain(t *testing.T) {
+	key := owner(t)
+	raw := seal(t, releaseOf(oldVersion, []byte("x")), key)
+	apart := map[time.Duration]bool{}
+	for range 5 {
+		synctest.Test(t, func(t *testing.T) {
+			var asked []time.Time
+			u, err := New(&memory{}, nil, func(string, bool) {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			u.folder = t.TempDir()
+			u.fetch = func(_ context.Context, _ string, out io.Writer) error {
+				asked = append(asked, time.Now())
+				_, err := out.Write(raw)
+				return err
+			}
+			ctx, stop := context.WithTimeout(t.Context(), 13*time.Hour)
+			defer stop()
+			begun := time.Now()
+			u.Run(ctx)
+			synctest.Wait()
+			if len(asked) != 3 || asked[0] != begun {
+				t.Fatalf("asked at %v", asked)
+			}
+			for i := range 2 {
+				pause := asked[i+1].Sub(asked[i])
+				if apart[pause] = true; pause < checkEvery || pause > checkEvery+spread {
+					t.Errorf("after %v", pause)
+				}
+			}
+		})
+	}
+	if len(apart) < 5 {
+		t.Errorf("only these pauses: %v", apart)
+	}
+}
+
+func TestSame(t *testing.T) {
+	dir := t.TempDir()
+	long := bytes.Repeat([]byte("0123456789abcdef"), 5000) // more than one piece
+	last := slices.Clone(long)
+	last[len(last)-1] = 'x'
+	exact := long[:64<<10]
+	for name, content := range map[string][]byte{"long": long, "again": long, "last": last, "longer": append(slices.Clone(long), 'x'), "exact": exact, "exact2": exact, "empty": {}} {
+		if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"long", "again", true}, {"exact", "exact2", true}, {"long", "last", false}, {"long", "longer", false}, {"exact", "long", false}, {"empty", "long", false},
+		{"empty", "empty", true}, {"long", "missing", false}, {"missing", "long", false}, {"missing", "missing", true}, {"empty", "missing", false},
+	} {
+		if got := same(filepath.Join(dir, tc.a), filepath.Join(dir, tc.b)); got != tc.want {
+			t.Errorf("%s and %s: %v", tc.a, tc.b, got)
+		}
 	}
 }
 
@@ -669,32 +764,5 @@ func TestSSHRestartsOnlyWithGoodSettings(t *testing.T) {
 		if _, err := os.Stat(config); err != nil {
 			t.Error(err)
 		}
-	}
-}
-
-func TestReadGetsOneFileOfABranch(t *testing.T) {
-	unixtest.Needs(t, "ulimit, for git")
-	origin := t.TempDir()
-	want := "\x00 not text \n\n"
-	for name, text := range map[string]string{ManifestFile: want, ".gitattributes": ManifestFile + " export-ignore\n"} {
-		if err := os.WriteFile(filepath.Join(origin, name), []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, args := range [][]string{{"init", "-q", "-b", "vps-latest"}, {"add", "."}, {"-c", "user.name=x", "-c", "user.email=x@example.com", "commit", "-qm", "x"}} {
-		if out, err := exec.Command("git", append([]string{"-C", origin}, args...)...).CombinedOutput(); err != nil {
-			t.Fatalf("%v: %s", err, out)
-		}
-	}
-	source := deploykey.Repository{Address: "file://" + origin}
-	var got bytes.Buffer
-	if err := read(t.Context(), source, "refs/heads/vps-latest", ManifestFile, &got); err != nil || got.String() != want {
-		t.Errorf("%q, %v", got.String(), err)
-	}
-	if err := read(t.Context(), source, "refs/heads/vps-latest", ManifestFile, &limited{&got, 5}); err == nil {
-		t.Error("took more than allowed")
-	}
-	if err := read(t.Context(), source, "refs/heads/vps-latest", "missing", &got); err == nil {
-		t.Error("found a file that is not there")
 	}
 }

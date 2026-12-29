@@ -3,19 +3,19 @@ package update
 import (
 	"context"
 	"errors"
-	"io"
 	"log"
-	"os"
-	"path/filepath"
+	"math/rand/v2"
 	"strings"
 	"sync"
 	"time"
 
-	"vps-control/internal/deploykey"
+	"vps-control/internal/release"
 )
 
 const (
-	checkEvery  = 6 * time.Hour
+	checkEvery = 6 * time.Hour
+	// spread is added at random, so that not all VPSs ask GitHub in the same second.
+	spread      = 10 * time.Minute
 	followEvery = time.Second
 	// startsWithin and endsWithin are when an update that says nothing more is no longer waited for. The unit has the
 	// same limit for all of it.
@@ -45,14 +45,12 @@ type State struct {
 	Offer     *Offer  `json:"offer"`
 	CheckedAt *int64  `json:"checkedAt"` // the last time that GitHub answered
 	Error     *string `json:"error"`     // of the last check
-	DeployKey string  `json:"deployKey"` // the public half, "" when there is none
 	Run       *Status `json:"run"`       // the last update, or the one going on
 	IsRunning bool    `json:"isRunning"`
 }
 
 // Updater is the part of the dashboard. Nothing depends on it being honest: root checks everything again.
 type Updater struct {
-	dir    string
 	folder string
 	store  Store
 	begin  func(ctx context.Context, unit string) error
@@ -71,28 +69,19 @@ type Updater struct {
 }
 
 // New needs begin to start a unit without waiting for it.
-func New(dir string, store Store, begin func(ctx context.Context, unit string) error, notice func(message string, ok bool)) (*Updater, error) {
-	u := &Updater{dir: dir, folder: folder, store: store, begin: begin, notice: notice, starts: make(chan struct{}, 1)}
-	u.fetch = func(ctx context.Context, version string, out io.Writer) error { return Fetch(ctx, dir, version, out) }
+func New(store Store, begin func(ctx context.Context, unit string) error, notice func(message string, ok bool)) (*Updater, error) {
+	u := &Updater{folder: folder, store: store, begin: begin, notice: notice, fetch: Fetch, starts: make(chan struct{}, 1)}
 	return u, store.Update(&u.told)
 }
 
 func (u *Updater) State() (State, error) {
-	public := ""
-	if exists(u.keyFile()) {
-		key, err := deploykey.Open(u.keyFile())
-		if err != nil {
-			return State{}, err
-		}
-		public = key.Public
-	}
 	run, isRunning, err := u.progress()
 	if err != nil {
 		return State{}, err
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	s := State{Current: Version, Offer: u.offer, DeployKey: public, Run: run, IsRunning: isRunning}
+	s := State{Current: release.Version, Offer: u.offer, Run: run, IsRunning: isRunning}
 	if !u.checkedAt.IsZero() {
 		at := u.checkedAt.UnixMilli()
 		s.CheckedAt = &at
@@ -102,6 +91,16 @@ func (u *Updater) State() (State, error) {
 		s.Error = &text
 	}
 	return s, nil
+}
+
+// NewVersion is the version on offer, or "". It costs nothing, unlike State.
+func (u *Updater) NewVersion() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.offer == nil {
+		return ""
+	}
+	return u.offer.Version
 }
 
 // progress puts together what was asked for and what root has written since.
@@ -144,7 +143,7 @@ func (u *Updater) WaitForEnd(ctx context.Context) {
 func (u *Updater) Check(ctx context.Context) error {
 	u.checking.Lock()
 	defer u.checking.Unlock()
-	release, err := u.fetch.latest(ctx)
+	newest, err := u.fetch.latest(ctx)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -154,18 +153,18 @@ func (u *Updater) Check(ctx context.Context) error {
 		return err
 	}
 	u.checkedAt, u.offer = time.Now(), nil
-	if !release.isNews(Version) {
+	if !isNews(newest, release.Version) {
 		return nil
 	}
-	u.offer = &Offer{release.Version, release.Notes}
-	if release.Version != u.told.Version {
+	u.offer = &Offer{newest.Version, newest.Notes}
+	if newest.Version != u.told.Version {
 		next := u.told
-		next.Version = release.Version
+		next.Version = newest.Version
 		if err := u.store.SetUpdate(next); err != nil {
 			return err
 		}
 		u.told = next
-		go u.notice("Version "+release.Version+" is available. See Settings", true)
+		go u.notice("Version "+newest.Version+" is available. See Settings", true)
 	}
 	return nil
 }
@@ -185,7 +184,7 @@ func (u *Updater) Start(ctx context.Context, version string) error {
 		return ErrNoOffer
 	}
 	before := u.asked
-	u.asked = Status{Stage: Starting, Version: version, From: Version, At: time.Now().UnixMilli()}
+	u.asked = Status{Stage: Starting, Version: version, From: release.Version, At: time.Now().UnixMilli()}
 	if err := u.begin(ctx, "vps-control-update@"+version+".service"); err != nil {
 		u.asked = before
 		return err
@@ -200,42 +199,17 @@ func (u *Updater) Start(ctx context.Context, version string) error {
 var (
 	ErrRunning = errors.New("An update is running already")
 	ErrNoOffer = errors.New("This version is not on offer. Check for new versions first")
-	ErrHasKey  = errors.New("There is a deploy key already")
 )
-
-func (u *Updater) keyFile() string { return filepath.Join(u.dir, keyFile) }
-
-// CreateKey makes the deploy key that opens the repository while that is private.
-func (u *Updater) CreateKey() error {
-	u.checking.Lock()
-	defer u.checking.Unlock()
-	if exists(u.keyFile()) {
-		return ErrHasKey
-	}
-	_, err := deploykey.Open(u.keyFile())
-	return err
-}
-
-func (u *Updater) DeleteKey() error {
-	u.checking.Lock()
-	defer u.checking.Unlock()
-	if err := os.Remove(u.keyFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
-}
 
 // Run looks for new versions, and tells how updates ended, until ctx does.
 func (u *Updater) Run(ctx context.Context) {
 	go u.follow(ctx)
-	if _, err := PublicKey(); err != nil {
+	if _, err := release.Keys(); err != nil {
 		u.mu.Lock()
 		u.err = err
 		u.mu.Unlock()
 		return
 	}
-	tick := time.NewTicker(checkEvery)
-	defer tick.Stop()
 	for {
 		if err := u.Check(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("Could not look for a new version: %v", err)
@@ -243,7 +217,7 @@ func (u *Updater) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-time.After(checkEvery + rand.N(spread)):
 		}
 	}
 }

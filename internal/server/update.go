@@ -14,8 +14,7 @@ type Updates interface {
 	IsRunning() bool
 	Check(ctx context.Context) error
 	Start(ctx context.Context, version string) error
-	CreateKey() error
-	DeleteKey() error
+	NewVersion() string
 }
 
 func (s *server) updateState(http.ResponseWriter, *http.Request) (any, error) {
@@ -44,30 +43,11 @@ func (s *server) startUpdate(_ http.ResponseWriter, r *http.Request) (any, error
 	if s.Backups.IsBusy() {
 		return nil, failure{http.StatusConflict, "A backup or restore is running. Wait until it is done, then update"}
 	}
-	if s.PoolSetup.State(r.Context()).Step != "" {
-		return nil, failure{http.StatusConflict, "The VPS is working on Agent Pool. Wait until it is done, then update"}
-	}
 	// Not logged when it is refused: the page shows the reason, and the version may be any text.
 	if err := s.Updates.Start(context.WithoutCancel(r.Context()), in.Version); err != nil {
 		return nil, err
 	}
 	s.event(r, store.Action, "Started the update to version "+in.Version, true)
-	return s.Updates.State()
-}
-
-func (s *server) createUpdateKey(_ http.ResponseWriter, r *http.Request) (any, error) {
-	if err := s.Updates.CreateKey(); err != nil {
-		return nil, err
-	}
-	s.event(r, store.Auth, "Created the deploy key for updates", true)
-	return s.Updates.State()
-}
-
-func (s *server) deleteUpdateKey(_ http.ResponseWriter, r *http.Request) (any, error) {
-	if err := s.Updates.DeleteKey(); err != nil {
-		return nil, err
-	}
-	s.event(r, store.Auth, "Deleted the deploy key for updates", true)
 	return s.Updates.State()
 }
 

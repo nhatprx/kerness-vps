@@ -1,4 +1,4 @@
-// Package deploykey reads repositories at GitHub: private ones with a key of their own, which the owner adds there as a
+// Package deploykey reads the repositories of Sites at GitHub: private ones with a key of their own, which the owner adds there as a
 // read-only deploy key, and public ones without.
 package deploykey
 

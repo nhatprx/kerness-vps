@@ -74,12 +74,12 @@ func (s *server) live(w http.ResponseWriter, r *http.Request) {
 	updates, unsubscribe := s.Monitor.Subscribe()
 	defer unsubscribe()
 	for {
-		snapshot, err := s.Monitor.Snapshot()
+		now, err := s.overview()
 		if err != nil {
 			return
 		}
 		writeCtx, done := context.WithTimeout(ctx, writeTimeout)
-		err = wsjson.Write(writeCtx, conn, snapshot)
+		err = wsjson.Write(writeCtx, conn, now)
 		done()
 		if err != nil {
 			return

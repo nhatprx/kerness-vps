@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"vps-control/internal/disk"
+	"vps-control/internal/release"
 )
 
 // An update can end at any moment, also in a power cut, and still leaves a VPS that works:
@@ -74,7 +75,7 @@ func newRoot() (root, error) {
 	if os.Getuid() != 0 {
 		return root{}, errors.New("This needs root")
 	}
-	r := root{top: "/", installed: Version, fetch: fetchAs, run: run, sync: func() { _ = disk.Sync() }, patience: stopsWithin}
+	r := root{top: "/", installed: release.Version, fetch: fetchAs, run: run, sync: func() { _ = disk.Sync() }, patience: stopsWithin}
 	r.works = r.watch
 	return r, nil
 }
@@ -124,7 +125,7 @@ func (r root) apply(ctx context.Context, version string) error {
 		return err
 	}
 	defer unlock()
-	if !versionForm.MatchString(version) { // the dashboard's user has chosen it
+	if !release.Valid(version) { // the dashboard's user has chosen it
 		return errBadVersion
 	}
 	if exists(r.previous()) {
@@ -199,15 +200,18 @@ func (r root) prepare(ctx context.Context, version string) (user string, err err
 		return "", err
 	}
 	fetch := r.fetch(user)
-	release, err := fetch.latest(ctx)
+	newest, err := fetch.latest(ctx)
 	if err != nil {
 		return "", err
 	}
-	if !release.isNews(r.installed) {
-		return "", fmt.Errorf("Version %s for %s is not newer than version %s on the VPS, so it is refused", release.Version, release.Arch, r.installed)
+	if !release.IsNewer(newest.Version, r.installed) {
+		return "", fmt.Errorf("Version %s is not newer than version %s on the VPS, so it is refused", newest.Version, r.installed)
 	}
-	if release.Version != version {
-		return "", fmt.Errorf("The newest version is now %s. Look at what it changes, and update again", release.Version)
+	if !isNews(newest, r.installed) {
+		return "", release.ErrNoFile
+	}
+	if newest.Version != version {
+		return "", fmt.Errorf("The newest version is now %s. Look at what it changes, and update again", newest.Version)
 	}
 	files, err := r.files()
 	if err != nil {
@@ -222,21 +226,21 @@ func (r root) prepare(ctx context.Context, version string) (user string, err err
 		return "", err
 	}
 	// The copies need room twice: when they are made, and while they are put back.
-	if need := 8*release.Size + 2*sizeOf(files) + 2*sizeOf(data); free < need {
+	if need := 8*newest.Files[forThis].Size + 2*sizeOf(files) + 2*sizeOf(data); free < need {
 		return "", fmt.Errorf("The disk of the VPS is too full. An update needs %d MB of free space", need>>20+1)
 	}
 	if err := os.Mkdir(r.folder("work"), 0o700); err != nil {
 		return "", err
 	}
-	archive := r.folder("work", ArchiveFile)
-	if err := fetch.download(ctx, release, archive); err != nil {
+	archive := r.folder("work", archiveFile)
+	if err := fetch.download(ctx, newest, archive); err != nil {
 		return "", err
 	}
 	return user, errors.Join(unpack(archive, r.folder("work")), os.Remove(archive))
 }
 
-// fetchAs downloads with the rights of the dashboard's user, who has the key for it. Git and what it receives from
-// outside never run as root, and root does not open a file that this user could exchange.
+// fetchAs downloads with the rights of the dashboard's user. What talks to servers outside does not run as root, and root
+// does not open a file that this user could exchange.
 func fetchAs(name string) fetcher {
 	return func(ctx context.Context, version string, out io.Writer) error {
 		who, err := user.Lookup(name)
@@ -249,7 +253,7 @@ func fetchAs(name string) fetcher {
 			return err
 		}
 		var stderr bytes.Buffer
-		cmd := exec.CommandContext(ctx, program, "-data", dataFolder, "fetch-release", version)
+		cmd := exec.CommandContext(ctx, program, "fetch-release", version)
 		cmd.Dir, cmd.Env = "/", []string{"PATH=" + os.Getenv("PATH")}
 		if err := runAs(cmd, uint32(uid), uint32(gid)); err != nil {
 			return err

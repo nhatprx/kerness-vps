@@ -2,33 +2,60 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
-	"vps-control/internal/deploykey"
+	"vps-control/internal/accounts"
 	"vps-control/internal/pool"
-	"vps-control/internal/poolsetup"
 	"vps-control/internal/tunnel"
 )
 
-type fakePool struct{ streaming chan struct{} }
+type fakePool struct {
+	*fakeMachine
+	streaming chan struct{}
+}
 
-func (fakePool) AddKey(_ context.Context, name string) (string, error) {
+func (f fakePool) State(_ context.Context, domain string) pool.State {
+	if !f.isPoolOn {
+		return pool.State{Condition: pool.Off, Domain: domain}
+	}
+	return pool.State{Condition: pool.Running, Proxy: true, Accounts: 3, Domain: domain}
+}
+func (f fakePool) IsOn() bool { return f.isPoolOn }
+func (f fakePool) TurnOn(context.Context) error {
+	f.isPoolOn = true
+	return errors.Join(f.record("pool on"), f.poolFails)
+}
+func (f fakePool) TurnOff(context.Context) error {
+	f.isPoolOn = false
+	return errors.Join(f.record("pool off"), f.poolFails)
+}
+func (f fakePool) Erase(context.Context) error {
+	return errors.Join(f.record("pool erase"), f.poolFails)
+}
+func (fakePool) AddKey(_ context.Context, name string, weeklyUSD *float64) (string, error) {
 	if name == "" {
 		return "", pool.RefusedError{Reason: "no name"}
 	}
+	if weeklyUSD != nil {
+		return "limited key of " + name, nil
+	}
 	return "key of " + name, nil
 }
-func (fakePool) FinishCodex(_ context.Context, address string) error {
-	if address == "" {
-		return pool.ErrBadAddress
+func (f fakePool) SetAddress(_ context.Context, name string) error {
+	if !f.isPoolOn {
+		return pool.ErrOff
 	}
-	return nil
+	return f.record("pool is", name)
 }
 func (fakePool) API() http.Handler { return text("the API") }
 
@@ -40,42 +67,150 @@ func (p fakePool) UI() http.Handler {
 			<-r.Context().Done()
 			return
 		}
+		if r.URL.RawQuery != "" {
+			w.WriteHeader(http.StatusTeapot)
+		}
 		io.WriteString(w, "the page of the pool")
 	})
 }
 
-type fakeSetup struct{ *fakeMachine }
-
-func (f fakeSetup) State(context.Context) poolsetup.State {
-	return poolsetup.State{Condition: poolsetup.Running, Step: f.poolStep}
-}
-func (f fakeSetup) Install(repository string) error {
-	if repository == "busy/busy" {
-		return poolsetup.ErrBusy
-	}
-	return errors.Join(deploykey.Check(repository), f.record("install", repository))
-}
-func (f fakeSetup) Check(_ context.Context, repository string) error {
-	return f.record("check", repository)
-}
-func (f fakeSetup) Remove(withAccounts bool) error { return f.record("remove", withAccounts) }
-
-func TestPoolSetup(t *testing.T) {
+func TestPool(t *testing.T) {
 	f := newLoggedInServer(t)
-	if got := f.expect(200, "GET", "/api/pool", ""); !strings.Contains(got, `"condition":"running"`) {
+	is := func(want string) {
+		t.Helper()
+		if got := f.expect(200, "GET", "/api/pool", ""); got != want+"\n" {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+	did := func(want ...string) {
+		t.Helper()
+		if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
+			t.Errorf("did %q, want %q", got, want)
+		}
+		f.machine.actions = nil
+	}
+	is(`{"condition":"off","proxy":false,"accounts":0,"domain":""}`)
+	f.expect(409, "PUT", "/api/pool/domains/pool.example.com", `{"takeOver":false}`)
+	did()
+	f.expect(200, "POST", "/api/pool/on", "")
+	did("pool on\n")
+	is(`{"condition":"running","proxy":true,"accounts":3,"domain":""}`)
+
+	f.expect(409, "PUT", "/api/pool/domains/other.example.com", `{"takeOver":false}`)
+	did()
+	f.expect(200, "PUT", "/api/pool/domains/pool.example.com", `{"takeOver":false}`)
+	did("domain {pool.example.com  0 false  true}\n", "pool is pool.example.com\n")
+	is(`{"condition":"running","proxy":true,"accounts":3,"domain":"pool.example.com"}`)
+
+	f.expect(409, "POST", "/api/pool/erase", `{"confirm":"delete"}`) // before its name is taken away
+	did()
+	f.expect(200, "POST", "/api/pool/off", "")
+	is(`{"condition":"off","proxy":false,"accounts":0,"domain":"pool.example.com"}`)
+	for _, body := range []string{"{}", `{"confirm":"Delete"}`, `{"confirm":"delete","more":1}`} {
+		f.expect(400, "POST", "/api/pool/erase", body)
+	}
+	did("pool off\n")
+
+	f.machine.domainFails = errors.New("Cloudflare is away")
+	if got := f.expect(502, "POST", "/api/pool/erase", `{"confirm":"delete"}`); !strings.Contains(got, "Cloudflare is away") {
 		t.Errorf("got %s", got)
 	}
-	f.expect(400, "POST", "/api/pool/install", `{"repository":"-x"}`)
-	f.expect(400, "POST", "/api/pool/install", `{"repository":"a/b","version":"v1.0.0"}`)
-	f.expect(409, "POST", "/api/pool/install", `{"repository":"busy/busy"}`)
-	f.machine.actions = nil
-	f.expect(400, "POST", "/api/pool/remove", `{}`)
-	f.expect(200, "POST", "/api/pool/install", `{"repository":"a/b"}`)
-	f.expect(200, "POST", "/api/pool/check", `{"repository":"a/b"}`)
-	f.expect(200, "POST", "/api/pool/remove", `{"deleteAccounts":false}`)
-	if got := strings.Join(f.machine.recorded(), ""); got != "install a/b\ncheck a/b\nremove false\n" {
-		t.Errorf("got %q", got)
+	did() // nothing is half deleted
+	f.machine.domainFails = nil
+	f.expect(200, "POST", "/api/pool/erase", `{"confirm":"delete"}`)
+	did("remove domains of {  0 false  true}\n", "pool erase\n")
+	is(`{"condition":"off","proxy":false,"accounts":0,"domain":""}`)
+
+	f.machine.poolFails = errors.New("It does not start")
+	f.expect(502, "POST", "/api/pool/on", "")
+	if got := f.expect(200, "GET", "/api/events", ""); !strings.Contains(got, "Turn on Agent Pool: It does not start") {
+		t.Errorf("events: %s", got)
 	}
+	for _, path := range []string{"install", "check", "remove", "codex"} { // of the time when it was downloaded
+		f.expect(404, "POST", "/api/pool/"+path, "{}")
+	}
+}
+
+func TestRemovingTheNameOfThePool(t *testing.T) {
+	f := newLoggedInServer(t)
+	f.machine.sharedAs = "pool.example.com"
+	f.expect(200, "DELETE", "/api/pool/domains/pool.example.com", "") // also while it is off
+	f.machine.isPoolOn, f.machine.sharedAs = true, "pool.example.com"
+	f.expect(200, "DELETE", "/api/pool/domains/pool.example.com", "")
+	f.machine.sharedAs, f.machine.domainFails = "pool.example.com", errors.New("Cloudflare is away")
+	f.expect(502, "DELETE", "/api/pool/domains/pool.example.com", "")
+	const removed = "remove domain {pool.example.com  0 false  true}\n"
+	if got, want := f.machine.recorded(), []string{removed, removed, "pool is \n", "pool is pool.example.com\n"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("did %q, want %q", got, want)
+	}
+}
+
+// The address from the dashboard opens the page once, soon, and only on the device where it was made.
+func TestPoolOpensWithAPass(t *testing.T) {
+	passwordHash() // a sync.Once must not first run inside the bubble
+	synctest.Test(t, func(t *testing.T) {
+		f := newHandler(t)
+		do := func(h http.Handler, method, address, body string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+			t.Helper()
+			at, err := url.Parse(address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest(method, at.RequestURI(), strings.NewReader(body))
+			r.Host = at.Host
+			for _, c := range cookies {
+				r.AddCookie(c)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			return w
+		}
+		cookies := do(f.sites.Dashboard, "POST", "http://vps.test/api/login", loginBody(password)).Result().Cookies()
+		open := func(from string) string {
+			t.Helper()
+			w := do(f.sites.Dashboard, "POST", "http://"+from+"/api/pool/open", "", cookies...)
+			var got struct{ URL string }
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != 200 {
+				t.Fatalf("%d %s", w.Code, w.Body)
+			}
+			return got.URL
+		}
+		look := func(address string) int { t.Helper(); return do(f.sites.PoolUI, "GET", address, "").Code }
+
+		for from, want := range map[string]string{tunnel.LocalHost: "http://" + tunnel.LocalPool + "/?pass=", "vps.test": "http://vps.test:8788/?pass="} {
+			address := open(from)
+			if !strings.HasPrefix(address, want) || len(address) < len(want)+20 {
+				t.Errorf("from %s: %s", from, address)
+			}
+			if got := do(f.sites.PoolUI, "GET", address, ""); got.Code != 200 || got.Body.String() != "the page of the pool" { // and no pass in its address
+				t.Errorf("%s = %d %s", address, got.Code, got.Body)
+			}
+			if got := look(address); got != 401 {
+				t.Errorf("a second time = %d", got)
+			}
+		}
+		for name, change := range map[string]func(address string) string{
+			"no pass":      func(a string) string { a, _, _ = strings.Cut(a, "?"); return a },
+			"another pass": func(a string) string { return a + "x" },
+			"another file": func(a string) string { return strings.Replace(a, "/?", "/api/run?", 1) },
+			"too late":     func(a string) string { time.Sleep(linkWithin + time.Second); return a },
+			"signed out": func(a string) string {
+				do(f.sites.Dashboard, "POST", "http://vps.test/api/logout", "", cookies...)
+				synctest.Wait()
+				cookies = do(f.sites.Dashboard, "POST", "http://vps.test/api/login", loginBody(password)).Result().Cookies()
+				return a
+			},
+			"another device": func(a string) string {
+				f.network.callers["192.0.2.1:1234"] = tunnel.Caller{Device: "ipad", Person: accounts.Owner}
+				return a
+			},
+		} {
+			delete(f.network.callers, "192.0.2.1:1234") // where the requests of httptest come from
+			if got := look(change(open("vps.test"))); got != 401 {
+				t.Errorf("%s = %d, want 401", name, got)
+			}
+		}
+	})
 }
 
 func text(s string) http.Handler {
@@ -153,13 +288,14 @@ func TestPoolIsForDevicesOnly(t *testing.T) {
 
 func TestPoolKeyIsNotLogged(t *testing.T) {
 	f := newLoggedInServer(t)
-	if got := f.expect(200, "POST", "/api/pool/keys", `{"name":"laptop"}`); !strings.Contains(got, "key of laptop") {
+	if got := f.expect(200, "POST", "/api/pool/keys", `{"name":"laptop","weeklyUsd":null}`); !strings.Contains(got, "\"key of laptop") {
+		t.Errorf("got %s", got)
+	}
+	if got := f.expect(200, "POST", "/api/pool/keys", `{"name":"phone","weeklyUsd":2.5}`); !strings.Contains(got, "limited key of phone") {
 		t.Errorf("got %s", got)
 	}
 	if got := f.expect(200, "GET", "/api/events", ""); !strings.Contains(got, "laptop") || strings.Contains(got, "key of") {
 		t.Errorf("events: %s", got)
 	}
 	f.expect(400, "POST", "/api/pool/keys", `{"name":""}`)
-	f.expect(400, "POST", "/api/pool/codex", `{"address":""}`)
-	f.expect(200, "POST", "/api/pool/codex", `{"address":"x"}`)
 }

@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"vps-control/internal/release"
 )
 
 const (
@@ -38,7 +40,7 @@ func ServeHealth(ctx context.Context, dir string, check func(context.Context) er
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(health{Version})
+		_ = json.NewEncoder(w).Encode(health{release.Version})
 	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: answerWithin}
 	context.AfterFunc(ctx, func() { srv.Close() })

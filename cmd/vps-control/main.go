@@ -28,7 +28,6 @@ import (
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
 	"vps-control/internal/pool"
-	"vps-control/internal/poolsetup"
 	"vps-control/internal/project"
 	"vps-control/internal/server"
 	"vps-control/internal/sites"
@@ -68,12 +67,10 @@ func main() {
 	case "recover-update":
 		err = update.Recover(context.Background())
 	case "fetch-release":
-		if err := update.Fetch(ctx, *dir, flag.Arg(1), os.Stdout); err != nil {
+		if err := update.Fetch(ctx, flag.Arg(1), os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-	case "pool-install", "pool-recover": // as root, by vps-control-pool.service
-		err = installPool(ctx, *dir, flag.Arg(0) == "pool-recover")
 	case "serve-sites": // a service of its own, see deploy/vps-control-sites.service
 		err = sites.Serve(ctx, sites.Public, sites.Sockets)
 	default:
@@ -83,19 +80,6 @@ func main() {
 	if err != nil {
 		log.Fatalf("Error: %v", err)
 	}
-}
-
-func installPool(ctx context.Context, dir string, onlyRecover bool) error {
-	ui, err := fs.Sub(web.Dist, "dist")
-	if err != nil {
-		return err
-	}
-	installer := poolsetup.NewInstaller(dir, ui)
-	if onlyRecover {
-		installer.Recover(ctx)
-		return nil
-	}
-	return installer.Run(ctx)
 }
 
 // firstKey is the key file that setup makes when the owner has no device yet. A VPS from vps-setup has some already.
@@ -226,12 +210,7 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	updates, err = update.New(dir, st, machine.Begin, notice)
-	if err != nil {
-		return err
-	}
-	agentPool := pool.New(pool.UIAddress, pool.APIAddress)
-	poolSetup, err := poolsetup.New(dir, st, machine, agentPool.Running, notice)
+	updates, err = update.New(st, machine.Begin, notice)
 	if err != nil {
 		return err
 	}
@@ -277,7 +256,7 @@ func serve(ctx context.Context, dir string) error {
 	}
 	handlers := server.New(ctx, server.Parts{
 		Network: tun, Machine: machine, Projects: projects, Windows: windows, Cloudflare: cloud, DynDNS: names, Domains: webs, StaticSites: static, Storage: files, Backups: saver, Updates: updates,
-		Pool: agentPool, PoolSetup: poolSetup, Store: st, Monitor: mon, Accounts: people, UI: ui,
+		Pool: pool.New(dir, machine), Store: st, Monitor: mon, Accounts: people, UI: ui,
 	})
 	monitoring := make(chan struct{})
 	go func() { defer close(monitoring); mon.Run(ctx) }()
@@ -294,7 +273,6 @@ func serve(ctx context.Context, dir string) error {
 		go cloud.Run(ctx)
 		go names.Run(ctx)
 		go webs.Run(ctx)
-		go poolSetup.Run(ctx)
 		go static.Run(ctx)
 		go files.Run(ctx)
 	}()

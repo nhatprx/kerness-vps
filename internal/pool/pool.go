@@ -1,4 +1,5 @@
-// Package pool talks to Agent Pool, which runs as a service of its own on the VPS and listens on loopback only.
+// Package pool turns Agent Pool on and off, and talks to it. It runs as a service with a user of its own, see
+// deploy/vps-control-pool.service, and answers only on two socket files. The dashboard works without it.
 package pool
 
 import (
@@ -8,33 +9,55 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"io/fs"
 	"net"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
-	"path"
+	"os"
+	"path/filepath"
 	"regexp"
-	"strings"
+	"slices"
+	"sync"
 	"time"
+
+	"vps-control/internal/system"
 )
 
 const (
-	// Where Agent Pool listens; see internal/poolsetup/agent-pool.service.
-	UIAddress  = "127.0.0.1:4747"
-	APIAddress = "127.0.0.1:3466"
-	// codexAddress is only open while Agent Pool waits for a Codex sign-in. OpenAI accepts no other port.
-	codexAddress = "127.0.0.1:1455"
-	codexPath    = "/auth/callback"
+	// PageSocket is the page with its API. Whoever opens it can do everything, so only the dashboard's group can.
+	PageSocket = "/run/vps-control-pool/page.sock"
+	// ShareSocket is for programs that use the accounts. Everybody on the VPS can open it, and it wants the key of a device.
+	ShareSocket = "/run/vps-control-pool/share.sock"
+
+	Unit = "vps-control-pool.service"
+	// EraseUnit deletes the accounts, keys and settings, which the dashboard's own user cannot even see.
+	EraseUnit = "vps-control-pool-erase.service"
+
+	// switchFile is in the folder of the dashboard. The service only runs while it is there, also after a restart of the VPS.
+	switchFile = "pool.on"
+	// usedFile is there from the first time that Agent Pool was turned on until everything was deleted.
+	usedFile = "pool.used"
+
+	// What deploy/install.sh puts there: the code, when this release has it, and what runs it, unless its download failed.
+	codeFile   = "/usr/local/lib/vps-control/agent-pool.tar"
+	engineFile = "/usr/local/lib/vps-control/node"
+	dataFolder = "/var/lib/vps-control-pool"
 
 	answerWithin = 20 * time.Second
+	lookWithin   = 6 * time.Second // the page of the dashboard asks every few seconds
+	// startsWithin is how long a service that says nothing may take. At the start of the VPS it waits for the network.
+	startsWithin = 2 * time.Minute
 )
 
-var (
-	ErrOff        = errors.New("Agent Pool is not running on the VPS")
-	ErrNoSignIn   = errors.New("Agent Pool is not waiting for a Codex sign-in. Click Add account, then Codex, sign in again, and paste the address within 2 minutes")
-	ErrBadAddress = errors.New("This is not the right address. Copy the whole address of the page that did not open. It starts with http://localhost:1455/auth/callback")
-	ErrOldAddress = errors.New("This address is from another sign-in. Open the sign-in link in Agent Pool again")
+// StateError says that this does not work while Agent Pool is as it is now.
+type StateError string
+
+func (e StateError) Error() string { return string(e) }
+
+const (
+	ErrOff        = StateError("Agent Pool is not running. Turn it on first")
+	ErrOn         = StateError("Agent Pool is on. Turn it off first")
+	errMissing    = StateError("This version of VPS Control has no Agent Pool")
+	errIncomplete = StateError("A program that Agent Pool needs could not be downloaded. The next update of the VPS tries again")
 )
 
 // RefusedError is Agent Pool's own reason, in its own words.
@@ -42,24 +65,122 @@ type RefusedError struct{ Reason string }
 
 func (e RefusedError) Error() string { return "Agent Pool said no: " + e.Reason }
 
+type Condition string
+
+const (
+	Missing    Condition = "missing"    // not in this release
+	Incomplete Condition = "incomplete" // the download of a program failed
+	Off        Condition = "off"
+	Starting   Condition = "starting"
+	Running    Condition = "running"
+	Failed     Condition = "failed" // the log says why. systemd goes on trying
+)
+
+type State struct {
+	Condition Condition `json:"condition"`
+	Proxy     bool      `json:"proxy"` // is on, so programs get answers
+	Accounts  int       `json:"accounts"`
+	Domain    string    `json:"domain"` // "" when it is not shared
+}
+
+// System starts and stops services.
+type System interface {
+	ServiceAction(ctx context.Context, name string, verb system.Verb) error
+	ServiceState(ctx context.Context, name string) (active string, restarts int, err error)
+}
+
 type Pool struct {
-	ui, api, codex string
-	client         *http.Client
+	dir                string // of the dashboard
+	code, engine, data string
+	page, share        string
+	system             System
+	client             *http.Client
+
+	busy sync.Mutex // one change at a time
+
+	mu    sync.Mutex
+	since time.Time // when it was asked to run, or seen running
+	token string    // of its page, new at each start
 }
 
-func New(uiAddress, apiAddress string) *Pool {
-	return &Pool{ui: uiAddress, api: apiAddress, codex: codexAddress, client: &http.Client{Transport: transport(), Timeout: answerWithin}}
+// New does not start anything: at the start of the VPS, systemd does that by itself.
+func New(dir string, machine System) *Pool {
+	return &Pool{
+		dir: dir, code: codeFile, engine: engineFile, data: dataFolder, page: PageSocket, share: ShareSocket,
+		system: machine, client: &http.Client{Transport: through(PageSocket), Timeout: answerWithin}, since: time.Now(),
+	}
 }
 
-// transport never takes a proxy from the environment, and passes bodies on as they are.
-func transport() *http.Transport {
-	return &http.Transport{DisableCompression: true, IdleConnTimeout: time.Minute}
+func exists(path string) bool { _, err := os.Stat(path); return err == nil }
+
+func (p *Pool) file(name string) string { return filepath.Join(p.dir, name) }
+
+// IsOn tells what the owner wants, not whether it runs.
+func (p *Pool) IsOn() bool { return exists(p.file(switchFile)) }
+
+// InUse tells whether there may be accounts and settings.
+func (p *Pool) InUse() bool { return exists(p.file(usedFile)) }
+
+func (p *Pool) installed() error {
+	switch {
+	case !exists(p.code):
+		return errMissing
+	case !exists(p.engine):
+		return errIncomplete
+	}
+	return nil
 }
 
-func (p *Pool) Running(ctx context.Context) bool {
+// State also tells Agent Pool under which name it is shared, when it has another one or none. domain is "" when it is not.
+func (p *Pool) State(ctx context.Context, domain string) State {
+	s := State{Condition: p.condition(ctx), Domain: domain}
+	if s.Condition != Running {
+		return s
+	}
+	ctx, cancel := context.WithTimeout(ctx, lookWithin)
+	defer cancel()
+	var now struct {
+		Up       bool
+		Accounts []json.RawMessage
+		Remote   struct{ Hostname string }
+	}
+	if err := p.call(ctx, http.MethodGet, "/api/overview", nil, &now); err != nil {
+		return s
+	}
+	s.Proxy, s.Accounts = now.Up, len(now.Accounts)
+	if now.Remote.Hostname != domain {
+		_ = p.SetAddress(ctx, domain) // only a text on its page depends on it, and the next look tries again
+	}
+	return s
+}
+
+func (p *Pool) condition(ctx context.Context) Condition {
+	switch p.installed() {
+	case errMissing:
+		return Missing
+	case errIncomplete:
+		return Incomplete
+	}
+	if !p.IsOn() {
+		return Off
+	}
+	if p.answers(ctx) {
+		p.expect()
+		return Running
+	}
+	active, restarts, err := p.system.ServiceState(ctx, Unit)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err == nil && (active == "failed" || restarts > 0) || time.Since(p.since) > startsWithin {
+		return Failed
+	}
+	return Starting
+}
+
+func (p *Pool) answers(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	conn, err := new(net.Dialer).DialContext(ctx, "tcp", p.ui)
+	conn, err := new(net.Dialer).DialContext(ctx, "unix", p.page)
 	if err != nil {
 		return false
 	}
@@ -67,39 +188,165 @@ func (p *Pool) Running(ctx context.Context) bool {
 	return true
 }
 
-// pageToken is in the page of Agent Pool, new at each start, and its API asks for it.
+// expect gives the service time from now on.
+func (p *Pool) expect() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.since = time.Now()
+}
+
+// TurnOn leaves it on also when the start fails: systemd goes on trying, and the owner sees that it failed.
+func (p *Pool) TurnOn(ctx context.Context) error {
+	p.busy.Lock()
+	defer p.busy.Unlock()
+	if err := p.installed(); err != nil {
+		return err
+	}
+	for _, name := range []string{usedFile, switchFile} {
+		if err := os.WriteFile(p.file(name), nil, 0o600); err != nil {
+			return err
+		}
+	}
+	p.expect()
+	return p.system.ServiceAction(ctx, Unit, "start")
+}
+
+// TurnOff keeps the accounts. It stays on when the service could not be stopped, so that nobody believes it is off.
+func (p *Pool) TurnOff(ctx context.Context) error {
+	p.busy.Lock()
+	defer p.busy.Unlock()
+	if err := p.system.ServiceAction(ctx, Unit, "stop"); err != nil {
+		return err
+	}
+	return remove(p.file(switchFile))
+}
+
+func remove(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// Erase deletes the accounts, keys and settings of Agent Pool, which has to be off. Doing it twice does no harm.
+func (p *Pool) Erase(ctx context.Context) error {
+	p.busy.Lock()
+	defer p.busy.Unlock()
+	if p.IsOn() {
+		return ErrOn
+	}
+	if err := p.system.ServiceAction(ctx, EraseUnit, "start"); err != nil { // waits for the end
+		return fmt.Errorf("Not everything was deleted. Try again: %w", err)
+	}
+	// systemd says nothing when it did not run the service, and that does not run while Agent Pool is on.
+	if p.IsOn() {
+		return ErrOn
+	}
+	if left, err := os.ReadDir(p.data); err == nil && len(left) > 0 { // usually the dashboard may not look
+		return errors.New("Not everything was deleted. Try again")
+	}
+	return remove(p.file(usedFile))
+}
+
+// AddKey makes the key of one device. Agent Pool shows it only this once. weeklyUSD limits its use, and nil does not.
+func (p *Pool) AddKey(ctx context.Context, name string, weeklyUSD *float64) (key string, err error) {
+	var made struct{ Key string }
+	in := map[string]any{"name": name, "weeklyUsd": weeklyUSD}
+	if err := p.call(ctx, http.MethodPost, "/api/remote/device-add", in, &made); err != nil {
+		return "", err
+	}
+	if made.Key == "" {
+		return "", errors.New("Agent Pool did not say which key it made")
+	}
+	return made.Key, nil
+}
+
+// RemoveKey makes the key of a device worthless at once. It is no error when there is none.
+func (p *Pool) RemoveKey(ctx context.Context, name string) error {
+	var now struct{ Devices []struct{ Name string } }
+	if err := p.call(ctx, http.MethodGet, "/api/remote", nil, &now); err != nil {
+		return err
+	}
+	if !slices.Contains(now.Devices, struct{ Name string }{name}) {
+		return nil
+	}
+	return p.call(ctx, http.MethodPost, "/api/remote/device-remove", map[string]string{"name": name}, nil)
+}
+
+// SetAddress tells Agent Pool the name under which other devices reach it, "" for none.
+func (p *Pool) SetAddress(ctx context.Context, hostname string) error {
+	in := map[string]any{"hostname": hostname}
+	if hostname == "" {
+		in["hostname"] = nil
+	}
+	return p.call(ctx, http.MethodPost, "/api/remote/address", in, nil)
+}
+
+// call asks the API of the page. in and out can be nil.
+func (p *Pool) call(ctx context.Context, method, path string, in, out any) error {
+	var body []byte
+	if in != nil {
+		var err error
+		if body, err = json.Marshal(in); err != nil {
+			return err
+		}
+	}
+	p.mu.Lock()
+	token := p.token
+	p.mu.Unlock()
+	for {
+		isNew := token == ""
+		if isNew {
+			var err error
+			if token, err = p.newToken(ctx); err != nil {
+				return err
+			}
+		}
+		raw, status, err := p.do(ctx, method, path, token, body)
+		if err != nil {
+			return err
+		}
+		if status == http.StatusUnauthorized && !isNew { // it has started again since then
+			token = ""
+			continue
+		}
+		if status != http.StatusOK {
+			var refused struct{ Error string }
+			if _ = json.Unmarshal(raw, &refused); refused.Error == "" {
+				refused.Error = fmt.Sprintf("error %d", status)
+			}
+			return RefusedError{refused.Error}
+		}
+		if out == nil {
+			return nil
+		}
+		if err := json.Unmarshal(raw, out); err != nil {
+			return fmt.Errorf("The dashboard cannot read the answer of Agent Pool: %w", err)
+		}
+		return nil
+	}
+}
+
+// pageToken is in the page of Agent Pool, and its API asks for it.
 var pageToken = regexp.MustCompile(`const TOKEN = '([\w-]+)'`)
 
-// AddKey makes the key of one device. Agent Pool shows it only this once.
-func (p *Pool) AddKey(ctx context.Context, name string) (key string, err error) {
+func (p *Pool) newToken(ctx context.Context) (string, error) {
 	page, _, err := p.do(ctx, http.MethodGet, "/", "", nil)
 	if err != nil {
 		return "", err
 	}
-	token := pageToken.FindSubmatch(page)
-	if token == nil {
+	found := pageToken.FindSubmatch(page)
+	if found == nil {
 		return "", errors.New("The dashboard cannot read the page of Agent Pool")
 	}
-	in, err := json.Marshal(map[string]string{"name": name})
-	if err != nil {
-		return "", err
-	}
-	raw, status, err := p.do(ctx, http.MethodPost, "/api/remote/device-add", string(token[1]), in)
-	if err != nil {
-		return "", err
-	}
-	var out struct{ Key, Error string }
-	if err := json.Unmarshal(raw, &out); err != nil || status != http.StatusOK || out.Key == "" {
-		if out.Error == "" {
-			out.Error = fmt.Sprintf("error %d", status)
-		}
-		return "", RefusedError{out.Error}
-	}
-	return out.Key, nil
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.token = string(found[1])
+	return p.token, nil
 }
 
 func (p *Pool) do(ctx context.Context, method, path, token string, body []byte) ([]byte, int, error) {
-	req, err := http.NewRequestWithContext(ctx, method, "http://"+p.ui+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+pageHost+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -111,96 +358,6 @@ func (p *Pool) do(ctx context.Context, method, path, token string, body []byte) 
 		return nil, 0, ErrOff
 	}
 	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))
 	return raw, res.StatusCode, err
-}
-
-// FinishCodex hands over the address at which a Codex sign-in ended. OpenAI sends the browser to localhost, which is
-// the owner's computer and not the VPS. The address holds a one-time code, so no error may quote it.
-func (p *Pool) FinishCodex(ctx context.Context, address string) error {
-	address = strings.TrimSpace(address)
-	if !strings.Contains(address, "://") { // some browsers hide it
-		address = "http://" + address
-	}
-	u, err := url.Parse(address)
-	if err != nil || u.Host != "localhost:1455" || u.Path != codexPath || !u.Query().Has("state") {
-		return ErrBadAddress
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+p.codex+codexPath+"?"+u.Query().Encode(), nil)
-	if err != nil {
-		return ErrBadAddress
-	}
-	res, err := p.client.Do(req)
-	if err != nil {
-		return ErrNoSignIn
-	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return ErrOldAddress
-	}
-	return nil
-}
-
-// UI passes requests on to the page of Agent Pool. Whoever may open it can do everything there.
-func (p *Pool) UI() http.Handler {
-	return forward(p.ui, func(w http.ResponseWriter) { http.Error(w, ErrOff.Error(), http.StatusBadGateway) })
-}
-
-// API passes requests of tools such as Claude Code on to the proxy of Agent Pool. The proxy trusts callers from its own
-// machine without a key, unless a header says that the request was forwarded. So that header is always set, and a
-// request without a key does not get that far. Its control routes stay on the VPS.
-func (p *Pool) API() http.Handler {
-	next := forward(p.api, func(w http.ResponseWriter) {
-		refuse(w, http.StatusServiceUnavailable, "Agent Pool: the proxy on the VPS is off.")
-	})
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Header.Get("X-Api-Key") == "":
-			refuse(w, http.StatusUnauthorized, "Agent Pool: this device has no key (x-api-key).")
-		case r.Method == http.MethodConnect || !strings.HasPrefix(r.URL.Path, "/"):
-			refuse(w, http.StatusBadRequest, "Agent Pool: the address must be a path.")
-		case isControl(r.URL.Path):
-			refuse(w, http.StatusForbidden, "Agent Pool: control routes are only available on the VPS.")
-		default:
-			next.ServeHTTP(w, r)
-		}
-	})
-}
-
-func isControl(route string) bool {
-	first, _, _ := strings.Cut(strings.TrimPrefix(path.Clean(strings.ToLower(route)), "/"), "/")
-	return first == "teamclaude" || first == "teamrouter"
-}
-
-// refuse answers in the words of the model API, which the tools can show.
-func refuse(w http.ResponseWriter, status int, message string) {
-	kind := "api_error"
-	if status == http.StatusUnauthorized {
-		kind = "authentication_error"
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"type": "error", "error": map[string]string{"type": kind, "message": message}})
-}
-
-func forward(address string, off func(http.ResponseWriter)) http.Handler {
-	return &httputil.ReverseProxy{
-		Rewrite: func(r *httputil.ProxyRequest) {
-			r.SetURL(&url.URL{Scheme: "http", Host: address})
-			r.SetXForwarded()
-			// Browsers send the session of the dashboard to every port of localhost. Agent Pool must not see it.
-			r.Out.Header.Del("Cookie")
-		},
-		ModifyResponse: func(r *http.Response) error {
-			r.Header.Del("Set-Cookie") // and for the same reason it must not replace it
-			return nil
-		},
-		Transport: transport(),
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			if r.Context().Err() == nil {
-				log.Printf("Agent Pool at %s: %v", address, err)
-			}
-			off(w)
-		},
-	}
 }

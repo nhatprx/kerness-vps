@@ -1,5 +1,3 @@
-People: accounts for others, with permissions per project.
-Sites: static websites that follow a GitHub repository.
-Storage: your own S3 for the files of your apps.
-Agent Pool can be installed and updated from its page.
-Updates come from Settings, and a version that does not work is undone.
+Backups: every night the VPS keeps a copy of each project, for seven days. One click brings a project back.
+Backups can also go to a place outside the VPS, encrypted, so that everything can be restored on a new VPS.
+The installer no longer waits forever when the disk for projects is not ready at once.

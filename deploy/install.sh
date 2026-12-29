@@ -68,11 +68,16 @@ cache=$((1024 * 1024 * 1024))
 echo "options zfs zfs_arc_max=$cache" >/etc/modprobe.d/vps-control.conf
 modprobe zfs
 echo "$cache" >/sys/module/zfs/parameters/zfs_arc_max
-if ! incus storage show projects >/dev/null 2>&1; then
+# Right after its first start Incus may not answer, or start and never finish. So this waits, and tries again.
+incus admin waitready --timeout=120 || true
+tries=0
+until timeout 30 incus storage show projects >/dev/null 2>&1; do
+  tries=$((tries + 1))
+  [ $tries != 5 ] || { echo "Incus could not make the disk for projects" >&2; exit 1; }
   # Three quarters of the free disk at most. The file only takes up what the projects really use.
   size=$(df --output=avail -BG /var/lib | tail -1 | tr -dc 0-9)
-  incus storage create projects zfs size=$((size * 3 / 4))GiB volume.zfs.use_refquota=true
-fi
+  timeout 120 incus storage create projects zfs size=$((size * 3 / 4))GiB volume.zfs.use_refquota=true || sleep 5
+done
 unit vps-control-firewall.service
 
 # cloudflared brings visitors to the projects that have a domain. The checksums are from Cloudflare's release notes:

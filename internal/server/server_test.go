@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"testing/synctest"
@@ -418,6 +419,51 @@ func TestCrossOriginIsRefused(t *testing.T) {
 			t.Errorf("cross-origin websocket %s: err = %v, want a 403", path, err)
 		}
 	}
+}
+
+// webMachine has one container.
+type webMachine struct {
+	*fakeMachine
+	state atomic.Value
+}
+
+func (m *webMachine) Containers(context.Context, bool) ([]system.Container, error) {
+	return []system.Container{{Name: "web", State: m.state.Load().(string)}}, nil
+}
+
+// Stopped in the dashboard and started over SSH right away, so that the monitor never sees it stopped.
+func TestCrashAfterAStopAndAQuickStart(t *testing.T) {
+	passwordHash() // a sync.Once must not first run inside the bubble
+	synctest.Test(t, func(t *testing.T) {
+		f := newHandler(t)
+		machine := &webMachine{fakeMachine: f.machine}
+		machine.state.Store("running")
+		f.server.Monitor = monitor.New(vpsName, f.store, machine, fakeWindows{})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { defer close(done); f.server.Monitor.Run(ctx) }()
+		defer func() { cancel(); <-done }()
+		time.Sleep(time.Second) // the monitor has looked once
+		do := func(path, body string, cookies []*http.Cookie) *http.Response {
+			req := httptest.NewRequest("POST", "https://vps.test"+path, strings.NewReader(body))
+			for _, c := range cookies {
+				req.AddCookie(c)
+			}
+			rec := httptest.NewRecorder()
+			f.handler.ServeHTTP(rec, req)
+			return rec.Result()
+		}
+		cookies := do("/api/login", loginBody(password), nil).Cookies()
+		if res := do("/api/containers", `{"name":"web","verb":"stop"}`, cookies); res.StatusCode != 200 {
+			t.Fatalf("stop = %d", res.StatusCode)
+		}
+		time.Sleep(5 * time.Minute)
+		machine.state.Store("exited")
+		time.Sleep(5 * time.Minute)
+		if s, err := f.server.Monitor.Snapshot(); err != nil || !slices.Equal(s.ActiveAlerts, []string{"Container web stopped"}) {
+			t.Errorf("alerts = %v, %v", s.ActiveAlerts, err)
+		}
+	})
 }
 
 func TestLoginLockAndSessionLifetime(t *testing.T) {

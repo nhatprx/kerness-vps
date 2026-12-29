@@ -299,6 +299,66 @@ func TestNoDeviceGetsAnAddressFromInside(t *testing.T) {
 	}
 }
 
+// The computer that runs the VPS says what these are, so they are checked like everything from outside.
+func TestHomeAddresses(t *testing.T) {
+	for in, want := range map[string]string{
+		"192.168.1.20:51820": "192.168.1.20:51820", "10.0.0.5:51821": "10.0.0.5:51821", "203.0.113.5:9": "203.0.113.5:9",
+		"[2001:db8::1]:51820": "[2001:db8::1]:51820", "[::ffff:192.168.1.20]:51820": "192.168.1.20:51820",
+		"": "", "192.168.1.20": "", "192.168.1.20:0": "", "192.168.1.20:70000": "", "vps.example.com:51820": "",
+		"192.168.1.20:51820\nPostUp = id": "", "127.0.0.1:51820": "", "[::1]:51820": "", "0.0.0.0:51820": "", "[::]:51820": "",
+		"169.254.169.254:80": "", "[fe80::1%eth0]:51820": "", "[2001:db8::1%eth0]:51820": "", "224.0.0.1:51820": "", "255.255.255.255:51820": "",
+		"[::ffff:127.0.0.1]:51820": "", "10.213.76.2:51820": "", "[::ffff:10.213.76.2]:51820": "", "10.213.77.1:51820": "",
+	} {
+		if got := HomeAddresses([]string{in}); strings.Join(got, " ") != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+	list := []string{"a", "192.0.2.1:1", "127.0.0.1:1", "192.0.2.1:1", "192.0.2.2:1", "192.0.2.3:1", "192.0.2.4:1", "192.0.2.5:1"}
+	if got := HomeAddresses(list); !slices.Equal(got, []string{"192.0.2.1:1", "192.0.2.2:1", "192.0.2.3:1", "192.0.2.4:1"}) {
+		t.Errorf("of many: %q", got)
+	}
+}
+
+// Behind a Linux or macOS computer, key files and the devices that are connected get the address of the computer.
+func TestAddressOfTheComputer(t *testing.T) {
+	own, before := "10.213.76.2:51820", ownAddress
+	ownAddress = func() string { return own }
+	t.Cleanup(func() { ownAddress = before })
+	s := newState(t, "192.0.2.5:51821, vps.example.com")
+	server := &Server{state: s}
+	if got := server.Addresses(); !slices.Equal(got, []string{"192.0.2.5:51821", "vps.example.com:51820"}) {
+		t.Errorf("before the agent said anything: %q", got)
+	}
+	var home []string
+	server.UseHome(func() []string { return home })
+	home = []string{"192.0.2.9:51821", "10.213.76.1:51820"}
+	want := []string{"192.0.2.9:51821", "192.0.2.5:51821", "vps.example.com:51820"}
+	if got := server.Addresses(); !slices.Equal(got, want) || len(home) != 2 || home[0] != "192.0.2.9:51821" || home[1] != "10.213.76.1:51820" {
+		t.Errorf("moved: %q, and the list of the agent is %q now", got, home)
+	}
+	file, err := s.AddDevice("mac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client, err := ParseClient(file); err != nil || !slices.Equal(client.Endpoints, want) || strings.Contains(file, "10.213.76.") {
+		t.Errorf("the key file has %q, %v", client.Endpoints, err)
+	}
+	home = []string{"192.0.2.5:51821"} // the owner entered the same one
+	if got := server.Addresses(); !slices.Equal(got, want[1:]) {
+		t.Errorf("the same address: %q", got)
+	}
+	home, own = nil, "192.0.2.7:51820" // as under Hyper-V
+	if got := server.Addresses(); len(got) != 3 || got[0] != own {
+		t.Errorf("with an address of its own: %q", got)
+	}
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(s.path); strings.Contains(string(raw), "192.0.2.9") {
+		t.Errorf("saved with what only the agent knows: %s", raw)
+	}
+}
+
 func TestAtPort(t *testing.T) {
 	file, err := newState(t, "vps.example.com").AddDevice("mac")
 	if err != nil {
@@ -422,8 +482,8 @@ func TestDeviceLearnsOnlyAFewAddresses(t *testing.T) {
 		says, learns []string
 	}{
 		{many, nil},
-		{many[:maxEndpoints+2], nil},
-		{many[:maxEndpoints+1], append(slices.Clone(many[:maxEndpoints+1]), works)}, // the most that a real one says
+		{many[:maxAnnounced+1], nil},
+		{many[:maxAnnounced], append(slices.Clone(many[:maxAnnounced]), works)}, // the most that a real one says
 	} {
 		list = tc.says
 		key.learn(t.Context(), conn)

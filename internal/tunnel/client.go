@@ -35,7 +35,7 @@ const (
 
 	answerWithin = 4 * time.Second // per address
 	// Every address that does not answer costs time, so a VPS in wrong hands must not add any number of them.
-	maxAnnounced = maxEndpoints + 1 // with the VPS's own address
+	maxAnnounced = maxEndpoints + maxHome
 	maxLearned   = maxAnnounced + 1 // with the one that worked
 )
 

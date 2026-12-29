@@ -89,13 +89,13 @@ type peer struct {
 	PublicKey key        `json:"publicKey"`
 	IP        netip.Addr `json:"ip"`
 	CreatedAt time.Time  `json:"createdAt"`
-	// Agent marks the agent on the Windows machine. It may only use its own endpoint, not the dashboard.
+	// Agent marks the agent on the computer that runs the VPS. It may only use its own endpoint, not the dashboard.
 	Agent bool `json:"agent,omitempty"`
 	// Person is the ID of the person whose device this is. Only the agent has none.
 	Person string `json:"person,omitempty"`
 }
 
-// AgentName is the device name of the Windows agent.
+// AgentName is the device name of the agent. It is also this on Linux and macOS, because installed VPSs know it.
 const AgentName = "windows-agent"
 
 // State is everything the tunnel remembers. Devices' private keys are never part of it.
@@ -108,6 +108,7 @@ type State struct {
 	Peers []peer `json:"peers"`
 
 	path string
+	home func() []string // see Server.UseHome
 }
 
 // LoadState returns an empty, unsaved state when dir has none.
@@ -184,25 +185,56 @@ func isInside(endpoint string) bool {
 	return err == nil && inside.Contains(ip.Unmap())
 }
 
-// endpoints starts with the VPS's own address, which is the shortest way for devices in the same network.
-func (s *State) endpoints() []string {
-	list, _ := parseEndpoints(s.Endpoint, cmp.Or(s.Port, Port)) // was checked when it was set
-	list = slices.DeleteFunc(list, isInside)                    // an owner can also write into the file
-	if own := ownAddress(); own != "" && !isInside(own) && !slices.Contains(list, own) {
-		list = append([]string{own}, list...)
+// maxHome is how many addresses the computer that runs the VPS can have at home.
+const maxHome = 4
+
+// HomeAddresses keeps those of the addresses that devices at home can call, each as IP:PORT. The computer that runs the VPS
+// says them. A wrong one only costs a device time: the key of the VPS decides whom it talks to.
+func HomeAddresses(addresses []string) []string {
+	var list []string
+	for _, text := range addresses {
+		address, err := netip.ParseAddrPort(text)
+		ip := address.Addr().Unmap()
+		if err != nil || address.Port() == 0 || !ip.IsGlobalUnicast() || ip.Zone() != "" || inside.Contains(ip) || subnet.Contains(ip) {
+			continue
+		}
+		if text = netip.AddrPortFrom(ip, address.Port()).String(); len(list) < maxHome && !slices.Contains(list, text) {
+			list = append(list, text)
+		}
 	}
 	return list
 }
 
-// ownAddress is the address that the VPS uses towards the internet, or "" without a network. It sends nothing.
-// Its port is the one inside, because nothing is between it and the VPS.
-var ownAddress = func() string { // a test can change it
+// endpoints starts with the addresses in the home network, which are the shortest way for devices there. They are the VPS's
+// own one, or those of its computer when that passes a port on to the VPS.
+func (s *State) endpoints() []string {
+	list, _ := parseEndpoints(s.Endpoint, cmp.Or(s.Port, Port)) // was checked when it was set
+	list = slices.DeleteFunc(list, isInside)                    // an owner can also write into the file
+	var home []string
+	if s.home != nil {
+		home = slices.Clone(s.home())
+	}
+	if len(home) == 0 {
+		home = []string{ownAddress()}
+	}
+	home = slices.DeleteFunc(home, func(address string) bool {
+		return address == "" || isInside(address) || slices.Contains(list, address)
+	})
+	return append(home, list...)
+}
+
+// ownAddress is the VPS's. Its port is the one inside, because nothing is between it and the VPS.
+var ownAddress = func() string { return OwnAddress(Port) } // a test can change it
+
+// OwnAddress is the address that this computer uses towards the internet, with a port of it, or "" without a network.
+// It sends nothing.
+func OwnAddress(port uint16) string {
 	conn, err := net.Dial("udp4", "192.0.2.1:9") // an address reserved for documentation
 	if err != nil {
 		return ""
 	}
 	defer conn.Close()
-	return net.JoinHostPort(conn.LocalAddr().(*net.UDPAddr).IP.String(), strconv.Itoa(Port))
+	return net.JoinHostPort(conn.LocalAddr().(*net.UDPAddr).IP.String(), strconv.Itoa(int(port)))
 }
 
 var hostname = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
@@ -226,7 +258,7 @@ func (s *State) AddDeviceOf(person, name string) (file string, err error) {
 	return s.add(peer{Name: name, Person: person})
 }
 
-// AddAgent is AddDevice for the Windows agent.
+// AddAgent is AddDevice for the agent.
 func (s *State) AddAgent() (file string, err error) { return s.add(peer{Name: AgentName, Agent: true}) }
 
 func (s *State) add(p peer) (file string, err error) {

@@ -26,10 +26,12 @@ type fakeVM struct {
 	now     host.Status
 	calls   []bool // the restart argument of each change
 	failure error
+	broken  bool // it does not even tell its status
 	// answered holds a restart back until the dashboard has its answer. The real one takes many seconds.
 	answered chan struct{}
 
 	asking, most atomic.Int32
+	asked        int
 }
 
 func (f *fakeVM) Status(context.Context) (host.Status, bool, error) {
@@ -39,6 +41,10 @@ func (f *fakeVM) Status(context.Context) (host.Status, bool, error) {
 	defer f.asking.Add(-1)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.asked++
+	if f.broken {
+		return host.Status{}, false, errors.New("Hyper-V does not answer")
+	}
 	return f.now, true, nil
 }
 
@@ -68,7 +74,7 @@ type fixture struct {
 }
 
 // connect runs a real agent against a real hub, without the tunnel, and reconnects like Run does.
-func connect(t *testing.T) fixture {
+func connect(t *testing.T, prepare ...func(*Agent)) fixture {
 	t.Helper()
 	f := fixture{vm: &fakeVM{now: host.Status{VMName: "vps", CPU: 4, MinGB: 16, MaxGB: 16}, answered: make(chan struct{})}, notices: make(chan string, 1)}
 	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
@@ -92,6 +98,9 @@ func connect(t *testing.T) fixture {
 	var running sync.WaitGroup
 	t.Cleanup(func() { cancel(); running.Wait(); srv.Close() })
 	a := New(Settings{VMName: "vps", LimitCPU: 8, LimitMemoryGB: 24}, f.vm, fakeSensors{})
+	for _, set := range prepare {
+		set(a)
+	}
 	running.Go(func() {
 		for ctx.Err() == nil {
 			if conn, _, err := websocket.Dial(ctx, srv.URL, nil); err == nil {

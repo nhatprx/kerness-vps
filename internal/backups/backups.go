@@ -44,14 +44,15 @@ type Store interface {
 // Folder is data outside the projects. It has no snapshots, only copies outside the VPS.
 //
 // To back up one more, add it to Parts.Folders. If its files belong to another user than the dashboard's, bringing
-// them back needs root: then add its path to restorable in worker.go and to ReadWritePaths in vps-control-copy.service.
+// them back needs root: then add its path to restorable in worker.go, with the work that it takes, and to ReadWritePaths in vps-control-copy.service.
 type Folder struct {
 	Name  string // lowercase letters, digits and hyphens. It marks the copies, so it must never change
 	Label string // for the owner
 	Path  string // copied by root, so it does not matter whose files they are
 	// InUse is false as long as there is nothing to copy.
 	InUse func() bool
-	// Prepare brings the files into a state that can be copied. What it returns is kept with the copy.
+	// Prepare brings the files into a state that can be copied. What it returns is kept with the copy. It is nil when the
+	// files can be copied as they are, and then Restore gets no description.
 	Prepare func(ctx context.Context) (description any, err error)
 	// Restore calls fill, which replaces everything at Path with the files of a copy, and does what is needed before and
 	// after it. size is in bytes.

@@ -68,7 +68,7 @@ var (
 )
 
 // restorable are the folders that Work may replace.
-var restorable = []string{storage.Dir}
+var restorable = []string{storage.Dir, PoolDir}
 
 // check does not trust the job blindly: this side is root.
 func (j job) check() error {
@@ -154,8 +154,11 @@ func (j job) work(ctx context.Context, progress func(done, total uint64)) error 
 			progress(p.Copied+p.Restored, p.Total)
 		}
 	}
-	if j.Path == storage.Dir {
+	switch j.Path {
+	case storage.Dir:
 		return j.workOnStorage(ctx, r, line)
+	case PoolDir:
+		return j.workOnPool(ctx, r, line)
 	}
 	source := j.Path
 	if j.Dataset != "" {
@@ -204,7 +207,7 @@ func (j job) workOnStorage(ctx context.Context, r restic, line func([]byte)) err
 		}
 		err := r.run(ctx, true, line, "restore", j.Restore+":"+j.From, "--target", j.Path)
 		if err == nil {
-			err = giveToOwner(ctx, j.Path)
+			err = giveToOwner(ctx, j.Path, j.Path)
 		}
 		if err != nil { // half of the files are worse than none
 			if left := empty(j.Path); left != nil {
@@ -263,9 +266,9 @@ func empty(dir string) error {
 	return err
 }
 
-// giveToOwner makes the owner of a directory the owner of all that is in it. On a new VPS the number may be another.
-func giveToOwner(ctx context.Context, dir string) error {
-	out, err := exec.CommandContext(ctx, "chown", "-R", "--no-dereference", "--reference="+dir, dir).CombinedOutput()
+// giveToOwner makes the owner of dir the owner of files and all that is in it. On a new VPS the number may be another.
+func giveToOwner(ctx context.Context, dir, files string) error {
+	out, err := exec.CommandContext(ctx, "chown", "-R", "--no-dereference", "--reference="+dir, files).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("Could not hand over the files: %s", lastMessage(string(out)))
 	}

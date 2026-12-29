@@ -1,4 +1,4 @@
-# Copies one project to the place outside the VPS, or brings one back, and ends. The dashboard starts it. The files
+# Copies one project or folder to the place outside the VPS, or brings one back, and ends. The dashboard starts it. The files
 # of a project belong to its own users, so this needs root, but only the rights that are about files and mounts.
 [Unit]
 Description=Backup copy for VPS Control
@@ -28,7 +28,7 @@ DevicePolicy=closed
 DeviceAllow=/dev/zfs rw
 DeviceAllow=char-* m
 DeviceAllow=block-* m
-ReadWritePaths=-/var/lib/vps-control-storage
+ReadWritePaths=-/var/lib/vps-control-storage -/var/lib/vps-control-pool
 ProtectHome=yes
 PrivateTmp=yes
 ProtectKernelTunables=yes

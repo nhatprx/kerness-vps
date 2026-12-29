@@ -1,91 +1,85 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 
-	"vps-control/internal/poolsetup"
+	"vps-control/internal/domains"
+	"vps-control/internal/pool"
 	"vps-control/internal/store"
 	"vps-control/internal/tunnel"
 )
 
-// Pool is Agent Pool, a program of its own on the VPS.
+// Pool is Agent Pool, a service of its own on the VPS that is off until the owner turns it on. All of it is for the
+// owner only: it is for the accounts of one person.
 type Pool interface {
-	AddKey(ctx context.Context, name string) (key string, err error)
-	FinishCodex(ctx context.Context, address string) error
+	State(ctx context.Context, domain string) pool.State
+	IsOn() bool
+	TurnOn(ctx context.Context) error
+	TurnOff(ctx context.Context) error
+	Erase(ctx context.Context) error
+	AddKey(ctx context.Context, name string, weeklyUSD *float64) (key string, err error)
+	SetAddress(ctx context.Context, hostname string) error
 	UI() http.Handler
 	API() http.Handler
 }
 
-// PoolSetup installs, updates and removes Agent Pool. Its work goes on after the answer, and State tells how it goes.
-type PoolSetup interface {
-	State(ctx context.Context) poolsetup.State
-	Install(repository string) error
-	Check(ctx context.Context, repository string) error
-	Remove(withAccounts bool) error
+// poolDomain is the name under which Agent Pool is shared, or "".
+func (s *server) poolDomain() string {
+	for _, d := range s.Domains.State().Domains {
+		if d.Pool {
+			return d.Name
+		}
+	}
+	return ""
 }
 
 func (s *server) poolState(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return s.PoolSetup.State(r.Context()), nil
+	return s.Pool.State(r.Context(), s.poolDomain()), nil
 }
 
-type poolSource struct {
-	Repository string `json:"repository"`
+func (s *server) turnPoolOn(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return nil, s.logged(r, "Turn on Agent Pool", s.Pool.TurnOn)
 }
 
-func (s *server) installPool(_ http.ResponseWriter, r *http.Request) (any, error) {
-	var in poolSource
-	if err := decode(r, &in); err != nil {
-		return nil, err
-	}
-	if err := s.PoolSetup.Install(in.Repository); err != nil {
-		return nil, err
-	}
-	s.event(r, store.Action, "Started to install the newest Agent Pool from "+in.Repository, true)
-	return nil, nil
+// turnPoolOff keeps the name: visitors get an error from Cloudflare until it is on again.
+func (s *server) turnPoolOff(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return nil, s.logged(r, "Turn off Agent Pool", s.Pool.TurnOff)
 }
 
-func (s *server) checkPool(w http.ResponseWriter, r *http.Request) (any, error) {
-	var in poolSource
-	if err := decode(r, &in); err != nil {
-		return nil, err
-	}
-	if err := s.PoolSetup.Check(r.Context(), in.Repository); err != nil {
-		return nil, err
-	}
-	return s.poolState(w, r)
-}
-
-func (s *server) removePool(_ http.ResponseWriter, r *http.Request) (any, error) {
+func (s *server) erasePool(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
-		DeleteAccounts *bool `json:"deleteAccounts"` // has to be said either way
+		Confirm string `json:"confirm"`
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if in.DeleteAccounts == nil {
-		return nil, badRequest("Choose whether to keep the accounts")
+	if in.Confirm != "delete" {
+		return nil, badRequest("Type delete to agree")
 	}
-	if err := s.PoolSetup.Remove(*in.DeleteAccounts); err != nil {
-		return nil, err
+	if s.Pool.IsOn() { // before anything is taken away
+		return nil, pool.ErrOn
 	}
-	label := "Started to remove Agent Pool, but not its accounts"
-	if *in.DeleteAccounts {
-		label = "Started to delete Agent Pool with its accounts"
-	}
-	s.event(r, store.Action, label, true)
-	return nil, nil
+	return nil, s.logged(r, "Delete everything of Agent Pool", func(ctx context.Context) error {
+		if err := s.Domains.RemoveAll(ctx, domains.Domain{Pool: true}); err != nil {
+			return err
+		}
+		return s.Pool.Erase(ctx)
+	})
 }
 
 func (s *server) addPoolKey(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
-		Name string `json:"name"`
+		Name      string   `json:"name"`
+		WeeklyUSD *float64 `json:"weeklyUsd"`
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	key, err := s.Pool.AddKey(r.Context(), in.Name)
+	key, err := s.Pool.AddKey(r.Context(), in.Name, in.WeeklyUSD)
 	if err != nil {
 		return nil, err
 	}
@@ -93,27 +87,80 @@ func (s *server) addPoolKey(_ http.ResponseWriter, r *http.Request) (any, error)
 	return map[string]string{"key": key}, nil
 }
 
-func (s *server) finishCodex(_ http.ResponseWriter, r *http.Request) (any, error) {
-	var in struct {
-		Address string `json:"address"`
-	}
+func (s *server) setPoolDomain(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in takeOver
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	return nil, s.Pool.FinishCodex(r.Context(), in.Address)
+	if s.Pool.State(r.Context(), s.poolDomain()).Condition != pool.Running {
+		return nil, pool.ErrOff
+	}
+	d := domains.Domain{Name: r.PathValue("domain"), Pool: true}
+	return nil, s.logged(r, "Connect "+d.Name+" to Agent Pool", func(ctx context.Context) error {
+		if err := s.Domains.Set(ctx, d, in.TakeOver); err != nil {
+			return err
+		}
+		s.namePool(ctx)
+		return nil
+	})
 }
 
+// removePoolDomain keeps the keys of the devices, because those with vps-connect use them too.
+func (s *server) removePoolDomain(_ http.ResponseWriter, r *http.Request) (any, error) {
+	name := r.PathValue("domain")
+	return nil, s.logged(r, "Remove domain "+name+" of Agent Pool", func(ctx context.Context) error {
+		err := s.Domains.Remove(ctx, domains.Domain{Name: name, Pool: true})
+		s.namePool(ctx)
+		return err
+	})
+}
+
+// namePool tells Agent Pool what it is called now. Only a text on its page depends on it, so a failure is no failure of
+// the change: poolState tries again.
+func (s *server) namePool(ctx context.Context) {
+	if err := s.Pool.SetAddress(ctx, s.poolDomain()); err != nil && s.Pool.IsOn() {
+		log.Printf("Agent Pool does not know its name yet: %v", err)
+	}
+}
+
+// openPool gives the address of the page of Agent Pool for the way that this browser came.
+func (s *server) openPool(_ http.ResponseWriter, r *http.Request) (any, error) {
+	host := cmp.Or(map[string]string{tunnel.LocalHost: tunnel.LocalPool}[r.Host], s.poolHost())
+	return map[string]string{"url": "http://" + host + "/?pass=" + s.previews.add(pass{session: currentSession(r), isLink: true})}, nil
+}
+
+func (s *server) poolHost() string { return fmt.Sprintf("%s:%d", s.Network.Host(), tunnel.PoolPort) }
+
 // poolUI is the page of Agent Pool, on a port of its own: as another origin it cannot reach into the dashboard that
-// shows it. It opens on the owner's devices, with the owner's session in the dashboard, since cookies do not tell ports apart.
+// shows it. It opens on the owner's devices, with a pass from openPool or with the owner's session in the dashboard,
+// since cookies do not tell ports apart.
 func (s *server) poolUI() http.Handler {
 	next := http.NewCrossOriginProtection().Handler(s.whileAllowed(s.signedIn(ownerOnly), s.Pool.UI()))
-	host := fmt.Sprintf("%s:%d", s.Network.Host(), tunnel.PoolPort)
+	host := s.poolHost()
 	return s.whileAllowed(s.ownersDevice, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != host && r.Host != tunnel.LocalPool { // blocks DNS rebinding
 			fail(w, errBadAddress)
 			return
 		}
 		w.Header().Set("Content-Security-Policy", fmt.Sprintf("frame-ancestors http://%s http://%s", tunnel.LocalHost, s.Network.Host()))
+		if token := r.URL.Query().Get("pass"); token != "" {
+			r = r.Clone(r.Context())
+			r.URL.RawQuery = "" // Agent Pool does not get to see it
+			if link, ok := s.previews.find(token, "", true); ok && r.Method == http.MethodGet && r.URL.Path == "/" {
+				s.whileAllowed(s.withLink(link), s.Pool.UI()).ServeHTTP(w, r)
+				return
+			}
+		}
 		next.ServeHTTP(w, r)
 	}))
+}
+
+func (s *server) withLink(link pass) check {
+	return func(r *http.Request) (session, error) {
+		caller, err := s.caller(r)
+		if err != nil || !s.stillAllowed(link.session, caller, r, ownerOnly) {
+			return session{}, errNotSignedIn
+		}
+		return link.session, nil
+	}
 }

@@ -13,12 +13,10 @@ import (
 
 	"vps-control/internal/accounts"
 	"vps-control/internal/cloudflare"
-	"vps-control/internal/deploykey"
 	"vps-control/internal/dyndns"
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
 	"vps-control/internal/pool"
-	"vps-control/internal/poolsetup"
 	"vps-control/internal/project"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
@@ -70,7 +68,6 @@ type Parts struct {
 	Cloudflare  Cloudflare
 	DynDNS      DynDNS
 	Pool        Pool
-	PoolSetup   PoolSetup
 	Domains     Domains
 	StaticSites StaticSites
 	Storage     Storage
@@ -203,11 +200,13 @@ func (s *server) routes() *router {
 	private.handle("PUT /api/host", ownerOnly, api(s.configureHost))
 	private.handle("POST /api/host/agent", ownerOnly, api(s.replaceAgent))
 	private.handle("GET /api/pool", ownerOnly, api(s.poolState))
-	private.handle("POST /api/pool/install", ownerOnly, api(s.installPool))
-	private.handle("POST /api/pool/check", ownerOnly, api(s.checkPool))
-	private.handle("POST /api/pool/remove", ownerOnly, api(s.removePool))
+	private.handle("POST /api/pool/on", ownerOnly, api(s.turnPoolOn))
+	private.handle("POST /api/pool/off", ownerOnly, api(s.turnPoolOff))
+	private.handle("POST /api/pool/open", ownerOnly, api(s.openPool))
+	private.handle("POST /api/pool/erase", ownerOnly, api(s.erasePool))
 	private.handle("POST /api/pool/keys", ownerOnly, api(s.addPoolKey))
-	private.handle("POST /api/pool/codex", ownerOnly, api(s.finishCodex))
+	private.handle("PUT /api/pool/domains/{domain}", ownerOnly, api(s.setPoolDomain))
+	private.handle("DELETE /api/pool/domains/{domain}", ownerOnly, api(s.removePoolDomain))
 	private.handle("GET /api/containers", ownerOnly, api(s.containers))
 	private.handle("POST /api/containers", ownerOnly, api(s.containerAction))
 	private.handle("GET /api/containers/logs", ownerOnly, api(s.containerLogs))
@@ -291,6 +290,7 @@ func fail(w http.ResponseWriter, err error) {
 	var f failure
 	var input project.InputError
 	var refused pool.RefusedError
+	var notNow pool.StateError
 	var cloud cloudflare.InputError
 	var other cloudflare.OtherVPSError
 	switch {
@@ -300,17 +300,16 @@ func fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, host.ErrNeedsRestart):
 		status = http.StatusConflict
 		body["needsRestart"] = true
-	case errors.Is(err, poolsetup.ErrBusy):
+	case errors.As(err, &notNow):
 		status = http.StatusConflict
 	case errors.As(err, &f):
 		status = f.status
-	case errors.As(err, &input), errors.As(err, &cloud), errors.As(err, &refused), errors.Is(err, pool.ErrBadAddress), errors.Is(err, pool.ErrNoSignIn), errors.Is(err, pool.ErrOldAddress),
+	case errors.As(err, &input), errors.As(err, &cloud), errors.As(err, &refused),
 		errors.Is(err, system.ErrBadName), errors.Is(err, store.ErrBadRange),
 		errors.Is(err, tunnel.ErrBadName), errors.Is(err, tunnel.ErrNameTaken), errors.Is(err, tunnel.ErrNoDevice), errors.Is(err, tunnel.ErrBadEndpoint),
 		errors.Is(err, accounts.ErrNoPerson), errors.Is(err, accounts.ErrNameTaken), errors.Is(err, accounts.ErrBadName), errors.Is(err, accounts.ErrBadRight),
 		errors.Is(err, accounts.ErrBadPassword), errors.Is(err, accounts.ErrSamePassword), errors.Is(err, accounts.ErrTooMany),
-		errors.Is(err, update.ErrRunning), errors.Is(err, update.ErrNoOffer),
-		errors.Is(err, deploykey.ErrBadRepository), errors.Is(err, deploykey.ErrDenied), errors.Is(err, deploykey.ErrNotPublic), errors.Is(err, deploykey.ErrTooLarge):
+		errors.Is(err, update.ErrRunning), errors.Is(err, update.ErrNoOffer):
 		status = http.StatusBadRequest
 	}
 	reply(w, status, body)

@@ -1,136 +1,373 @@
 package pool
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
+
+	"vps-control/internal/domains"
+	"vps-control/internal/system"
 )
 
-func fake(t *testing.T, handle http.HandlerFunc) string {
-	t.Helper()
-	srv := httptest.NewServer(handle)
-	t.Cleanup(srv.Close)
-	return srv.Listener.Addr().String()
+// machine is systemd. It notes what it is asked to do, and do stands for the services themselves.
+type machine struct {
+	did      []string
+	do       func(name string, verb system.Verb) error
+	active   string
+	restarts int
+	err      error
 }
 
-// closed is an address where nobody listens.
-func closed(t *testing.T) string {
-	t.Helper()
-	srv := httptest.NewServer(nil)
-	defer srv.Close()
-	return srv.Listener.Addr().String()
+func (m *machine) ServiceAction(_ context.Context, name string, verb system.Verb) error {
+	m.did = append(m.did, string(verb)+" "+name)
+	if m.do != nil {
+		return m.do(name, verb)
+	}
+	return nil
+}
+func (m *machine) ServiceState(context.Context, string) (string, int, error) {
+	return m.active, m.restarts, m.err
 }
 
-func TestAPINeedsAKeyAndHidesTheMachine(t *testing.T) {
-	var got *http.Request
-	api := New(closed(t), fake(t, func(w http.ResponseWriter, r *http.Request) {
-		got = r
-		w.Header().Set("Set-Cookie", "vps_session=stolen")
-		io.WriteString(w, "answer")
-	})).API()
-	send := func(target, key string) *httptest.ResponseRecorder {
-		got = nil
+// newPool is one that is installed and off, in folders of the test.
+func newPool(t *testing.T) (*Pool, *machine) {
+	t.Helper()
+	dir, m := t.TempDir(), &machine{active: "inactive"}
+	p := New(dir, m)
+	p.code, p.engine, p.data = filepath.Join(dir, "agent-pool.tar"), filepath.Join(dir, "node"), filepath.Join(dir, "data")
+	for _, path := range []string{p.code, p.engine} {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A socket cannot have a long path, and the folder of the test may have one.
+	short, err := os.MkdirTemp("", "pool")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(short) })
+	p.page, p.share = filepath.Join(short, "page.sock"), filepath.Join(short, "share.sock")
+	p.client.Transport = through(p.page)
+	return p, m
+}
+
+// listen has handle answer on a socket until stop.
+func listen(t *testing.T, socket string, handle http.HandlerFunc) (stop func()) {
+	t.Helper()
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: handle}
+	go srv.Serve(listener)
+	t.Cleanup(func() { srv.Close() })
+	return func() { srv.Close() }
+}
+
+// standIn is the page of Agent Pool with what the dashboard uses of its API.
+type standIn struct {
+	t        *testing.T
+	token    string
+	hostname any
+	names    []string
+	up       bool
+	pages    int // how often the token was asked for
+}
+
+func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Host != pageHost {
+		s.t.Errorf("asked as %s", r.Host)
+	}
+	if r.URL.Path == "/" {
+		s.pages++
+		io.WriteString(w, "<script>\nconst TOKEN = '"+s.token+"';\n</script>")
+		return
+	}
+	say := func(status int, value any) { w.WriteHeader(status); json.NewEncoder(w).Encode(value) }
+	if r.Header.Get("X-Ui-Token") != s.token {
+		say(401, map[string]string{"error": "token"})
+		return
+	}
+	in := map[string]any{}
+	json.NewDecoder(r.Body).Decode(&in)
+	switch r.Method + " " + r.URL.Path {
+	case "GET /api/overview":
+		say(200, map[string]any{"up": s.up, "accounts": []any{map[string]int{}, map[string]int{}}, "remote": map[string]any{"hostname": s.hostname}})
+	case "GET /api/remote":
+		devices := []map[string]string{}
+		for _, name := range s.names {
+			devices = append(devices, map[string]string{"name": name})
+		}
+		say(200, map[string]any{"devices": devices})
+	case "POST /api/remote/address":
+		var ok bool
+		if s.hostname, ok = in["hostname"]; !ok {
+			s.t.Error("no name")
+		}
+		say(200, map[string]bool{"ok": true})
+	case "POST /api/remote/device-add":
+		limit, ok := in["weeklyUsd"]
+		if name := in["name"].(string); !ok || slices.Contains(s.names, name) {
+			say(409, map[string]string{"error": "taken"})
+			return
+		} else {
+			s.names = append(s.names, name)
+		}
+		key := "apd-1"
+		if limit != nil {
+			key = "apd-limited"
+		}
+		say(200, map[string]string{"key": key})
+	case "POST /api/remote/device-remove":
+		s.names = slices.DeleteFunc(s.names, func(name string) bool { return name == in["name"] })
+		say(200, map[string]bool{"ok": true})
+	default:
+		say(404, map[string]string{"error": "not found"})
+	}
+}
+
+func TestOnOffAndErase(t *testing.T) {
+	p, m := newPool(t)
+	check := func(when string, condition Condition, isOn, inUse bool) {
+		t.Helper()
+		if got := p.State(t.Context(), ""); got != (State{Condition: condition}) || p.IsOn() != isOn || p.InUse() != inUse {
+			t.Errorf("%s: %+v, on %v, in use %v", when, got, p.IsOn(), p.InUse())
+		}
+	}
+	check("at first", Off, false, false)
+
+	started := errors.New("it does not start")
+	m.do = func(string, system.Verb) error { return started }
+	if err := p.TurnOn(t.Context()); err != started {
+		t.Errorf("a start that fails: %v", err)
+	}
+	check("after a start that failed", Starting, true, true) // systemd tries again
+	m.do = nil
+	m.active, m.restarts = "activating", 1
+	check("after it ended by itself", Failed, true, true)
+	m.active, m.restarts = "failed", 0
+	check("after it failed", Failed, true, true)
+
+	if err := p.Erase(t.Context()); err != ErrOn {
+		t.Errorf("deleted while it is on: %v", err)
+	}
+	stuck := errors.New("systemd does not answer")
+	m.do = func(string, system.Verb) error { return stuck }
+	if err := p.TurnOff(t.Context()); err != stuck || !p.IsOn() {
+		t.Errorf("it may still run, and says it is off: %v", err)
+	}
+	m.do = nil
+	for range 2 {
+		if err := p.TurnOff(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("turned off", Off, false, true)
+
+	os.Mkdir(p.data, 0o700)
+	account := filepath.Join(p.data, "agent-pool.json")
+	os.WriteFile(account, nil, 0o600)
+	m.did = nil
+	if err := p.Erase(t.Context()); err == nil || !p.InUse() {
+		t.Errorf("the accounts are still there: %v", err)
+	}
+	m.do = func(string, system.Verb) error { return errors.New("no room") }
+	if err := p.Erase(t.Context()); err == nil || !strings.Contains(err.Error(), "no room") || !p.InUse() {
+		t.Errorf("deleting failed: %v", err)
+	}
+	m.do = func(string, system.Verb) error { return os.RemoveAll(account) }
+	for range 2 {
+		if err := p.Erase(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("deleted", Off, false, false)
+	if want := []string{"start " + EraseUnit, "start " + EraseUnit, "start " + EraseUnit, "start " + EraseUnit}; !slices.Equal(m.did, want) {
+		t.Errorf("did %q", m.did)
+	}
+}
+
+// A release can come without Agent Pool, and the download of its program can fail. Then nothing starts it.
+func TestNotInstalled(t *testing.T) {
+	p, m := newPool(t)
+	os.Remove(p.engine)
+	if got, err := p.State(t.Context(), ""), p.TurnOn(t.Context()); got.Condition != Incomplete || err != errIncomplete {
+		t.Errorf("without its program: %+v, %v", got, err)
+	}
+	os.Remove(p.code)
+	if got, err := p.State(t.Context(), ""), p.TurnOn(t.Context()); got.Condition != Missing || err != errMissing {
+		t.Errorf("without its code: %+v, %v", got, err)
+	}
+	if p.IsOn() || p.InUse() || len(m.did) != 0 {
+		t.Errorf("on %v, did %q", p.IsOn(), m.did)
+	}
+}
+
+// Right after the start of the VPS, or when somebody has restarted it, it needs a moment. But not for ever.
+func TestStartingEndsInRunningOrFailed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, m := newPool(t)
+		os.WriteFile(p.file(switchFile), nil, 0o600)
+		for _, tc := range []struct {
+			after time.Duration
+			err   error
+			want  Condition
+		}{{0, nil, Starting}, {0, errors.New("busy"), Starting}, {startsWithin + time.Second, nil, Failed}, {0, errors.New("busy"), Failed}} {
+			time.Sleep(tc.after)
+			m.err = tc.err
+			if got := p.condition(t.Context()); got != tc.want {
+				t.Errorf("after %v with %v: %s", tc.after, tc.err, got)
+			}
+		}
+		p.expect()
+		if got := p.condition(t.Context()); got != Starting {
+			t.Errorf("turned on again: %s", got)
+		}
+	})
+}
+
+func TestRunning(t *testing.T) {
+	p, m := newPool(t)
+	s := &standIn{t: t, token: "a-b_1", up: true}
+	stop := listen(t, p.page, s.ServeHTTP)
+	if got := p.State(t.Context(), ""); got != (State{Condition: Off}) {
+		t.Errorf("while it is stopping: %+v", got)
+	}
+	if err := p.TurnOn(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	m.restarts = 3 // some time ago
+	for range 2 {
+		if got := p.State(t.Context(), "pool.example.com"); got != (State{Running, true, 2, "pool.example.com"}) {
+			t.Errorf("%+v", got)
+		}
+		if s.hostname != "pool.example.com" {
+			t.Errorf("it is called %v", s.hostname)
+		}
+		s.hostname = "old.example.com" // as after an update that went back, or a restored backup
+	}
+	if s.pages != 1 {
+		t.Errorf("asked %d times for the token", s.pages)
+	}
+	s.token = "another" // it has started again
+	if got := p.State(t.Context(), ""); !got.Proxy || s.hostname != nil || s.pages != 2 {
+		t.Errorf("%+v, %v, %d pages", got, s.hostname, s.pages)
+	}
+	stop()
+	if got := p.State(t.Context(), ""); got.Condition != Failed {
+		t.Errorf("after it ended: %+v", got)
+	}
+}
+
+func TestKeys(t *testing.T) {
+	p, _ := newPool(t)
+	if _, err := p.AddKey(t.Context(), "laptop", nil); err != ErrOff {
+		t.Errorf("while it is off: %v", err)
+	}
+	s := &standIn{t: t, token: "x"}
+	listen(t, p.page, s.ServeHTTP)
+	if key, err := p.AddKey(t.Context(), "laptop", nil); key != "apd-1" || err != nil {
+		t.Errorf("%q, %v", key, err)
+	}
+	if key, err := p.AddKey(t.Context(), "phone", new(2.5)); key != "apd-limited" || err != nil {
+		t.Errorf("with a limit: %q, %v", key, err)
+	}
+	var refused RefusedError
+	if key, err := p.AddKey(t.Context(), "phone", nil); key != "" || !errors.As(err, &refused) || refused.Reason != "taken" {
+		t.Errorf("a name in use: %q, %v", key, err)
+	}
+	for range 2 {
+		if err := p.RemoveKey(t.Context(), "laptop"); err != nil || !slices.Equal(s.names, []string{"phone"}) {
+			t.Errorf("%v, left %q", err, s.names)
+		}
+	}
+}
+
+func TestAnswersThatCannotBeRead(t *testing.T) {
+	const page = "<script>const TOKEN = 'a-b_1'</script>"
+	for _, tc := range []struct {
+		page   string
+		status int
+		answer string
+		want   string // part of the error
+	}{
+		{"<html>", 200, `{"key":"k"}`, "cannot read the page"},
+		{page, 200, `{}`, "did not say which key"},
+		{page, 200, `not JSON`, "cannot read the answer"},
+		{page, 500, `{"key":"k"}`, "said no: error 500"},
+		{page, 401, `{"error":"token"}`, "said no: token"}, // and does not ask for ever
+		{page, 502, `not JSON`, "said no: error 502"},
+	} {
+		p, _ := newPool(t)
+		listen(t, p.page, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" {
+				io.WriteString(w, tc.page)
+				return
+			}
+			w.WriteHeader(tc.status)
+			io.WriteString(w, tc.answer)
+		})
+		key, err := p.AddKey(t.Context(), "laptop", nil)
+		if key != "" || err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%d %s: %q, %v", tc.status, tc.answer, key, err)
+		}
+	}
+}
+
+// Requests of devices reach the gateway of Agent Pool as they were sent, because it decides what gets in.
+func TestAPIPassesOnWhatWasSent(t *testing.T) {
+	p, _ := newPool(t)
+	send := func(target string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/", strings.NewReader("question"))
 		r.URL, _ = url.ParseRequestURI(target) // as a server reads it
 		r.RemoteAddr = "10.213.77.3:5000"
 		r.Header.Set("Cookie", "vps_session=secret")
-		r.Header.Set("X-Forwarded-For", "127.0.0.1")
-		r.Header.Set("Connection", "X-Forwarded-For")
-		if key != "" {
-			r.Header.Set("X-Api-Key", key)
-		}
+		r.Header.Set("X-Api-Key", "apd-x")
 		w := httptest.NewRecorder()
-		api.ServeHTTP(w, r)
+		p.API().ServeHTTP(w, r)
 		return w
 	}
-	if w := send("/v1/messages", ""); w.Code != 401 || got != nil {
-		t.Errorf("without a key = %d, reached the proxy: %v", w.Code, got != nil)
+	if w := send("/v1/messages"); w.Code != 503 || !json.Valid(w.Body.Bytes()) {
+		t.Errorf("while it is off = %d %s", w.Code, w.Body)
 	}
-	for _, path := range []string{"/teamclaude/status", "/TeamRouter/reload", "/%74eamclaude/status", "//teamclaude/status", "/v1/../teamclaude/status", "/teamclaude"} {
-		if w := send(path, "apd-x"); w.Code != 403 || got != nil {
-			t.Errorf("%s = %d, reached the proxy: %v", path, w.Code, got != nil)
-		}
-	}
-	w := send("/v1/messages?beta=true", "apd-x")
-	if w.Code != 200 || w.Body.String() != "answer" || got == nil {
-		t.Fatalf("with a key = %d %s", w.Code, w.Body)
-	}
-	if got.RequestURI != "/v1/messages?beta=true" || got.Header.Get("X-Api-Key") != "apd-x" || !strings.HasPrefix(got.Host, "127.0.0.1:") {
-		t.Errorf("the proxy got %s for %s with key %q", got.RequestURI, got.Host, got.Header.Get("X-Api-Key"))
-	}
-	if from := got.Header.Get("X-Forwarded-For"); from != "10.213.77.3" {
-		t.Errorf("X-Forwarded-For = %q: the proxy would not ask for a key", from)
-	}
-	if got.Header.Get("Cookie") != "" || w.Header().Get("Set-Cookie") != "" {
-		t.Error("the session of the dashboard and Agent Pool are not kept apart")
-	}
-
-	api = New(closed(t), closed(t)).API()
-	if w := send("/v1/messages", "apd-x"); w.Code != 503 || !json.Valid(w.Body.Bytes()) {
-		t.Errorf("while the proxy is off = %d %s", w.Code, w.Body)
-	}
-}
-
-func TestAddKey(t *testing.T) {
-	p := New(fake(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" {
-			io.WriteString(w, "<script>\nconst TOKEN = 'abc_-1';\n</script>")
-			return
-		}
-		var in struct{ Name string }
-		json.NewDecoder(r.Body).Decode(&in)
-		switch {
-		case r.URL.Path != "/api/remote/device-add" || r.Header.Get("X-Ui-Token") != "abc_-1":
-			w.WriteHeader(401)
-		case in.Name == "taken":
-			w.WriteHeader(409)
-			io.WriteString(w, `{"error":"exists"}`)
-		default:
-			io.WriteString(w, `{"name":"laptop","key":"apd-1"}`)
-		}
-	}), "")
-	if key, err := p.AddKey(t.Context(), "laptop"); key != "apd-1" || err != nil {
-		t.Errorf("AddKey = %q, %v", key, err)
-	}
-	var refused RefusedError
-	if key, err := p.AddKey(t.Context(), "taken"); key != "" || !errors.As(err, &refused) || refused.Reason != "exists" {
-		t.Errorf("a name in use = %q, %v", key, err)
-	}
-	off := New(closed(t), "")
-	if _, err := off.AddKey(t.Context(), "laptop"); err != ErrOff || off.Running(t.Context()) || !p.Running(t.Context()) {
-		t.Errorf("while it is off: %v", err)
-	}
-}
-
-func TestFinishCodex(t *testing.T) {
-	p := New("", "")
-	p.codex = fake(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != codexPath || r.FormValue("state") != "s" || r.FormValue("code") != "secret" {
-			w.WriteHeader(400)
-		}
+	var got *http.Request
+	var body string
+	listen(t, p.share, func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		got, body = r, string(raw)
+		w.Header().Set("Set-Cookie", "vps_session=stolen")
+		w.WriteHeader(418)
+		io.WriteString(w, "answer")
 	})
-	for address, want := range map[string]error{
-		" http://localhost:1455/auth/callback?code=secret&state=s\n": nil,
-		"localhost:1455/auth/callback?code=secret&state=s":           nil,
-		"http://localhost:1455/auth/callback?code=secret&state=old":  ErrOldAddress,
-		"http://localhost:1455/auth/callback?code=secret":            ErrBadAddress,
-		"http://localhost:1455/other?code=secret&state=s":            ErrBadAddress,
-		"https://auth.openai.com/oauth/authorize?state=s":            ErrBadAddress,
-		"http://10.0.0.1:1455/auth/callback?code=secret&state=s":     ErrBadAddress,
-		"secret": ErrBadAddress,
-		"":       ErrBadAddress,
-	} {
-		if err := p.FinishCodex(t.Context(), address); err != want {
-			t.Errorf("FinishCodex(%q) = %v, want %v", address, err, want)
+	for _, target := range []string{"/v1/messages?beta=true", "/%74eamclaude/status", "//teamclaude/status", "/v1/../teamclaude/status"} {
+		w := send(target)
+		if w.Code != 418 || w.Body.String() != "answer" {
+			t.Errorf("%s = %d %s", target, w.Code, w.Body)
+		}
+		if got.RequestURI != target || got.Method != "POST" || got.Header.Get("X-Api-Key") != "apd-x" || body != "question" {
+			t.Errorf("the gateway got %s %s with key %q and %q", got.Method, got.RequestURI, got.Header.Get("X-Api-Key"), body)
+		}
+		if got.Header.Get("Cookie") != "" || w.Header().Get("Set-Cookie") != "" {
+			t.Error("the session of the dashboard and Agent Pool are not kept apart")
 		}
 	}
-	p.codex = closed(t)
-	if err := p.FinishCodex(t.Context(), "localhost:1455/auth/callback?code=secret&state=s"); err != ErrNoSignIn {
-		t.Errorf("with no sign-in waiting: %v", err)
+}
+
+// The tunnel to Cloudflare must lead to the gateway, and never to the page.
+func TestSockets(t *testing.T) {
+	if ShareSocket != domains.PoolSocket || ShareSocket == PageSocket {
+		t.Errorf("the tunnel leads to %s, not to %s", domains.PoolSocket, ShareSocket)
 	}
 }

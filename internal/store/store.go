@@ -57,7 +57,6 @@ const (
 	keyDynDNS        = "dyndns"
 	keyDomains       = "domains"
 	keyUpdate        = "update"
-	keyPool          = "pool"
 	keyStorage       = "storage"
 	keyPeople        = "people"
 	keyBackups       = "backups"
@@ -262,21 +261,17 @@ func (s *Store) SetTelegramToken(t string) error { return s.set(keyTelegramToken
 func (s *Store) Host(value any) error    { return s.load(keyHost, value) }
 func (s *Store) SetHost(value any) error { return s.save(keyHost, value) }
 
-// DynDNS holds the domain name that follows the VPS, and the token to change it.
+// DynDNS holds the domain name that follows the VPS.
 func (s *Store) DynDNS(value any) error    { return s.load(keyDynDNS, value) }
 func (s *Store) SetDynDNS(value any) error { return s.save(keyDynDNS, value) }
 
-// Domains holds the domain names of projects, and the token that sets them up at Cloudflare.
+// Domains holds the domain names, and the tunnel at Cloudflare that brings visitors.
 func (s *Store) Domains(value any) error    { return s.load(keyDomains, value) }
 func (s *Store) SetDomains(value any) error { return s.save(keyDomains, value) }
 
 // Update holds what the owner was told about new versions.
 func (s *Store) Update(value any) error    { return s.load(keyUpdate, value) }
 func (s *Store) SetUpdate(value any) error { return s.save(keyUpdate, value) }
-
-// Pool holds where Agent Pool comes from.
-func (s *Store) Pool(value any) error    { return s.load(keyPool, value) }
-func (s *Store) SetPool(value any) error { return s.save(keyPool, value) }
 
 // Storage holds the access keys that Storage has paused.
 func (s *Store) Storage(value any) error    { return s.load(keyStorage, value) }

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"vps-control/internal/domains"
 	"vps-control/internal/sites"
@@ -111,14 +112,15 @@ type previews struct {
 }
 
 type pass struct {
-	site    string
+	site    string // "" for the page of Agent Pool
 	session session
-	isLink  bool // in an address, so it works only once
+	isLink  bool // in an address, so it works only once and not for long
 }
 
 const (
 	previewCookie = "vps_preview"
 	previewPath   = "/.vps-control/open"
+	linkWithin    = time.Minute
 )
 
 func (p *previews) add(new pass) string {
@@ -129,11 +131,15 @@ func (p *previews) add(new pass) string {
 		p.passes = map[string]pass{}
 	}
 	p.passes[token] = new
-	context.AfterFunc(new.session.ctx, func() {
+	forget := func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		delete(p.passes, token)
-	})
+	}
+	context.AfterFunc(new.session.ctx, forget)
+	if new.isLink {
+		time.AfterFunc(linkWithin, forget)
+	}
 	return token
 }
 

@@ -120,19 +120,38 @@ func (fakeNames) Disconnect(context.Context, bool) (string, error)              
 
 type fakeDomains struct{ *fakeMachine }
 
-func (fakeDomains) State() domains.State {
-	return domains.State{Error: new("secret-bank.example.com fails"), Domains: []domains.Domain{{Name: "shop.example.com", Project: "shop", Port: 80}, {Name: "secret-bank.example.com", Project: "bank", Port: 80}}}
+func (f fakeDomains) State() domains.State {
+	s := domains.State{Error: new("secret-bank.example.com fails"), Domains: []domains.Domain{{Name: "shop.example.com", Project: "shop", Port: 80}, {Name: "secret-bank.example.com", Project: "bank", Port: 80}}}
+	if f.sharedAs != "" {
+		s.Domains = append(s.Domains, domains.Domain{Name: f.sharedAs, Pool: true})
+	}
+	return s
 }
 func (f fakeDomains) Set(_ context.Context, d domains.Domain, takeOver bool) error {
 	if d.Name == "other.example.com" && !takeOver {
 		return cloudflare.OtherVPSError(d.Name)
 	}
+	if d.Pool {
+		f.sharedAs = d.Name
+	}
 	return f.record("domain", d)
 }
 func (f fakeDomains) Remove(_ context.Context, d domains.Domain) error {
+	if f.domainFails != nil {
+		return f.domainFails
+	}
+	if d.Pool {
+		f.sharedAs = ""
+	}
 	return f.record("remove domain", d)
 }
 func (f fakeDomains) RemoveAll(_ context.Context, of domains.Domain) error {
+	if f.domainFails != nil {
+		return f.domainFails
+	}
+	if of.Pool {
+		f.sharedAs = ""
+	}
 	return f.record("remove domains of", of)
 }
 func (fakeDomains) Accepts(context.Context, cloudflare.Client, []cloudflare.Zone) error { return nil }
@@ -159,14 +178,17 @@ func (fakeUpdates) NewVersion() string { return "1.2.0" }
 
 // fakeMachine records actions instead of running them. Only OpenTerminal is real.
 type fakeMachine struct {
-	real       system.Machine
-	mu         sync.Mutex
-	actions    []string
-	isUpdating bool
-	isBusy     bool // with a project
-	isBuilding bool // a site
-	isSaving   bool // a backup
-	poolStep   string
+	real        system.Machine
+	mu          sync.Mutex
+	actions     []string
+	isUpdating  bool
+	isBusy      bool // with a project
+	isBuilding  bool // a site
+	isSaving    bool // a backup
+	isPoolOn    bool
+	poolFails   error // when it is turned on, off or deleted
+	sharedAs    string
+	domainFails error
 }
 
 func (f *fakeMachine) record(parts ...any) error {
@@ -274,14 +296,15 @@ func newHandler(t *testing.T) *fixture {
 	t.Cleanup(func() { st.Close() })
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	f := &fixture{t: t, network: &fakeNetwork{host: "vps.test", callers: map[string]tunnel.Caller{}, devices: []tunnel.Device{{Name: "mac", Person: accounts.Owner, Current: true}, {Name: "ipad", Person: accounts.Owner}}}, machine: &fakeMachine{}, store: st, pool: fakePool{make(chan struct{})}}
+	f := &fixture{t: t, network: &fakeNetwork{host: "vps.test", callers: map[string]tunnel.Caller{}, devices: []tunnel.Device{{Name: "mac", Person: accounts.Owner, Current: true}, {Name: "ipad", Person: accounts.Owner}}}, machine: &fakeMachine{}, store: st}
+	f.pool = fakePool{f.machine, make(chan struct{})}
 	ui := fstest.MapFS{"index.html": {Data: []byte("the page")}}
 	people, err := accounts.New(st, passwordHash(), func(string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.server = build(ctx, Parts{
-		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, Cloudflare: noCloudflare(t), DynDNS: fakeNames{}, Pool: f.pool, PoolSetup: fakeSetup{f.machine}, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
+		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, Cloudflare: noCloudflare(t), DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, UI: ui,
 	})
 	f.sites = f.server.sites()
@@ -923,8 +946,9 @@ func TestDynDNS(t *testing.T) {
 
 func TestDomains(t *testing.T) {
 	f := newLoggedInServer(t)
+	f.machine.isPoolOn = true
 	var want []string
-	for path, of := range map[string]string{"projects/shop": "shop 3000 false  false", "sites/shop": " 0 false shop false", "storage": " 0 true  false"} {
+	for path, of := range map[string]string{"projects/shop": "shop 3000 false  false", "sites/shop": " 0 false shop false", "storage": " 0 true  false", "pool": " 0 false  true"} {
 		port := ""
 		if strings.HasPrefix(path, "projects") {
 			port = `"port":3000,`
@@ -938,7 +962,8 @@ func TestDomains(t *testing.T) {
 		f.expect(200, "DELETE", "/api/"+path+"/domains/a.example.com", "")
 		want = append(want, "domain {a.example.com "+of+"}\n", "domain {other.example.com "+of+"}\n", "remove domain {a.example.com "+strings.Replace(of, "3000", "0", 1)+"}\n")
 	}
-	if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
+	got := slices.DeleteFunc(f.machine.recorded(), func(did string) bool { return strings.HasPrefix(did, "pool is ") }) // see TestPool
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("did %q, want %q", got, want)
 	}
 	f.expect(404, "DELETE", "/api/domains", "")
@@ -957,9 +982,6 @@ func TestUpdate(t *testing.T) {
 		f.expect(409, "POST", "/api/update", `{"version":"1.2.0"}`)
 		*isBusy = false
 	}
-	f.machine.poolStep = "Downloading"
-	f.expect(409, "POST", "/api/update", `{"version":"1.2.0"}`)
-	f.machine.poolStep = ""
 	f.expect(200, "POST", "/api/update", `{"version":"1.2.0"}`)
 	if got, want := f.machine.recorded(), []string{"update 1.2.0\n"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("ran %q, want %q", got, want)

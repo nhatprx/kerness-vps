@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -92,6 +95,7 @@ func (m *Manager) look(ctx context.Context, name string) {
 
 func (m *Manager) build(ctx context.Context) {
 	_ = m.builder.CleanBuilds(ctx) // tried again before each build
+	m.settle()
 	for {
 		for m.buildNext(ctx) {
 		}
@@ -101,6 +105,44 @@ func (m *Manager) build(ctx context.Context) {
 		case <-m.work:
 		}
 	}
+}
+
+// settle ends what a power cut or a restart interrupted, before the first build: visitors get what is stored as live,
+// and files that no deployment has go.
+func (m *Manager) settle() {
+	for _, v := range m.List() {
+		var err error
+		m.mu.Lock()
+		if i := m.index(v.Name); i >= 0 {
+			err = m.settleSite(m.sites[i])
+		}
+		m.mu.Unlock()
+		if err != nil {
+			m.notice(fmt.Sprintf("Site %s: could not clean up after a restart: %v", v.Name, err), false)
+		}
+	}
+}
+
+func (m *Manager) settleSite(s site) error {
+	left, err := filepath.Glob(filepath.Join(m.private(s.Name), codePrefix+"*"))
+	entries, err2 := os.ReadDir(m.folder(s.Name))
+	err = errors.Join(err, err2)
+	for _, e := range entries {
+		number, _ := strconv.Atoi(e.Name()) // 0 for an unfinished one
+		if d := s.deployment(number); e.IsDir() && (d == nil || !d.Kept) {
+			left = append(left, filepath.Join(m.folder(s.Name), e.Name()))
+		}
+	}
+	for _, path := range left {
+		err = errors.Join(err, os.RemoveAll(path))
+	}
+	if s.Live > 0 {
+		return errors.Join(err, m.point(s))
+	}
+	if gone := os.Remove(filepath.Join(m.folder(s.Name), liveFile)); !errors.Is(gone, fs.ErrNotExist) {
+		err = errors.Join(err, gone)
+	}
+	return err
 }
 
 // buildNext builds what has waited longest. It returns false when nothing waits.
@@ -240,27 +282,43 @@ func (m *Manager) finish(name string, number int, failed error) {
 		} else {
 			d.State, d.Kept = Ready, true
 			s.Live = number
-			if err := m.point(*s); err != nil {
-				return err
-			}
 		}
 		gone = s.prune()
 		return nil
 	})
+	if errors.Is(err, ErrMissing) {
+		return
+	}
+	failed = errors.Join(failed, err)
+	if err != nil {
+		m.giveUp(name, number, failed)
+		gone = nil
+	}
 	for _, d := range gone {
-		_ = os.RemoveAll(m.files(name, d.Number)) // what stays behind goes with the site
+		_ = os.RemoveAll(m.files(name, d.Number)) // what stays behind goes with the next start
 		if !d.Kept {
 			_ = os.Remove(m.logFile(name, d.Number))
 		}
 	}
-	if errors.Is(err, ErrMissing) {
-		return
-	}
-	if failed = errors.Join(failed, err); failed != nil {
+	if failed != nil {
 		m.notice(fmt.Sprintf("Site %s: deployment %d failed: %v", name, number, failed), false)
 		return
 	}
 	m.notice(fmt.Sprintf("Site %s: deployment %d is live", name, number), true)
+}
+
+// giveUp is for a deployment whose end could not be saved. It must not look as if it still went on.
+func (m *Manager) giveUp(name string, number int, failed error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i := m.index(name)
+	if i < 0 {
+		return
+	}
+	d := m.sites[i].deployment(number)
+	d.State, d.Error, d.FinishedAt = Failed, failed.Error(), time.Now().UnixMilli()
+	_ = m.save(m.sites) // if this fails too, it is saved with the next change
+	_ = os.RemoveAll(m.files(name, number))
 }
 
 // prune forgets old deployments. It returns those that lose their files, and with Kept false also their log.

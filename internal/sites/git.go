@@ -15,6 +15,8 @@ import (
 const (
 	askWithin   = 30 * time.Second
 	fetchWithin = 5 * time.Minute
+
+	codePrefix = "code-" // of the folders that git writes to
 )
 
 func (m *Manager) atGitHub(c Config) deploykey.Repository {
@@ -49,7 +51,7 @@ func (m *Manager) fetch(ctx context.Context, s site) (code, error) {
 	ctx, cancel := context.WithTimeout(ctx, fetchWithin)
 	defer cancel()
 	c := s.Config
-	folder, err := os.MkdirTemp(m.private(c.Name), "code-")
+	folder, err := os.MkdirTemp(m.private(c.Name), codePrefix)
 	if err != nil {
 		return code{}, err
 	}

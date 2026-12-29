@@ -203,7 +203,7 @@ func (m *Manager) index(name string) int {
 	return slices.IndexFunc(m.sites, func(s site) bool { return s.Name == name })
 }
 
-// change saves what edit did to a site, or nothing if edit fails.
+// change saves what edit did to a site, or nothing if edit fails. Then it lets visitors see the change.
 func (m *Manager) change(name string, edit func(*site) error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -215,9 +215,20 @@ func (m *Manager) change(name string, edit func(*site) error) error {
 	if err := edit(&s); err != nil {
 		return err
 	}
-	next := slices.Clone(m.sites)
+	before, next := m.sites, slices.Clone(m.sites)
 	next[i] = s
-	return m.save(next)
+	// Saved first: if the power goes out in between, settle finishes it.
+	if err := m.save(next); err != nil {
+		return err
+	}
+	if s.Live == before[i].Live && s.SinglePage == before[i].SinglePage || s.Live == 0 {
+		return nil
+	}
+	if err := m.point(s); err != nil {
+		m.sites = before // also if that cannot be saved now
+		return errors.Join(err, m.save(before))
+	}
+	return nil
 }
 
 func (m *Manager) save(sites []site) error {
@@ -341,14 +352,15 @@ func (m *Manager) Update(ctx context.Context, c Config, env map[string]*string) 
 			return err
 		}
 	}
-	key := before.Key
+	key, next := before.Key, m.keyFile(c.Name)+".next"
 	if isMoved { // GitHub accepts a key for one repository only
 		key = ""
-		if err := os.RemoveAll(m.keyFile(c.Name)); err != nil {
+		if err := os.RemoveAll(next); err != nil {
 			return err
 		}
+		defer os.Remove(next) // the old key stays in use when the site cannot be saved
 		if c.Private {
-			secret, err := deploykey.Open(m.keyFile(c.Name))
+			secret, err := deploykey.Open(next)
 			if err != nil {
 				return err
 			}
@@ -362,11 +374,15 @@ func (m *Manager) Update(ctx context.Context, c Config, env map[string]*string) 
 			s.Seen = ""
 		}
 		s.Config, s.Env, s.Key = c, merged, key
-		if s.Live == 0 {
-			return nil
-		}
-		return m.point(*s)
+		return nil
 	})
+	switch {
+	case err != nil || !isMoved:
+	case c.Private:
+		err = os.Rename(next, m.keyFile(c.Name))
+	default:
+		err = os.RemoveAll(m.keyFile(c.Name))
+	}
 	m.checkSoon(c.Name)
 	return err
 }
@@ -414,7 +430,7 @@ func (m *Manager) GoTo(name string, number int) error {
 			return project.InputError("The files of this deployment are not stored any more")
 		}
 		s.Live = number
-		return m.point(*s)
+		return nil
 	})
 }
 

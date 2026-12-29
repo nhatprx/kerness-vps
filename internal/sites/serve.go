@@ -138,14 +138,13 @@ func (d deployment) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.ContainsAny(name, "\\\x00"):
 		name = ""
 	case !isFolder && d.has(name):
+	case isFolder && d.has(path.Join(name, "index.html")): // before a page with the name of the folder
+		name = path.Join(name, "index.html")
 	case name != "/" && d.has(name+".html"):
 		name += ".html"
-	case d.has(path.Join(name, "index.html")):
-		if !isFolder { // or relative links in the page would lead to the wrong place
-			http.Redirect(w, r, (&url.URL{Path: name + "/", RawQuery: r.URL.RawQuery}).String(), http.StatusMovedPermanently)
-			return
-		}
-		name = path.Join(name, "index.html")
+	case d.has(path.Join(name, "index.html")): // relative links in the page only work with the slash
+		http.Redirect(w, r, (&url.URL{Path: name + "/", RawQuery: r.URL.RawQuery}).String(), http.StatusMovedPermanently)
+		return
 	case d.isSinglePage && (path.Ext(name) == "" || strings.Contains(r.Header.Get("Accept"), "text/html")):
 		name = "/index.html"
 	default:
@@ -211,9 +210,11 @@ func acceptsGzip(r *http.Request) bool {
 }
 
 // A name with a hash of the content in it, as build tools make them: index-B7f_x2Qa.js or main.3f9a1c02.css.
+// The first kind counts only for scripts and styles: people give pictures names like hero-iPhone15.png, and then change them.
 var (
 	generatedFolder = regexp.MustCompile(`^/(_astro|_next/static|_app/immutable)/`)
-	hashedAsset     = regexp.MustCompile(`/assets/(?:[^/]+/)*[^/]*-([A-Za-z0-9_-]{8})\.[a-z0-9]+$`)
+	hashedAsset     = regexp.MustCompile(`/assets/(?:[^/]+/)*[^/]*-([A-Za-z0-9_-]{8})\.(?:js|mjs|css)$`)
+	wordAndNumber   = regexp.MustCompile(`^[A-Za-z]+[0-9]+$`) // more likely from a person, such as Version2
 	hexHash         = regexp.MustCompile(`\.([0-9a-f]{8,})\.(?:chunk\.)?[a-z0-9]+$`)
 	digit           = regexp.MustCompile(`[0-9]`)
 	lower           = regexp.MustCompile(`[a-z]`)
@@ -225,7 +226,7 @@ var (
 func caching(name string) string {
 	isHashed := generatedFolder.MatchString(name)
 	if found := hashedAsset.FindStringSubmatch(name); found != nil {
-		isHashed = isHashed || digit.MatchString(found[1]) && lower.MatchString(found[1]) && upper.MatchString(found[1])
+		isHashed = isHashed || digit.MatchString(found[1]) && lower.MatchString(found[1]) && upper.MatchString(found[1]) && !wordAndNumber.MatchString(found[1])
 	}
 	if found := hexHash.FindStringSubmatch(name); found != nil {
 		isHashed = isHashed || digit.MatchString(found[1]) && lower.MatchString(found[1])

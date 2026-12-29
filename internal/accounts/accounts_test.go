@@ -205,3 +205,33 @@ func TestMembers(t *testing.T) {
 		t.Errorf("a new person inherits from a former one: %+v", next)
 	}
 }
+
+func TestRestoreAddsTheMissingAndKeepsTheRest(t *testing.T) {
+	old, backup, _ := newManager(t)
+	anna, _ := add(t, old, "anna")
+	ben, password := add(t, old, "ben")
+	if err := errors.Join(old.SetRights(anna.ID, map[string]Right{"shop": Manage}), old.SetRights(ben.ID, map[string]Right{"shop": View})); err != nil {
+		t.Fatal(err)
+	}
+	m, _, _ := newManager(t)
+	here, _ := add(t, m, "anna") // was added again, with less
+	if err := m.Restore(backup); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := m.Find(here.ID); !ok || len(got.Rights) != 0 {
+		t.Errorf("anna became %+v", got)
+	}
+	if _, ok := m.Find(anna.ID); ok {
+		t.Error("the old anna came back next to the new one")
+	}
+	if got, ok := m.Find(ben.ID); !ok || got.Rights["shop"] != View || password == "" {
+		t.Errorf("ben is %+v", got)
+	}
+	evil := &memory{raw: []byte(`[{"id":"owner","name":"eve"},{"id":"m-9","name":"owner"}]`)}
+	if err := m.Restore(evil); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := m.Find("m-9"); ok {
+		t.Errorf("a second owner: %+v", got)
+	}
+}

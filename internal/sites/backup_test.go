@@ -1,0 +1,42 @@
+package sites
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestSitesComeBackWithTheirKeys(t *testing.T) {
+	old := setup(t)
+	private := blog
+	private.Private = true
+	if err := old.Create(t.Context(), private, nil); err != nil {
+		t.Fatal(err)
+	}
+	old.step("blog")
+	saved := filepath.Join(filepath.Dir(old.dir), "saved") // hard links need the same disk
+	if err := old.Save(saved); err != nil {
+		t.Fatal(err)
+	}
+
+	f := setup(t)
+	if err := f.Restore(old.store, saved); err != nil {
+		t.Fatal(err)
+	}
+	s := f.List()[0]
+	if s.Key == "" || s.Key != old.List()[0].Key || s.Live != 0 || len(s.Deployments) != 1 || s.Deployments[0].Kept {
+		t.Fatalf("%+v", s)
+	}
+	if info, err := os.Stat(f.keyFile("blog")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the key: %v, %v", info, err)
+	}
+	f.step("blog")
+	f.expect("/", "one")
+
+	if err := f.Restore(old.store, saved); err != nil { // a second time changes nothing
+		t.Fatal(err)
+	}
+	if s := f.List(); len(s) != 1 || s[0].Live != 2 {
+		t.Errorf("%+v", s)
+	}
+}

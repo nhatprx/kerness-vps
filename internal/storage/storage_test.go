@@ -397,3 +397,20 @@ func TestEscape(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestRestoreNeverReplacesBuckets(t *testing.T) {
+	f := setup(t)
+	must(t, f.CreateBucket(t.Context(), "photos", 10, nil))
+	filled := false
+	fill := func(context.Context) error { filled = true; return nil }
+	mustRefuse(t, "with a bucket", f.Restore(t.Context(), 1, []byte("{}"), fill))
+	must(t, f.DeleteBucket(t.Context(), "photos", false))
+	mustRefuse(t, "without room", f.Restore(t.Context(), 100*gib, []byte("{}"), fill))
+	if filled {
+		t.Fatal("brought files anyway")
+	}
+	must(t, f.Restore(t.Context(), 1, []byte("{}"), fill))
+	if !filled {
+		t.Fatal("brought no files")
+	}
+}

@@ -155,3 +155,35 @@ func TestOldEventsAreKept(t *testing.T) {
 		s.Close()
 	}
 }
+
+func TestImportTakesOnlyWhatFitsAnotherVPS(t *testing.T) {
+	dir := t.TempDir()
+	old, err1 := Open(filepath.Join(dir, "old.db"))
+	now, err2 := Open(filepath.Join(dir, "now.db"))
+	if err := errors.Join(err1, err2); err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	defer now.Close()
+	copied := filepath.Join(dir, "copy.db")
+	if err := errors.Join(old.SetTelegramToken("1:old"), old.SetPeople([]string{"old"}), old.SetBackups("old"), old.SetHost("old"),
+		now.SetTelegramToken("2:now"), now.SetPeople([]string{"now"}), now.SetBackups("now"),
+		old.SaveCopy(copied), now.Import(copied)); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(copied); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the copy: %v, %v", info, err)
+	}
+	var people []string
+	var place, host string
+	token, err := now.TelegramToken()
+	if err := errors.Join(err, now.People(&people), now.Backups(&place), now.Host(&host)); err != nil {
+		t.Fatal(err)
+	}
+	if token != "1:old" || people[0] != "now" || place != "now" || host != "" {
+		t.Errorf("token %q, people %v, place %q, host %q", token, people, place, host)
+	}
+	if now.Import(filepath.Join(dir, "missing.db")) == nil {
+		t.Error("imported a missing file")
+	}
+}

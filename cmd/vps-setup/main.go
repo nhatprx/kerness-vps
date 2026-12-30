@@ -52,11 +52,11 @@ func main() {
 		signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM) // Go calls it SIGTERM when somebody closes the window
 		for why := range interrupts {
 			if why != os.Interrupt || !isChildRunning.Load() { // it got Ctrl+C as well, and ends by itself
+				a.undo.stop() // first, because it can write to the window
 				screen.Close()
 				if noKeyboard == nil { // it shows nothing while somebody types a password
 					_ = term.Restore(keyboard, before)
 				}
-				a.undo.stop()
 				os.Exit(exitInterrupted)
 			}
 		}

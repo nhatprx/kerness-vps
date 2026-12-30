@@ -140,8 +140,8 @@ sudo systemctl daemon-reload
 say "Every file that install.sh makes can be put back"
 # These are systemFiles in internal/update/apply.go.
 back='^(/etc/systemd/system/vps-control[^/]*|/usr/local/bin/vps-control|/usr/local/lib/vps-control/[^/]+|/etc/sudoers\.d/vps-control|/etc/modprobe\.d/vps-control\.conf|/etc/ssh/sshd_config\.d/vps-control\.conf)$'
-# These come from the packages of Ubuntu while they are installed, from useradd, and from the first use of incus.
-ubuntu='^(/etc/(passwd|shadow|group|gshadow|subuid|subgid)-?|/etc/(hostid|ld\.so\.cache|zfs/zpool\.cache)|/etc/apparmor\.d/local/.*|/root/\.config/incus/.*|/usr/(lib|src)/.*(\.cache|\.pyc|/modules/.*|/zfs-.*)|/usr/share/.*(\.cache|\.compiled|\.pyc))$'
+# These come from the packages of Ubuntu while they are installed, from useradd, and from the first use of incus. /opt/hca is the program of GitHub that runs these jobs.
+ubuntu='^(/opt/hca/.*|/etc/(passwd|shadow|group|gshadow|subuid|subgid)-?|/etc/(hostid|ld\.so\.cache|zfs/zpool\.cache)|/etc/apparmor\.d/local/.*|/root/\.config/incus/.*|/usr/(lib|src)/.*(\.cache|\.pyc|/modules/.*|/zfs-.*)|/usr/share/.*(\.cache|\.compiled|\.pyc))$'
 sudo find /etc /opt /root /usr -xdev -type f -newer "$work/before" | sort >"$work/changed"
 sudo cat /var/lib/dpkg/info/*.list | sort >"$work/packages"
 grep -q '^/etc/systemd/system/vps-control.service$' "$work/changed" # or this looks at the wrong files

@@ -61,10 +61,12 @@ type Domain struct {
 	Project string `json:"project,omitempty"`
 	Port    int    `json:"port,omitempty"`
 	// Storage is true for a name that leads to the S3 server of the VPS, Site is set for one that leads to a static site,
-	// and Pool is true for one that leads to Agent Pool. Then there is no project and no port.
+	// and Pool is true for one that leads to Agent Pool. Door is set for one that leads to the dashboard, see doors.go. Then
+	// there is no project and no port.
 	Storage bool   `json:"storage,omitempty"`
 	Site    string `json:"site,omitempty"`
 	Pool    bool   `json:"pool,omitempty"`
+	Door    string `json:"door,omitempty"`
 }
 
 // target is what the name leads to. Only a comparison of all of it keeps the names of one thing apart from those of
@@ -80,6 +82,8 @@ func (d Domain) kind() string {
 		return "Storage"
 	case d.Pool:
 		return "Agent Pool"
+	case d.Door != "":
+		return "the dashboard"
 	case d.Site != "":
 		return "this site"
 	}
@@ -93,6 +97,8 @@ func (d Domain) socket() string {
 		return project.StorageSocket
 	case d.Pool:
 		return PoolSocket
+	case d.Door != "":
+		return DoorSocket(d.Door)
 	case d.Site != "":
 		return siteserver.Socket(d.Site)
 	}
@@ -110,6 +116,9 @@ type settings struct {
 	Repair bool `json:"repair,omitempty"`
 	// Old are the tunnels of before. Records that lead there are still ours, until all of them are changed or deleted.
 	Old []oldTunnel `json:"old,omitempty"`
+	// Base is the main domain, or "". Labels are the first parts of the names of the doors, by door.
+	Base   string            `json:"base,omitempty"`
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 type oldTunnel struct {
@@ -137,8 +146,9 @@ type Manager struct {
 	connector Connector
 	notice    func(message string, ok bool)
 
-	wake chan struct{} // for Run, when there is something to do now
-	busy sync.Mutex    // one change at a time
+	wake  chan struct{} // for Run, when there is something to do now
+	doors sync.Mutex    // one change of the main domain at a time; taken before busy
+	busy  sync.Mutex    // one change at a time
 
 	mu        sync.Mutex
 	settings  settings
@@ -153,7 +163,9 @@ type Manager struct {
 
 func New(store Store, cloud Cloud, projects Projects, connector Connector, notice func(message string, ok bool)) (*Manager, error) {
 	m := &Manager{store: store, cloud: cloud, projects: projects, connector: connector, notice: notice, wake: make(chan struct{}, 1)}
-	return m, store.Domains(&m.settings)
+	err := store.Domains(&m.settings)
+	m.settings.closeUnknown()
+	return m, err
 }
 
 // Reload reads the settings again after they were restored from a backup. Cloudflare may have something else by now, or
@@ -167,6 +179,7 @@ func (m *Manager) Reload() error {
 	if err := m.store.Domains(&s); err != nil {
 		return err
 	}
+	s.closeUnknown()
 	var names []string
 	for _, d := range append(now.Domains, now.Leaving...) {
 		if slices.Contains(s.Domains, d) || slices.Contains(s.Leaving, d) {

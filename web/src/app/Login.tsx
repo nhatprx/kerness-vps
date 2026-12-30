@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { api, startSession } from '../lib.ts'
+import { api, nextStep, startSession, type NextStep } from '../lib.ts'
 import { LabelledField } from '../ui/LabelledField.tsx'
 import { Entrance, NoAnswer } from './Entrance.tsx'
+import { SecondStep } from './SecondStep.tsx'
 
 /** Asks for a name only on the devices of members. The VPS knows the devices of the owner. */
 export function Login({ onDone }: { onDone: () => void }) {
@@ -10,6 +11,7 @@ export function Login({ onDone }: { onDone: () => void }) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [isPending, setIsPending] = useState(false)
+  const [step, setStep] = useState<NextStep | null>(null)
   useEffect(() => {
     let retry: ReturnType<typeof setTimeout>, stop = false
     // Without an answer nothing is guessed: a try without the name would count as a wrong password.
@@ -20,8 +22,14 @@ export function Login({ onDone }: { onDone: () => void }) {
   }, [])
   const submit = async () => {
     setIsPending(true)
-    try { await startSession('/login', 'POST', { name, password }); onDone() } catch (e) { setError((e as Error).message); setPassword('') } finally { setIsPending(false) }
+    try {
+      const next = nextStep(await startSession('/login', 'POST', { name, password }))
+      setError('')
+      if (next) setStep(next)
+      else onDone()
+    } catch (e) { setError((e as Error).message); setPassword('') } finally { setIsPending(false) }
   }
+  if (step) return <SecondStep step={step} onDone={onDone} onBack={why => { setStep(null); setPassword(''); setError(why) }} />
   if (asksName === null) return error ? <NoAnswer error={error} /> : null
   return (
     <Entrance title="Sign in" error={error} button={isPending ? 'Signing in…' : 'Sign in'} isDisabled={isPending || !password || (asksName && !name.trim())} onSubmit={submit}>

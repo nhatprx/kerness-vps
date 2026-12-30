@@ -27,18 +27,25 @@ export const KEY = 'vps-key'
 /** Done when the sign-in or the new password that was just sent has its answer. */
 let newSession: Promise<unknown> = Promise.resolve()
 
-/** Signs in, or changes the password. Both make a new session. */
-export function startSession(path: '/login' | '/me/password', method: 'POST' | 'PUT', data: object) {
-  const work = api<{ key: string }>(path, method, data).then(({ key }) => remember(KEY, key))
+/** What still has to be done before there is a session, only at the addresses on the internet. */
+export interface NextStep { next: 'code' | 'setup'; ticket: string }
+/** `recovery` comes once, after the setup of the second step. */
+interface Started { key?: string; next?: NextStep['next']; ticket?: string; recovery?: string[] }
+
+/** Signs in, or changes the password. Both make a new session, unless the answer names a next step. */
+export function startSession(path: '/login' | '/login/code' | '/me/password', method: 'POST' | 'PUT', data: object) {
+  const work = api<Started>(path, method, data).then(answer => { if (answer.key !== undefined) remember(KEY, answer.key); return answer })
   newSession = work.catch(() => {})
   return work
 }
+export const nextStep = ({ next, ticket }: Started): NextStep | null => (next && ticket !== undefined ? { next, ticket } : null)
+const isSignIn = (path: string) => path.split('/')[1] === 'login'
 
 export async function api<T = { ok: true }>(path: string, method = 'GET', data?: unknown): Promise<T> {
   for (let key = recall(KEY); ;) {
     try { return await ask<T>(path, method, data, key) } catch (e) {
       const { status } = e as ApiError
-      if (status === 401 && path !== '/login') {
+      if (status === 401 && !isSignIn(path)) {
         if (path !== '/me/password') await newSession
         // Sent with a session that a new password has ended since, here or in another tab. The server did nothing, so it can be sent again.
         const now = recall(KEY)
@@ -47,7 +54,7 @@ export async function api<T = { ok: true }>(path: string, method = 'GET', data?:
         remember(KEY, null)
       }
       // Everybody may ask for themselves, so a 403 to that means that the owner has disabled the person.
-      if ((status === 401 && path !== '/login') || (status === 403 && path === '/me')) window.dispatchEvent(new Event('signed-out'))
+      if ((status === 401 && !isSignIn(path)) || (status === 403 && path === '/me')) window.dispatchEvent(new Event('signed-out'))
       throw e
     }
   }

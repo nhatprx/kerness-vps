@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { api } from '../lib.ts'
 import type { CloudflareState } from '../types.ts'
 import { Button, buttonClass } from '../ui/Button.tsx'
@@ -10,14 +10,36 @@ import { useAction, useWhileShown } from '../ui/useAction.ts'
 
 /** The only address that Cloudflare sends a browser back to. */
 const RETURN_HOST = 'localhost:8787'
-export const RETURN_TO = `http://${RETURN_HOST}/cloudflare`
+const RETURN_TO = `http://${RETURN_HOST}/cloudflare`
 const CLIENTS_PAGE = 'https://dash.cloudflare.com/?to=/:account/oauth-clients'
 
 type Way = 'sign-in' | 'token' | { url: string }
-interface Props { state: CloudflareState; onConnected: (state: CloudflareState) => Promise<void>; onChanged: () => Promise<void>; onCancel?: () => void }
+interface Props { state: CloudflareState; onConnected: (state: CloudflareState) => Promise<void>; onChanged: () => Promise<void>; onCancel?: () => void; cancelName?: string }
+
+/** What Cloudflare sent the browser back with, once. It must not stay in the address, where it would be sent again. */
+function takeAnswer(): string | null {
+  const answer = /^#cloudflare\/return\?(.+)$/.exec(location.hash)?.[1]
+  if (!answer) return null
+  history.replaceState(null, '', '#cloudflare')
+  return `${RETURN_TO}?${answer}`
+}
+
+/** Finishes the sign-in when Cloudflare has just sent the owner back. `failure` is why that did not connect. */
+export function useReturn(onConnected: (state: CloudflareState) => Promise<void>) {
+  const [isFinishing, setIsFinishing] = useState(false)
+  const [failure, setFailure] = useState('')
+  useEffect(() => {
+    const answer = takeAnswer()
+    if (!answer) return
+    setIsFinishing(true)
+    api<CloudflareState>('/cloudflare/finish', 'POST', { address: answer })
+      .then(onConnected, (e: Error) => { setFailure(e.message) }).finally(() => setIsFinishing(false))
+  }, [])
+  return { isFinishing, failure, setFailure }
+}
 
 /** All ways to connect: signing in at Cloudflare, here or by pasting the address of the last page, and an API token. */
-export function ConnectPanel({ state, onConnected, onChanged, onCancel }: Props) {
+export function ConnectPanel({ state, onConnected, onChanged, onCancel, cancelName = 'Cancel' }: Props) {
   const { canSignIn, ownClient, tokenPage, userTokenPage } = state
   const [chosen, setChosen] = useState<Way | null>(null)
   const [isChangingClient, setIsChangingClient] = useState(false)
@@ -37,7 +59,7 @@ export function ConnectPanel({ state, onConnected, onChanged, onCancel }: Props)
   const saveToken = () => run(async () => onConnected(await api<CloudflareState>('/cloudflare/token', 'POST', { token: token.trim() })))
 
   const client = <Button disabled={isPending} onClick={() => setIsChangingClient(true)}>{ownClient ? 'Change OAuth client' : 'Use your own OAuth client'}</Button>
-  const cancel = onCancel && <Button disabled={isPending} onClick={onCancel}>Cancel</Button>
+  const cancel = onCancel && <Button disabled={isPending} onClick={onCancel}>{cancelName}</Button>
   const back = canSignIn && <Button disabled={isPending} onClick={() => setChosen(null)}>Back</Button>
   const submit = <Button type="submit" look="primary" disabled={isPending} className="min-w-20">Connect</Button>
   return (

@@ -3,7 +3,7 @@ import { expect, test } from 'vitest'
 import { ProjectsPage } from '../src/pages/ProjectsPage.tsx'
 import { SettingsPage } from '../src/pages/SettingsPage.tsx'
 import { ToastProvider } from '../src/ui/toast.tsx'
-import { answers, member, owner, settings } from './samples.ts'
+import { answers, developer, member, owner, ownProjects, projects, settings } from './samples.ts'
 import { refuse, serve } from './server.ts'
 
 // Only fields, because the bars in the table have a label too.
@@ -58,8 +58,8 @@ test('settings out of range do not leave the browser', async () => {
   expect(saved()).toEqual([])
 })
 
-async function openProjects(me = owner) {
-  const requests = serve({ ...answers, 'POST /projects': { ok: true }, 'DELETE /projects/blog': { ok: true } })
+async function openProjects(me = owner, list = projects) {
+  const requests = serve({ ...answers, 'GET /projects': list, 'POST /projects': { ok: true }, 'DELETE /projects/blog': { ok: true } })
   render(<ToastProvider><ProjectsPage me={me} /></ToastProvider>)
   await screen.findByRole('table', { name: 'Project' })
   const row = (name: string) => within(screen.getAllByRole('row').find(one => one.textContent.startsWith(name))!)
@@ -75,7 +75,7 @@ test('a project is created with a good and free name only', async () => {
   await screen.findByText(/^The name must start/)
   type('Name', 'shop')
   create()
-  await screen.findByText('A project named shop already exists.')
+  await screen.findByText('A project named shop already exists. shop-2 is free.')
   expect(sent()).toEqual([])
   type('Name', 'shop-2')
   type('Operating system', 'debian/13')
@@ -95,7 +95,7 @@ test('a project is deleted only after its name is typed', async () => {
 })
 
 test('members are offered what their right allows', async () => {
-  const { actions } = await openProjects(member)
+  const { actions } = await openProjects(member, { ...projects, projects: projects.projects.map(one => ({ ...one, canPublish: false })) })
   expect(actions('shop')).toEqual(['Terminal', 'Restart', 'Stop'])
   expect(actions('blog')).toEqual([])
   expect(screen.queryByRole('button', { name: 'Create project' })).toBeNull()
@@ -103,7 +103,32 @@ test('members are offered what their right allows', async () => {
 
 test('the owner is offered everything, but nothing while a project is busy', async () => {
   const { actions } = await openProjects()
-  expect(actions('shop')).toEqual(['Terminal', 'Change resources', 'Domains', 'Stop using Agent Pool', 'Restart', 'Stop', 'Delete'])
-  expect(actions('blog')).toEqual(['Change resources', 'Domains', 'Start', 'Delete'])
+  expect(actions('shop')).toEqual(['Terminal', 'Publish', 'Change resources', 'Domains', 'Stop using Agent Pool', 'Restart', 'Stop', 'Delete'])
+  expect(actions('blog')).toEqual(['Publish', 'Change resources', 'Domains', 'Start', 'Delete'])
   expect(actions('new')).toEqual([])
+})
+
+test('a developer changes and deletes only their own projects, within what is left', async () => {
+  const { actions, row, sent } = await openProjects(developer, ownProjects)
+  expect(actions('api')).toEqual(['Terminal', 'Publish', 'Change resources', 'Restart', 'Stop', 'Delete'])
+  expect(actions('shop')).toEqual(['Publish', 'Start'])
+  within(screen.getByLabelText('What you may use')).getByText('1 / 3')
+  // The own limit of the project counts as free for itself.
+  fireEvent.click(row('api').getByRole('button', { name: 'Change resources' }))
+  expect(screen.getByLabelText<HTMLInputElement>('CPU', { selector: 'input' }).max).toBe('4')
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Create project' }))
+  type('Name', 'web')
+  type('CPU', '4')
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+  expect(sent()).toEqual([])
+  type('CPU', '3')
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+  await waitFor(() => expect(sent()).toMatchObject([{ body: { name: 'web', limits: { cpu: 3, memoryGB: 2, diskGB: 20 } } }]))
+})
+
+test('a developer who has used everything is told, and cannot create', async () => {
+  await openProjects({ ...developer, limits: { projects: 3, cpu: 1, memoryGB: 4, diskGB: 60 } }, ownProjects)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Create project' }).disabled).toBe(true)
+  screen.getByText(/^You have used what you were given/)
 })

@@ -205,3 +205,10 @@ func TestFileIn(t *testing.T) {
 		}
 	}
 }
+
+func TestTheLastPageNamesTheNextStep(t *testing.T) {
+	rows := useIt("vps")
+	if last := rows[len(rows)-1]; last.Name != "Next step" || !strings.Contains(last.Text, "give your VPS an address") {
+		t.Errorf("%+v", last)
+	}
+}

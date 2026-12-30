@@ -9,6 +9,7 @@ import { LabelledField, LabelledSelect } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
 import { useToast } from '../ui/toast.tsx'
 import { useAction, useCopy, useWhileShown } from '../ui/useAction.ts'
+import { otherName, type Given } from './Publish.tsx'
 
 /** Where the tools put their result unless told otherwise. */
 const KINDS = [
@@ -51,14 +52,20 @@ export function SiteModal({ site, onSaved, onClose }: Props) {
     if (found) set({ command: found.command, output: found.output, singlePage: found.singlePage })
   }
   const submit = async () => {
-    const wanted = { ...config, repository: repositoryOf(config.repository), branch: config.branch.trim(), command: config.command.trim(), output: outputOf(config.output) }
+    const typed = { ...config, repository: repositoryOf(config.repository), branch: config.branch.trim(), command: config.command.trim(), output: outputOf(config.output) }
     const names = env.map(({ name }) => name.trim())
-    if (!PROJECT_NAME.test(wanted.name)) return toast('The name must start with a lowercase letter, use only lowercase letters, digits and hyphens, and not end with a hyphen.', true)
+    if (!PROJECT_NAME.test(typed.name)) return toast('The name must start with a lowercase letter, use only lowercase letters, digits and hyphens, and not end with a hyphen.', true)
     if (new Set(names).size < names.length) return toast('Two variables have the same name.', true)
-    const body = { ...wanted, env: Object.fromEntries(env.map(({ name, value }) => [name.trim(), value])) }
-    const isDone = await run(() => site ? api(`/sites/${site.name}`, 'PUT', body) : api('/sites', 'POST', body), site ? `${site.name} is saved` : undefined)
+    const body = { ...typed, env: Object.fromEntries(env.map(({ name, value }) => [name.trim(), value])) }
+    const isDone = await run(async () => {
+      if (site) return api(`/sites/${site.name}`, 'PUT', body)
+      // The site is there also when its address is not.
+      const { address = '', wanted = '', problem } = await api<Partial<Given> & { problem?: string }>('/sites', 'POST', body)
+      if (problem) toast(`${typed.name} is added, but has no address yet: ${problem}`, true)
+      else if (address !== wanted) toast(otherName({ address, wanted }))
+    }, site ? `${site.name} is saved` : undefined)
     if (!isDone) return
-    await onSaved(wanted.name)
+    await onSaved(typed.name)
     close()
   }
   return (

@@ -21,9 +21,11 @@ import type { Me, Snapshot } from '../types.ts'
 import { IconButton } from '../ui/IconButton.tsx'
 import { Loading, Notice } from '../ui/Notice.tsx'
 import type { Tone } from '../ui/Status.tsx'
+import { FirstRun } from './FirstRun.tsx'
 import { PasswordModal } from './Password.tsx'
 import { useRoute, type Route } from './routes.ts'
 import { Sidebar } from './Sidebar.tsx'
+import { useFirstRun } from './useFirstRun.ts'
 import { useLive } from './useLive.ts'
 import { usePool } from './usePool.ts'
 
@@ -44,11 +46,12 @@ function pageOf({ page, project, site }: Route, snap: Snapshot, me: Me, hasPool:
     case 'terminal': return <TerminalPage key={project} project={project} />
     case 'docker': return <DockerPage />
     case 'services': return <ServicesPage />
-    case 'pool': return <PoolPage />
+    // Its page is a frame, which is only there on connected devices.
+    case 'pool': return me.door ? <Notice tone="info">Agent Pool opens only on your connected devices, at http://localhost:8787.</Notice> : <PoolPage />
     case 'people': return <PeoplePage />
     case 'devices': return <DevicesPage />
     case 'events': return <EventsPage lastEventId={snap.lastEvent?.id} />
-    case 'cloudflare': return <CloudflarePage />
+    case 'cloudflare': return <CloudflarePage isAtDoor={me.door === 'owner'} />
     case 'settings': return <SettingsPage />
   }
 }
@@ -61,10 +64,13 @@ export const Shell = ({ me, onSignOut }: ShellProps) => (me.isOwner ? <OwnersShe
 function OwnersShell({ me, onSignOut }: ShellProps) {
   const route = useRoute(true)
   const { snap, isOnline } = useLive()
-  const { hasPool, isInMenu } = usePool()
+  const pool = usePool()
+  const { hasPool, isInMenu } = me.door ? { hasPool: false, isInMenu: false } : pool
+  const firstRun = useFirstRun(me)
+  if (firstRun.isShown) return <FirstRun onClose={firstRun.close} />
   return (
     <Frame me={me} route={route} vpsName={snap?.vmName ?? 'VPS Control'} status={statusOf(snap, isOnline)} isOnline={isOnline} hasPool={isInMenu} newVersion={snap?.newVersion} onSignOut={onSignOut}>
-      {snap ? pageOf(route, snap, me, hasPool) : <Loading error={null} />}
+      {snap && firstRun.isShown !== null ? pageOf(route, snap, me, hasPool) : <Loading error={null} />}
     </Frame>
   )
 }
@@ -121,7 +127,7 @@ function Frame({ me, route: { page, project, site }, vpsName, status, isOnline, 
         </main>
       </div>
       {/* Not in the sidebar, which can get hidden when the window changes: an open modal in there would block the page unseen. */}
-      {isChanging && <PasswordModal onClose={() => setIsChanging(false)} />}
+      {isChanging && <PasswordModal me={me} onClose={() => setIsChanging(false)} />}
     </div>
   )
 }

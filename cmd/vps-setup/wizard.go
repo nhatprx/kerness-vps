@@ -124,5 +124,6 @@ func useIt(typed string) []terminal.Row {
 		{Name: "From now on", Text: "Open a new terminal and type: " + typed},
 		{Name: "With the computer", Text: "It stays off until you run: " + typed + " start"},
 		{Name: "Mac or phone", Text: "On the page Devices, press Add device."},
+		{Name: "Next step", Text: "In the dashboard, give your VPS an address, such as vps.example.com."},
 	}
 }

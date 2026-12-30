@@ -1107,11 +1107,15 @@ func (h host) connect(ctx context.Context, keyFile string) (isDone bool, err err
 			return true, err
 		}
 	}
+	args := []string{"connect"}
+	if keyFile != "" { // only the key was asked for, so a newer VPS Connect stays
+		args = append(args, "--keep-newer")
+	}
 	const connecting = "Connect this computer to the VPS"
 	steps := h.screen.Steps(connecting)
 	defer steps.End()
 	return true, steps.Run(connecting, func(*terminal.Step) error {
-		said, code, err := h.connectAs(ctx, *owner, key, deviceKey, "connect", "--keep-newer")
+		said, code, err := h.connectAs(ctx, *owner, key, deviceKey, args...)
 		if err == nil && code != exitDone {
 			err = errors.New(lastLines(said, 5))
 		}

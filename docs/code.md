@@ -62,6 +62,14 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - To back up another folder, add a `Folder` in `cmd/vps-control/main.go`.
 - `vps-control-pool.service` may not make links. The dashboard connects to its sockets, and has the rights for Docker and Incus.
 
+**Several VPSs on one host**
+
+- `vps` is the main one, and the programs on the host are for it. Only this one has a VPS Agent, so no other VPS can change anything on the host.
+- `add NAME` changes no program: the installed ones have the same version as `vps-setup`, or it refuses.
+- A new file or folder of setup next to those of the VPSs needs its name in `ownNames` or `ownStarts` in `cmd/vps-setup/machine.go`.
+- The host writes down the public key of each VPS (Windows: `Key of NAME` in the registry, Linux: `/etc/vps-host/NAME.pub`). By it, `open` and `delete` find the right key file of VPS Connect.
+- On Linux, all VPSs run as the user `vps-host`.
+
 **Between versions**
 
 - `internal/update/health.go`, `vps-connect try KEY_FILE` and the messages in `internal/host` are contracts between an old and a new version. Fields of messages are only ever added.

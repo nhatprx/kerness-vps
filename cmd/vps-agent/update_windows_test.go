@@ -1,14 +1,121 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
+	"golang.org/x/sys/windows"
+
 	"vps-control/internal/agent"
+	"vps-control/internal/host"
+	"vps-control/internal/hostupdate"
 	"vps-control/internal/tunnel"
 )
+
+// The service itself is tried in cmd/vps-setup, which registers it.
+func TestWithoutAnUpdater(t *testing.T) {
+	u := &updater{service: "vps-control-test-that-nobody-has", folder: t.TempDir()}
+	if last, isReady := u.Status(); last != nil || isReady {
+		t.Errorf("%+v, %v", last, isReady)
+	}
+	if err := u.Start(t.Context()); !errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		t.Error(err)
+	}
+}
+
+func TestStatusOfTheUpdater(t *testing.T) {
+	u := &updater{service: "vps-control-test-that-nobody-has", folder: t.TempDir()}
+	path := filepath.Join(u.folder, hostupdate.StatusFile)
+	write(t, path, `{"stage":"undone","version":"1.1.0","from":"1.0.0","error":"The installation failed","at":1767052800000}`)
+	want := host.UpdateStatus{Stage: "undone", Version: "1.1.0", From: "1.0.0", Error: "The installation failed", At: 1767052800000}
+	first, _ := u.Status()
+	if first == nil || *first != want {
+		t.Fatalf("%+v", first)
+	}
+	first.Stage = "changed by somebody" // each answer is a new one
+	write(t, path, `{"stage":"un`)
+	var all sync.WaitGroup
+	for range 8 {
+		all.Go(func() {
+			if last, _ := u.Status(); last == nil || *last != want {
+				t.Errorf("while the file is being replaced: %+v", last)
+			}
+		})
+	}
+	all.Wait()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if last, _ := u.Status(); last != nil { // somebody has installed everything by hand
+		t.Errorf("%+v", last)
+	}
+}
+
+func TestReplaceWith(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, scriptFile)
+	for _, content := range []string{"first", "second"} { // it makes it, and then replaces it
+		if err := replaceWith(path, []byte(content)); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != content {
+			t.Errorf("%q, %v", got, err)
+		}
+	}
+	write(t, filepath.Join(dir, temporary+"123"), "half of a file")
+	write(t, filepath.Join(dir, keyFile), "a key")
+	if err := os.MkdirAll(filepath.Join(dir, temporary+"456", "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	removeLeftovers(dir)
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 2 {
+		t.Errorf("%v, %v", entries, err)
+	}
+}
+
+// An update must not ask Hyper-V, or choose limits again.
+func TestSavedSettings(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := savedSettings(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Error(err)
+	}
+	write(t, filepath.Join(dir, settingsFile), `{"vmName":"vps","limitCPU":3,"limitMemoryGB":5}`)
+	if got, err := savedSettings(dir); err != nil || got != (agent.Settings{VMName: "vps", LimitCPU: 3, LimitMemoryGB: 5}) {
+		t.Errorf("%+v, %v", got, err)
+	}
+	write(t, filepath.Join(dir, settingsFile), `{`)
+	if _, err := savedSettings(dir); err == nil {
+		t.Error("took a damaged file")
+	}
+}
+
+func TestLogStaysShort(t *testing.T) {
+	path := filepath.Join(t.TempDir(), logFile)
+	if _, err := openLog(path); !errors.Is(err, fs.ErrNotExist) { // the installer makes it, with its rights
+		t.Error(err)
+	}
+	for size, want := range map[int]string{3: "xxxnew", 2 << 20: "new"} {
+		write(t, path, strings.Repeat("x", size))
+		file, err := openLog(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = file.WriteString("new")
+		if err := errors.Join(err, file.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Errorf("%d bytes, %v; want %d", len(got), err, len(want))
+		}
+	}
+}
 
 // The page Host must accept what the VPS has already, also after an update of an agent that saved a lower limit.
 func TestLimitsOnASmallPC(t *testing.T) {

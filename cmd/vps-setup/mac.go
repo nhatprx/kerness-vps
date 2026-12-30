@@ -133,7 +133,7 @@ func (m mac) memory() (int64, error) {
 
 func (m mac) limits(ctx context.Context) []terminal.Row {
 	rows := []terminal.Row{
-		{Name: "Preview", Text: "A VPS on a Mac is new, and few people have tried it. Keep a copy of what matters at another place."},
+		{Name: "Preview", Text: "A VPS on a Mac is new, and nobody has tried it on a real one yet, only automatic tests. Keep a copy of what matters at another place."},
 		{Name: "Sleep", Text: "This Mac stays awake for the VPS while it is plugged in. On its battery, or with its lid closed, it can still go to sleep, and the VPS with it."},
 	}
 	if said, err := m.run(ctx, "/usr/bin/fdesetup", "status"); err == nil && strings.Contains(said, "FileVault is On") {

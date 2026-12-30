@@ -22,7 +22,7 @@ Do not paste real keys, tokens, passwords, key files or addresses of your own se
 - **The dashboard listens on no port of the VPS,** only inside the WireGuard tunnel. Apps and containers there cannot reach it. SSH comes through the tunnel too, and takes keys only.
 - **Other programs at `localhost`** get the cookie of the dashboard, because browsers send it to every port. It is worth nothing alone: every request also needs a key that only the page of the dashboard has.
 - **The computer that runs the VPS** opens no port for its agent. The key of the agent does not open the dashboard. The agent changes one virtual machine, within limits that are set on that computer, even if the VPS is taken over. The VPS can ask for an update of the programs there, but not say which version, or from where.
-- **On a Linux host** the VPS reaches the internet and the home network, but not the computer that it runs on.
+- **On a host with Linux or macOS** the VPS reaches the internet and the home network, but not the computer that it runs on.
 - **Projects** cannot reach each other, the VPS or the home network. Sites are built in containers that are deleted afterwards.
 - **Public names** go through a Cloudflare Tunnel. `cloudflared` runs as a user without rights, and cannot reach the VPS or the home network.
 - **The connection to Cloudflare** is in a file that only the dashboard can read, and in no backup.
@@ -45,6 +45,7 @@ These are known, so they are not vulnerabilities by themselves.
 - **The owner's account is as strong as root.** The user `vps` has `sudo` without a password.
 - **Phones use plain HTTP inside the tunnel.** While WireGuard is off, `http://10.213.77.1` goes to the Wi-Fi that the phone is in, and whoever controls that can show a false sign-in page. The browser may keep that page and show it again later. If you signed in while WireGuard was off, delete the data of the browser for this address, sign in again, and change the password. Computers with `vps-connect` do not have this problem.
 - **Shared computers.** While `vps-connect` does not run, another person on the same computer could take its port and show a false sign-in page. Do not use it on a computer that you share with people you do not trust.
+- **On a Mac, the program that runs the VPS is root.** Whoever breaks out of the virtual machine through a hole in it has the whole Mac, with all VPSs on it. On Linux that program has a user without rights.
 - **Projects share the Linux kernel with the VPS.** That is a weaker wall than a virtual machine. Do not let strangers run code in a project.
 - **Incus comes from Ubuntu 26.04,** with version 6.0.5, which is behind the newest one. Projects have no access to its guest API, which closes one known way to use up the memory of the VPS (GHSA-23fc-ggg4-5r2r). Others, such as a project with very many network addresses, stay open.
 - **Your Cloudflare account** decides what visitors of your public names see. So does somebody who takes it over.

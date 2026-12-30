@@ -98,6 +98,7 @@ mac() {
   sudo find /Library /usr/local /private/etc /private/tmp /private/var "$HOME" -xdev \
     \( -path "$HOME/work" -o -path "$HOME/actions-runner" -o -path "/private$work" -o -path /private/var/db -o -name DiagnosticReports \) -prune \
     -o \( -iname '*vps*' -o -name '*vfkit*' \) -print 2>/dev/null | sed 's/^/file /' || true
+  sudo find /private/var/db -maxdepth 1 -name '*vps*' | sed 's/^/file /' # the lock of vps-setup
   dscl . -list /Users | sed 's/^/user /'
   dscl . -list /Groups | sed 's/^/group /'
   for domain in system "gui/$(id -u)"; do
@@ -421,6 +422,18 @@ is "The start of the first VPS, which shall not notice" "$(boot)" "$before"
 setup 0 status </dev/null
 is "The number of VPSs that run" "$(sudo pgrep "$($isMac && echo '^vfkit$' || echo '^qemu-')" | wc -l | tr -d ' ')" 2
 setup 1 add web </dev/null # there is one already
+within 60 isBack # the agent of the first one starts again when that gets another limit
+
+if ! $isMac; then # all have the same user, and only the unit keeps them apart
+  say "The second VPS sees nothing of the first one"
+  # A virtual machine that runs has shown that its service may use /dev/kvm.
+  process=$(systemctl show -p MainPID --value vps-machine@web)
+  for folder in /var/lib/vps-host /run/vps-host; do
+    is "What it sees in $folder" "$(sudo nsenter -t "$process" -m ls "$folder")" web
+    is "What is in $folder" "$(sudo ls "$folder" | grep -xE 'vps|web' | tr '\n' ' ')" "vps web "
+  done
+  is "The sandbox of its processes" "$(systemctl show -p PrivateUsers -p ProtectProc --value vps-machine@web | sort | tr '\n' ' ')" "invisible yes "
+fi
 
 say "Its dashboard opens, and that of the first one again"
 isSecond() { answers_page && sign_in && host '.connected | not'; } # only the first one has an agent

@@ -16,10 +16,13 @@ VPS Control makes a Linux server (a VPS) on your own computer at home, and gives
 |---|---|
 | **Windows** 10 or 11 Pro, with an Intel or AMD processor | A network cable to your router. Setup turns on Hyper-V, a part of Windows |
 | **Linux** with systemd | QEMU 7.2 or newer. Setup installs it with `apt` or `dnf`. Wi-Fi is fine |
+| **Mac** with macOS 14 or newer, as a **preview** | Setup downloads [vfkit](https://github.com/crc-org/vfkit), which runs the VPS. Wi-Fi is fine |
 
-Both need 8 GB of memory, 60 GB of free disk space, and virtualization turned on in the BIOS (Intel VT-x or AMD SVM). On Windows the space has to be on a built-in drive.
+All need 8 GB of memory and 60 GB of free disk space. Windows and Linux also need virtualization turned on in the BIOS (Intel VT-x or AMD SVM). On Windows the space has to be on a built-in drive.
 
-These **cannot** be the home of a VPS: Windows Home, Windows on Arm (setup refuses it), Linux inside Windows (WSL), and macOS, which comes later. A Mac can open the dashboard of a VPS on another computer.
+**The preview for a Mac:** nobody has tried it on a real Mac yet, only automatic tests. Do not keep the only copy of something there. The VPS keeps the Mac awake while it is plugged in. On its battery or with the lid closed, both can sleep. With FileVault, the VPS starts only after somebody has signed in.
+
+These **cannot** be the home of a VPS: Windows Home, Windows on Arm (setup refuses it), Linux inside Windows (WSL), and a Mac that is a virtual machine itself. Every Mac can open the dashboard of a VPS on another computer.
 
 ## Install
 
@@ -42,7 +45,7 @@ Installing the software takes 5 to 15 minutes. Then the dashboard opens at http:
 - Without Node.js: download the file that begins with `vps-setup` for your system from [Releases](https://github.com/nhatprx/vps-controller/releases/latest) and start it. Nothing checks its signature then.
 - Was setup cut off? Run the same command again. It offers to continue, or to remove everything.
 - Setup says that it did not make a folder called *VPS Control*? Somebody else may have put it there. Look into it, then rename or delete it, and try again. Do not delete it when it has the disk of a VPS that you still need.
-- Does another program on a Linux computer use UDP port 51820? Choose another port: `npx @nhatprx/vps-controller add --port 51821`
+- Does another program on a Linux computer or a Mac use UDP port 51820? Choose another port: `npx @nhatprx/vps-controller add --port 51821`
 
 ## Commands
 
@@ -53,7 +56,7 @@ Write each one after `npx @nhatprx/vps-controller`. Without a command, the progr
 | `status` | Shows how everything is |
 | `start`, `stop` | Turns the VPS on, or shuts it down. It also starts together with the computer |
 | `open` | Opens the dashboard |
-| `console` | Opens the screen of the VPS, for when the dashboard is broken. On Linux, Ctrl+] leaves it |
+| `console` | Opens the screen of the VPS, for when the dashboard is broken. On Linux and macOS, Ctrl+] leaves it |
 | `connect KEY_FILE.conf` | Opens the dashboard of a VPS on another computer |
 | `disconnect` | Undoes `connect`, and deletes the keys on this computer |
 | `update` | Puts the newest programs on this computer |
@@ -65,6 +68,20 @@ Write each one after `npx @nhatprx/vps-controller`. Without a command, the progr
 You have to type `delete` before anything is deleted. Then you are asked for the password of the dashboard, so that the VPS can take back its domains and its tunnel at Cloudflare. Press Enter to leave them there.
 
 At the end, `uninstall` says what you have to look at yourself, such as the port in your router and copies outside the VPS. On Windows, *Settings*, *Apps*, *VPS Control* does the same. Windows can still have something of VPS Control open, and then deletes it when it starts again: choose *Restart*, not *Shut down*. For the profile of its service account, one small task stays for that, and removes itself.
+
+## More than one VPS
+
+```sh
+npx @nhatprx/vps-controller add web
+```
+
+makes one more VPS with the name `web`, next to the first one. It has a dashboard, passwords and data of its own.
+
+- It always has 2 vCPU, 4 GB of memory and up to 40 GB of disk. The page *Host* works only for the first VPS.
+- The computer needs 8 GB of memory for each VPS, so 16 GB for two. The first one may then get less than before.
+- Each VPS has a UDP port of its own, the next free one after 51820. For access from outside, forward that one in the router too.
+- `open web` connects this computer to it, and `open vps` goes back to the first one.
+- `start`, `stop`, `console` and `delete` take the name as well. `uninstall` removes **all** of them.
 
 ## Connect a device
 
@@ -85,7 +102,7 @@ On Linux it runs while you are signed in. To keep it running on a server, use `l
 **Away from home,** do this before you make key files, because the address is written into them:
 
 1. Your internet provider has to give you a public IP address. If your router shows one between `100.64.x.x` and `100.127.x.x`, ask them to change it.
-2. In the router, forward **UDP port 51820** (or the one that you chose with `--port`), and always give the target the same address. With Windows, the target is the VPS, which has an address of its own in your network. With Linux, it is the computer. Setup shows the address at the end.
+2. In the router, forward **UDP port 51820** (or the one that you chose with `--port`), and always give the target the same address. With Windows, the target is the VPS, which has an address of its own in your network. With Linux or macOS, it is the computer. Setup shows the address at the end.
 3. Connect [Cloudflare](docs/dashboard.md#cloudflare), and turn on *Auto-update IP* on the page *Devices*. Or enter your public IP address there under *VPS address*.
 
 Computers learn a new address by themselves. In the WireGuard app you change the line `Endpoint` by hand.
@@ -138,7 +155,7 @@ sudo systemctl start vps-control
 ## Security
 
 - **Two locks:** the key file of a device, and the password of its person. The owner of the dashboard can do everything on the VPS, so use a strong password. *Sign out* ends every session on that device.
-- **One open port,** UDP 51820, which does not answer without a valid key.
+- **One open port for each VPS,** UDP 51820 for the first one, which does not answer without a valid key.
 - **Phones use plain HTTP inside the tunnel.** Never sign in while WireGuard is off: whoever controls the Wi-Fi could show you a false page and get your password. Turn on *On-Demand Activation* (iPhone, iPad) or *Always-on VPN* (Android, with *Block connections without VPN* off).
 - **Projects are separated, but not as strongly as real virtual machines.** Do not let strangers run code in one.
 - **Only the owner of this repository can release a version,** and every program checks the owner's signature before an update. So whoever takes over the owner's GitHub account can release one too.
@@ -153,7 +170,8 @@ There are automatic tests, but nobody has tried these things for real. Look here
 
 - **Windows:** setup of this version on a real PC. Only early versions were installed on one. Removing an early version from it worked completely.
 - **Linux:** setup on a real computer, Fedora and other systems with SELinux, and Linux on Arm.
-- **macOS:** `connect` on a real Mac. It was only tested on computers of GitHub.
+- **macOS:** everything on a real Mac, a VPS on it and `connect`. There were only automatic tests, on computers of GitHub and with a pretended Mac.
+- **Several VPSs** on one real computer, with any system.
 - **Updates** from a real release, of the VPS and of the programs around it.
 - **Cloudflare** with a real account: signing in, the tunnel, *Disconnect*.
 - **Copies** to Cloudflare R2 or Backblaze B2. They were tested with a small S3 server.

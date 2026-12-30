@@ -129,7 +129,7 @@ func TestDeletingTheirProject(t *testing.T) {
 	lan.expect(200, "POST", "/api/projects", newProject("app", 2, 3, 10))
 	lan.expect(400, "DELETE", "/api/projects/app", `{"confirm":"application"}`)
 	lan.expect(200, "DELETE", "/api/projects/app", `{"confirm":"app"}`)
-	if got := f.machine.recorded(); !slices.Equal(got[len(got)-2:], []string{"delete app\n", "remove domains of { app 0 false  false}\n"}) {
+	if got := f.machine.recorded(); !slices.Equal(got[len(got)-3:], []string{"delete app\n", "forget app app\n", "remove domains of { app 0 false  false}\n"}) {
 		t.Errorf("did %q", got)
 	}
 	if p, _ := f.server.Accounts.Find(id); len(p.Own)+len(p.Rights) != 0 || lan.me().Used.Projects != 0 {

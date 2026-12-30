@@ -42,7 +42,7 @@ func TestOnlyDoorsNeedTheGroup(t *testing.T) {
 	if err := f.Set(t.Context(), Domain{Name: "shop.example.com", Project: "shop", Port: 80}, false); err != nil || f.connector.doors != 0 {
 		t.Error(f.connector.doors, err)
 	}
-	if err := f.SetBase(t.Context(), "example.com", nil, false); err != nil || f.connector.doors == 0 {
+	if err := f.SetBase(t.Context(), "example.com", map[string]string{OwnerDoor: "home", DevDoor: "team"}, false); err != nil || f.connector.doors == 0 {
 		t.Error(f.connector.doors, err)
 	}
 }

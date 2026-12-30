@@ -235,3 +235,49 @@ func TestRestoreAddsTheMissingAndKeepsTheRest(t *testing.T) {
 		t.Errorf("a second owner: %+v", got)
 	}
 }
+
+func TestOwnProjects(t *testing.T) {
+	m, store, _ := newManager(t)
+	lan, _ := add(t, m, "lan")
+	minh, _ := add(t, m, "minh")
+	for id, project := range map[string]string{lan.ID: "app", minh.ID: "web"} {
+		if err := errors.Join(m.SetLimits(id, Limits{1, 2, 3, 4}), m.Give(id, project), m.change(id, func(a *account) { a.Temporary = time.Time{} })); err != nil {
+			t.Fatal(err)
+		}
+	}
+	find := func(m *Manager, id string) Person { p, _ := m.Find(id); return p }
+	if p := find(m, lan.ID); !p.Owns("app") || p.Owns("web") || !p.IsDeveloper() || !p.May(Manage, "app") {
+		t.Errorf("%+v", p)
+	}
+	if err := m.SetLimits(lan.ID, Limits{DiskGB: -1}); !errors.Is(err, ErrBadLimits) {
+		t.Errorf("negative limits: %v", err)
+	}
+	if err := errors.Join(m.SetDisabled(lan.ID, true)); err != nil || find(m, lan.ID).Owns("app") || find(m, lan.ID).IsDeveloper() {
+		t.Errorf("a disabled person still has something: %v", err)
+	}
+
+	// A backup does not make a project belong to two people.
+	fresh, _, _ := newManager(t)
+	now, _ := add(t, fresh, "now")
+	if err := errors.Join(fresh.Give(now.ID, "app"), fresh.Restore(store)); err != nil {
+		t.Fatal(err)
+	}
+	if got := find(fresh, lan.ID).Own; len(got) != 0 {
+		t.Errorf("lan came back with %v", got)
+	}
+	if got := find(fresh, minh.ID); !got.Owns("web") || got.Limits != (Limits{1, 2, 3, 4}) {
+		t.Errorf("minh came back as %+v", got)
+	}
+
+	// Version 1.0 knows neither limits nor own projects. What it writes takes them away, and never gives anything.
+	var old []struct {
+		ID, Name, PasswordHash string
+		Rights                 map[string]Right
+	}
+	if err := store.People(&old); err != nil || old[0].Rights["app"] != Manage {
+		t.Fatalf("read by the old version: %+v, %v", old, err)
+	}
+	if err := m.ForgetProject("app"); err != nil || len(find(m, lan.ID).Own)+len(find(m, lan.ID).Rights) != 0 {
+		t.Errorf("a deleted project is still there: %+v, %v", find(m, lan.ID), err)
+	}
+}

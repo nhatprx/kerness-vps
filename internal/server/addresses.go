@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -18,6 +19,7 @@ import (
 type Doors interface {
 	Base() string
 	DoorName(kind string) string // "" while it is off
+	Taken() []domains.Domain     // also what is kept for a door that is off
 	Doors() []domains.Door
 	SetBase(ctx context.Context, base string, labels map[string]string, takeOver bool) error
 	SetDoor(ctx context.Context, kind string, isOn, takeOver bool) error
@@ -130,14 +132,23 @@ func (s *server) setBase(_ http.ResponseWriter, r *http.Request) (any, error) {
 	base := plain(in.Domain)
 	labels := map[string]string{domains.OwnerDoor: plain(in.VPS), domains.DevDoor: plain(in.Dev)}
 	err := s.logged(r, "Set the main domain to "+base, func(ctx context.Context) error {
-		return s.Domains.SetBase(ctx, base, labels, in.TakeOver)
+		if err := s.Domains.SetBase(ctx, base, labels, in.TakeOver); err != nil {
+			return err
+		}
+		return s.moveAddresses(ctx)
 	})
 	s.requests.checkAgain() // a door may have another name now
 	return nil, err
 }
 
 func (s *server) removeBase(_ http.ResponseWriter, r *http.Request) (any, error) {
-	err := s.logged(r, "Remove the main domain", s.Domains.RemoveBase)
+	err := s.logged(r, "Remove the main domain", func(ctx context.Context) error {
+		err := s.Domains.RemoveBase(ctx)
+		if s.Domains.Base() != "" {
+			return err
+		}
+		return errors.Join(err, s.moveAddresses(ctx)) // which takes the projects and sites off the internet
+	})
 	if s.Domains.Base() == "" {
 		s.closeDoors()
 	}

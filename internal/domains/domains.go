@@ -67,12 +67,14 @@ type Domain struct {
 	Site    string `json:"site,omitempty"`
 	Pool    bool   `json:"pool,omitempty"`
 	Door    string `json:"door,omitempty"`
+	// Automatic is set for a name that was not typed, see automatic.go.
+	Automatic Automatic `json:"automatic,omitempty"`
 }
 
 // target is what the name leads to. Only a comparison of all of it keeps the names of one thing apart from those of
 // another, such as a site and a project that are both called shop.
 func (d Domain) target() Domain {
-	d.Name, d.Port = "", 0
+	d.Name, d.Port, d.Automatic = "", 0, ""
 	return d
 }
 
@@ -365,6 +367,11 @@ func refuse(format string, args ...any) error {
 func (m *Manager) Set(ctx context.Context, d Domain, takeOver bool) error {
 	m.busy.Lock()
 	defer m.busy.Unlock()
+	return m.set(ctx, d, takeOver)
+}
+
+// set needs busy.
+func (m *Manager) set(ctx context.Context, d Domain, takeOver bool) error {
 	before, next := m.current(), m.current()
 	if err := cloudflare.CheckName(d.Name); err != nil {
 		return err

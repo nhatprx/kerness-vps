@@ -43,6 +43,9 @@ type Person struct {
 	Name     string           `json:"name"`
 	Disabled bool             `json:"disabled,omitempty"`
 	Rights   map[string]Right `json:"rights,omitempty"` // by project; replaced as a whole, never changed in place
+	// Limits are for the projects that the person makes, and Own names those. An own project is in Rights too.
+	Limits Limits   `json:"limits,omitzero"`
+	Own    []string `json:"own,omitempty"` // replaced as a whole too
 	// Temporary is when the password that the owner passed on ends. It is zero once the person has chosen their own.
 	Temporary time.Time `json:"temporary,omitzero"`
 	CreatedAt time.Time `json:"createdAt,omitzero"`
@@ -229,6 +232,9 @@ func (m *Manager) Restore(backup Store) error {
 	for _, a := range old {
 		isTaken := a.Name == Owner || slices.ContainsFunc(next, func(b account) bool { return a.ID == b.ID || a.Name == b.Name })
 		if !isTaken && strings.HasPrefix(a.ID, "m-") && validName.MatchString(a.Name) && len(next) < maxMembers {
+			a.Own = slices.DeleteFunc(a.Own, func(project string) bool { // one project never has two owners
+				return slices.ContainsFunc(next, func(b account) bool { return slices.Contains(b.Own, project) })
+			})
 			next = append(next, a)
 		}
 	}
@@ -250,7 +256,18 @@ func (m *Manager) SetRights(id string, rights map[string]Right) error {
 			return ErrBadRight
 		}
 	}
-	return m.change(id, func(a *account) { a.Rights = maps.Clone(rights) })
+	p, _ := m.Find(id)
+	for _, project := range p.Own {
+		if right, isSet := rights[project]; isSet && right != Manage {
+			return ErrOwnProject
+		}
+	}
+	return m.change(id, func(a *account) {
+		a.Rights = maps.Clone(rights)
+		for _, project := range a.Own { // also one that was made while the owner had the page open
+			a.Rights = with(a.Rights, project)
+		}
+	})
 }
 
 // ForgetProject takes the rights on a project from everyone, so that a later one with the same name starts without them.
@@ -263,6 +280,7 @@ func (m *Manager) ForgetProject(project string) error {
 		if _, ok := a.Rights[project]; ok {
 			next[i].Rights = maps.Clone(a.Rights)
 			delete(next[i].Rights, project)
+			next[i].Own = without(a.Own, project)
 			changed = true
 		}
 	}

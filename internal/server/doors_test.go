@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -120,6 +121,9 @@ func (b *browser) request(method, path, body string) *http.Request {
 		r.AddCookie(c)
 	}
 	r.Header.Set(keyHeader, b.key)
+	if strings.HasPrefix(path, "/ws/") {
+		r.Header.Set("Sec-WebSocket-Protocol", socketProtocol+", "+keyProtocol+b.key)
+	}
 	return r
 }
 
@@ -663,5 +667,39 @@ func TestOpenSocketsEnd(t *testing.T) {
 				t.Error("it opens again")
 			}
 		})
+	}
+}
+
+// What a developer can do at the door is what they can do on a device, and nothing more.
+func TestDeveloperAtTheDoor(t *testing.T) {
+	f := newDoorFixture(t)
+	b, id, _ := f.newDeveloper("lan", stranger)
+	for _, r := range f.routes() {
+		if slices.Contains(openToMembers, r.pattern) {
+			continue
+		}
+		if w := b.send(r.method, r.path, "{}"); w.Code != 403 {
+			t.Errorf("%s at the door = %d %s", r.pattern, w.Code, w.Body)
+		}
+	}
+	f.do(200, "PUT", "/api/people/"+id+"/limits", `{"projects":2,"cpu":2,"memoryGB":2,"diskGB":10}`)
+	f.do(200, "PUT", "/api/addresses/base", `{"domain":"example.com","vps":"vps","dev":"home"}`)
+	b.expect(403, "GET", "/api/me", "") // the name is another one now
+	b.host = "home.example.com"
+	b.expect(200, "POST", "/api/projects", newProject("home", 1, 1, 5))
+	f.machine.moreProjects = append(f.machine.moreProjects, "home")
+	f.do(200, "PUT", "/api/addresses/doors/dev", `{"isOn":false}`)
+	if name, _ := domains.AddressOf(f.webs.Taken(), domains.Domain{Project: "home"}, "example.com", nil); name != "home-2.example.com" {
+		t.Errorf("a project would get the name of a door that is off: %s", name)
+	}
+	f.do(200, "PUT", "/api/projects/home/public/80", "")
+	f.do(200, "PUT", "/api/addresses/doors/dev", `{"isOn":true}`)
+	b.expect(401, "GET", "/api/me", "")
+	if got := f.names(); !slices.Equal(got, []string{"home-2.example.com", "home.example.com", "vps.example.com"}) {
+		t.Errorf("records: %v", got)
+	}
+	f.do(200, "DELETE", "/api/addresses/base", "")
+	if got := f.names(); len(got) != 0 {
+		t.Errorf("still on the internet without a main domain: %v", got)
 	}
 }

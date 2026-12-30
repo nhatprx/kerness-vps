@@ -85,6 +85,20 @@ func (m *Manager) DoorName(kind string) string {
 	return d.Name
 }
 
+// taken are all names that nothing else can get: also those of the doors while they are off.
+func (s settings) taken() []Domain {
+	list := s.Domains
+	for _, kind := range DoorKinds {
+		if _, isOn := s.door(kind); !isOn && s.Base != "" {
+			list = append(slices.Clip(list), Domain{Name: s.label(kind) + "." + s.Base, Door: kind})
+		}
+	}
+	return list
+}
+
+// Taken is for AddressOf.
+func (m *Manager) Taken() []Domain { return m.current().taken() }
+
 func (m *Manager) Doors() (list []Door) {
 	s := m.current()
 	for _, kind := range DoorKinds {

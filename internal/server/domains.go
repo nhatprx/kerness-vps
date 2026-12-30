@@ -18,6 +18,9 @@ type Domains interface {
 	Set(ctx context.Context, d domains.Domain, takeOver bool) error
 	Remove(ctx context.Context, d domains.Domain) error
 	RemoveAll(ctx context.Context, of domains.Domain) error
+	Publish(ctx context.Context, base string, of domains.Domain, others []string) (name, wanted string, err error)
+	Unpublish(ctx context.Context, of domains.Domain) error
+	MoveAutomatic(ctx context.Context, base string, others []string) error
 	Accepts(ctx context.Context, client cloudflare.Client, zones []cloudflare.Zone) error
 	Repair(ctx context.Context) error
 	Disconnect(ctx context.Context) (left []string, err error)

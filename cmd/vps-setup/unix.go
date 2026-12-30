@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -49,7 +51,7 @@ func newGuest(cache, unit string) guest {
 }
 
 var (
-	errNotYet = errors.New("This computer cannot have a VPS of its own yet. Today, only Windows with Hyper-V and Linux with KVM can.\n" +
+	errNotYet = errors.New("This computer cannot have a VPS of its own yet. Today, only Windows with Hyper-V, Linux with KVM and macOS can.\n" +
 		"To open the dashboard of a VPS that you have, use its key file:\n  " + npx + " connect KEY_FILE.conf")
 	errNone = errors.New("There is no VPS on this computer")
 )
@@ -105,9 +107,12 @@ func (g guest) status() []terminal.Row {
 
 func (g guest) open(address string) error { return exec.Command(browser(), address).Run() }
 
+// isMac only changes in the tests of what is in darwin.go, which also run on Linux.
+var isMac = runtime.GOOS == "darwin"
+
 func browser() string {
-	if runtime.GOOS == "darwin" {
-		return "open"
+	if isMac {
+		return "/usr/bin/open"
 	}
 	return "xdg-open"
 }
@@ -215,6 +220,37 @@ type person struct {
 	uid, gid   int
 }
 
+// withOwnHome leaves out accounts of the system, which share a folder that is not theirs, such as "/".
+func withOwnHome(root string, list []person) []person {
+	return slices.DeleteFunc(list, func(p person) bool {
+		var stat syscall.Stat_t
+		return syscall.Stat(filepath.Join(root, p.home), &stat) == nil && int(stat.Uid) != p.uid
+	})
+}
+
+// sudoUser is the number of who started sudo, or "" when root did it. sudo sets the number. A name could belong to somebody
+// else by now.
+func sudoUser() string {
+	id, err := strconv.ParseUint(os.Getenv("SUDO_UID"), 10, 32)
+	if os.Geteuid() != 0 || err != nil || id == 0 {
+		return ""
+	}
+	return strconv.FormatUint(id, 10)
+}
+
+// runProgram returns what a program says.
+func runProgram(ctx context.Context, program string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, program, args...)
+	cmd.Env = cleanEnvironment()
+	var said, problems bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &said, &problems
+	err := cmd.Run()
+	if err != nil {
+		err = fmt.Errorf("%s: %w %s", filepath.Base(program), err, lastLines(problems.String(), 5))
+	}
+	return said.String(), err
+}
+
 // system is what the parts below need from Linux or macOS.
 type system interface {
 	check(ctx context.Context) error // whether a VPS can run here
@@ -222,7 +258,8 @@ type system interface {
 	hypervisor(ctx context.Context) (program, firmware string, err error)
 	// install gets the hypervisor. With note it writes down what will be new, before that changes.
 	install(ctx context.Context, detail func(string), before computer, note func(add func(*computer)) error) error
-	missing() string // what install is going to do, for the owner
+	missing() string                           // what install is going to do, for the owner
+	limits(ctx context.Context) []terminal.Row // what the owner should know of this computer before he decides
 
 	prepare(ctx context.Context) error // accounts, services and folders. It may run again
 	ids(account string) (uid, gid int, err error)
@@ -368,7 +405,7 @@ func (h host) run(ctx context.Context, p plan) error {
 		if !f.hasHypervisor {
 			rows = append(rows, terminal.Row{Name: "Also", Text: h.system.missing()})
 		}
-		h.screen.Card("Ready", "", rows...)
+		h.screen.Card("Ready", "", append(rows, h.system.limits(ctx)...)...)
 		h.screen.Wait("Press Enter to install, or Ctrl+C to stop.")
 	}
 	p.Computer = f.address // the last one, if the first try was at another place
@@ -1059,7 +1096,7 @@ func (h host) update(ctx context.Context) error {
 
 // connectFolder is where VPS Connect of a person is.
 func connectFolder(home string) string {
-	if runtime.GOOS == "darwin" {
+	if isMac {
 		return filepath.Join(home, "Library", "Application Support", product)
 	}
 	return filepath.Join(home, ".config", product)
@@ -1163,6 +1200,9 @@ func lastLines(text string, most int) string {
 
 // cleanEnvironment keeps what somebody has set for himself away from programs with all rights.
 func cleanEnvironment() []string {
+	if isMac { // where others than root can write to /usr/local/bin
+		return []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C", "HOME=/var/root"}
+	}
 	return []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C", "HOME=/root", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1"}
 }
 

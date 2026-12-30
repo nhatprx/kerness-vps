@@ -27,9 +27,17 @@ func (h host) runService(ctx context.Context, now bool) error {
 	}
 	return hostupdate.Host{
 		Folder: h.updates, Work: h.workFolder(), Installed: release.Version,
-		Keep:    append(h.system.serviceFiles(), h.program("vps-agent"), h.program("vps-setup")),
-		Install: runNew, Restart: h.system.restartAgent,
+		Keep: h.keep(), Install: runNew, Restart: h.system.restartAgent,
 	}.Run(ctx, now)
+}
+
+// keep are the files that an update replaces.
+func (h host) keep() []string {
+	files := append(h.system.serviceFiles(), h.program("vps-agent"), h.program("vps-setup"))
+	if isMac { // a version can bring another vfkit with it
+		files = append(files, h.program(vfkitFile))
+	}
+	return files
 }
 
 // runNew lets the new version install itself. It returns only when nothing of that runs any more: the old files may be put

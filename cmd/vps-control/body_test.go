@@ -103,3 +103,25 @@ func TestASlowBodyThatGoesOnIsRead(t *testing.T) {
 		t.Error(size)
 	}
 }
+
+type deadlines struct {
+	*httptest.ResponseRecorder
+	count int
+}
+
+func (d *deadlines) SetReadDeadline(time.Time) error { d.count++; return nil }
+
+// A proxy can go on reading after the handler has returned. By then the connection may belong to the next request.
+func TestNoDeadlineAfterTheHandler(t *testing.T) {
+	var late io.Reader
+	w := &deadlines{ResponseRecorder: httptest.NewRecorder()}
+	r := httptest.NewRequest("POST", "/", strings.NewReader("some text"))
+	inTime(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { late = r.Body }), time.Minute).ServeHTTP(w, r)
+	before := w.count
+	if text, err := io.ReadAll(late); string(text) != "some text" || err != nil {
+		t.Errorf("%q, %v", text, err)
+	}
+	if before == 0 || w.count != before {
+		t.Errorf("%d deadlines during the handler, %d after it", before, w.count-before)
+	}
+}

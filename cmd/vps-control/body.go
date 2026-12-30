@@ -3,7 +3,7 @@ package main
 import (
 	"io"
 	"net/http"
-	"sync/atomic"
+	"sync"
 	"time"
 )
 
@@ -30,9 +30,7 @@ func inTime(next http.Handler, within time.Duration) http.Handler {
 		mine := r.WithContext(r.Context())
 		mine.Body = b
 		next.ServeHTTP(w, mine)
-		if !b.isOver.Load() { // the server reads some of the rest
-			_ = b.conn.SetReadDeadline(time.Now().Add(within))
-		}
+		b.wait(within, true) // the server reads some of the rest
 	})
 }
 
@@ -40,19 +38,33 @@ type body struct {
 	io.ReadCloser
 	conn   *http.ResponseController
 	left   time.Duration // only the time counts that somebody waits here, not what Agent Pool needs in between
-	isOver atomic.Bool   // it was read to the end, or did not come in time
+	mu     sync.Mutex
+	isOver bool // it was read to the end, did not come in time, or the handler has returned
+}
+
+// wait sets the deadline. After the last time the connection may already belong to the next request, and a proxy can
+// still read here.
+func (b *body) wait(d time.Duration, isLast bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.isOver {
+		_ = b.conn.SetReadDeadline(time.Now().Add(d))
+	}
+	b.isOver = b.isOver || isLast
 }
 
 func (b *body) Read(p []byte) (int, error) {
 	began := time.Now()
-	_ = b.conn.SetReadDeadline(began.Add(b.left))
+	b.wait(b.left, false)
 	size, err := b.ReadCloser.Read(p)
 	b.left += time.Duration(size)*time.Second/bodyRate - time.Since(began)
 	if err != nil {
-		b.isOver.Store(true)
-	}
-	if err == io.EOF {
-		_ = b.conn.SetReadDeadline(time.Time{})
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if err == io.EOF && !b.isOver {
+			_ = b.conn.SetReadDeadline(time.Time{})
+		}
+		b.isOver = true
 	}
 	return size, err
 }

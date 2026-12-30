@@ -44,8 +44,10 @@ async function startApp({ engine, busy, more } = {}) {
   const app = { child, dir, url: `http://127.0.0.1:${ui}`, said: () => said };
   app.events = () => (existsSync(log) ? readFileSync(log, 'utf8') : '');
   app.tunnels = () => [...app.events().matchAll(/tunnel (\d+)/g)].map(m => Number(m[1]));
-  app.ready = new Promise(r => { child.once('message', r); });
   app.ended = new Promise(r => { child.once('exit', (code, signal) => r({ code, signal })); });
+  // Another program can take the port first. Then the app ends, and never says that it is ready.
+  app.ready = Promise.race([once(child, 'message'), app.ended.then(() => { throw new Error(`It ended before it was ready: ${said}`); })]);
+  app.ready.catch(() => {});               // not every test waits for it
   return app;
 }
 

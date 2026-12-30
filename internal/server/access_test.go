@@ -466,6 +466,26 @@ func TestSessionFromAnOldPassword(t *testing.T) {
 	}
 }
 
+// Another program on this computer can lead the browser to its own port of localhost, and set a cookie there that comes first.
+func TestSecondCookieDoesNotLockOut(t *testing.T) {
+	s := newSessions(t.Context())
+	token, key := s.create(accounts.Person{ID: accounts.Owner}, "mac")
+	other, _ := s.create(accounts.Person{ID: accounts.Owner}, "mac")
+	for cookies, want := range map[string]bool{
+		"forged; " + cookieName + "=" + token:   true,
+		other + "; " + cookieName + "=" + token: true,
+		"forged; " + cookieName + "=" + other:   false, // the key belongs to another session
+		"forged":                                false,
+	} {
+		r := httptest.NewRequest("GET", "/api/snapshot", nil)
+		r.Header.Set("Cookie", cookieName+"="+cookies)
+		r.Header.Set(keyHeader, key)
+		if _, ok := s.find(r); ok != want {
+			t.Errorf("%s: %v, want %v", cookies, ok, want)
+		}
+	}
+}
+
 func TestOwnerCannotBeLockedOut(t *testing.T) {
 	f := newLoggedInServer(t)
 	for _, r := range [][3]string{

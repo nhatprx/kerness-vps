@@ -238,6 +238,8 @@ func (s *server) guard(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
+		// Otherwise Firefox lets a page that the frame of Agent Pool has opened lead the dashboard to a copy of the sign-in page.
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy", policy)
 		if r.Host != s.Network.Host() && r.Host != tunnel.LocalHost { // blocks DNS rebinding

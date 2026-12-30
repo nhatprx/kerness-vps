@@ -186,15 +186,18 @@ func (s *sessions) makeRoom(person string) {
 
 // find needs the cookie and the key of the same session.
 func (s *sessions) find(r *http.Request) (session, bool) {
-	cookie, err := r.Cookie(cookieName)
-	if err != nil {
-		return session{}, false
-	}
+	key := []byte(keyOf(r))
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	found, ok := s.live[cookie.Value]
-	isKey := subtle.ConstantTimeCompare([]byte(keyOf(r)), []byte(found.key)) == 1
-	return found, ok && isKey && found.ctx.Err() == nil
+	// A page on another port of localhost can add a cookie of the same name, which the browser may send first. It must not
+	// lock the owner out.
+	for _, cookie := range r.CookiesNamed(cookieName) {
+		found, ok := s.live[cookie.Value]
+		if ok && subtle.ConstantTimeCompare(key, []byte(found.key)) == 1 && found.ctx.Err() == nil {
+			return found, true
+		}
+	}
+	return session{}, false
 }
 
 func keyOf(r *http.Request) string {

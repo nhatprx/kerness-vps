@@ -948,6 +948,16 @@ func TestEvents(t *testing.T) {
 	f.expect(400, "GET", "/api/events?before=x", "")
 }
 
+// Without it, a page that Agent Pool opens can lead the tab of the dashboard away in Firefox.
+func TestOtherPagesCannotReachTheDashboard(t *testing.T) {
+	f := newServer(t)
+	for _, path := range []string{"/", "/api/snapshot"} {
+		if res, _ := f.send(f.request("GET", path, "")); res.Header.Get("Cross-Origin-Opener-Policy") != "same-origin" {
+			t.Errorf("%s: Cross-Origin-Opener-Policy = %q", path, res.Header.Get("Cross-Origin-Opener-Policy"))
+		}
+	}
+}
+
 func TestLocalhostOfConnectIsAllowed(t *testing.T) {
 	f := newServer(t)
 	req := f.request("GET", "/api/snapshot", "")

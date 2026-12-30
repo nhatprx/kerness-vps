@@ -875,10 +875,10 @@ func parsePeople(passwd string) (list []person) {
 		if len(fields) < 7 || !filepath.IsAbs(fields[5]) {
 			continue
 		}
-		uid, err1 := strconv.Atoi(fields[2])
-		gid, err2 := strconv.Atoi(fields[3])
+		uid, err1 := strconv.ParseUint(fields[2], 10, 32) // a larger number would become that of somebody else, or of root
+		gid, err2 := strconv.ParseUint(fields[3], 10, 32)
 		if err1 == nil && err2 == nil {
-			list = append(list, person{name: fields[0], home: filepath.Clean(fields[5]), uid: uid, gid: gid})
+			list = append(list, person{name: fields[0], home: filepath.Clean(fields[5]), uid: int(uid), gid: int(gid)})
 		}
 	}
 	return list

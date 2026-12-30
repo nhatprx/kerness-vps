@@ -923,3 +923,12 @@ func TestLinuxGuest(t *testing.T) {
 		t.Error("a VPS belongs to root")
 	}
 }
+
+func TestParsePeople(t *testing.T) {
+	const passwd = "root:x:0:0:root:/root:/bin/bash\nme:x:1000:1001:Me,,,:/home/me/:/bin/bash\n" +
+		"wraps:x:4294967296:1:it would become root:/home/wraps:/bin/sh\nminus:x:-1:1::/home/minus:/bin/sh\nshort:x:5:5\nnowhere:x:6:6:::/bin/sh\n"
+	want := []person{{name: "root", home: "/root"}, {name: "me", home: "/home/me", uid: 1000, gid: 1001}}
+	if got := parsePeople(passwd); !slices.Equal(got, want) {
+		t.Errorf("%+v", got)
+	}
+}

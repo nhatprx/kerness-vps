@@ -5,6 +5,7 @@
 - [Cloudflare](#cloudflare)
 - [The dashboard on the internet](#the-dashboard-on-the-internet)
 - [Projects](#projects)
+- [Apps from GitHub](#apps-from-github)
 - [Sites](#sites)
 - [Storage](#storage)
 - [Backups](#backups)
@@ -93,6 +94,46 @@ If you go back to version 1.0.x, the two names stay at Cloudflare and lead to an
 - *Unpublish*, or deleting the project, removes the address. If Cloudflare cannot be reached at that moment, the VPS goes on trying.
 - A new site is public at its automatic address at once.
 
+## Apps from GitHub
+
+A project can build and run an app from a repository. In its menu, choose *App and databases*, then *Connect a repository*. The VPS looks at the branch every minute, and builds and starts each new commit inside the project.
+
+1. The repository needs a `Dockerfile` or a `compose.yaml`. With a folder in the form, the VPS looks there.
+2. Enter the port of the app. An app with a Dockerfile also gets it in the variable `PORT`. A Compose file has to publish this port, for example `3000:80`.
+3. For a private repository, the dashboard makes a deploy key that can only read, and shows where to paste it.
+4. Publish the port under *Domains*, as for every project.
+
+The project gets Docker the first time, which takes a few minutes. Give it at least 2 GB of memory if it builds something large.
+
+**When a new version comes:**
+
+| | With a Dockerfile | With a Compose file |
+|---|---|---|
+| Change of version | Old and new one run next to each other. Visitors do not wait | The containers are made again. Visitors wait until the new ones answer |
+| The build fails | The old version goes on | The old version goes on |
+| No answer at the port within 90 seconds | The old version goes on | The old version is started again. Visitors wait until then |
+
+- The column *Visitors waited* says how long nobody got an answer. Any answer in HTTP counts, also an error.
+- The last five versions that worked are kept, and *Go back to this* starts one again. That does not change your database back. With *Deploy each push* on, the next push is deployed as usual.
+- Data that has to stay belongs into a volume. An app with a Dockerfile has one at `/data`. While versions change, the old and the new one use it at the same time for some seconds.
+- Nobody can read the values of variables in the dashboard again, and logs do not show them. A log cannot hide a value that the app has changed first, for example with Base64.
+- The ports 3466, 3900, 61001 and 61002 are taken.
+- Limits: no submodules, no Git LFS.
+
+**Databases:** *Add PostgreSQL*, *Add MySQL* or *Add Redis* starts one in the project, with a password of its own. Only this project can reach it. The app gets its address in a variable, and starts again for that:
+
+| Database | Variables |
+|---|---|
+| PostgreSQL | `POSTGRES_URL` and `DATABASE_URL` |
+| MySQL | `MYSQL_URL`, and `DATABASE_URL` when there is no PostgreSQL |
+| Redis | `REDIS_URL` |
+
+- A variable of the same name that you have set yourself wins.
+- Other containers in the project reach the databases in the Docker network `vps-app`, as `vps-postgres`, `vps-mysql` and `vps-redis`.
+- *Remove* in the menu of the app leaves volumes and databases. Deleting a database deletes its data. A snapshot of the project has both.
+
+**Whoever can push to the repository can run programs in this project,** as somebody with *Manage* can. So connect only repositories that you trust.
+
 ## Sites
 
 Static websites from GitHub: *Sites*, *Add site*. The VPS looks at the repository every minute, builds each new commit, and puts it online.
@@ -100,7 +141,7 @@ Static websites from GitHub: *Sites*, *Add site*. The VPS looks at the repositor
 - For a private repository, the dashboard makes a deploy key that can only read, and shows where to paste it.
 - When a build fails, visitors keep seeing the last version. The five newest ones are kept, and you can go back to one of them.
 - *Open preview* shows a site without a domain, on a computer that is connected with `connect`.
-- An app with a server, such as an API, belongs in a project.
+- An app with a server, such as an API, belongs in a project, see [Apps from GitHub](#apps-from-github).
 - Everybody can read variables that begin with `VITE_`, because they end up in the website.
 - Limits: Node.js 24, 15 minutes per build, 500 MB and 20,000 files per site, no submodules, no Git LFS.
 
@@ -136,6 +177,7 @@ Somebody who takes over the VPS could also delete the copies. The page shows the
 **After you have lost the computer:** install a new VPS. Set up the same bucket and folder with the password that you kept, and choose *Restore everything*. Projects, files, settings, people, sites and Agent Pool come back. You then make new key files for your devices, connect Cloudflare again, and turn Agent Pool on. Do this only when the old VPS is gone for good.
 
 - A running database is saved as if the power had gone out. PostgreSQL, MySQL and SQLite recover from that.
+- The settings and variables of an app from GitHub come back with the settings of the dashboard. Its versions and databases come back with the project.
 - Restoring the settings of the dashboard also takes domain names off the internet that the backup does not have.
 - Not in the backups: the connection to Cloudflare, built files of sites, Docker containers that run directly on the VPS, and the history of the charts.
 
@@ -173,7 +215,7 @@ Then press *Turn on*, and add your accounts.
 |---|---|
 | *No access* | Nothing. The project is not visible |
 | *View* | State, usage and domains |
-| *Manage* | Also start, stop, restart, and a terminal with all rights inside the project |
+| *Manage* | Also start, stop, restart, a terminal with all rights inside the project, and its app and databases |
 
 **Developers** make projects of their own. Give a person limits: how many projects, and how much CPU, memory and disk they can have together.
 

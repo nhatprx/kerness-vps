@@ -31,6 +31,7 @@ The host is the computer that runs the VPS, with Hyper-V on Windows and QEMU on 
 | `internal/cloudflare` | The connection to the Cloudflare account. `cloudflaretest` in it is a small Cloudflare for tests |
 | `internal/domains`, `internal/dyndns` | Domain names, also the automatic ones in `automatic.go`, and Auto-update IP |
 | `internal/sites`, `internal/siteserver`, `internal/deploykey` | Static sites, the server that shows them, and reading their repositories at GitHub |
+| `internal/apps`, `internal/buildlog` | Apps from GitHub and databases in projects, and the log of a build, also for sites. `app.sh` is what runs inside the project, one step at a time |
 | `internal/storage`, `internal/backups` | Storage, and backups with restic |
 | `internal/pool` | Agent Pool on and off, and the way to it |
 | `internal/update` | Updates the VPS, and goes back when they fail |
@@ -65,6 +66,7 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - `install.sh` runs on new and on existing VPSs, and has to work when it runs twice.
 - It pins `cloudflared`, Garage, restic and Node.js by version and SHA-256.
 - An update only restarts what has changed. So nothing in `vps-sites` and `agent-pool.tar` may name the version of a release, and a new `vps-sites` answers before the old one ends.
+- `app.sh` stays in a project as it was at the last deployment, for the start of the project. So a new version of it has to understand the file `live` of an old one.
 - To back up another folder, add a `Folder` in `cmd/vps-control/main.go`.
 - `vps-control-pool.service` may not make links. The dashboard connects to its sockets, and has the rights for Docker and Incus.
 
@@ -88,6 +90,7 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 
 - The dashboard has two doors to the internet, `internal/server/doors.go`. The socket tells which door a request came through, never a header or the name. Only there `CF-Connecting-IP` is believed, so nothing but `cloudflared` may get the group `vps-control-door`, and no kind of domain may lead to `/run/vps-control-door` but `Door`. Not even the web server for static sites has that group.
 - A handler that asks `s.caller` works only for devices. One for both asks `s.cameFrom`. What decides about a session has to be in `enter` or `mayUseDoor`: they run for every request, and again while one is answered. After a change of what they look at, call `checkAgain`.
+- `internal/apps` runs nothing from a repository on the VPS. Git reads it there, and all else is a step of `app.sh` in the project. What a step answers is not to be trusted, and a Compose file is only read by Docker in the project. Secrets go through its input, never as an argument.
 - Everything at a door says that Cloudflare must not cache it. Otherwise scripts would reach people who are not allowed.
 - `domains.Domain` without a known goal is dropped at the start. That is what a door is after an older version has saved the settings.
 - An order of the host counts by its signature, never because the agent brought it. The agent only sees the password as a hash, and can hold orders back, but not make them or use them twice.

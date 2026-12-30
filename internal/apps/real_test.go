@@ -10,25 +10,29 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"vps-control/internal/project"
 )
 
-// realMachine is a project, or a computer that is thrown away. APPS_MACHINE is the command that runs a program there,
-// for example "sudo incus exec NAME -T --".
-type realMachine []string
+// commands is a computer that is thrown away. APPS_MACHINE is what comes before a program that runs there, for example
+// "docker exec -i NAME", or "env" for this computer.
+type commands []string
 
-func (realMachine) IsRunning(context.Context, string) (bool, error) { return true, nil }
+func (commands) IsRunning(context.Context, string) (bool, error) { return true, nil }
 
-func (r realMachine) Run(ctx context.Context, _ string, in io.Reader, out, log io.Writer, command ...string) error {
+func (r commands) Run(ctx context.Context, _ string, in io.Reader, out, log io.Writer, command ...string) error {
 	all := append(append([]string{}, r...), command...)
 	cmd := exec.CommandContext(ctx, all[0], all[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = in, out, log, 5*time.Second
 	return cmd.Run()
 }
 
+type realMachine struct{ Machine }
+
 func (r realMachine) sh(t *testing.T, script string) string {
 	t.Helper()
 	var out, log strings.Builder
-	if err := r.Run(t.Context(), "", nil, &out, &log, "sh", "-c", script); err != nil {
+	if err := r.Run(t.Context(), "shop", nil, &out, &log, "sh", "-c", script); err != nil {
 		t.Fatalf("%s: %v\n%s%s", script, err, out.String(), log.String())
 	}
 	return strings.TrimSpace(out.String())
@@ -46,17 +50,17 @@ func (v visits) String() string {
 
 // visit asks the app all the time, until stop.
 func (r realMachine) visit(t *testing.T) (stop func() visits) {
-	ctx, cancel := context.WithCancel(t.Context())
+	r.sh(t, "rm -f /tmp/enough")
 	var out strings.Builder
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = r.Run(ctx, "", nil, &out, nil, "timeout", "600", "sh", "-c", `while :; do s=$(curl -s -m 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/); echo "$(date +%s%3N) $s"; sleep 0.02; done`)
+		_ = r.Run(t.Context(), "shop", nil, &out, nil, "timeout", "600", "sh", "-c", `while [ ! -f /tmp/enough ]; do s=$(curl -s -m 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/); echo "$(date +%s%3N) $s"; sleep 0.02; done`)
 	}()
 	time.Sleep(time.Second)
 	return func() visits {
 		time.Sleep(time.Second)
-		cancel()
+		r.sh(t, "touch /tmp/enough")
 		<-done
 		v, last := visits{}, int64(0)
 		for line := range strings.Lines(out.String()) {
@@ -91,17 +95,45 @@ func (f *fixture) realStep(state State, version, live int) {
 
 const page = "FROM busybox:1.37\nCOPY index.html /www/\nCMD [\"sh\", \"-c\", \"exec httpd -f -p $PORT -h /www\"]\n"
 
+// realProject makes a project as the dashboard does, with what APPS_PROJECT names, for example "debian/13".
+func realProject(t *testing.T, image string) *project.Manager {
+	projects := project.New(project.Socket, func() uint64 { return 4 << 30 })
+	if err := projects.Create(t.Context(), "shop", image, project.Limits{CPU: 2, MemoryGB: 3, DiskGB: 15}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := projects.Delete(context.WithoutCancel(t.Context()), "shop"); err != nil {
+			t.Error(err)
+		}
+	})
+	return projects
+}
+
 // TestReal runs the script for real. It installs Docker in the machine if there is none, and leaves its data there.
 func TestReal(t *testing.T) {
-	words := strings.Fields(os.Getenv("APPS_MACHINE"))
-	if len(words) == 0 {
-		t.Skip("needs APPS_MACHINE, a computer that is thrown away")
+	words, image := strings.Fields(os.Getenv("APPS_MACHINE")), os.Getenv("APPS_PROJECT")
+	r := realMachine{commands(words)}
+	restart := func() {}
+	switch {
+	case image != "":
+		projects := realProject(t, image)
+		r.Machine = projects
+		restart = func() {
+			t.Helper()
+			if err := projects.Restart(t.Context(), "shop"); err != nil {
+				t.Fatal(err)
+			}
+			begin := time.Now()
+			r.sh(t, "for i in $(seq 240); do ! curl -s -m 2 -o /dev/null http://127.0.0.1:3000/ || exit 0; sleep 0.5; done; exit 1")
+			t.Logf("after a restart of the project the app answers within %.0f s", time.Since(begin).Seconds())
+		}
+	case len(words) == 0:
+		t.Skip("needs APPS_PROJECT and Incus, or APPS_MACHINE, a computer that is thrown away")
 	}
-	r := realMachine(words)
 	f := setup(t)
 	f.open(f.dir)
 	f.machine = nil
-	f.Manager.machine = r
+	f.Manager.machine = r.Machine
 	shows := func(want string) {
 		t.Helper()
 		if got := r.sh(t, "curl -s -m 5 http://127.0.0.1:3000/ || true"); got != want {
@@ -167,7 +199,7 @@ func TestReal(t *testing.T) {
 		e := engines[kind]
 		ask := map[string]string{
 			"postgres": `psql "$URL" -tAc "select 41+1"`, "mysql": `mysql --ssl-mode=REQUIRED -h vps-mysql -u app -p"$PASSWORD" app -Ne "select 41+1"`,
-			"redis": `redis-cli -u "$URL" incrby x 42`,
+			"redis": `redis-cli -u "$URL" eval "return 42" 0`,
 		}[kind]
 		script := fmt.Sprintf(`docker run --rm --network vps-app -e URL=%q -e PASSWORD=%q %s sh -c %s 2>/dev/null`, a.variables()[e.variable], a.Databases[a.database(kind)].Password, e.service["image"], "'"+ask+"'")
 		if got := r.sh(t, script); got != "42" {
@@ -189,6 +221,8 @@ func TestReal(t *testing.T) {
 	f.realStep(Ready, first, first)
 	shows("three")
 	r.sh(t, "docker exec vps-app-web-1 sh -c 'echo kept >/files/file; echo kept >/named/file'")
+	restart()
+	shows("three")
 	if got := r.sh(t, "docker exec vps-app-web-1 printenv SAYS"); got != nasty {
 		t.Errorf("the variable is %q", got)
 	}
@@ -222,7 +256,9 @@ func TestReal(t *testing.T) {
 	t.Logf("from Compose to a Dockerfile: %v", stop())
 	shows("one")
 
-	// As after a start of the project, when the rules are gone.
+	restart()
+	shows("one")
+	// The same without systemd: the rules are gone.
 	r.sh(t, "iptables -w -t nat -F VPS-APP; sh /var/lib/vps-app/app.sh boot")
 	shows("one")
 	if text, err := f.Output(t.Context(), "shop"); err != nil {

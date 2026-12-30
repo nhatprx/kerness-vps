@@ -378,6 +378,7 @@ func TestMacInstallAndRemove(t *testing.T) {
 	_ = p.do(exitDone, "start")
 	_ = p.do(exitSomethingThere, "uninstall", "--check")
 	p.vms[7] = "vfkit --device virtio-blk,path=" + p.folder(usualName) + "/disk.raw --device x"
+	write(t, tunnel.AddressesFile(p.agentFile(usualName)), "192.0.2.1:51820") // the agent notes where the VPS answered
 	_ = p.do(exitGone, "uninstall", "--yes")
 	p.isClean(before)
 	_ = p.do(exitDone, "uninstall", "--check")

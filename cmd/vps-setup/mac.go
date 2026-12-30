@@ -21,6 +21,7 @@ import (
 
 	"vps-control/internal/agent"
 	"vps-control/internal/terminal"
+	"vps-control/internal/tunnel"
 )
 
 //go:embed units/*.plist
@@ -426,7 +427,7 @@ func (m mac) restartAgent(ctx context.Context) error {
 }
 
 func (m mac) agentTrace(h host) trace {
-	files := []string{h.agentFile(usualName), h.settingsOf("agent"), filepath.Join(h.settings, agent.OthersFolder), h.updates, filepath.Dir(h.trigger)}
+	files := []string{h.agentFile(usualName), tunnel.AddressesFile(h.agentFile(usualName)), h.settingsOf("agent"), filepath.Join(h.settings, agent.OthersFolder), h.updates, filepath.Dir(h.trigger)}
 	for _, label := range ownLabels {
 		files = append(files, m.path(plistOf(label)))
 	}

@@ -118,6 +118,9 @@ func TestMacUninstallSeveral(t *testing.T) {
 	for _, args := range [][]string{{"add"}, {"add", "web"}, {"add", "shop", "--port", "51999"}} {
 		p.mustDo(args...)
 	}
+	for _, name := range p.withAgent() {
+		write(t, tunnel.AddressesFile(p.agentFile(name)), "192.0.2.1:51820") // the agent notes where the VPS answered
+	}
 	_ = p.do(exitGone, "uninstall", "--yes")
 	p.isClean(before)
 	_ = p.do(exitDone, "uninstall", "--check")

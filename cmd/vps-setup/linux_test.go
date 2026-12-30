@@ -890,7 +890,7 @@ func TestLinuxUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	orders := filepath.Join(p.root, "var/lib/vps-host-agent/orders")
-	if err := os.Remove(orders); err != nil { // as version 1.0.0 leaves it
+	if err := os.RemoveAll(orders); err != nil { // as version 1.0.0 leaves it
 		t.Fatal(err)
 	}
 	p.payload.(fstest.MapFS)["payload/vps-agent"].Data = []byte("newer agent")

@@ -133,7 +133,7 @@ Computers learn a new address by themselves. In the WireGuard app you change the
 
 ## First steps in the dashboard
 
-[The dashboard](dashboard.md) explains the pages. Do these two things soon:
+[The dashboard](dashboard.md) explains the pages. A new VPS first offers to [give itself an address](dashboard.md#the-dashboard-on-the-internet), such as `vps.example.com`. That can wait. Do these two things soon:
 
 - **Copies outside the VPS** (*Backups*, *Outside the VPS*). Snapshots are on the same disk as the VPS, so they do not help when that disk dies. Keep the password of the copies somewhere else.
 - **Alerts** (*Settings*). Enter a Telegram bot, and the VPS writes to you when something is wrong. Nobody tells you when the VPS itself is off.
@@ -212,7 +212,8 @@ There are automatic tests, but nobody has tried these things for real. Look here
 - **macOS:** `connect` on a real Mac. It was only tested on computers of GitHub.
 - **The SSH key, the spare key and `vps reset-password`** on a real PC, and going from 1.0.0 to 1.0.1.
 - **Updates** from a real release, of the VPS and of the programs around it.
-- **Cloudflare** with a real account: signing in, the tunnel, *Disconnect*.
+- **Cloudflare:** *Connect with Cloudflare* with one click. An API token, the tunnel, the address of the owner and *Disconnect* worked with a real account.
+- **The code from the phone** with a real app. The tests make the codes themselves.
 - **Copies** to Cloudflare R2 or Backblaze B2. They were tested with a small S3 server.
 - **Agent Pool** with real accounts of Claude and Codex on a VPS.
 - **Phones,** and access from outside through a real router.

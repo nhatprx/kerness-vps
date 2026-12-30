@@ -42,7 +42,8 @@ func (m *machine) Configure(_ context.Context, c host.Config, _ bool) error {
 }
 
 func (m *machine) Read() (host.Machine, error) {
-	return host.Machine{CPU: 12, MemTotal: 16 * gb, MemUsed: 9 * gb, Disks: []host.Disk{{Name: "/", Total: 500 * gb, Used: 120 * gb}}}, nil
+	temperature := 47.0
+	return host.Machine{CPU: 12, MemTotal: 16 * gb, MemUsed: 9 * gb, Temperature: &temperature, TemperatureOf: host.OfCPU, Disks: []host.Disk{{Name: "/", Total: 500 * gb, Used: 120 * gb}}}, nil
 }
 
 // updater takes a few seconds for an update.

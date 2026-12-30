@@ -17,6 +17,12 @@ for (const name of Object.keys(LOOKS)) {
     const host = await vps.addHost(file, '1.2.0')
 
     await open(owner, 'overview')
+    await expect(main.getByText('CPU temperature')).toBeVisible()
+    await expect(main).toContainText('47°C')
+    await expect(main).toContainText('Measured inside the CPU')
+    // The command vps on the host turns the VPS off and on, not the dashboard.
+    await expect(main.getByRole('button', { name: /restart|shut down/i })).toHaveCount(0)
+    await check('overview')
     await open(owner, 'host')
     await expect(main.getByText('Connected', { exact: true })).toBeVisible()
     await expect(ram).toHaveValue('4')

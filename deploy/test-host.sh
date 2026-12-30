@@ -119,7 +119,8 @@ linux() {
   sudo find /etc /home /opt /root /srv /usr /var/lib /var/spool -xdev \
     \( -path /home/runner/work -o -path /home/runner/actions-runner -o -path '/home/runner/*/_diag' -o -path /var/lib/apt -o -path /var/lib/docker -o -path /var/lib/containerd \) -prune \
     -o -printf 'file %p %y %m %U:%G\n'
-  sudo find /run /tmp /var/tmp /var/log /var/cache -xdev -name '*vps*' ! -path "$work*" -printf 'file %p\n'
+  # systemd gives the folders of a service another end at each start.
+  sudo find /run /tmp /var/tmp /var/log /var/cache -xdev -name '*vps*' ! -path "$work*" -printf 'file %p\n' | sed -E 's|(/systemd-private-[^/]*\.service)-[A-Za-z0-9]{6}|\1|'
   getent passwd | sed 's/^/user /'
   getent group | sed 's/^/group /'
   dpkg-query -W -f 'package ${Package}:${Architecture} ${db:Status-Status}\n' # no version: QEMU can need a newer library, which then stays

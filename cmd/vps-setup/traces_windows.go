@@ -50,6 +50,7 @@ func (in installer) traces() []trace {
 	return []trace{
 		in.taskTrace(),    // first, or a restart in the middle would start setup again
 		in.updaterTrace(), // before what it could bring back
+		in.temperatureTrace(),
 		in.agentTrace(),
 		in.connectTrace(everything),
 		in.firewallTrace(false),
@@ -87,7 +88,7 @@ func (in installer) tracesOf(v vps) [][]trace {
 	}
 	// The programs on Windows are for this one, and it needs them for as long as it is there. The agent goes after VPS
 	// Connect, because its key says which VPS this was.
-	return [][]trace{{itself}, {in.connectTrace(in.keysFor(v))}, {in.updaterTrace(), in.agentTrace(), in.firewallTrace(true), in.switchTrace([]string{v.Folder})}}
+	return [][]trace{{itself}, {in.connectTrace(in.keysFor(v))}, {in.updaterTrace(), in.temperatureTrace(), in.agentTrace(), in.firewallTrace(true), in.switchTrace([]string{v.Folder})}}
 }
 
 func (in installer) former(name string) vps {
@@ -780,7 +781,7 @@ func (in installer) folderFinding(folder string, entries []os.DirEntry, isOwn fu
 // still ran then. See internal/hostupdate.
 func isProgramPart(name string) bool {
 	name = strings.TrimSuffix(name, newFile)
-	return isOldProgram(name) || name == setupFile || name == hostupdate.StatusFile || name == updateFolder
+	return isOldProgram(name) || name == setupFile || name == hostupdate.StatusFile || name == updateFolder || name == temperatureFolder
 }
 
 func isOldProgram(name string) bool {
@@ -801,7 +802,7 @@ func (in installer) removePrograms(context.Context, *terminal.Step) (err error) 
 		path := filepath.Join(in.programDir(), e.Name())
 		switch {
 		case !isProgramPart(e.Name()):
-		case e.Name() == updateFolder:
+		case e.Name() == updateFolder, e.Name() == temperatureFolder:
 			err = errors.Join(err, patiently(func() error { return os.RemoveAll(path) }))
 		case strings.EqualFold(path, in.pc.self):
 			err = errors.Join(err, in.removeRunning(path))

@@ -36,6 +36,7 @@ The host is the computer that runs the VPS, with Hyper-V on Windows and QEMU on 
 | `internal/setup` | Parts of the installer: disk image, first start, `setup.ps1` |
 | `internal/machine`, `internal/usernet` | Run a VPS on Linux, later on macOS, and its network card, which needs no rights |
 | `internal/agent`, `internal/host` | Both ends of the conversation between the host and the VPS |
+| `internal/temperature` | The temperature of the CPU on Windows, through the driver PawnIO. A mode of `vps-setup` runs it as the service `vps-temperature`, and VPS Agent finds the number in the registry |
 | `internal/system`, `internal/disk`, `internal/monitor` | Reading and controlling Linux, its disk, alerts |
 | `internal/store`, `internal/config` | History, events and settings in SQLite, and the few values that must be there before |
 | `internal/terminal`, `internal/elevate` | The look of the programs in a terminal, and administrator rights for them |
@@ -67,6 +68,7 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - `internal/update/health.go`, `vps-connect try KEY_FILE` and the messages in `internal/host` are contracts between an old and a new version. Fields of messages are only ever added.
 - `vps-connect.before` next to the installed program is the version from before, during a try. Whoever finds it puts it back first.
 - Programs that `internal/hostupdate` replaces have to be in its list `Keep` in `cmd/vps-setup`.
+- `temperature_windows.go` in `cmd/vps-setup` pins PawnIO and its modules by version and SHA-256. Its uninstaller goes by the version that `pawnio.txt` names, so never change that file for a PawnIO of somebody else.
 - The names of files, services and accounts that setup makes may get company, but never change. A removal finds by them what older versions left.
 - `npm/release.pub` is a copy of `internal/release/release.pub`, and `npm/LICENSE` one of `LICENSE`.
 

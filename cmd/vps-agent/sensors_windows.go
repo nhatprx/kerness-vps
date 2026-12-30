@@ -8,40 +8,29 @@ import (
 	"golang.org/x/sys/windows"
 
 	"vps-control/internal/host"
+	"vps-control/internal/temperature"
 )
 
 var (
 	kernel32                 = windows.NewLazySystemDLL("kernel32.dll")
 	procGetSystemTimes       = kernel32.NewProc("GetSystemTimes")
 	procGlobalMemoryStatusEx = kernel32.NewProc("GlobalMemoryStatusEx")
-
-	pdh                       = windows.NewLazySystemDLL("pdh.dll")
-	procPdhOpenQuery          = pdh.NewProc("PdhOpenQueryW")
-	procPdhAddEnglishCounter  = pdh.NewProc("PdhAddEnglishCounterW")
-	procPdhCollectQueryData   = pdh.NewProc("PdhCollectQueryData")
-	procPdhGetFormattedValues = pdh.NewProc("PdhGetFormattedCounterArrayW")
 )
 
 // sensors reads how busy the Windows machine is. It is used by one goroutine only.
 type sensors struct {
 	idle, total uint64 // CPU time at the last reading
-	query       uintptr
-	thermal     uintptr // 0 when the machine reports no temperature
+	board       temperature.Board
+	cpuInfo     temperature.CPU
 }
 
 func newSensors() *sensors {
-	s := &sensors{}
-	path, _ := windows.UTF16PtrFromString(`\Thermal Zone Information(*)\High Precision Temperature`)
-	if code, _, _ := procPdhOpenQuery.Call(0, 0, uintptr(unsafe.Pointer(&s.query))); code == 0 {
-		if code, _, _ := procPdhAddEnglishCounter.Call(s.query, uintptr(unsafe.Pointer(path)), 0, uintptr(unsafe.Pointer(&s.thermal))); code != 0 {
-			s.thermal = 0
-		}
-	}
-	return s
+	return &sensors{board: temperature.Public, cpuInfo: temperature.ThisCPU()}
 }
 
 func (s *sensors) Read() (host.Machine, error) {
-	m := host.Machine{Temperature: s.temperature(), Disks: disks()}
+	m := host.Machine{Disks: disks()}
+	s.setTemperature(&m)
 	var err1, err2 error
 	m.CPU, err1 = s.cpu()
 	m.MemTotal, m.MemUsed, err2 = memory()
@@ -96,39 +85,18 @@ func disks() []host.Disk {
 	return list
 }
 
-// temperature is the hottest sensor that the mainboard reports to Windows, or nil. Windows itself cannot read
-// the sensors inside the CPU: that takes a driver in the kernel, which this program does not install.
-func (s *sensors) temperature() *float64 {
-	if s.thermal == 0 {
-		return nil
+// setTemperature takes what the service vps-temperature has read, if somebody has turned that on. This program has few rights on
+// purpose, and cannot ask the CPU itself. What Windows tells everybody is a sensor somewhere on the mainboard.
+func (s *sensors) setTemperature(m *host.Machine) {
+	r, isThere := s.board.Latest()
+	switch {
+	case isThere && r.Problem == "":
+		m.SetTemperature(&r.Celsius, "")
+	case isThere:
+		m.SetTemperature(nil, host.NotRead)
+	case !s.cpuInfo.IsSupported():
+		m.SetTemperature(nil, host.NotSupported)
+	default:
+		m.SetTemperature(nil, host.NotOn)
 	}
-	if code, _, _ := procPdhCollectQueryData.Call(s.query); code != 0 {
-		return nil
-	}
-	const formatDouble = 0x200
-	type item struct { // PDH_FMT_COUNTERVALUE_ITEM_W
-		name   *uint16
-		status uint32
-		value  float64
-	}
-	var size, count uint32
-	get := func(into unsafe.Pointer) uintptr {
-		code, _, _ := procPdhGetFormattedValues.Call(s.thermal, formatDouble, uintptr(unsafe.Pointer(&size)), uintptr(unsafe.Pointer(&count)), uintptr(into))
-		return code
-	}
-	get(nil) // only tells the size, which includes the names behind the items
-	if size == 0 {
-		return nil
-	}
-	items := make([]item, size/uint32(unsafe.Sizeof(item{}))+1)
-	if get(unsafe.Pointer(&items[0])) != 0 || int(count) > len(items) {
-		return nil
-	}
-	tenthsOfKelvin := make([]float64, 0, count)
-	for _, i := range items[:count] {
-		if i.status <= 1 { // valid data, or new data
-			tenthsOfKelvin = append(tenthsOfKelvin, i.value)
-		}
-	}
-	return host.Hottest(tenthsOfKelvin)
 }

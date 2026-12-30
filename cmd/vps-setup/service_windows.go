@@ -62,7 +62,11 @@ func (in installer) updateHost() hostupdate.Host {
 			return nil
 		},
 		// This also comes after an update that was cut off.
-		Restart: func(ctx context.Context) error { _ = in.removeUnpacked(); return in.pc.restartAgent(ctx) },
+		Restart: func(ctx context.Context) error {
+			_ = in.removeUnpacked()
+			_ = in.renewReader(ctx) // the VPS does not need it
+			return in.pc.restartAgent(ctx)
+		},
 	}
 }
 
@@ -275,9 +279,11 @@ func withService(name string, do func(*mgr.Service) error) (isThere bool, err er
 }
 
 // removeUpdater also ends an update that is at work.
-func removeUpdater() error {
-	isThere, err := withService(updaterService, func(service *mgr.Service) error {
-		if err := stopService(context.Background(), service, updaterStopsWithin); err != nil {
+func removeUpdater() error { return removeOwnService(updaterService, updaterStopsWithin) }
+
+func removeOwnService(name string, stopsWithin time.Duration) error {
+	isThere, err := withService(name, func(service *mgr.Service) error {
+		if err := stopService(context.Background(), service, stopsWithin); err != nil {
 			return err
 		}
 		if err := service.Delete(); !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE) {
@@ -290,11 +296,11 @@ func removeUpdater() error {
 	}
 	// It is gone when nobody has it open any more. The agent looks at it every few seconds.
 	for deadline := time.Now().Add(endsWithin); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-		if state, err := serviceState(updaterService); state == "" && err == nil {
+		if state, err := serviceState(name); state == "" && err == nil {
 			return nil
 		}
 	}
-	return errors.New("Another program has the service " + updaterService + " open, perhaps the window Services. Close it, or restart Windows")
+	return errors.New("Another program has the service " + name + " open, perhaps the window Services. Close it, or restart Windows")
 }
 
 // restartAgent is for after the old files were put back. The one that runs can be the new one, in any condition.

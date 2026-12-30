@@ -23,7 +23,7 @@ export const snapshot: Snapshot = {
     hostname: 'vps', os: 'Ubuntu 26.04 LTS', cpu: 12.5, cores: 4, load: [0.5, 0.4, 0.3], memTotal: 8 * GB, memUsed: 3 * GB, swapTotal: 0, swapUsed: 0,
     diskTotal: 100 * GB, diskUsed: 40 * GB, rx: 2048, tx: 1024, uptimeSec: 90_000,
   },
-  machine: { cpu: 20, memTotal: 32 * GB, memUsed: 16 * GB, temperature: null, disks: [{ name: 'C:', total: 500 * GB, used: 480 * GB }] },
+  machine: { cpu: 20, memTotal: 32 * GB, memUsed: 16 * GB, temperature: 47, temperatureOf: 'cpu', disks: [{ name: 'C:', total: 500 * GB, used: 480 * GB }] },
   sites: [
     { url: 'https://shop.example.com', ok: true, status: 200, latencyMs: 35, error: null, checkedAt: NOW },
     { url: 'https://blog.example.com', ok: false, status: 502, latencyMs: null, error: null, checkedAt: NOW },

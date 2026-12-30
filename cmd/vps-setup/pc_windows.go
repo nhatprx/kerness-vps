@@ -55,6 +55,7 @@ type pc struct {
 	restartAgent    func(context.Context) error
 	registerUpdater func(program string) error // see service_windows.go
 	removeUpdater   func() error
+	reader          readerParts // see temperature_windows.go
 }
 
 // hive is a part of the registry.
@@ -171,6 +172,7 @@ func newPC() (pc, error) {
 	p.profileGoes = func() (bool, error) { return elevate.GoesAtRestart(agentService) }
 	p.agentProgram = func(folder string) (string, error) { return unpack("vps-agent.exe", folder) }
 	p.restartAgent, p.registerUpdater, p.removeUpdater = restartAgent, registerUpdater, removeUpdater
+	p.reader = realReader()
 	// With administrator rights it copies itself to Program Files, also after a long download. Until then others must not change
 	// it. In Program Files they cannot do that anyway, and there the updater has to replace it.
 	if p.isElevated() && !isInside(p.self, p.programFiles) {
@@ -290,7 +292,7 @@ func serviceState(service string) (string, error) {
 
 var netLocalGroupGetMembers = windows.NewLazySystemDLL("netapi32.dll").NewProc("NetLocalGroupGetMembers")
 
-// isAgentInGroups is about the groups that vps-agent puts its account into, see changeGroups there.
+// isAgentInGroups is about the groups that vps-agent puts its account into, see leaveGroups there.
 func isAgentInGroups() (bool, error) {
 	sid, err := windows.StringToSid(elevate.ServiceSID(agentService))
 	if err != nil {

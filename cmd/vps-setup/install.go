@@ -547,7 +547,7 @@ func (in installer) update(ctx context.Context) error {
 	defer done()
 	err = in.replacePrograms(func(step *terminal.Step) error {
 		// One failing is no reason to leave out the others. The agent for example fails while the VPS is off.
-		return errors.Join(in.runAgent(p, "", step), in.register(), in.addUpdater(), openConnect(ctx, "", step))
+		return errors.Join(in.runAgent(p, "", step), in.register(), in.addUpdater(), in.renewReader(ctx), openConnect(ctx, "", step))
 	})
 	if err != nil {
 		return err
@@ -559,7 +559,7 @@ func (in installer) update(ctx context.Context) error {
 
 // installPrograms is what the updater runs, out of the version that it has downloaded. It leaves VPS Connect out, which is in
 // the folder of a person and updates itself. When it fails, the updater puts everything back, so it stops at once then.
-func (in installer) installPrograms(context.Context) error {
+func (in installer) installPrograms(ctx context.Context) error {
 	p := plan{Name: usualName}
 	if err := in.canReplace(p); err != nil {
 		return err
@@ -571,6 +571,9 @@ func (in installer) installPrograms(context.Context) error {
 		}
 		if err := in.register(); err != nil {
 			return err
+		}
+		if err := in.renewReader(ctx); err != nil { // no reason to go back to the old programs
+			step.Warn("The temperature of the CPU is not measured: " + err.Error())
 		}
 		return in.addUpdater()
 	})

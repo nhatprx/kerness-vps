@@ -21,6 +21,7 @@ import (
 
 	"vps-control/internal/elevate"
 	"vps-control/internal/fakewindows"
+	"vps-control/internal/temperature"
 )
 
 // fakeState names a file with the parts of Windows that setup.ps1 looks at and changes. The real script is tested in
@@ -159,6 +160,16 @@ func installerIn(t *testing.T, dir string) installer {
 		restartAgent:    func(context.Context) error { return errors.New("not expected") },
 		registerUpdater: func(string) error { return errors.New("not expected") },
 		removeUpdater:   func() error { return nil },
+		reader: readerParts{
+			register: func(string) error { return errors.New("not expected") },
+			remove:   func() error { return nil },
+			restart:  func(context.Context) error { return errors.New("not expected") },
+			run:      func(context.Context, string, ...string) (int, error) { return 0, errors.New("not expected") },
+			get:      func(context.Context, download) ([]byte, error) { return nil, errors.New("not expected") },
+			isSigned: func(string) error { return errors.New("not expected") },
+			board:    temperature.Board{Root: registry.CURRENT_USER, Path: path + `\temperature`},
+			firstIn:  time.Second,
+		},
 	}
 	p.isPresent = func(letter string) bool { return exists(p.root(letter)) }
 	p.people = func() ([]person, error) { return peopleIn(p.machine) }
@@ -222,6 +233,7 @@ type world struct {
 	stateFile string
 	service   string
 	updater   string // its state
+	reader    string // and that of the service for the temperature
 	groups    bool
 	// Windows does not let go of the profile of the service before it restarts.
 	holdsProfile, hasProfileTask bool
@@ -235,9 +247,10 @@ func newWorld(t *testing.T) *world {
 	w.stateFile = filepath.Join(t.TempDir(), "state")
 	t.Setenv(fakeState, w.stateFile)
 	w.pc.service = func(name string) (string, error) {
-		return map[string]string{agentService: w.service, updaterService: w.updater}[name], nil
+		return map[string]string{agentService: w.service, updaterService: w.updater, readerService: w.reader}[name], nil
 	}
 	w.pc.removeUpdater = func() error { w.updater = ""; return nil }
+	w.pc.reader.remove = func() error { w.reader = ""; return nil }
 	w.pc.isInGroups = func() (bool, error) { return w.groups, nil }
 	w.pc.runOwn = func(name string, args ...string) error { // as cmd/vps-agent does it
 		if name != "vps-agent.exe" || strings.Join(args, " ") != "-no-wait -uninstall" {
@@ -389,6 +402,9 @@ var plants = []struct {
 		w.put(filepath.Join(w.programDir(), "vps-setup.exe-0a1b2c3d.old"), filepath.Join(w.programDir(), "vps-setup.exe.new"))
 	}},
 	{"the entry in Apps", "Entry in Apps", func(w *world) { setValue(w.t, w.pc.machine, appsKey, "DisplayName", product) }},
+	{"the service for the temperature", "Temperature of the CPU", func(w *world) { w.reader = "running" }},
+	{"its folder", "Temperature of the CPU", func(w *world) { w.put(filepath.Join(w.temperatureDir(), "IntelMSR.bin")) }},
+	{"the driver for it", "Temperature of the CPU", func(w *world) { w.givePawnIO("2.2.0", true) }},
 	{"the service", "VPS Agent", func(w *world) { w.service = "running" }},
 	{"the files of the agent", "VPS Agent", func(w *world) { w.put(filepath.Join(w.agentDir(), "agent.conf")) }},
 	{"the groups", "VPS Agent", func(w *world) { w.groups = true }},

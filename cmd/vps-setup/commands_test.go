@@ -28,6 +28,7 @@ func TestParse(t *testing.T) {
 		"connect": {"connect", options{}}, "--help": {"help", options{}}, "resume": {"resume", options{}},
 		"update --older": {"update", options{older: true}}, "add --older": {"add", options{older: true}}, "connect --older": {"connect", options{older: true}},
 		"service": {"service", options{}}, "service now": {"service", options{now: true}}, "programs": {"programs", options{}},
+		"temperature": {"temperature", options{}}, "temperature on": {"temperature", options{turn: "on"}}, "/temperature off": {"temperature", options{turn: "off"}},
 	} {
 		c, o, err := parse(strings.Fields(line), "")
 		if err != nil || c.name != want.name || o != want.o {
@@ -51,6 +52,8 @@ func TestParse(t *testing.T) {
 		"add --port":              "from 1 to 65535",
 		"add --port 0":            "from 1 to 65535",
 		"add --port 65536":        "from 1 to 65535",
+		"temperature up":          "how to use it: temperature [on|off]",
+		"temperature on off":      "how to use it: temperature [on|off]",
 		"service soon":            "how to use it: service [now]",
 		"connect a.conf b.conf":   "connect [KEY_FILE] [--window]",
 		"programs --older":        "does not know --older", // nobody types these two
@@ -62,9 +65,14 @@ func TestParse(t *testing.T) {
 	}
 	// The rights are asked before anything else happens.
 	for _, c := range commands() {
-		want := slices.Contains([]string{"add", "delete", "uninstall", "start", "stop", "console", "update", "resume", "programs", "service"}, c.name)
+		want := slices.Contains([]string{"add", "delete", "uninstall", "start", "stop", "console", "update", "resume", "programs", "service", "thermometer"}, c.name)
 		if c.needsRights(options{}) != want {
 			t.Errorf("%s needs rights: %v", c.name, !want)
+		}
+	}
+	for line, want := range map[string]bool{"temperature": false, "temperature on": runtime.GOOS == "windows"} {
+		if c, o, _ := parse(strings.Fields(line), ""); c.needsRights(o) != want {
+			t.Errorf("%s needs rights: %v", line, !want)
 		}
 	}
 	if c, o, _ := parse([]string{"uninstall", "--check"}, ""); c.needsRights(o) {

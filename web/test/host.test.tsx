@@ -1,7 +1,8 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import { expect, test } from 'vitest'
 import { HostPage } from '../src/pages/HostPage.tsx'
-import type { Host } from '../src/types.ts'
+import { MachineFigures } from '../src/pages/MachineFigures.tsx'
+import type { Host, Machine } from '../src/types.ts'
 import { alerted, button, click, dialog, downloads, held, noDialog, open, type } from './owner.tsx'
 import { answers } from './samples.ts'
 import { refuse, type Answers } from './server.ts'
@@ -152,4 +153,22 @@ test('the first key file is made without a question, and a failure is said', asy
   expect(noDialog()).toBeNull()
   expect(button('Create new key file').disabled).toBe(false)
   expect(sent()).toHaveLength(1)
+})
+
+test('the temperature is only shown when it is the one of the CPU', () => {
+  const shown = (more: Partial<Machine>) => {
+    const { container, unmount } = render(<MachineFigures machine={{ cpu: 1, memTotal: 2, memUsed: 1, temperature: null, disks: [], ...more }} />)
+    const text = container.textContent
+    unmount()
+    return text
+  }
+  expect(shown({ temperature: 61.4, temperatureOf: 'cpu' })).toContain('CPU temperature61°C')
+  // An agent of 1.0.0 sends the mainboard.
+  const old = shown({ temperature: 28 })
+  expect(old).toContain('CPU temperature–Not measured. The programs')
+  expect(old).not.toContain('28')
+  expect(shown({ noTemperature: 'off' })).toContain('vps temperature on')
+  expect(shown({ noTemperature: 'failed' })).toContain('Could not be read')
+  expect(shown({ noTemperature: 'unsupported' })).toContain('not supported')
+  expect(shown({ noTemperature: 'something new' })).toContain('does not report it')
 })

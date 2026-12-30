@@ -114,6 +114,9 @@ func (u updateWorld) installer() (installer, error) {
 				}
 				return os.WriteFile(u.file("updater"), []byte(program), 0o600)
 			},
+			reader: readerParts{restart: func(context.Context) error {
+				return errors.New("the service for the temperature is broken") // and that never stops an update
+			}},
 		}}
 	}
 	in.pc.agentProgram = func(folder string) (string, error) {

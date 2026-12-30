@@ -146,12 +146,17 @@ export interface StorageState {
   region: string
 }
 
-/** temperature is in degrees Celsius, and null when the computer does not know it. memUsed includes what the VPS holds. */
+/** memUsed includes what the VPS holds. */
 export interface Machine {
   cpu: number
   memTotal: number
   memUsed: number
+  /** In degrees Celsius, and null when nobody knows. */
   temperature: number | null
+  /** What is that warm. An agent from before 1.0.1 does not say it, and then it can be any sensor on the mainboard. */
+  temperatureOf?: string
+  /** Why there is none. */
+  noTemperature?: string
   disks: { name: string; total: number; used: number }[]
 }
 

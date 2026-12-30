@@ -2,7 +2,7 @@
 
 VPS Control contains the software of others below. Each part stays under its own licence, printed here.
 This file is about what is inside the published programs. What the installer or the VPS downloads from the makers
-themselves (Ubuntu, Incus, Docker, Garage, restic, cloudflared, Node.js and others) comes with its own licence.
+themselves (Ubuntu, Incus, Docker, Garage, restic, cloudflared, Node.js, PawnIO and its modules, and others) comes with its own licence.
 
 "WireGuard" and the "WireGuard" logo are registered trademarks of Jason A. Donenfeld.
 

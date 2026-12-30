@@ -306,14 +306,21 @@ func (p *Pool) AddKey(ctx context.Context, name string, weeklyUSD *float64) (key
 	return made.Key, nil
 }
 
+// Keys are the names of all devices that have one.
+func (p *Pool) Keys(ctx context.Context) (names []string, err error) {
+	var now struct{ Devices []struct{ Name string } }
+	err = p.call(ctx, http.MethodGet, "/api/remote", nil, &now)
+	for _, d := range now.Devices {
+		names = append(names, d.Name)
+	}
+	return names, err
+}
+
 // RemoveKey makes the key of a device worthless at once. It is no error when there is none.
 func (p *Pool) RemoveKey(ctx context.Context, name string) error {
-	var now struct{ Devices []struct{ Name string } }
-	if err := p.call(ctx, http.MethodGet, "/api/remote", nil, &now); err != nil {
+	names, err := p.Keys(ctx)
+	if err != nil || !slices.Contains(names, name) {
 		return err
-	}
-	if !slices.Contains(now.Devices, struct{ Name string }{name}) {
-		return nil
 	}
 	return p.call(ctx, http.MethodPost, "/api/remote/device-remove", map[string]string{"name": name}, nil)
 }
@@ -366,7 +373,7 @@ func (p *Pool) call(ctx context.Context, method, path string, in, out any) error
 			return nil
 		}
 		if err := json.Unmarshal(raw, out); err != nil {
-			return errors.New("The dashboard cannot read the answer of Agent Pool: " + short(err.Error()))
+			return fmt.Errorf("The dashboard cannot read the answer of Agent Pool: %w", err)
 		}
 		return nil
 	}

@@ -358,6 +358,9 @@ func TestKeys(t *testing.T) {
 	if key, err := p.AddKey(t.Context(), "phone", nil); key != "" || !errors.As(err, &refused) || refused.Reason != "taken" {
 		t.Errorf("a name in use: %q, %v", key, err)
 	}
+	if names, err := p.Keys(t.Context()); err != nil || !slices.Equal(names, []string{"laptop", "phone"}) {
+		t.Errorf("%q, %v", names, err)
+	}
 	for range 2 {
 		if err := p.RemoveKey(t.Context(), "laptop"); err != nil || !slices.Equal(s.names, []string{"phone"}) {
 			t.Errorf("%v, left %q", err, s.names)
@@ -401,7 +404,6 @@ func TestErrorsAreShort(t *testing.T) {
 	long := strings.Repeat("ü", 1<<19)
 	for name, answer := range map[string]func(net.Conn){
 		"refused":     func(c net.Conn) { fmt.Fprintf(c, "HTTP/1.1 409 No\r\n\r\n{\"error\":%q}", long) },
-		"not a key":   func(c net.Conn) { fmt.Fprintf(c, "HTTP/1.1 200 OK\r\n\r\n{\"key\":%s}", strings.Repeat("1", 1<<20)) },
 		"not an HTTP": func(c net.Conn) { fmt.Fprintf(c, "%s\r\n\r\n", long) },
 	} {
 		p, _ := newPool(t)

@@ -26,6 +26,7 @@ type Pool interface {
 	Erase(ctx context.Context) error
 	AddKey(ctx context.Context, name string, weeklyUSD *float64) (key string, err error)
 	RemoveKey(ctx context.Context, name string) error
+	Keys(ctx context.Context) (names []string, err error)
 	SetAddress(ctx context.Context, hostname string) error
 	UI() http.Handler
 	API() http.Handler

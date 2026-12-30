@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -90,6 +92,14 @@ func (f fakePool) RemoveKey(_ context.Context, name string) error {
 		delete(f.poolKeys, name)
 	}
 	return f.keyFails
+}
+func (f fakePool) Keys(context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.isPoolOn {
+		return nil, pool.ErrOff
+	}
+	return append(slices.Collect(maps.Keys(f.poolKeys)), "laptop"), f.keyFails
 }
 func (f fakePool) SetAddress(_ context.Context, name string) error {
 	if !f.IsOn() {

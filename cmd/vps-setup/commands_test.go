@@ -69,7 +69,7 @@ func TestParse(t *testing.T) {
 	}
 	// The rights are asked before anything else happens.
 	for _, c := range commands() {
-		want := slices.Contains([]string{"add", "delete", "uninstall", "start", "stop", "restart", "autostart", "console", "update", "resume", "programs", "service"}, c.name)
+		want := slices.Contains([]string{"add", "delete", "uninstall", "start", "stop", "restart", "reset-password", "key", "autostart", "console", "update", "resume", "programs", "service"}, c.name)
 		if c.needsRights(options{}) != want {
 			t.Errorf("%s needs rights: %v", c.name, !want)
 		}
@@ -133,6 +133,7 @@ type computerOf struct {
 	problem    error // of the questions about settings
 	cannotStop error
 	starts     map[string]bool // with the computer, by ID
+	note       string
 }
 
 var errLies = errors.New("a removal that says it worked")
@@ -189,6 +190,7 @@ func (c *computerOf) autostart(_ context.Context, v vps) (bool, error) {
 	return c.starts[v.ID], c.problem
 }
 func (c *computerOf) keys(vps) (hostkey.Store, error) { return c.store, nil }
+func (c *computerOf) spareNote() string               { return c.note }
 func (c *computerOf) setAutostart(_ context.Context, v vps, isOn bool) error {
 	c.did = append(c.did, fmt.Sprintf("autostart %s %v", v.ID, isOn))
 	if c.starts == nil {
@@ -448,15 +450,20 @@ func TestRights(t *testing.T) {
 		t.Errorf("asked for %q", asked)
 	}
 	a.lacksRights = func() bool { return false }
+	c.store = storeFor(t)
+	isKnown(t, c.store)
+	s, _ = talk(t, exchange{"", ownPassword + "\n"})
+	a.screen = s
 	if code, err := a.run(t.Context(), []string{"stop"}); code != exitDone || err != nil || strings.Join(c.did, " ") != "stop 1" {
 		t.Errorf("%d, %v, did %q", code, err, c.did)
 	}
 }
 
 func TestRestart(t *testing.T) {
-	c := &computerOf{vpss: []vps{{Name: "vps", ID: "1"}, {Name: "web", ID: "2"}}}
-	s, shown := talk(t)
-	if code, err := appOn(c, s).run(t.Context(), []string{"restart", "web"}); code != exitDone || err != nil || strings.Join(c.did, "|") != "stop 2|start 2" || !strings.Contains(shown(), "web is on again") {
+	c := &computerOf{store: storeFor(t), vpss: []vps{{Name: "vps", ID: "1"}, {Name: "web", ID: "2"}}}
+	isKnown(t, c.store)
+	s, shown := talk(t, exchange{"", ownPassword + "\n" + ownPassword + "\n"})
+	if code, err := appOn(c, s).run(t.Context(), []string{"restart", "web"}); code != exitDone || err != nil || strings.Join(c.did, "|") != "stop 2|start 2" || !strings.Contains(shown(), "web runs again") {
 		t.Errorf("%d, %v, did %q\n%s", code, err, c.did, shown())
 	}
 	c.did, c.cannotStop = nil, errors.New("the guest does not answer")
@@ -467,7 +474,8 @@ func TestRestart(t *testing.T) {
 }
 
 func TestAutostart(t *testing.T) {
-	c := &computerOf{vpss: []vps{{Name: "vps", ID: "1"}, {Name: "web", ID: "2"}, {Name: "left", State: "without a virtual machine"}}}
+	c := &computerOf{store: storeFor(t), vpss: []vps{{Name: "vps", ID: "1"}, {Name: "web", ID: "2"}, {Name: "left", State: "without a virtual machine"}}}
+	isKnown(t, c.store)
 	for _, tc := range []struct{ args, did, says string }{
 		{"autostart", "", "vps off web off"},
 		{"autostart on", "autostart 1 true|autostart 2 true", "Every VPS starts with this computer"},
@@ -495,14 +503,14 @@ func TestAutostart(t *testing.T) {
 }
 
 func TestPrompt(t *testing.T) {
-	c := &computerOf{there: []string{"Task"}, vpss: []vps{{Name: "vps", ID: "1"}}}
+	c := &computerOf{store: storeFor(t), there: []string{"Task"}, vpss: []vps{{Name: "vps", ID: "1", State: "off"}}}
 	s, shown := talk(t, exchange{"", "\nunknown\n/start \"\n/start vps\n/update\nuninstall\n"}, exchange{agree, "delete\n"})
 	a := appOn(c, s)
 	code, err := a.prompt(t.Context())
 	if code != exitGone || err != nil || !strings.Contains(strings.Join(c.did, " "), "start 1 obstacles  Task") {
 		t.Errorf("%d, %v, did %q\n%s", code, err, c.did, shown())
 	}
-	for _, part := range []string{`no command "unknown". To see all commands: /help`, "quotation mark", "vps is on", "no network", "does not answer"} {
+	for _, part := range []string{`no command "unknown". To see all commands: /help`, "quotation mark", "vps runs", "no network", "does not answer"} {
 		if !strings.Contains(shown(), part) {
 			t.Errorf("%q is not in\n%s", part, shown())
 		}
@@ -602,13 +610,15 @@ func TestAnUnfinishedInstallation(t *testing.T) {
 		{name: "remove, but not really", talk: []exchange{{asked, "2\n"}, {agree, "no\n"}}, code: exitFailed, did: "obstacles "},
 		{name: "nothing, with add", args: "add", talk: []exchange{{asked, "3\n"}}},
 		{name: "nobody answers", args: "add", talk: []exchange{{asked, ""}}, code: exitFailed},
-		{name: "another command", args: "stop", did: "stop 1"},
+		{name: "another command", args: "stop", talk: []exchange{{"", ownPassword + "\n"}}, did: "stop 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			c := &computerOf{there: []string{"Task", "Apps"}, isHalf: true}
 			if tc.args == "stop" {
 				c.vpss = []vps{{Name: "vps", ID: "1"}}
+				c.store = storeFor(t)
+				isKnown(t, c.store)
 			}
 			s, shown := talk(t, tc.talk...)
 			a, args := appOn(c, s), strings.Fields(tc.args)

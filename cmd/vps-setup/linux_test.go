@@ -26,6 +26,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"vps-control/internal/agent"
+	orders "vps-control/internal/host"
 	vm "vps-control/internal/machine"
 	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
@@ -383,8 +384,19 @@ func (p *pretend) do(want int, args ...string) error {
 // answers are for the name, the password of the dashboard twice, the one of root, and the last question.
 const answers = "server\nlong password\nlong password\n\n\n"
 
+// isKnown is the VPS after its first connection. The key is there since the last steps of the installation.
+func (p *pretend) isKnown() {
+	p.Helper()
+	store, _ := p.keys(vps{})
+	key, err := store.Find(nil)
+	if err != nil {
+		p.Fatal(err)
+	}
+	tells(p.T, store, orders.Owner{PasswordHash: rightHash(), HostKey: key.Public, Challenge: "first"})
+}
+
 func TestLinuxInstallAndRemove(t *testing.T) {
-	p, shown := newPretend(t, exchange{"", answers})
+	p, shown := newPretend(t, exchange{"", answers + strings.Repeat(ownPassword+"\n", 3)})
 	before := p.tree()
 	if err := p.do(exitDone, "uninstall", "--check"); err != nil || p.tree() != before {
 		t.Fatal("a look changed something", err)
@@ -440,8 +452,11 @@ func TestLinuxInstallAndRemove(t *testing.T) {
 
 	_ = p.do(exitFailed, "add") // there is one already
 	_ = p.do(exitDone, "status")
+	p.isKnown()
 	_ = p.do(exitDone, "stop")
+	p.status.State = vm.Stopped
 	_ = p.do(exitDone, "start")
+	p.status.State = vm.Running
 	if !slices.Contains(p.did, "/stop") || p.did[len(p.did)-1] != "/start" {
 		t.Error(p.did)
 	}
@@ -453,7 +468,7 @@ func TestLinuxInstallAndRemove(t *testing.T) {
 	}
 	for _, on := range []bool{true, false} {
 		p.did = nil
-		_ = p.do(exitDone, "autostart", map[bool]string{true: "on", false: "off"}[on])
+		_ = p.do(exitDone, "autostart", map[bool]string{true: "on", false: "off"}[on]) // the key is enough
 		if p.startsAtBoot() != on || p.server == nil || len(p.did) != 1 {
 			t.Errorf("autostart %v, it did %q", on, p.did)
 		}
@@ -594,6 +609,7 @@ func TestLinuxUpdateFromTheFirstVersion(t *testing.T) {
 		if err := p.do(exitDone, "add"); err != nil {
 			t.Fatal(err)
 		}
+		p.isKnown()
 		_ = p.do(exitDone, "autostart", "on")
 		if err := errors.Join(os.Remove(p.command), os.Remove(p.decidedFile())); err != nil {
 			t.Fatal(err)

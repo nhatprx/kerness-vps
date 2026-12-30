@@ -62,6 +62,8 @@ func commands() []command {
 		{name: "start", args: "[NAME]", text: "Turns a VPS on", needsRights: always, run: (*app).start},
 		{name: "stop", args: "[NAME]", text: "Shuts a VPS down", needsRights: always, run: (*app).stop},
 		{name: "restart", args: "[NAME]", text: "Shuts a VPS down and turns it on again", needsRights: always, run: (*app).restart},
+		{name: "reset-password", args: "[NAME]", text: "Gives the dashboard a new password, when you have forgotten it", needsRights: always, run: (*app).resetPassword},
+		{name: "key", args: "[NAME]", text: "Saves a spare copy of the SSH key of this computer", needsRights: always, run: (*app).key},
 		{name: "autostart", args: "[on|off]", text: "Shows or changes whether a VPS starts with this computer", needsRights: always, run: (*app).autostart},
 		{name: "console", args: "[NAME]", text: "Opens the screen of a VPS, for when the dashboard is broken", needsRights: always, run: (*app).console},
 		{name: "open", args: "[NAME]", text: "Opens the dashboard", needsRights: never, run: (*app).open},

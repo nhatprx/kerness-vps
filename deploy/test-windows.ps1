@@ -20,6 +20,8 @@ if ($env:CI -ne 'true') { throw 'This changes Windows everywhere. It is only for
 $Setup, $Agent, $Connect = $Setup, $Agent, $Connect | ForEach-Object { (Resolve-Path -LiteralPath $_).Path }
 
 $settings = "$env:ProgramData\VPS Control"
+$otherHome = "$env:SystemDrive\VPS Control" # for VPSs on another drive. Setup looks at the top of each one, also of this one
+$origins = 'HKLM:\SOFTWARE\VPS Control' # which folders setup has made
 $programs = "$env:ProgramFiles\VPS Control"
 $agentFolder = "$env:ProgramFiles\VPS Agent"
 $account = 'NT SERVICE\vps-agent'
@@ -36,13 +38,16 @@ $groups = 'S-1-5-32-578', 'S-1-5-32-558' | ForEach-Object { ([Security.Principal
 
 function Say($text) { Write-Host "`n=== $text" }
 
-# Setup runs vps-setup, which has to end with this code.
-function Setup([int]$code, [string[]]$arguments, [string]$program = $Setup) {
+# Setup runs vps-setup, which has to end with this code, and to say all of this.
+function Setup([int]$code, [string[]]$arguments, [string]$program = $Setup, [string[]]$says = @()) {
   $watch = [Diagnostics.Stopwatch]::StartNew()
   $output = & $program @arguments 2>&1 | Out-String
   $ended = $LASTEXITCODE
   Write-Host ("vps-setup {0}: {1}, after {2:N0} s" -f ($arguments -join ' '), $ended, $watch.Elapsed.TotalSeconds)
   if ($ended -ne $code) { throw "It ended with $ended, and should end with ${code}:`n$output" }
+  foreach ($text in $says) {
+    if (-not ($output -replace '\s+', ' ').Contains($text)) { throw "It does not say '$text':`n$output" }
+  }
 }
 
 function Put([string[]]$paths, [string]$text = 'x') {
@@ -52,11 +57,26 @@ function Put([string[]]$paths, [string]$text = 'x') {
   }
 }
 
-# Settings makes the folder of setup, which has to belong to administrators.
-function Settings([string[]]$names) {
-  New-Item -ItemType Directory -Force $settings | Out-Null
-  icacls.exe $settings /setowner '*S-1-5-32-544' | Out-Null
+# Own makes a folder as setup does, see folders in cmd/vps-setup: only administrators and Windows itself have rights there, and
+# the registry knows the secret in it. Without that, setup leaves the folder alone.
+function Own($folder) {
+  if (Test-Path -LiteralPath "$folder\origin") { return }
+  New-Item -ItemType Directory $folder | Out-Null
+  icacls.exe $folder /setowner '*S-1-5-32-544' | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'Could not give the folder to administrators' }
+  icacls.exe $folder /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'Could not make the folder private' }
+  $secret = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(16))
+  Put "$folder\origin" $secret
+  Value $origins (Hash $secret) $folder
+}
+
+function Hash([string]$secret) {
+  [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($secret))).ToLowerInvariant()
+}
+
+function Settings([string[]]$names) {
+  Own $settings
   if ($names) { Put ($names | ForEach-Object { "$settings\$_" }) }
 }
 
@@ -121,10 +141,14 @@ function Machine($name, $folder) {
 $traces = [ordered]@{
   'a virtual machine' = {
     Settings 'vps\setup.iso', 'keys-vps\agent.conf'
-    Put "$settings\drive-vps" 'C'
     Machine vps "$settings\vps"
   }
-  'a folder without a machine' = { Settings 'vps-2\disk.vhdx' }
+  'a folder without a machine, on another drive' = {
+    Settings @()
+    Put "$settings\drive-vps-2" $env:SystemDrive[0]
+    Own $otherHome
+    Put "$otherHome\vps-2\disk.vhdx"
+  }
   'the switch' = { New-VMSwitch -Name LAN -SwitchType Internal -Notes 'Made by VPS Control' | Out-Null }
   'the service, which runs' = {
     AgentFiles
@@ -183,10 +207,14 @@ function Things {
   $folders | ForEach-Object { Get-ChildItem -Force -LiteralPath $_ } | ForEach-Object { "file $($_.FullName)" }
   Get-ChildItem -Force "$env:TEMP\vps*" | ForEach-Object { "file $($_.FullName)" } # the rest comes and goes
   Get-ChildItem -Recurse -LiteralPath "$env:SystemDrive\VPS Control 2" | ForEach-Object { "file $($_.FullName)" }
+  foreach ($folder in $settings, $otherHome) {
+    if (Test-Path $folder) { Get-ChildItem -Force -Recurse -LiteralPath $folder | ForEach-Object { "file $($_.FullName)" } }
+  }
+  if (Test-Path $origins) { "registry $origins" }
   Get-CimInstance Win32_Service | ForEach-Object { "service $($_.Name) $($_.PathName)" }
   Get-ScheduledTask -TaskPath '\' | ForEach-Object { "task $($_.TaskName)" }
   Get-ChildItem $apps, 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' | ForEach-Object { "registry $($_.Name)" }
-  foreach ($key in $run, $approved, $firewall) {
+  foreach ($key in $run, $approved, $firewall, $origins) {
     if (Test-Path $key) { (Get-Item $key) | ForEach-Object { foreach ($name in $_.GetValueNames()) { "value $key $name $($_.GetValue($name))" } } }
   }
   foreach ($group in $groups) { net.exe localgroup $group | Where-Object { $_ -match '\\' } | ForEach-Object { "member of $group $_" } }
@@ -206,6 +234,35 @@ function Same($before) {
   if ($task) { Write-Host 'Windows still holds the profile of the service, and deletes it when it starts the next time' }
   $bad = @(Compare-Object $before $now | Where-Object { $_.SideIndicator -eq '<=' -or $_.InputObject -match 'vps|switch' })
   if ($bad) { throw "This is not as it was before:`n" + (($bad | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join "`n") }
+}
+
+# Foreign is about folders at our paths that somebody else has made. Setup says so, and changes nothing in them.
+function Foreign([string[]]$folders, [int]$check, [int]$yes, $before) {
+  $planted = @(Planted $folders)
+  $says = $folders + 'perhaps somebody else has made it'
+  Setup $check 'uninstall', '--check' -says $says
+  Setup $yes 'uninstall', '--yes' -says $folders
+  $bad = @(Compare-Object $planted @(Planted $folders))
+  if ($bad) { throw "Setup has changed the folder of somebody else:`n" + ($bad | Out-String) }
+  Get-VM | Where-Object { $_.Path -like "$otherHome\*" } | Remove-VM -Force
+  for ($try = 1; ; $try++) { # Hyper-V lets go of a disk a moment after its machine is gone
+    try { Remove-Item -Recurse -Force -LiteralPath $folders; break } catch { if ($try -ge 10) { throw } }
+    Start-Sleep -Seconds 1
+    $folders = @($folders | Where-Object { Test-Path -LiteralPath $_ })
+    if (-not $folders) { break }
+  }
+  Same $before
+}
+
+function Planted([string[]]$folders) {
+  foreach ($folder in $folders) {
+    "$folder $((Get-Acl -LiteralPath $folder).Sddl)"
+    foreach ($file in Get-ChildItem -Force -Recurse -File -LiteralPath $folder) {
+      # Hyper-V has the files of its machines open, and nobody else can read them.
+      if ($file.DirectoryName -match 'Virtual Machines') { $file.FullName } else { "$($file.FullName) $((Get-FileHash -LiteralPath $file.FullName).Hash)" }
+    }
+  }
+  Get-VM | ForEach-Object { "$($_.Name) $($_.Path) $($_.State)" }
 }
 
 Say 'Things of others that look similar, and have to stay'
@@ -243,6 +300,17 @@ if ($Alone) {
   Say 'Once more, with nothing there'
   Setup 10 'uninstall', '--yes'
   Same $before
+
+  Say 'Folders of somebody else where ours would be'
+  Put "$settings\notes.txt", "$settings\vps-setup.exe", "$otherHome\notes.txt"
+  Put "$otherHome\origin" 'a guess'
+  Foreign @($settings, $otherHome) 0 10 $before
+
+  Say 'One of them next to things of ours'
+  & $traces['files of setup']
+  & $traces['the updater']
+  Put "$otherHome\notes.txt"
+  Foreign @($otherHome) 3 10 $before
 
   Say 'From the list of apps, while another program uses a file'
   & $traces['files of setup']

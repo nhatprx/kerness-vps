@@ -23,7 +23,10 @@ $settings = "$env:ProgramData\VPS Control"
 $programs = "$env:ProgramFiles\VPS Control"
 $agentFolder = "$env:ProgramFiles\VPS Agent"
 $account = 'NT SERVICE\vps-agent'
-$agentSid = '' # as soon as there is one
+$agentSid = [regex]::Match((sc.exe showsid vps-agent | Out-String), 'S-1-5-80[-0-9]+').Value # the same on every Windows
+if (-not $agentSid) { throw 'Windows does not say which number the account of the service has' }
+$agentProfile = "$env:SystemRoot\ServiceProfiles\vps-agent", "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$agentSid"
+$profileTask = 'vps-agent profile'
 $apps = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $approved = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
@@ -84,7 +87,6 @@ function AgentService {
   Service vps-agent "$agentFolder\vps-agent.exe"
   sc.exe config vps-agent obj= $account | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'The service did not get its account' }
-  $script:agentSid = ([Security.Principal.NTAccount]$account).Translate([Security.Principal.SecurityIdentifier]).Value
   icacls.exe "$agentFolder\agent.log" /grant "$($account):(M)" | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'The service may not write its log' }
 }
@@ -171,8 +173,12 @@ $traces = [ordered]@{
   }
 }
 
-# Computer lists what this Windows has, one thing in each line.
+# Computer lists what this Windows has, one thing in each line. Same looks at the profile of the service by itself.
 function Computer {
+  Things | Where-Object { $_ -ne "task $profileTask" -and $_ -ne "file $($agentProfile[0])" -and $_ -notlike "registry *\$agentSid" }
+}
+
+function Things {
   $folders = "$env:SystemDrive\", $env:ProgramFiles, $env:ProgramData, "$env:SystemRoot\ServiceProfiles", $env:APPDATA, $env:LOCALAPPDATA
   $folders | ForEach-Object { Get-ChildItem -Force -LiteralPath $_ } | ForEach-Object { "file $($_.FullName)" }
   Get-ChildItem -Force "$env:TEMP\vps*" | ForEach-Object { "file $($_.FullName)" } # the rest comes and goes
@@ -192,11 +198,12 @@ function Computer {
 # Same fails when something of ours is new, or anything at all is gone. Windows itself also adds things all the time.
 function Same($before) {
   $now = @(Computer)
-  # Nobody can delete a profile while Windows holds it. vps-setup has to go on without it, and it goes at the next start.
-  if ($agentSid -and (Test-Path "Registry::HKEY_USERS\$agentSid")) {
-    Write-Host 'Windows still holds the profile of the service'
-    $now = @($now | Where-Object { $_ -notlike "file *\ServiceProfiles\vps-agent" -and $_ -notlike "registry *\ProfileList\$agentSid" })
-  }
+  # Nobody can delete a profile while Windows holds it. Then vps-setup leaves a task that does it when Windows starts.
+  $left = @($agentProfile | Where-Object { Test-Path $_ })
+  $task = Get-ScheduledTask | Where-Object { $_.TaskName -eq $profileTask }
+  if ($left -and -not $task) { throw "Nothing is going to delete the profile of the service: $left" }
+  if ($task -and -not $left) { throw "The task '$profileTask' has nothing to delete, and is still there" }
+  if ($task) { Write-Host 'Windows still holds the profile of the service, and deletes it when it starts the next time' }
   $bad = @(Compare-Object $before $now | Where-Object { $_.SideIndicator -eq '<=' -or $_.InputObject -match 'vps|switch' })
   if ($bad) { throw "This is not as it was before:`n" + (($bad | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join "`n") }
 }

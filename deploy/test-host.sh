@@ -78,9 +78,8 @@ computer() {
   pgrep -l '^(vps-|qemu)' | sed 's/^[0-9]*/process/' || true
   sudo ufw status | sed 's/^/firewall /'
 }
-# These come from the work of Ubuntu itself: a package that was there for a moment lets it make its lists again, and the group
-# rdma stays behind when the libraries of QEMU go.
-ubuntu='^> group rdma:|^. file (/etc/(ld\.so\.cache|mailcap)|/usr/(lib|share)/.*(\.cache|\.pyc|__pycache__)|/var/lib/(dpkg|systemd|update-notifier|PackageKit|fwupd|logrotate|private|cloud|waagent|snapd)/[^ ]*) '
+# These come from the work of Ubuntu itself: a package that was there for a moment lets it make its lists again.
+ubuntu='^. file (/etc/(ld\.so\.cache|mailcap)|/usr/(lib|share)/.*(\.cache|\.pyc|__pycache__)|/var/lib/(dpkg|systemd|update-notifier|PackageKit|fwupd|logrotate|private|cloud|waagent|snapd)/[^ ]*) '
 same() {
   computer | sort >"$work/after"
   # Not in one line with grep: diff has the exit code 1 when it finds something, and with pipefail that would look like nothing.

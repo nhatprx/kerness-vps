@@ -1,27 +1,58 @@
-# VPS Control
+# VPS Control (Windows & Linux)
+> Turn your own PC into a private VPS, with a dashboard, projects, websites and backups.
+> **Your server. Your hardware. One open port.**
 
-Turns your own PC into the home of a Linux server (a VPS), with a dashboard that you open through an encrypted tunnel.
+![Windows](https://img.shields.io/badge/Windows%20Pro-0078D4?style=for-the-badge)
+![Linux](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)
+![Ubuntu](https://img.shields.io/badge/Ubuntu-E95420?style=for-the-badge&logo=ubuntu&logoColor=white)
+![Go](https://img.shields.io/badge/Go-00ADD8?style=for-the-badge&logo=go&logoColor=white)
+![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)
+![WireGuard](https://img.shields.io/badge/WireGuard-88171A?style=for-the-badge&logo=wireguard&logoColor=white)
+![Cloudflare](https://img.shields.io/badge/Cloudflare-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)
 
-## How it works
+## Features
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
-  <img alt="You reach the dashboard in the VPS through WireGuard, visitors reach your websites through Cloudflare, and new versions from GitHub are installed only with the right signature. The VPS is a virtual machine on your PC, where the command vps signs its orders with an SSH key." src="docs/images/architecture.svg">
-</picture>
+- **Projects:** Small Linux machines with their own CPU, memory and disk. Docker works in them.
+- **Websites:** Static sites built from GitHub, and your own domains through Cloudflare, without an open web port at home.
+- **Storage & Backups:** Files for your apps like Amazon S3, a snapshot every night, and encrypted copies outside your home.
+- **Private by Default:** The dashboard opens only through WireGuard, with a key file for each device.
+- **One Command:** `vps` starts, stops and updates everything, protected by an SSH key on your PC.
+- **Agent Pool:** Your own Claude and Codex accounts behind one address. Optional, [read this first](docs/dashboard.md#agent-pool).
 
-- **The VPS** is a virtual machine with Ubuntu on your PC. It runs your projects, websites and files.
-- **You** open its dashboard through WireGuard, the only open port. Each device has a key file of its own.
-- **Visitors** of your websites come through Cloudflare, so your home needs no open web port.
-- **The command `vps`** on the PC turns the VPS on and off, updates it, and sets a new password.
+## Quick Start
 
-## Install
-
-On Windows 10 or 11 Pro, or Linux, with [Node.js](https://nodejs.org) 20 or newer:
-
-```sh
+Install once, with [Node.js](https://nodejs.org) 20 or newer:
+```bash
 npx @nhatprx/vps-controller
 ```
 
-Afterwards, open a new terminal and type `vps`.
+Then open a new terminal, and from now on use:
+```bash
+vps                  # everything on one screen
+vps start            # turn the VPS on
+vps stop             # turn it off
+vps update           # get the newest version
+vps reset-password   # when you forgot it
+```
 
-[Guide](docs/guide.md) · [Dashboard](docs/dashboard.md) · [Security](SECURITY.md) · [Develop](CONTRIBUTING.md) · [MIT licence](LICENSE)
+Needs Windows 10/11 Pro or Linux, 8 GB of memory and 60 GB of free disk space.
+
+## How It Works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
+    <img width="820" alt="You reach the dashboard in the VPS through WireGuard, visitors reach your websites through Cloudflare, and new versions from GitHub are installed only with the right signature. The VPS is a virtual machine on your PC, where the command vps signs its orders with an SSH key." src="docs/images/architecture.svg">
+  </picture>
+</p>
+
+## Learn More
+
+| Document | About |
+|---|---|
+| [Guide](docs/guide.md) | Setup, commands, devices, updates |
+| [Dashboard](docs/dashboard.md) | Every page explained |
+| [Security](SECURITY.md) | What protects the VPS, and the known limits |
+| [Contributing](CONTRIBUTING.md) | Build and test the code |
+
+[MIT](LICENSE) © nhatprx

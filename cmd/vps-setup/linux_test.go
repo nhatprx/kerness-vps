@@ -28,6 +28,7 @@ import (
 	"vps-control/internal/agent"
 	vm "vps-control/internal/machine"
 	"vps-control/internal/setup"
+	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
 )
 
@@ -936,5 +937,83 @@ func TestParsePeople(t *testing.T) {
 	want := []person{{name: "root", home: "/root"}, {name: "me", home: "/home/me", uid: 1000, gid: 1001}}
 	if got := parsePeople(passwd); !slices.Equal(got, want) {
 		t.Errorf("%+v", got)
+	}
+}
+
+// Two windows can run the same command. The first one waits at its last question while the second one makes the VPS.
+func TestLinuxTwoWindows(t *testing.T) {
+	p, _ := newPretend(t, exchange{"", answers})
+	slow := p.host
+	reader, keyboard, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "slow")
+	out, err := os.Create(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, stdout, stderr := os.Stdin, os.Stdout, os.Stderr
+	os.Stdin, os.Stdout, os.Stderr = reader, out, out
+	slow.screen = terminal.Open(product)
+	os.Stdin, os.Stdout, os.Stderr = in, stdout, stderr
+	ended := make(chan error, 1)
+	go func() {
+		_, err := appOn(slow, slow.screen).run(t.Context(), []string{"add"})
+		ended <- err
+	}()
+	fmt.Fprint(keyboard, strings.TrimSuffix(answers, "\n"))
+	for end := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
+		if raw, _ := os.ReadFile(file); strings.Contains(string(raw), "Press Enter to install") {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("no last question")
+		}
+	}
+	if err := p.do(exitDone, "add"); err != nil {
+		t.Fatal(err)
+	}
+	used := filepath.Join(p.folder(usualName), "used")
+	write(t, used, "x")
+	fmt.Fprint(keyboard, "\n")
+	wantError(t, <-ended, "has a VPS already")
+	if !exists(used) || p.isUnfinished() {
+		t.Error("the finished VPS was changed")
+	}
+}
+
+// While one window installs, no other one goes on with the installation or deletes it. After its end, both are possible.
+func TestLinuxInstallsAlready(t *testing.T) {
+	p, _ := newPretend(t)
+	held, err := p.begin(plan{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.begin(plan{})
+	wantError(t, err, "Another window")
+	wantError(t, p.do(exitFailed, "resume"), "Another window")
+	wantError(t, p.do(exitFailed, "uninstall", "--yes"), "Another window")
+	if !p.isUnfinished() {
+		t.Error("the installation is gone")
+	}
+	held.Close()
+	p.do(exitGone, "uninstall", "--yes")
+	if p.isUnfinished() {
+		t.Error("the installation is still there")
+	}
+}
+
+// Without settings, nobody knows what a folder with a disk is. It can be all that is left of a VPS.
+func TestLinuxKeepsADisk(t *testing.T) {
+	p, _ := newPretend(t, exchange{"", answers})
+	disk := filepath.Join(p.folder(usualName), diskFile)
+	if err := os.MkdirAll(filepath.Dir(disk), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, disk, "x")
+	wantError(t, p.do(exitFailed, "add"), "Move away what you still need")
+	if !exists(disk) || p.isUnfinished() {
+		t.Error("something was changed")
 	}
 }

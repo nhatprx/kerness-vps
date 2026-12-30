@@ -312,7 +312,7 @@ func (h host) add(ctx context.Context, o options) error {
 		return errors.New("The installation did not get to its end")
 	}
 	if exists(h.settingsOf(usualName)) {
-		return errors.New("This computer has a VPS already, and cannot have several yet. To bring its programs up to date, use the command update")
+		return errHasVPS
 	}
 	return h.run(ctx, plan{Server: setup.Server{Port: uint16(o.port)}})
 }
@@ -320,11 +320,65 @@ func (h host) add(ctx context.Context, o options) error {
 // plan is what the owner decided.
 type plan struct{ setup.Server }
 
+var (
+	errHasVPS = errors.New("This computer has a VPS already, and cannot have several yet. To bring its programs up to date, use the command update")
+	errBusy   = errors.New("Another window installs the VPS at this moment. Wait until it is done, or stop it there with Ctrl+C")
+)
+
+// hold keeps an installation for this process, for as long as the file is open. The system lets go of it when the process
+// ends, however that happens. The keys are the only folder that is there from the first change to the last one.
+func (h host) hold() (*os.File, error) {
+	keys := h.key(usualName, "")
+	folder, err := os.Open(keys)
+	if err != nil {
+		return nil, err
+	}
+	err = syscall.Flock(int(folder.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		err = errBusy
+	}
+	if err == nil { // the other one may have ended just now, and deleted the folder
+		var opened, now fs.FileInfo
+		opened, err = folder.Stat()
+		if err == nil {
+			now, err = os.Stat(keys)
+		}
+		if err == nil && !os.SameFile(opened, now) {
+			err = errBusy
+		}
+	}
+	if err != nil {
+		folder.Close()
+		return nil, err
+	}
+	return folder, nil
+}
+
+// obstacles keeps a removal away from an installation that still runs.
+func (h host) obstacles(context.Context, string) error {
+	if !h.isRoot {
+		return nil
+	}
+	held, err := h.hold()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return held.Close()
+}
+
 // resume goes on with an installation, and asks only what nobody has answered yet.
 func (h host) resume(ctx context.Context) error {
 	if !h.isUnfinished() {
 		return errors.New("There is no installation to go on with. The command add makes a VPS")
 	}
+	held, err := h.hold()
+	if err != nil {
+		return err
+	}
+	defer held.Close()
 	if s, err := vm.Load(h.settingsOf(usualName)); err == nil { // the VPS is made
 		steps := h.screen.Steps(stepInside, stepComputer)
 		defer steps.End()
@@ -340,6 +394,7 @@ func (h host) resume(ctx context.Context) error {
 	if json.Unmarshal(raw, &p) != nil { // damaged, so somebody is asked again
 		p = plan{}
 	}
+	held.Close() // there may be questions, and run takes it again after them
 	return h.run(ctx, p)
 }
 
@@ -385,9 +440,11 @@ func (h host) run(ctx context.Context, p plan) error {
 		h.screen.Wait("Press Enter to install, or Ctrl+C to stop.")
 	}
 	p.Computer = f.address // the last one, if the first try was at another place
-	if err := h.begin(p); err != nil {
+	held, err := h.begin(p)
+	if err != nil {
 		return err
 	}
+	defer held.Close()
 	return h.install(ctx, p, f)
 }
 
@@ -440,23 +497,43 @@ func (h host) diskGB(f facts) int {
 }
 
 // begin comes before the first change. Whatever stops the installation after this, it can go on, or be removed.
-func (h host) begin(p plan) error {
+//
+// The questions can have waited for hours. So it looks again whether there is a VPS: create deletes what is in its folder.
+func (h host) begin(p plan) (held *os.File, err error) {
+	if exists(h.settingsOf(usualName)) {
+		return nil, errHasVPS
+	}
+	if left, _ := os.ReadDir(h.folder(usualName)); len(left) > 0 && !h.isUnfinished() {
+		return nil, fmt.Errorf("There are files in %s that no installation here has left behind, perhaps the disk of an earlier VPS. Move away what you still need, and delete the rest. The command uninstall also deletes them", h.folder(usualName))
+	}
 	if err := errors.Join(os.MkdirAll(h.settings, 0o755), os.MkdirAll(h.data, 0o755)); err != nil {
-		return err
+		return nil, err
 	}
 	if !exists(h.computerFile()) && !exists(h.settingsOf(usualName)) {
 		if err := h.writeComputer(computer{Packages: []string{}, Firewall: []string{}}); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := os.MkdirAll(h.key(usualName, ""), 0o700); err != nil {
-		return err
+		return nil, err
+	}
+	if held, err = h.hold(); err != nil {
+		return nil, err
+	}
+	if exists(h.settingsOf(usualName)) { // made since the look above
+		_ = os.Remove(h.key(usualName, "")) // only when it is empty, so when it is from here
+		held.Close()
+		return nil, errHasVPS
 	}
 	raw, err := json.Marshal(p)
-	if err != nil {
-		return err
+	if err == nil {
+		err = h.place(h.key(usualName, planFile), raw, 0o600, "")
 	}
-	return h.place(h.key(usualName, planFile), raw, 0o600, "")
+	if err != nil {
+		held.Close()
+		return nil, err
+	}
+	return held, nil
 }
 
 // computer is what setup has added to the computer. Only that goes in a removal.

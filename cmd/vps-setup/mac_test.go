@@ -24,6 +24,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"vps-control/internal/agent"
+	orders "vps-control/internal/host"
 	vm "vps-control/internal/machine"
 	"vps-control/internal/setup"
 	"vps-control/internal/tunnel"
@@ -71,6 +72,7 @@ func newPretendMac(t *testing.T, exchanges ...exchange) (p *pretendMac, shown fu
 	t.Cleanup(func() { isMac = before })
 	t.Setenv("SUDO_UID", "")
 	s, shown := talk(t, exchanges...)
+	spareDrive(t, t.TempDir())
 	home := filepath.Join(root, "Users/me")
 	p = &pretendMac{T: t, root: root, home: home, loaded: map[string]bool{}, vms: map[int]string{}, servers: map[string]running{},
 		console: "@@vps step Downloading Docker\n@@vps ready 10.213.76.2\n", status: vm.Status{State: vm.Running, CPU: 1, MemoryGB: 4},
@@ -79,7 +81,7 @@ func newPretendMac(t *testing.T, exchanges ...exchange) (p *pretendMac, shown fu
 			"fdesetup status": "FileVault is On.\n", "socketfilterfw --getglobalstate": "Firewall is enabled. (State = 1)\n",
 			"dscacheutil -q user": fmt.Sprintf("name: me\npassword: ********\nuid: %d\ngid: %d\ndir: %s\nshell: /bin/zsh\ngecos: Me\n\n", os.Getuid(), os.Getgid(), home),
 		}}
-	for _, folder := range []string{daemons, "/Library/Application Support", "/var/run", "/var/db", filepath.Dir(firewall), "/Users/me/Library/LaunchAgents", "/Users/me/Library/Application Support", "/Users/me/Library/Caches"} {
+	for _, folder := range []string{daemons, "/Library/Application Support", "/var/run", "/var/db", "/usr/local", filepath.Dir(firewall), "/Users/me/Library/LaunchAgents", "/Users/me/Library/Application Support", "/Users/me/Library/Caches"} {
 		if err := os.MkdirAll(filepath.Join(root, folder), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -101,7 +103,7 @@ func newPretendMac(t *testing.T, exchanges ...exchange) (p *pretendMac, shown fu
 		guest:  guest{config: connectFolder(home), cache: p.m.cacheOf(home), unit: p.m.connectUnit(home), self: filepath.Join(root, "download")},
 		places: p.m.places(), system: p.m, screen: s, isRoot: true, isSmall: true,
 		payload: fstest.MapFS{
-			"payload/vps-control": {Data: []byte("control")}, "payload/install.sh": {Data: []byte("sh")},
+			"payload/vps-control": {Data: []byte("control")}, "payload/vps-sites": {Data: []byte("sites")}, "payload/agent-pool.tar": {Data: []byte("tar")}, "payload/install.sh": {Data: []byte("sh")},
 			"payload/vps-agent": {Data: []byte("agent")}, "payload/vps-connect": {Data: []byte(macConnect)},
 		},
 		supervisor: func(name string) vm.Client {
@@ -201,8 +203,11 @@ func (p *pretendMac) launch(service string) error {
 	if name, isMachine := machineIn(service); isMachine {
 		return p.turnOn(name)
 	}
-	if service == systemDomain+agentLabel && exists(filepath.Join(p.settings, agentKey)) && exists(p.settingsOf("agent")) && exists(p.program("vps-agent")) {
-		p.log("agent", "VPS Agent starts\n"+agent.ConnectedLog+"\n")
+	if service == systemDomain+agentLabel && exists(p.program("vps-agent")) {
+		p.log("agent", "VPS Agent starts\n")
+		for _, name := range p.withAgent() {
+			p.log("agent", agent.ConnectedTo(name)+"\n")
+		}
 	}
 	return nil
 }
@@ -299,7 +304,7 @@ const macAnswers = "server\nlong password\nlong password\n2\n\n"
 func (p *pretendMac) isClean(before string) {
 	p.Helper()
 	if after := p.tree(); after != before {
-		p.Errorf("before:\n%s\nafter:\n%s", before, after)
+		p.Error(differences(before, after))
 	}
 	if len(p.loaded)+len(p.vms) > 0 {
 		p.Errorf("still there: %v, %v", p.loaded, p.vms)
@@ -307,7 +312,7 @@ func (p *pretendMac) isClean(before string) {
 }
 
 func TestMacInstallAndRemove(t *testing.T) {
-	p, shown := newPretendMac(t, exchange{"", macAnswers})
+	p, shown := newPretendMac(t, exchange{"", macAnswers + ownPassword + "\n" + ownPassword + "\n"})
 	before := p.tree()
 	if err := p.do(exitDone, "uninstall", "--check"); err != nil || p.tree() != before {
 		t.Fatal("a look changed something", err)
@@ -327,10 +332,10 @@ func TestMacInstallAndRemove(t *testing.T) {
 	}
 	const ours = "/Library/Application Support/VPS Control/"
 	for path, mode := range map[string]fs.FileMode{
-		ours + "agent.conf": 0o400, ours + "vps.json": 0o640, ours + "computer.json": 0o644, ours + "agent/update": 0o600,
+		ours + "agent.conf": 0o400, ours + "vps.json": 0o640, ours + "computer.json": 0o644, ours + "agent/update": 0o600, ours + "off/vps-control.machine.vps.plist": 0o644,
 		ours + "bin/vps-setup": 0o755, ours + "bin/vps-agent": 0o755, ours + "bin/vfkit": 0o755,
 		ours + "machines/vps": 0o700 | fs.ModeDir, ours + "machines/vps/disk.raw": 0o600, ours + "updates/work": 0o700 | fs.ModeDir, ours + "logs": 0o700 | fs.ModeDir,
-		plistOf(agentLabel): 0o644, plistOf(updateLabel): 0o644, plistOf(recoverLabel): 0o644, plistOf(labelOf(usualName)): 0o644,
+		plistOf(agentLabel): 0o644, plistOf(updateLabel): 0o644, plistOf(recoverLabel): 0o644,
 		"/Users/me/vps-key.conf": 0o600,
 	} {
 		if info, err := os.Stat(p.path(path)); err != nil || info.Mode() != mode {
@@ -349,6 +354,18 @@ func TestMacInstallAndRemove(t *testing.T) {
 		t.Error("the repair of an update has started")
 	}
 	_ = p.do(exitFailed, "add") // there is one already
+	store, _ := p.keys(mainVPS)
+	key, err := store.Find(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tells(t, store, orders.Owner{PasswordHash: rightHash(), HostKey: key.Public, Challenge: "first"})
+	for _, turn := range []string{"on", "off"} { // macOS starts what is in its own folder with the computer
+		_ = p.do(exitDone, "autostart", turn)
+		if p.m.startsAtBoot(usualName) != (turn == "on") || exists(p.m.offFile(usualName)) != (turn == "off") || p.servers[usualName].control == nil {
+			t.Errorf("autostart %s", turn)
+		}
+	}
 	_ = p.do(exitDone, "stop")
 	_ = p.do(exitDone, "start")
 	_ = p.do(exitSomethingThere, "uninstall", "--check")
@@ -438,6 +455,7 @@ func TestMacTraces(t *testing.T) {
 		"disk":            func(p *pretendMac) { write(t, filepath.Join(p.folder(usualName), diskFile), "x") },
 		"other VPS":       func(p *pretendMac) { write(t, filepath.Join(p.folder("web"), diskFile), "x") },
 		"keys":            func(p *pretendMac) { write(t, p.key(usualName, agentKey), "x") },
+		"decision":        func(p *pretendMac) { write(t, p.decidedFile(), "") },
 		"image":           func(p *pretendMac) { write(t, filepath.Join(p.data, imageFile), "x") },
 		"service":         func(p *pretendMac) { write(t, p.path(plistOf(updateLabel)), "x") },
 		"service of a VPS": func(p *pretendMac) {
@@ -454,7 +472,7 @@ func TestMacTraces(t *testing.T) {
 		"connect":           func(p *pretendMac) { write(t, filepath.Join(p.guest.config, "vps-connect"), "x") },
 		"unit of a person":  func(p *pretendMac) { write(t, p.guest.unit, "x") },
 		"downloads":         func(p *pretendMac) { write(t, filepath.Join(p.cache, "1.0.0", "vps-setup"), "x") },
-		"all that is empty": func(p *pretendMac) { _ = errors.Join(p.makeFolders(), os.MkdirAll(p.data, 0o755)) },
+		"all that is empty": func(p *pretendMac) { _ = errors.Join(p.makeFolders(), os.MkdirAll(p.data, 0o755), os.Remove(filepath.Dir(p.command))) },
 	} {
 		p, shown := newPretendMac(t)
 		before := p.tree()
@@ -552,7 +570,7 @@ func TestMacUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	kept := p.keep()
-	for _, file := range []string{p.program("vps-setup"), p.program("vps-agent"), p.program(vfkitFile), p.path(plistOf(agentLabel)), p.path(plistOf(labelOf(usualName)))} {
+	for _, file := range []string{p.program("vps-setup"), p.program("vps-agent"), p.program(vfkitFile), p.path(plistOf(agentLabel)), p.m.offFile(usualName)} {
 		if !slices.Contains(kept, file) {
 			t.Errorf("an update that fails does not put back %s", file)
 		}
@@ -562,7 +580,7 @@ func TestMacUpdate(t *testing.T) {
 		p.did = nil
 		write(t, p.self, "newer setup")
 		write(t, p.program(vfkitFile), "vfkit of an older version")
-		write(t, p.path(plistOf(labelOf(usualName))), "old")
+		write(t, p.m.offFile(usualName), "old")
 		if err := p.do(exitDone, command); err != nil {
 			t.Fatal(err)
 		}
@@ -571,7 +589,7 @@ func TestMacUpdate(t *testing.T) {
 				t.Errorf("%s is %q", file, raw)
 			}
 		}
-		if raw, _ := os.ReadFile(p.path(plistOf(labelOf(usualName)))); !strings.Contains(string(raw), "<string>vps</string>") {
+		if raw, _ := os.ReadFile(p.m.offFile(usualName)); !strings.Contains(string(raw), "<string>vps</string>") {
 			t.Errorf("the service of the VPS: %s", raw)
 		}
 		did := strings.Join(p.did, "\n")
@@ -587,7 +605,7 @@ func TestMacUpdate(t *testing.T) {
 	p.m.run = func(ctx context.Context, program string, args ...string) (string, error) {
 		said, err := run(ctx, program, args...)
 		if program == launchctl && args[0] == "bootstrap" {
-			write(t, p.m.log("agent"), "Connected before\n"+agent.ConnectedLog+"\n"+startMark+"It crashed\n")
+			write(t, p.m.log("agent"), "Connected before\n"+agent.ConnectedTo(usualName)+"\n"+startMark+"It crashed\n")
 		}
 		return said, err
 	}
@@ -768,7 +786,7 @@ func TestMacDelete(t *testing.T) {
 	if err := p.do(exitDone, "delete"); err != nil {
 		t.Fatalf("%v\n%s", err, shown())
 	}
-	if !exists(other) || exists(p.folder(usualName)) || exists(p.settingsOf(usualName)) || exists(p.path(plistOf(labelOf(usualName)))) || len(p.loaded) > 0 || !exists(p.program(vfkitFile)) {
+	if !exists(other) || exists(p.folder(usualName)) || exists(p.settingsOf(usualName)) || exists(p.m.offFile(usualName)) || len(p.loaded) > 0 || !exists(p.program(vfkitFile)) {
 		t.Errorf("%v\n%s", p.loaded, p.tree())
 	}
 }

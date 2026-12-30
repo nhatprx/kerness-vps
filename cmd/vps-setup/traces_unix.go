@@ -266,7 +266,7 @@ func (h host) isOwn(name string) bool {
 			return true
 		}
 	}
-	return slices.Contains([]string{h.programs, h.data, h.updates, filepath.Dir(h.trigger), filepath.Join(h.settings, logFolder), filepath.Join(h.settings, offFolder), filepath.Join(h.settings, agent.OthersFolder)}, filepath.Join(h.settings, name))
+	return name == decidedName || slices.Contains([]string{h.programs, h.data, h.updates, filepath.Dir(h.trigger), filepath.Join(h.settings, logFolder), filepath.Join(h.settings, offFolder), filepath.Join(h.settings, agent.OthersFolder)}, filepath.Join(h.settings, name))
 }
 
 const notOurs = "There is something in it that setup did not make"

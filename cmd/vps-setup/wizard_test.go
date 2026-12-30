@@ -14,13 +14,6 @@ import (
 	"vps-control/internal/terminal"
 )
 
-// spareDrive is the only drive on which a spare key can be.
-func spareDrive(t *testing.T, folder string) {
-	before := findPlaces
-	findPlaces = func() []place { return []place{{name: "Drive E:", detail: "another drive", folder: folder}} }
-	t.Cleanup(func() { findPlaces = before })
-}
-
 // reply is what somebody does on the page with this title.
 type reply struct {
 	title string

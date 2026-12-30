@@ -85,7 +85,9 @@ func (h host) commandTrace() trace {
 
 // decidedFile says that the owner decides it. Without it, the VPS is as version 1.0.0 has made it, and starts with the computer
 // although nobody has asked for that. Its name does not end with .json, or it would be the settings of a VPS.
-func (p places) decidedFile() string { return filepath.Join(p.settings, "autostart-decided") }
+func (p places) decidedFile() string { return filepath.Join(p.settings, decidedName) }
+
+const decidedName = "autostart-decided"
 
 func (g guest) autostart(context.Context, vps) (bool, error)  { return false, errNone }
 func (g guest) setAutostart(context.Context, vps, bool) error { return errNone }

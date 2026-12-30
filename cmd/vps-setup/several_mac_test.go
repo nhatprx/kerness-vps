@@ -129,13 +129,16 @@ func TestMacDeleteTheMainOneOfSeveral(t *testing.T) {
 	before := p.tree()
 	p.mustDo("add")
 	p.mustDo("add", "web")
+	if err := p.m.setStartsAtBoot(t.Context(), "web", true); err != nil {
+		t.Fatal(err)
+	}
 	if shown := p.delete(usualName, exitDone); strings.Contains(shown, "last VPS") {
 		t.Error(shown)
 	}
 	onlyWeb := func(when string) {
 		t.Helper()
 		files, _ := filepath.Glob(p.path(plistOf("*")))
-		if len(p.loaded) != 1 || !p.loaded[systemDomain+labelOf("web")] || len(p.servers) != 1 || !slices.Equal(files, []string{p.path(plistOf(labelOf("web")))}) {
+		if len(p.loaded) < 3 || p.loaded[systemDomain+labelOf(usualName)] || !p.loaded[systemDomain+labelOf("web")] || !p.loaded[systemDomain+agentLabel] || len(p.servers) != 1 || !slices.Contains(files, p.path(plistOf(labelOf("web")))) {
 			t.Errorf("%s: %v, %v", when, p.loaded, files)
 		}
 		if !p.isInFirewall() {
@@ -192,6 +195,9 @@ func TestMacSecondVPSCutOff(t *testing.T) {
 				p, _ := newPretendMac(t, exchange{"", macAnswers + answersForWeb})
 				before := p.tree()
 				p.mustDo("add")
+				if err := p.m.setStartsAtBoot(t.Context(), usualName, true); err != nil {
+					t.Fatal(err)
+				}
 				withMain := p.quietTree()
 				p.calls, p.cutAt = 0, at
 				if _, err := appOn(p.host, p.host.screen).run(t.Context(), []string{"add", "web"}); err == nil {

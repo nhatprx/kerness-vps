@@ -151,6 +151,7 @@ func installerIn(t *testing.T, dir string) installer {
 		root:        func(letter string) string { return filepath.Join(drives, letter) },
 		privateDir:  func(path, _ string) error { return os.MkdirAll(path, 0o700) },
 		ownDir:      func(path string) error { return os.MkdirAll(path, 0o700) },
+		letGo:       func() {},
 		isOurs:      statIsOurs,
 		service:     func(string) (string, error) { return "", nil },
 		isInGroups:  func() (bool, error) { return false, nil },
@@ -375,11 +376,18 @@ var plants = []struct {
 	{"the program", "Entry in Apps", func(w *world) { w.put(filepath.Join(w.programDir(), setupFile)) }},
 	{"an old program", "Files", func(w *world) { w.put(filepath.Join(w.pc.programFiles, "vps-setup-abc.old")) }},
 	{"an unpacked program", "Files", func(w *world) { w.put(filepath.Join(w.pc.programFiles, "vps-control-123", "vps-agent.exe")) }},
+	{"an unpacked agent with its key", "Files", func(w *world) {
+		folder, err := w.pc.newPrivateFolder(unpackedAgent)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		w.put(filepath.Join(folder, agentKey))
+	}},
 	{"the updater", "Updates", func(w *world) { w.updater = "stopped" }},
-	{"its folder", "Files", func(w *world) {
+	{"its folder", "Entry in Apps", func(w *world) {
 		w.put(filepath.Join(w.updateDir(), "previous", "files.json"), filepath.Join(w.updateDir(), updateLog))
 	}},
-	{"its empty folder", "Files", func(w *world) {
+	{"its empty folder", "Entry in Apps", func(w *world) {
 		if err := os.MkdirAll(w.updateDir(), 0o700); err != nil {
 			w.t.Fatal(err)
 		}
@@ -604,6 +612,12 @@ func TestAFolderOfSomebodyElse(t *testing.T) {
 		this, isOurs, err := answer(folder)
 		return this, isOurs && folder != w.drive("V"), err
 	}
+	if code, err, shown := w.uninstall("--yes"); code != exitFailed || err == nil || !strings.Contains(err.Error(), "the virtual machine vps in "+w.drive("V", usualName)) || !exists(w.dir) {
+		t.Errorf("a VPS that somebody may still use is called gone: %d, %v\n%s", code, err, shown)
+	}
+	// Machines with other names are not from us.
+	w.state.Machines[0].Name, w.state.Machines[0].Path = "web", w.drive("V", "web")
+	w.save()
 	code, err, shown := w.uninstall("--yes")
 	if code != exitGone || err != nil || !strings.Contains(shown, madeByOthers) || !exists(w.drive("V", usualName, "disk.vhdx")) || len(w.saved().Machines) != 1 {
 		t.Errorf("%d, %v\n%s", code, err, shown)
@@ -1103,5 +1117,24 @@ func TestWindowsAnswers(t *testing.T) {
 	people, err := peopleIn(hive{key: registry.LOCAL_MACHINE})
 	if err != nil || len(people) == 0 {
 		t.Errorf("%+v, %v", people, err)
+	}
+}
+
+func TestIsToDelete(t *testing.T) {
+	const moved = `C:\Program Files\vps-setup-abc.old`
+	for name, tc := range map[string]struct {
+		list []string
+		want bool
+	}{
+		"nothing":                {nil, false},
+		"older Windows":          {[]string{`\??\C:\x`, "", `\??\` + moved, ""}, true},
+		"newer Windows":          {[]string{`*1\??\C:\x`, `*1!\??\C:\y`, `*1\??\` + moved, ""}, true},
+		"last, and cut off":      {[]string{`*1\??\c:\PROGRAM FILES\vps-setup-abc.old`}, true},
+		"gets another name":      {[]string{`*1\??\` + moved, `*1!\??\C:\y`}, false},
+		"another gets this name": {[]string{`*1\??\C:\x`, `*1!\??\` + moved}, false},
+	} {
+		if got := isToDelete(tc.list, moved); got != tc.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }

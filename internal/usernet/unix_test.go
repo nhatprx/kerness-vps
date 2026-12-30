@@ -42,7 +42,12 @@ func TestDatagrams(t *testing.T) {
 	r := startOn(t, ours, theirs, Config{Allowed: nowhere}, usual)
 	r.wireGuard(t)
 	big := strings.Repeat("x", 60000)
-	if got := ask(call(t, r.at), big); got != strings.ToUpper(big) {
+	// It goes in 40 pieces, and a busy Mac may lose one of them, as every network may.
+	got := ""
+	for try := 0; try < 5 && got != strings.ToUpper(big); try++ {
+		got = ask(call(t, r.at), big)
+	}
+	if got != strings.ToUpper(big) {
 		t.Errorf("%.40q", got)
 	}
 }

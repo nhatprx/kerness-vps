@@ -124,7 +124,7 @@ func (in installer) settle(p plan, d drive) error {
 	if !validLetter.MatchString(d.Letter) {
 		return fmt.Errorf("The drive %q is not known", d.Letter)
 	}
-	// The folder is first: an older version has only this file to say that the folder is ours, see isFromBefore.
+	// The folder is first: a letter without a folder of ours would lead to that of somebody else.
 	if err := in.pc.ownDir(in.homeOn(d)); err != nil {
 		return err
 	}

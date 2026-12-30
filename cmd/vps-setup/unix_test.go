@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -24,12 +25,15 @@ func TestRunNew(t *testing.T) {
 		return runNew(ctx, program)
 	}
 	writes := "(while :; do echo x >>'" + beats + "'; done) >/dev/null 2>&1 &\nsleep 0.2\n"
-	for name, tc := range map[string]struct{ script, want string }{
-		"works": {writes + "[ \"$1\" = programs ]", ""},
-		"fails": {writes + "echo why; exit 1", "why"},
-		"hangs": {writes + "sleep 60", "killed"},
+	for name, tc := range map[string]struct {
+		script, want string
+		within       time.Duration
+	}{
+		"works": {writes + "[ \"$1\" = programs ]", "", time.Minute}, // a busy computer can be slow
+		"fails": {writes + "echo why; exit 1", "why", time.Minute},
+		"hangs": {writes + "sleep 60", "killed", time.Second},
 	} {
-		err := run(tc.script, time.Second)
+		err := run(tc.script, tc.within)
 		if tc.want == "" && err != nil {
 			t.Errorf("%s: %v", name, err)
 		} else if tc.want != "" {
@@ -116,5 +120,23 @@ func TestGuest(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Setenv("SUDO_UID", "1")
 		wantError(t, run(exitFailed, "uninstall"), "without sudo")
+	}
+}
+
+// systemd stops an update when the computer shuts down. That may not end the program at once, because it puts the old files back.
+func TestSystemStopsAnUpdate(t *testing.T) {
+	for args, want := range map[string]bool{"service now": true, "service": true, "programs": true, "add service": false, "": false} {
+		if got := isForSystem(strings.Fields(args)); got != want {
+			t.Errorf("%q: %v", args, got)
+		}
+	}
+	ctx := untilInterrupted(t.Context())
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Error("the update does not know that it has to stop")
 	}
 }

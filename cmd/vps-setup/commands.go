@@ -92,6 +92,13 @@ func (a *app) run(ctx context.Context, args []string) (int, error) {
 	return a.prompt(ctx)
 }
 
+// letGo gives folders free that a command has kept for itself. Only Windows has these.
+func (a *app) letGo() {
+	if holds, ok := a.machine.(interface{ letGo() }); ok {
+		holds.letGo()
+	}
+}
+
 // do runs one command, when needed in another window that has administrator rights.
 func (a *app) do(ctx context.Context, args []string) (int, error) {
 	c, o, err := parse(args, a.slash)
@@ -99,6 +106,7 @@ func (a *app) do(ctx context.Context, args []string) (int, error) {
 		return exitWrongUse, err
 	}
 	if !c.needsRights(o) || !a.machine.needsRights() || !a.lacksRights() {
+		defer a.letGo()
 		return c.run(a, ctx, o)
 	}
 	what := "This needs administrator rights. VPS Control goes on in the window that opens when you press Yes."

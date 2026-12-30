@@ -53,7 +53,7 @@ const domains: DomainState = {
 }
 export const cloudflare: CloudflareState = {
   kind: 'oauth', canSignIn: true, ownClient: '', since: NOW, error: null,
-  zones: [{ name: 'example.com', account: 'Nhat', status: 'active' }, { name: 'example.org', account: 'Nhat', status: 'active' }, { name: 'new.example', account: 'Work', status: 'pending' }],
+  zones: [{ name: 'example.com', account: 'Home', status: 'active' }, { name: 'example.org', account: 'Home', status: 'active' }, { name: 'new.example', account: 'Work', status: 'pending' }],
   tokenPage: 'https://dash.cloudflare.com/?to=/:account/api-tokens&name=VPS%20Control', userTokenPage: 'https://dash.cloudflare.com/profile/api-tokens?name=VPS%20Control',
 }
 /** Before the owner connected it, and while there is no OAuth client. */

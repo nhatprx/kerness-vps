@@ -143,7 +143,7 @@ func TestLinuxDeleteTheMainOneOfSeveral(t *testing.T) {
 	if shown := del(usualName, exitDone); strings.Contains(shown, "last VPS") {
 		t.Error(shown)
 	}
-	if p.has("var/run-agent") || p.has("etc/vps-host/agent.conf") || p.has("home/me/vps-key.conf") || p.servers["web"] == nil || !p.has("home/me/vps-key-web.conf") {
+	if p.has("var/run-agent") || p.has("etc/vps-host/agent.conf") || p.has("home/me/vps-key.conf") || p.servers["web"].control == nil || !p.has("home/me/vps-key-web.conf") {
 		t.Error(p.tree())
 	}
 	if rules := p.read("etc/ufw"); rules != "ufw allow 51821/udp comment 'VPS Control'\n" {
@@ -304,23 +304,10 @@ func TestLinuxKeysOfSeveral(t *testing.T) {
 }
 
 // The rule against older versions needs to know what is here.
-func TestLinuxInstalledVersion(t *testing.T) {
+// Another VPS changes no program, so it needs those that this setup would install.
+func TestLinuxAnotherVPSWithOtherPrograms(t *testing.T) {
 	p, _ := newPretendWithVPS(t)
-	says := func(setup, agent string) {
-		for name, version := range map[string]string{"vps-setup": setup, "vps-agent": agent} {
-			if err := errors.Join(os.Remove(p.program(name)), os.WriteFile(p.program(name), []byte("#!/bin/sh\necho "+version+"\n"), 0o755)); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	for _, tc := range []struct{ setup, agent, want string }{
-		{"1.10.0", "1.10.0", "1.10.0"}, {"1.9.0", "1.10.0", "1.10.0"}, {"1.10.0", "1.9.0", "1.10.0"}, {"development", "1.9.0", "1.9.0"}, {"x", "x", ""},
-	} {
-		if says(tc.setup, tc.agent); p.installed(t.Context()) != tc.want {
-			t.Errorf("%+v: %q", tc, p.installed(t.Context()))
-		}
-	}
-	says("1.10.0", "1.10.0")
+	p.plant("1.10.0", "1.10.0")
 	before := release.Version
 	t.Cleanup(func() { release.Version = before })
 	for this, want := range map[string]string{"1.9.0": "which is older", "1.11.0": "Run update first"} {
@@ -329,10 +316,6 @@ func TestLinuxInstalledVersion(t *testing.T) {
 		if err := p.do(exitFailed, "add", "web"); err == nil || !strings.Contains(err.Error(), want) || p.tree() != tree {
 			t.Errorf("%s: %v", this, err)
 		}
-	}
-	release.Version = "1.9.0"
-	for _, command := range []string{"update", "programs"} {
-		wantError(t, p.do(exitFailed, command), "which is older")
 	}
 }
 

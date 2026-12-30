@@ -37,7 +37,7 @@ go test ./...
 | The dashboard, or how it is reached | `e2e/run.sh`: the real programs with a real browser. It needs Docker and takes about 5 minutes. Screenshots are in `e2e/out/shots` |
 | `agent-pool/` | Its tests, as [its README](agent-pool/README.md#test-it) says |
 
-GitHub runs all of this for every pull request, and more on computers that are thrown away afterwards: `deploy/test-vps.sh` (a VPS and its updates), `deploy/test-host.sh` (a real VPS on Linux, and its removal) and `deploy/test-windows.ps1` (the removal on Windows). **Never run these on your own computer:** they change the whole system.
+GitHub runs these for every pull request (the tests of `agent-pool/` only when it changes), and more on computers that are thrown away afterwards: `deploy/test-vps.sh` (a VPS and its updates), `deploy/test-host.sh` (a real VPS on Linux, and its removal) and `deploy/test-windows.ps1` (the removal on Windows). The last two run only when `cmd/`, `deploy/`, `internal/`, the Go modules or the test workflow change. **Never run these on your own computer:** they change the whole system.
 
 ## See the dashboard without a VPS
 

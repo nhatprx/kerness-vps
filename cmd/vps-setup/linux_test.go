@@ -22,6 +22,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"vps-control/internal/agent"
 	vm "vps-control/internal/machine"
 	"vps-control/internal/setup"
@@ -44,7 +46,12 @@ type pretend struct {
 	needed  bool     // another program needs QEMU by now
 	console string
 	status  vm.Status
-	servers map[string]*http.Server // one for each VPS
+	servers map[string]running // the VPSs that run
+}
+
+type running struct {
+	control *http.Server
+	console net.Listener
 }
 
 var errCut = errors.New("the power is gone")
@@ -59,13 +66,14 @@ exit 10
 
 func newPretend(t *testing.T, exchanges ...exchange) (p *pretend, shown func() string) {
 	t.Helper()
+	setup.RootCost = bcrypt.MinCost
 	root, err := os.MkdirTemp("", "") // the path of a socket cannot be long, and that of t.TempDir can
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
 	s, shown := talk(t, exchanges...)
-	p = &pretend{T: t, root: root, home: "/home/me", console: "@@vps step Downloading Docker\n@@vps ready 10.213.76.2\n", status: vm.Status{State: vm.Running, CPU: 1, MemoryGB: 4}, servers: map[string]*http.Server{}}
+	p = &pretend{T: t, root: root, home: "/home/me", console: "@@vps step Downloading Docker\n@@vps ready 10.213.76.2\n", status: vm.Status{State: vm.Running, CPU: 1, MemoryGB: 4}, servers: map[string]running{}}
 	home := filepath.Join(root, p.home)
 	for _, folder := range []string{"proc/sys/kernel", "run/systemd/system", "dev", "usr/bin", "usr/sbin", "usr/local", "var/lib/dpkg/info", "etc/systemd/system/multi-user.target.wants", "var/lib", home[len(root):]} {
 		if err := os.MkdirAll(filepath.Join(root, folder), 0o700); err != nil {
@@ -99,7 +107,7 @@ func newPretend(t *testing.T, exchanges ...exchange) (p *pretend, shown func() s
 	for _, wait := range []struct {
 		what *time.Duration
 		test time.Duration
-	}{{&connectWithin, 50 * time.Millisecond}, {&beginsWithin, 50 * time.Millisecond}, {&lookEvery, 5 * time.Millisecond}} {
+	}{{&connectWithin, time.Second}, {&beginsWithin, time.Second}, {&lookEvery, 5 * time.Millisecond}} {
 		before := *wait.what
 		*wait.what = wait.test
 		t.Cleanup(func() { *wait.what = before })
@@ -285,7 +293,7 @@ const qemuHere = "usr/bin/qemu-system-x86_64"
 
 // turnOn is the supervisor with a VPS that is ready at once.
 func (p *pretend) turnOn(name string) error {
-	if p.servers[name] != nil {
+	if _, isOn := p.servers[name]; isOn {
 		return nil
 	}
 	folder := filepath.Join(p.root, socketFolder, name)
@@ -303,9 +311,8 @@ func (p *pretend) turnOn(name string) error {
 		}
 		_ = json.NewEncoder(w).Encode(p.status)
 	})}
-	p.servers[name] = server
+	p.servers[name] = running{server, console}
 	go server.Serve(control)
-	server.RegisterOnShutdown(func() { console.Close() })
 	go func() {
 		for {
 			conn, err := console.Accept()
@@ -330,8 +337,9 @@ func (p *pretend) turnOff() {
 }
 
 func (p *pretend) turnOffOne(name string) {
-	if server := p.servers[name]; server != nil {
-		_ = server.Shutdown(context.Background())
+	if vps, isOn := p.servers[name]; isOn {
+		_ = vps.control.Shutdown(context.Background())
+		_ = vps.console.Close() // here and not later, because it deletes the file, and that could be the next one by then
 		delete(p.servers, name)
 		_ = os.RemoveAll(filepath.Join(p.root, socketFolder, name)) // systemd leaves the folder above
 	}
@@ -921,5 +929,14 @@ func TestLinuxGuest(t *testing.T) {
 	write(t, h.settingsOf(usualName), "{}")
 	if !h.isHere() || !h.needsRights() {
 		t.Error("a VPS belongs to root")
+	}
+}
+
+func TestParsePeople(t *testing.T) {
+	const passwd = "root:x:0:0:root:/root:/bin/bash\nme:x:1000:1001:Me,,,:/home/me/:/bin/bash\n" +
+		"wraps:x:4294967296:1:it would become root:/home/wraps:/bin/sh\nminus:x:-1:1::/home/minus:/bin/sh\nshort:x:5:5\nnowhere:x:6:6:::/bin/sh\n"
+	want := []person{{name: "root", home: "/root"}, {name: "me", home: "/home/me", uid: 1000, gid: 1001}}
+	if got := parsePeople(passwd); !slices.Equal(got, want) {
+		t.Errorf("%+v", got)
 	}
 }

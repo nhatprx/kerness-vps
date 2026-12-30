@@ -41,7 +41,7 @@ Installing the software takes 5 to 15 minutes. Then the dashboard opens at http:
 - The programs have no paid code signature. If Windows warns about an unknown program, choose *More info*, *Run anyway*. *Smart App Control*, if it is on, blocks them.
 - Without Node.js: download the file that begins with `vps-setup` for your system from [Releases](https://github.com/nhatprx/vps-controller/releases/latest) and start it. Nothing checks its signature then.
 - Was setup cut off? Run the same command again. It offers to continue, or to remove everything.
-- Setup says that it did not make a folder called *VPS Control*? Somebody else may have put it there. Look into it, then rename or delete it, and try again.
+- Setup says that it did not make a folder called *VPS Control*? Somebody else may have put it there. Look into it, then rename or delete it, and try again. Do not delete it when it has the disk of a VPS that you still need.
 - Does another program on a Linux computer use UDP port 51820? Choose another port: `npx @nhatprx/vps-controller add --port 51821`
 
 ## Commands
@@ -64,7 +64,7 @@ Write each one after `npx @nhatprx/vps-controller`. Without a command, the progr
 
 You have to type `delete` before anything is deleted. Then you are asked for the password of the dashboard, so that the VPS can take back its domains and its tunnel at Cloudflare. Press Enter to leave them there.
 
-At the end, `uninstall` says what you have to look at yourself, such as the port in your router and copies outside the VPS. On Windows, *Settings*, *Apps*, *VPS Control* does the same. If it says that a folder only goes when Windows starts again, choose *Restart*, not *Shut down*.
+At the end, `uninstall` says what you have to look at yourself, such as the port in your router and copies outside the VPS. On Windows, *Settings*, *Apps*, *VPS Control* does the same. Windows can still have something of VPS Control open, and then deletes it when it starts again: choose *Restart*, not *Shut down*. For the profile of its service account, one small task stays for that, and removes itself.
 
 ## Connect a device
 
@@ -85,7 +85,7 @@ On Linux it runs while you are signed in. To keep it running on a server, use `l
 **Away from home,** do this before you make key files, because the address is written into them:
 
 1. Your internet provider has to give you a public IP address. If your router shows one between `100.64.x.x` and `100.127.x.x`, ask them to change it.
-2. In the router, forward **UDP port 51820**, and always give the target the same address. With Windows, the target is the VPS, which has an address of its own in your network. With Linux, it is the computer. Setup shows the address at the end.
+2. In the router, forward **UDP port 51820** (or the one that you chose with `--port`), and always give the target the same address. With Windows, the target is the VPS, which has an address of its own in your network. With Linux, it is the computer. Setup shows the address at the end.
 3. Connect [Cloudflare](docs/dashboard.md#cloudflare), and turn on *Auto-update IP* on the page *Devices*. Or enter your public IP address there under *VPS address*.
 
 Computers learn a new address by themselves. In the WireGuard app you change the line `Endpoint` by hand.
@@ -111,7 +111,7 @@ The VPS looks for a new version every 6 hours, and never installs one by itself.
 
 An older version does not replace a newer one: `add`, `update` and `connect` change nothing then, and name both. If you want the older one, add `--older`. Installing the same version again repairs its programs.
 
-**There is no update from a version before 1.0.0.** Copy your data out of the old VPS, run `uninstall`, and install again.
+**There is no update from a version before 1.0.0.** Copy your data out of the old VPS, run `uninstall` with that old version, and install again. On Windows, a newer version does not touch the folders of these versions.
 
 ## Operate the VPS
 
@@ -120,7 +120,7 @@ An older version does not replace a newer one: `add`, `update` and `connect` cha
 | See the log of the dashboard | In the terminal of the VPS: `sudo journalctl -u vps-control -n 50` |
 | See the log of an update of the VPS | There too: `sudo journalctl -u "vps-control-update@*" -u vps-control-recover` |
 | See the log of the installation in the VPS | `/var/log/vps-setup.log` |
-| See the logs on a Windows host, as administrator | `C:\Program Files\VPS Agent\agent.log`, and for updates `C:\ProgramData\VPS Control\update\update.log` |
+| See the logs on a Windows host, as administrator | `C:\Program Files\VPS Agent\agent.log`, and for updates `C:\Program Files\VPS Control\update\update.log` |
 | See the logs on a Linux host | `sudo journalctl -u vps-agent -u vps-machine@vps -u vps-host-update` |
 | See the log of a device that connects | Windows: `%APPDATA%\VPS Control\vps-connect.log`. macOS: `~/Library/Application Support/VPS Control/vps-connect.log`. Linux: `journalctl --user -u vps-connect` |
 

@@ -52,7 +52,7 @@ test('what Cloudflare sends back is used once, and does not stay in the address'
   screen.getByText('Connecting with Cloudflare…')
   expect(location.hash).toBe('#cloudflare')
   resolve(cloudflare)
-  expect(await facts()).toContain('AccountNhat, Work')
+  expect(await facts()).toContain('AccountHome, Work')
   screen.getByText('Cloudflare is connected')
   expect(sent()).toEqual([['POST /cloudflare/finish', { address: 'http://localhost:8787/cloudflare?code=c%2Fd&state=abc' }]])
 })

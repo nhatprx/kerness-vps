@@ -192,7 +192,9 @@ func TestWhichConnectionMakesRoom(t *testing.T) {
 			}
 		}
 		calls[test.want] = nil
+		server.card.mu.Lock()
 		k.opened = 0 // not the newest
+		server.card.mu.Unlock()
 	}
 	if open := server.card.open.count(); open != 171 {
 		t.Errorf("%d places are taken", open)

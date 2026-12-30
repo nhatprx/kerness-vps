@@ -498,7 +498,7 @@ func TestStatusAndOpen(t *testing.T) {
 	if code, err := a.run(t.Context(), []string{"status"}); code != exitDone || err != nil {
 		t.Errorf("%d, %v", code, err)
 	}
-	for _, part := range []string{"off, 4 vCPU, 3.5 GB of memory, 34 GB of disk, in V", server.URL + "\n", "vps          running\n"} {
+	for _, part := range []string{"off, 4 vCPU, 3.5 GB of memory, 34 GB of disk, in V", server.URL + "\n", "vps        running\n"} {
 		if !strings.Contains(shown(), part) {
 			t.Errorf("%q is not in\n%s", part, shown())
 		}

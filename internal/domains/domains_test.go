@@ -78,6 +78,7 @@ type fakeConnector struct {
 	err     error
 	before  func() // something that happens elsewhere just before a start
 	stopErr error
+	doors   int // how often it was asked to open them
 }
 
 func (f *fakeConnector) Start(_ context.Context, token string) error {
@@ -89,6 +90,7 @@ func (f *fakeConnector) Start(_ context.Context, token string) error {
 	}
 	return f.err
 }
+func (f *fakeConnector) OpenDoors(context.Context) error { f.doors++; return nil }
 func (f *fakeConnector) Stop(context.Context) error {
 	if f.stopErr == nil {
 		f.token = ""

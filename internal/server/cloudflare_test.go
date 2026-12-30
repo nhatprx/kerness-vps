@@ -35,6 +35,7 @@ type fakeConnector struct{}
 
 func (fakeConnector) Start(context.Context, string) error { return nil }
 func (fakeConnector) Stop(context.Context) error          { return nil }
+func (fakeConnector) OpenDoors(context.Context) error     { return nil }
 
 // cloudFixture is a dashboard with the real connection, domains and Auto-update IP, and a Cloudflare for tests.
 type cloudFixture struct {

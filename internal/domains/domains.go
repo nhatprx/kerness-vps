@@ -54,6 +54,8 @@ type Projects interface {
 type Connector interface {
 	Start(ctx context.Context, token string) error
 	Stop(ctx context.Context) error
+	// OpenDoors makes sure that what runs can reach the sockets of the doors.
+	OpenDoors(ctx context.Context) error
 }
 
 type Domain struct {
@@ -537,7 +539,13 @@ func (m *Manager) connect(ctx context.Context, client cloudflare.Client, s setti
 	if err := client.Call(ctx, http.MethodGet, s.path()+"/token", nil, &token); err != nil {
 		return cloudflare.Lacks(cloudflare.TunnelRight, err)
 	}
-	return m.connector.Start(ctx, token)
+	if err := m.connector.Start(ctx, token); err != nil {
+		return err
+	}
+	if slices.ContainsFunc(s.Domains, func(d Domain) bool { return d.Door != "" }) {
+		return m.connector.OpenDoors(ctx)
+	}
+	return nil
 }
 
 func (m *Manager) putRecord(ctx context.Context, client cloudflare.Client, s settings, zone, name string, takeOver bool) error {

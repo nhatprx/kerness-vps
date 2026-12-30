@@ -268,6 +268,31 @@ func TestInstallCutOffAnywhere(t *testing.T) {
 	}
 }
 
+// An update from before version 1.1.0 does not cut off the visitors of websites.
+func TestInstallLeavesTheTunnelAlone(t *testing.T) {
+	const name = "/etc/systemd/system/vps-control-web.service"
+	in := newInstaller(t)
+	if _, err := in.run("all"); err != nil {
+		t.Fatal(err)
+	}
+	after := in.state()
+	old := strings.Replace(after[name], "SupplementaryGroups=vps-control-door\n", "", 1)
+	for change, isFelt := range map[string]bool{"": false, "# something else\n": true} {
+		in.goBackTo(after)
+		in.write(name, change+old)
+		log, err := in.run("all")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if old == after[name] || in.state()[name] != after[name] || in.state()["/loaded/vps-control-web.service"] != after[name] {
+			t.Error("the unit is not the new one")
+		}
+		if got := regexp.MustCompile(`systemctl (stop|kill|restart) vps-control-web`).MatchString(log); got != isFelt {
+			t.Errorf("after %q, visitors notice: %v", change, got)
+		}
+	}
+}
+
 // An update goes back when the script fails. A unit that does not start is something else: the rest works without it.
 func TestInstallFailsWithoutAUnit(t *testing.T) {
 	in := newInstaller(t)

@@ -155,7 +155,15 @@ resolv=/usr/local/lib/vps-control/web-resolv.conf
 printf 'nameserver 1.1.1.1\nnameserver 1.0.0.1\n' >$resolv.new
 cmp -s $resolv.new $resolv || stop vps-control-web.service
 place 644 $resolv
-unit vps-control-web.service || true
+# Version 1.1.0 gave cloudflared one more group, which only the names of the dashboard need. Visitors of websites shall not
+# feel that, so one that runs goes on, and the dashboard restarts it when the owner turns such a name on.
+web=vps-control-web.service
+if systemctl is-active -q $web && [ "$(grep -v '^SupplementaryGroups=' "$here/$web")" = "$(grep -v '^SupplementaryGroups=' /etc/systemd/system/$web)" ] &&
+  ! cmp -s "$here/$web" /etc/systemd/system/$web; then
+  copy_unit $web
+  systemctl daemon-reload || exit 1
+fi
+unit $web || true
 
 # restic encrypts the backups and brings them to a place outside the VPS. Its releases come packed. The checksums are
 # of the unpacked program, taken from files that match SHA256SUMS at https://github.com/restic/restic/releases

@@ -43,6 +43,8 @@ export async function api<T = { ok: true }>(path: string, method = 'GET', data?:
         // Sent with a session that a new password has ended since, here or in another tab. The server did nothing, so it can be sent again.
         const now = recall(KEY)
         if (now !== null && now !== key) { key = now; continue }
+        // Refused, so nothing needs it any more. The newer one of another tab stays.
+        remember(KEY, null)
       }
       // Everybody may ask for themselves, so a 403 to that means that the owner has disabled the person.
       if ((status === 401 && path !== '/login') || (status === 403 && path === '/me')) window.dispatchEvent(new Event('signed-out'))

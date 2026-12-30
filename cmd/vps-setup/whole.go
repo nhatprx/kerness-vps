@@ -41,6 +41,9 @@ func (a *app) addHere(ctx context.Context, o options) error {
 		{Name: inMachine, Detail: "you go on using this PC as before", Tag: "usual"},
 		{Name: wholePC, Detail: "for a PC that is only a server", No: why},
 	}
+	if why != "" {
+		choices[1].Tag = "not here" // Enter says why
+	}
 	return a.screen.Full(cmp.Or(release.Version, "development"), func() error {
 		for at := 0; ; {
 			chosen, err := windowOf(a.screen).Pick(page, choices, at)

@@ -78,7 +78,7 @@ func TestWriteDisk(t *testing.T) {
 func TestSeed(t *testing.T) {
 	big := bytes.Repeat([]byte("x"), 3*sector+5)
 	root, err := HashRoot("a password")
-	if err != nil {
+	if err != nil || !strings.HasPrefix(root, "$2a$12$") {
 		t.Fatal(err)
 	}
 	for _, bad := range []Server{

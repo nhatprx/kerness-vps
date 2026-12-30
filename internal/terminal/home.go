@@ -199,13 +199,14 @@ func (s *Screen) atHome(h Home, v *view) (do func() (string, error), err error) 
 	v.look(h, redraw) // so that a quick answer comes without a flash of "Looking"
 	err = s.ask(Page{}, func() error {
 		for {
-			var todo []Action
+			todo := h.actions(v) // not only when it is drawn: several keys can come at once
 			k, err := s.next(func() []string {
 				v.look(h, 0)
 				todo = h.actions(v)
 				v.at = max(0, min(v.at, len(todo)-1))
 				return s.homePage(v, todo)
 			})
+			v.at = max(0, min(v.at, len(todo)-1))
 			if err != nil {
 				return err
 			}

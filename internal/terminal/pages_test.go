@@ -445,7 +445,7 @@ func TestHome(t *testing.T) {
 		"? web", "State unknown", "CPU  unknown", "RAM  unknown", "Disk unknown", "Tab other VPS"} {
 		f.see(t, want)
 	}
-	f.types(t, "▌ Stop", "\r", "Really?", "\r", "● vps is off", downKey, "4 GB when it runs", "\r", "● No SSH key detected", "\t", "▌ Leave", "\r")
+	f.types(t, "▌ Stop", downKey+upKey+"\r", "Really?", "\r", "● vps is off", downKey, "4 GB when it runs", "\r", "● No SSH key detected", "\t", "▌ Leave", "\r")
 	if _, err := end(t); err != nil {
 		t.Error(err)
 	}

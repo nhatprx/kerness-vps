@@ -56,21 +56,18 @@ func (s *Screen) Freeze() {
 	s.stepsLock.Lock()
 	defer s.stepsLock.Unlock()
 	s.isFrozen = true
-	var stopped *Steps
-	if s.steps != nil && s.steps.end() && s.isOnOther() {
-		stopped = s.steps
+	if s.steps != nil {
+		s.steps.end(true)
 	}
 	s.giveBack(true)
-	if stopped != nil { // or nobody knows how far it got
-		s.print(stopped.lines(s.room())...)
-	}
+	s.tell()
 }
 
 func (s *Screen) endSteps() {
 	s.stepsLock.Lock()
 	defer s.stepsLock.Unlock()
 	if s.steps != nil {
-		s.steps.end()
+		s.steps.end(false)
 	}
 }
 
@@ -135,40 +132,44 @@ func (s *Screen) startSteps(p *Page, names []string) *Steps {
 }
 
 // End may be called more than once.
-func (st *Steps) End() { st.end() }
+func (st *Steps) End() { st.end(false) }
 
-// end reports whether the steps were still running.
-func (st *Steps) end() bool {
+// end leaves a list of the window. A page goes, but how far it got stays to be read when it was stopped or not all was well.
+func (st *Steps) end(isStopped bool) {
 	st.mu.Lock()
 	select {
 	case <-st.stop:
 		st.mu.Unlock()
 		<-st.stopped
-		return false
+		return
 	default:
 		close(st.stop)
 	}
-	isFine := true
+	isFine := !isStopped
 	for _, p := range st.list {
 		isFine = isFine && p.state != failed && len(p.warnings) == 0
 	}
 	st.mu.Unlock()
 	<-st.stopped
 	if st.back == nil {
-		return true
+		return
 	}
 	st.draw()
 	if st.page != nil {
 		st.s.discard() // what somebody typed meanwhile answers no question
 	}
-	if !isFine && st.s.isOnOther() {
-		st.s.lock.Lock()
-		st.s.unshown = append(st.s.unshown, st)
-		st.s.lock.Unlock()
-	}
-	st.s.settle(st.page == nil || !isFine)
+	isAlone := st.s.isOnOther()
+	st.s.settle(st.page == nil)
 	_ = st.back()
-	return true
+	if isFine || st.page == nil && !isAlone {
+		return
+	}
+	st.s.lock.Lock()
+	st.s.unshown = append(st.s.unshown, st)
+	st.s.lock.Unlock()
+	if !isAlone {
+		st.s.tell()
+	}
 }
 
 // Below shows lines under the steps, such as what goes on running meanwhile. It may be called again when something changes.
@@ -273,7 +274,7 @@ func (st *Steps) draw() {
 		body = s.head(*st.page, room)
 		stop = cmp.Or(st.page.Stop, stop)
 	}
-	s.draw(s.compose(append(body, st.lines(room)...), st.at(len(body)), s.hints("Ctrl+C", stop)))
+	s.draw(s.compose(append(append(body, st.lines(room)...), st.extra()...), st.at(len(body)), s.hints("Ctrl+C", stop)))
 }
 
 // at is about the line of the step at work.
@@ -288,24 +289,37 @@ func (st *Steps) at(above int) int {
 	return above
 }
 
+// names is the width of the longest name.
+func (st *Steps) names() (n int) {
+	for _, p := range st.list {
+		n = max(n, width(p.name))
+	}
+	for _, l := range st.below {
+		n = max(n, width(l.Text))
+	}
+	return n
+}
+
 func (st *Steps) lines(room int) []string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	s, names := st.s, 0
-	for _, p := range st.list {
-		names = max(names, width(p.name))
-	}
-	for _, l := range st.below {
-		names = max(names, width(l.Text))
-	}
 	var list []string
+	names := st.names()
 	for _, p := range st.list {
 		list = append(list, p.lines(names, room)...)
 	}
+	return list
+}
+
+// extra is only there while the steps run.
+func (st *Steps) extra() (list []string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	s := st.s
 	if len(st.below) > 0 {
 		list = append(list, "", s.paint(muted, st.heading))
 		for _, l := range st.below {
-			list = append(list, s.line(l, names))
+			list = append(list, s.line(l, st.names()))
 		}
 	}
 	if st.page != nil && st.page.HasClock {

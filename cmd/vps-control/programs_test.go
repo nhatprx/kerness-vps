@@ -141,6 +141,22 @@ func TestTheHostIsNotAskedTooOften(t *testing.T) {
 	})
 }
 
+// The owner has just tried it, before the VPS had its new version. The host computer would refuse, and this version would
+// never be asked for again.
+func TestTheHostRestsAfterATry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeHost(t, newStore(t))
+		tried := time.Now()
+		f.now.Run = &host.UpdateStatus{Stage: "refused", Version: "1.1.0", From: "1.1.0", Error: "Nothing newer", At: tried.UnixMilli()}
+		var asked time.Duration
+		f.ask = func(context.Context) error { f.asked++; asked = time.Since(tried); return nil }
+		f.minutes(t, 30)
+		if f.asked != 1 || asked < 10*time.Minute || asked > 15*time.Minute {
+			t.Errorf("asked %d times, after %v", f.asked, asked)
+		}
+	})
+}
+
 // The owner was first, so there is nothing left to do by itself.
 func TestTheOwnersRequestCounts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

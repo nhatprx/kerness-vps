@@ -17,7 +17,9 @@ const (
 	lookEvery = 10 * time.Second // costs next to nothing: nobody is asked
 	// askAgainAfter is a little more than the agent wants to have between two requests.
 	askAgainAfter = 70 * time.Second
-	mostAsks      = 5
+	// restsFor is a little more than the time in which package hostupdate refuses another try, whoever asked for the last one.
+	restsFor = 11 * time.Minute
+	mostAsks = 5
 )
 
 // hostStore remembers across restarts what was asked and told already.
@@ -120,12 +122,17 @@ func (h *hostPrograms) look(ctx context.Context) {
 func (h *hostPrograms) isDue(now host.Programs, vps update.State) bool {
 	isProved := vps.Run != nil && vps.Run.Stage == update.Done && vps.Run.Version == vps.Current
 	return isProved && h.news.Asked != vps.Current && now.IsConnected && now.CanUpdate && release.IsNewer(vps.Current, now.Version) &&
-		!isOnTheWay(now.Run) && (h.last.IsZero() || time.Since(h.last) >= askAgainAfter)
+		!isOnTheWay(now.Run) && !isResting(now.Run) && (h.last.IsZero() || time.Since(h.last) >= askAgainAfter)
 }
 
 // isOnTheWay is also true for an update that was cut off. The host computer ends or undoes that by itself.
 func isOnTheWay(run *host.UpdateStatus) bool {
 	return run != nil && !hasEnded(run) && time.Since(time.UnixMilli(run.At)) < time.Hour
+}
+
+// isResting is false when the clocks of the two computers have nothing to do with each other.
+func isResting(run *host.UpdateStatus) bool {
+	return run != nil && time.Since(time.UnixMilli(run.At)).Abs() < restsFor
 }
 
 func hasEnded(run *host.UpdateStatus) bool {

@@ -7,6 +7,6 @@
   "bin": { "vps-controller": "bin.js" },
   "files": ["bin.js", "launcher.js", "release.pub"],
   "engines": { "node": ">=20" },
-  "repository": { "type": "git", "url": "git+https://github.com/nhatprx/vps-controller.git", "directory": "npm" },
+  "repository": { "type": "git", "url": "git+https://github.com/nhatprx/kerness-vps.git", "directory": "npm" },
   "scripts": { "test": "node --test" }
 }

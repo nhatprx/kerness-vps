@@ -277,7 +277,7 @@ test('asks GitHub over HTTPS, and never goes on without it', async t => {
     t.mock.method(globalThis, 'fetch', async url => { asked.push(String(url)); return new Response(null, { status: 302, headers: { location: to } }) })
     await assert.rejects(main([], { cache }), /without HTTPS/)
   }
-  assert.deepEqual(new Set(asked), new Set(['https://github.com/nhatprx/vps-controller/releases/latest/download/release.json']))
+  assert.deepEqual(new Set(asked), new Set(['https://github.com/nhatprx/kerness-vps/releases/latest/download/release.json']))
 })
 test('names of files', () => {
   assert.equal(fileFor([], { platform: 'win32', arch: 'arm64' }), 'vps-setup-windows-amd64.exe')

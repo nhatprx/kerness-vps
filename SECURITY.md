@@ -2,7 +2,7 @@
 
 ## Report a vulnerability
 
-Please report it in private, so that it can be fixed before others learn of it: open the tab *Security* of this repository and choose [*Report a vulnerability*](https://github.com/nhatprx/vps-controller/security/advisories/new). You need a GitHub account. Do not open an issue or a pull request for it.
+Please report it in private, so that it can be fixed before others learn of it: open the tab *Security* of this repository and choose [*Report a vulnerability*](https://github.com/nhatprx/kerness-vps/security/advisories/new). You need a GitHub account. Do not open an issue or a pull request for it.
 
 Tell us:
 

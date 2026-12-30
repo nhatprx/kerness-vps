@@ -6,7 +6,7 @@
 
 ## Checks
 
-- [ ] The commands in [CONTRIBUTING.md](https://github.com/nhatprx/vps-controller/blob/main/CONTRIBUTING.md#checks-and-tests) pass
+- [ ] The commands in [CONTRIBUTING.md](https://github.com/nhatprx/kerness-vps/blob/main/CONTRIBUTING.md#checks-and-tests) pass
 - [ ] No keys, tokens, passwords or addresses of my own in the code, the tests or this text
 
 <!-- A security problem that is not public yet does not belong here: see SECURITY.md. -->

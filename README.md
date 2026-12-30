@@ -1,4 +1,4 @@
-# VPS Control (Windows & Linux)
+# Kerness (Windows & Linux)
 > Turn your own PC into a private VPS, with a dashboard, projects, websites and backups.
 > **Your server. Your hardware. One open port.**
 

@@ -19,7 +19,7 @@ import (
 )
 
 func TestAddress(t *testing.T) {
-	if !strings.HasPrefix(base, "https://github.com/nhatprx/vps-controller/") {
+	if !strings.HasPrefix(base, "https://github.com/nhatprx/kerness-vps/") {
 		t.Errorf("new versions come from %s", base)
 	}
 }

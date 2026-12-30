@@ -105,7 +105,7 @@ func (l *lookout) look(ctx context.Context) (*newVersion, error) {
 		return nil, err
 	}
 	if l.program == "" {
-		l.say("There is a newer version of VPS Connect, " + newest.Version + ": https://github.com/nhatprx/vps-controller/releases/latest")
+		l.say("There is a newer version of VPS Connect, " + newest.Version + ": https://github.com/nhatprx/kerness-vps/releases/latest")
 		return nil, nil
 	}
 	if raw, _ := os.ReadFile(beside(l.program, skippedFile)); strings.TrimSpace(string(raw)) == newest.Version {

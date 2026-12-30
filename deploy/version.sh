@@ -16,7 +16,7 @@ esac
 version=$(node -p 'JSON.parse(fs.readFileSync("package.json")).version')
 # That one may be out already, and then this build leads to the one after it. Git does not know: the workflow "Release" makes
 # the tag at GitHub, maybe weeks after the push. So this asks the page that leads to the newest release, and needs no account.
-page=$(curl -fs --max-time 20 -o /dev/null -w '%{redirect_url}' https://github.com/nhatprx/vps-controller/releases/latest) || page=
+page=$(curl -fs --max-time 20 -o /dev/null -w '%{redirect_url}' https://github.com/nhatprx/kerness-vps/releases/latest) || page=
 case $page in
   */releases/tag/v*) out=${page##*/v} ;;
   */releases) out= ;; # there is none yet

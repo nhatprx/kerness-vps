@@ -1,12 +1,12 @@
 # VPS Control
 
-Your own Linux server with a dashboard, on your own computer. More about it: [nhatprx/vps-controller](https://github.com/nhatprx/vps-controller).
+Your own Linux server with a dashboard, on your own computer. More about it: [nhatprx/kerness-vps](https://github.com/nhatprx/kerness-vps).
 
 ```sh
 npx @nhatprx/vps-controller
 ```
 
-This installs a VPS on this computer. From then on you type `vps` there, for example `vps start`, and do not need this package any more. `vps help` lists the commands, and [the guide](https://github.com/nhatprx/vps-controller/blob/main/docs/guide.md#ssh-key-and-password) says which of them need the SSH key of that computer and your password. On another computer it opens the dashboard of that VPS.
+This installs a VPS on this computer. From then on you type `vps` there, for example `vps start`, and do not need this package any more. `vps help` lists the commands, and [the guide](https://github.com/nhatprx/kerness-vps/blob/main/docs/guide.md#ssh-key-and-password) says which of them need the SSH key of that computer and your password. On another computer it opens the dashboard of that VPS.
 
 It needs [Node.js](https://nodejs.org) 20 or newer. Always type the whole name: `vps-controller` without `@nhatprx/` is a package of somebody else.
 
@@ -29,7 +29,7 @@ Do not use `sudo`. The program asks for administrator rights when it needs them.
 
 It is only a small launcher, without code of others. At each start it:
 
-1. gets the list of the newest [release](https://github.com/nhatprx/vps-controller/releases) at GitHub, and checks its signature with the key in this package (`release.pub`),
+1. gets the list of the newest [release](https://github.com/nhatprx/kerness-vps/releases) at GitHub, and checks its signature with the key in this package (`release.pub`),
 2. downloads the program for your computer, unless it is already here, and compares it with the signed list,
 3. starts it in the same window.
 
@@ -53,7 +53,7 @@ Behind a proxy, set `HTTPS_PROXY` and `NODE_USE_ENV_PROXY=1`. This needs Node.js
 
 ## Without Node.js
 
-Download the file that begins with `vps-setup` for your computer from the [releases](https://github.com/nhatprx/vps-controller/releases/latest) and start it. Nothing checks its signature then.
+Download the file that begins with `vps-setup` for your computer from the [releases](https://github.com/nhatprx/kerness-vps/releases/latest) and start it. Nothing checks its signature then.
 
 ## Licence
 

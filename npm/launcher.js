@@ -6,7 +6,7 @@ import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-const RELEASES = 'https://github.com/nhatprx/vps-controller/releases'
+const RELEASES = 'https://github.com/nhatprx/kerness-vps/releases'
 // The oldest version with these commands. Somebody who takes over the repository cannot go back behind it.
 const LEAST = '1.0.0'
 const LIST = 'release.json'

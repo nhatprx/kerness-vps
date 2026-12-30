@@ -16,7 +16,7 @@ import (
 )
 
 // base is a variable so that a test build can have a server of its own, with -ldflags -X. The signature decides anyway.
-var base = "https://github.com/nhatprx/vps-controller/releases"
+var base = "https://github.com/nhatprx/kerness-vps/releases"
 
 // silence is how long GitHub may send nothing.
 var silence = time.Minute

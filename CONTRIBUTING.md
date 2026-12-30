@@ -11,8 +11,8 @@ Use Linux, or Windows with WSL 2 and Ubuntu (`wsl --install -d Ubuntu`). The das
 Install Git, Go 1.27.5 or newer and Node.js 24 or newer. Then:
 
 ```sh
-git clone https://github.com/nhatprx/vps-controller
-cd vps-controller
+git clone https://github.com/nhatprx/kerness-vps
+cd kerness-vps
 ```
 
 ## Checks and tests

@@ -27,14 +27,14 @@ A release has 14 files and their signed list, `release.json`:
 
   ```sh
   go run ./cmd/vps-release -key release.key check     # does this version trust it?
-  gh secret set RELEASE_KEY --env release --repo nhatprx/vps-controller < release.key
+  gh secret set RELEASE_KEY --env release --repo nhatprx/kerness-vps < release.key
   ```
 
 - **For `main`,** a rule that asks for the check `all`. The account of the owner needs a passkey or another second factor.
 - **At npm,** the first version comes from a person: `npm login`, then in `npm/` `npm publish --access public`. After that, let the workflow publish:
 
   ```sh
-  npm trust github @nhatprx/vps-controller --repo nhatprx/vps-controller --file npm.yml --env npm --allow-publish
+  npm trust github @nhatprx/vps-controller --repo nhatprx/kerness-vps --file npm.yml --env npm --allow-publish
   ```
 
   Publish the next version through the workflow within 2 days, or npm forgets this. Then choose *Require two-factor authentication and disallow tokens* under *Settings*, *Publishing access*.

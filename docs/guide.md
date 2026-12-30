@@ -51,7 +51,7 @@ Installing the software takes 5 to 15 minutes. Then press Enter, and the dashboa
 - PowerShell says that *running scripts is disabled*? Type `npx.cmd` instead of `npx`.
 - On Linux, do not put `sudo` in front. Setup asks for your password when it needs it.
 - The programs have no paid code signature. If Windows warns about an unknown program, choose *More info*, *Run anyway*. *Smart App Control*, if it is on, blocks them.
-- Without Node.js: download the file that begins with `vps-setup` for your system from [Releases](https://github.com/nhatprx/vps-controller/releases/latest) and start it. Nothing checks its signature then.
+- Without Node.js: download the file that begins with `vps-setup` for your system from [Releases](https://github.com/nhatprx/kerness-vps/releases/latest) and start it. Nothing checks its signature then.
 - Was setup cut off? Run the same command again. It offers to continue, or to remove everything.
 - Setup says that it did not make a folder called *VPS Control*? Somebody else may have put it there. Look into it, then rename or delete it, and try again. Do not delete it when it has the disk of a VPS that you still need.
 - Does another program on a Linux computer or a Mac use UDP port 51820? Choose another port: `npx @nhatprx/vps-controller add --port 51821`

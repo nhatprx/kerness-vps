@@ -7,7 +7,7 @@ body:
       value: |
         **Everybody can read what you write here.** Do not paste keys, tokens, passwords or key files of devices, also not inside logs or screenshots. Replace your own addresses and domain names.
 
-        Is it a security problem? Do not write it here, but [report it in private](https://github.com/nhatprx/vps-controller/security/advisories/new).
+        Is it a security problem? Do not write it here, but [report it in private](https://github.com/nhatprx/kerness-vps/security/advisories/new).
   - type: input
     id: version
     attributes:

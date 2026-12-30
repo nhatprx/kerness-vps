@@ -461,18 +461,20 @@ func TestMacTraces(t *testing.T) {
 		"service of a VPS": func(p *pretendMac) {
 			write(t, p.path(plistOf(labelOf("web"))), "x")
 		},
-		"updates":           func(p *pretendMac) { write(t, filepath.Join(p.workFolder(), "lock"), "") },
-		"trigger":           func(p *pretendMac) { write(t, p.trigger, "") },
-		"log":               func(p *pretendMac) { write(t, p.m.log(usualName), "") },
-		"sockets":           func(p *pretendMac) { write(t, p.path(macSockets+"/vps/vfkit.sock"), "") },
-		"firewall":          func(p *pretendMac) { _ = p.m.allow(t.Context()) },
-		"VPS that runs":     func(p *pretendMac) { p.loaded["system/vps-control.machine.web"] = true },
-		"agent that runs":   func(p *pretendMac) { p.loaded["system/vps-control.agent"] = true },
-		"VPS without us":    func(p *pretendMac) { p.vms[7] = "vfkit --device virtio-blk,path=" + p.folder("web") + "/disk.raw" },
-		"connect":           func(p *pretendMac) { write(t, filepath.Join(p.guest.config, "vps-connect"), "x") },
-		"unit of a person":  func(p *pretendMac) { write(t, p.guest.unit, "x") },
-		"downloads":         func(p *pretendMac) { write(t, filepath.Join(p.cache, "1.0.0", "vps-setup"), "x") },
-		"all that is empty": func(p *pretendMac) { _ = errors.Join(p.makeFolders(), os.MkdirAll(p.data, 0o755), os.Remove(filepath.Dir(p.command))) },
+		"updates":          func(p *pretendMac) { write(t, filepath.Join(p.workFolder(), "lock"), "") },
+		"trigger":          func(p *pretendMac) { write(t, p.trigger, "") },
+		"log":              func(p *pretendMac) { write(t, p.m.log(usualName), "") },
+		"sockets":          func(p *pretendMac) { write(t, p.path(macSockets+"/vps/vfkit.sock"), "") },
+		"firewall":         func(p *pretendMac) { _ = p.m.allow(t.Context()) },
+		"VPS that runs":    func(p *pretendMac) { p.loaded["system/vps-control.machine.web"] = true },
+		"agent that runs":  func(p *pretendMac) { p.loaded["system/vps-control.agent"] = true },
+		"VPS without us":   func(p *pretendMac) { p.vms[7] = "vfkit --device virtio-blk,path=" + p.folder("web") + "/disk.raw" },
+		"connect":          func(p *pretendMac) { write(t, filepath.Join(p.guest.config, "vps-connect"), "x") },
+		"unit of a person": func(p *pretendMac) { write(t, p.guest.unit, "x") },
+		"downloads":        func(p *pretendMac) { write(t, filepath.Join(p.cache, "1.0.0", "vps-setup"), "x") },
+		"all that is empty": func(p *pretendMac) {
+			_ = errors.Join(p.makeFolders(), os.MkdirAll(p.data, 0o755), os.Remove(filepath.Dir(p.command)))
+		},
 	} {
 		p, shown := newPretendMac(t)
 		before := p.tree()

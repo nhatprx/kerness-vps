@@ -363,7 +363,12 @@ func TestSettleAutostart(t *testing.T) {
 	if err := os.MkdirAll(w.agentDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	w.put(filepath.Join(w.agentDir(), agentKey))
 	isKnown(t, hostkey.Store{Folder: w.dir, Agent: w.agentDir()})
+	if err := os.MkdirAll(w.agentFolder("web"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	isKnown(t, w.store("web"))
 	var said []string
 	last := func() { said = nil; w.lastSteps(context.Background(), func(text string) { said = append(said, text) }) }
 	autos := func() string { m := w.saved().Machines; return m[0].Auto + " " + m[1].Auto }

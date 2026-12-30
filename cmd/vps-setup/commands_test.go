@@ -202,8 +202,8 @@ func (c *computerOf) autostart(_ context.Context, v vps) (bool, error) {
 	return c.starts[v.ID], c.problem
 }
 func (c *computerOf) keys(v vps) (hostkey.Store, error) {
-	if !v.IsMain {
-		return c.stores[v.own()], nil
+	if store, hasOwn := c.stores[v.own()]; hasOwn {
+		return store, nil
 	}
 	return c.store, nil
 }
@@ -610,9 +610,9 @@ func TestAdd(t *testing.T) {
 		{args: "add web", vpss: []vps{main}, listErr: errors.New("no Hyper-V"), err: "no Hyper-V"},
 		{args: "add update", vpss: []vps{main}, err: "already in use for something else"},
 		// It gets the programs that are there, so it cannot bring others.
-		{args: "add web", vpss: []vps{main}, this: v2, has: v1, err: "Run update first, then add web"},
+		{args: "add web", vpss: []vps{main}, this: v2, has: v1, err: "Run vps update first, then add web"},
 		{args: "add web", vpss: []vps{main}, this: v1, has: v2, err: "which is older"},
-		{args: "add web --older", vpss: []vps{main}, this: v1, has: v2, err: "Run update first"},
+		{args: "add web --older", vpss: []vps{main}, this: v1, has: v2, err: "Run vps update first"},
 		{args: "add web", vpss: []vps{main}, this: v2, has: v2, did: "add web"},
 	} {
 		thisIs(t, tc.this)

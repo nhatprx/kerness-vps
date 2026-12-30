@@ -258,10 +258,7 @@ func (a *app) rowsWithoutVPS(g glance) []row {
 		{name: "Connect", detail: "repairs VPS Connect, and brings it up to date", done: "This computer is connected.", command: []string{"connect"}, isInWindow: true},
 		{name: "Connect with a key file", detail: "to another VPS", done: "This computer is connected.", ask: a.askKeyFile, isInWindow: true},
 	}
-	if runtime.GOOS != "darwin" { // see errNotYet
-		list = append(list, row{name: "Make a VPS here", detail: "on this computer", done: "The installation has ended.", command: []string{"add"}})
-	}
-	return append(list, row{name: "Disconnect", detail: "removes VPS Connect from this computer", done: "This computer is not connected any more.", command: []string{"disconnect"}, isInWindow: true})
+	return append(list, row{name: "Make a VPS here", detail: "on this computer", done: "The installation has ended.", command: []string{"add"}}, row{name: "Disconnect", detail: "removes VPS Connect from this computer", done: "This computer is not connected any more.", command: []string{"disconnect"}, isInWindow: true})
 }
 
 func (a *app) askNewVPS() ([]string, error) {

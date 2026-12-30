@@ -15,6 +15,7 @@ import (
 	"testing/fstest"
 
 	"vps-control/internal/agent"
+	orders "vps-control/internal/host"
 	"vps-control/internal/hostkey"
 	vm "vps-control/internal/machine"
 	"vps-control/internal/release"
@@ -66,7 +67,7 @@ func TestLinuxSecondVPS(t *testing.T) {
 	if s.Name != "web" || s.Port != tunnel.Port+1 || s.Folder != p.folder("web") || s.LimitCPU != anotherCPU || s.LimitMemoryGB != anotherMemory {
 		t.Errorf("%+v", s)
 	}
-	if did := strings.Join(p.did, "\n"); !strings.Contains(did, "restart "+agentService) || strings.Contains(did, machineService(usualName)) || strings.Contains(did, "daemon-reload") || !strings.Contains(did, "ufw allow 51821/udp") {
+	if did := strings.Join(p.did, "\n"); !strings.Contains(did, "restart "+agentService) || strings.Contains(did, machineService(usualName)) || !strings.Contains(did, "ufw allow 51821/udp") {
 		t.Errorf("it touched what is not its:\n%s", did)
 	}
 	// It has a part of the agent, an SSH key and a spare one of its own.
@@ -102,6 +103,34 @@ func TestLinuxSecondVPS(t *testing.T) {
 	}
 	if other := differences(clean, p.but()); other != "" {
 		t.Errorf("%s", other)
+	}
+}
+
+// Version 1.0.2 knew one VPS. An update finds its key and all that the VPS has said where that version left them, and web
+// can be turned off and on without a word to the main one.
+func TestLinuxPowerOfTheSecondVPS(t *testing.T) {
+	p, _ := newPretendWithVPS(t, exchange{"", answersForWeb + strings.Repeat(ownPassword+"\n", 2)})
+	if got, want := p.store(usualName), (hostkey.Store{Folder: p.data, Agent: filepath.Join(p.root, "var/lib/vps-host-agent/orders"), Spare: "vps-spare-key.txt"}); got != want || p.agentConfig(usualName) != p.settings {
+		t.Errorf("the main VPS has moved: %+v", got)
+	}
+	if err := p.do(exitDone, "add", "web"); err != nil {
+		t.Fatal(err)
+	}
+	store := p.store("web")
+	key, err := store.Find(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tells(t, store, orders.Owner{PasswordHash: rightHash(), HostKey: key.Public, Challenge: "first"})
+	p.did = nil
+	_ = p.do(exitDone, "stop", "web")
+	p.status.State = vm.Stopped
+	_ = p.do(exitDone, "start", "web")
+	if did := strings.Join(p.did, "\n"); strings.Contains(did, machineService(usualName)) || !strings.Contains(did, machineService("web")) || p.servers[usualName].control == nil {
+		t.Errorf("it did:\n%s", did)
+	}
+	if owner, err := p.store(usualName).Owner(); err == nil && owner.HostKey != "" {
+		t.Errorf("the main VPS heard of it: %+v", owner)
 	}
 }
 

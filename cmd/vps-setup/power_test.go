@@ -253,7 +253,7 @@ func TestPowerWithNothingToDo(t *testing.T) {
 	l.does("stop left", "", exitFailed, "", "Only files are left")
 	l.vpss[1].State = "running"
 	l.owner = isKnown(t, l.store)
-	l.stores = map[string]hostkey.Store{"web": l.store}
+
 	l.does("stop", "web\n"+ownPassword+"\n", exitDone, "stop 2", "web is off")
 	l.does("start", "web\nvps\n"+ownPassword+"\n", exitDone, "start 1", "web is running already. Choose another one")
 }

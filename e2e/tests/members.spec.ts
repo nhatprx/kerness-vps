@@ -99,9 +99,16 @@ test('a member with Manage runs their project, until they are disabled', async (
   await expectOnlyMembersThings(page)
 
   await page.getByRole('button', { name: 'Actions for shop' }).click()
-  await expect(page.locator('[popover]:popover-open').getByRole('button')).toHaveText(['Terminal', 'Restart', 'Stop'])
+  await expect(page.locator('[popover]:popover-open').getByRole('button')).toHaveText(['Terminal', 'App and databases', 'Restart', 'Stop'])
   await shot(page, 'member-manage')
   await page.keyboard.press('Escape')
+  // Their app has what equals a terminal, so blog, which they only see, says no.
+  await act(page, 'shop', 'App and databases')
+  await expect(page.getByRole('button', { name: 'Connect a repository' })).toBeVisible()
+  await shot(page, 'member-app')
+  expect(await statusOf(page, 'GET', 'projects/shop/app')).toBe(200)
+  expect(await statusOf(page, 'GET', 'projects/blog/app')).toBe(403)
+  await open(page, 'projects')
   await act(page, 'shop', 'Stop')
   await page.getByRole('dialog').getByRole('button', { name: 'Stop' }).click()
   await expect(page.getByRole('row', { name: 'shop' })).toContainText('Stopped')

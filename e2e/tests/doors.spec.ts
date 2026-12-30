@@ -147,7 +147,7 @@ for (const look of Object.keys(LOOKS)) {
     await check('create')
     await owner.keyboard.press('Escape')
     await owner.getByRole('button', { name: 'Actions for api' }).click()
-    await expect(owner.locator('[popover]:popover-open').getByRole('button')).toHaveText(['Terminal', 'Publish', 'Change resources', 'Restart', 'Stop', 'Delete'])
+    await expect(owner.locator('[popover]:popover-open').getByRole('button')).toHaveText(['Terminal', 'App and databases', 'Publish', 'Change resources', 'Restart', 'Stop', 'Delete'])
     await owner.getByRole('button', { name: 'Publish', exact: true }).click()
     const form = owner.getByRole('dialog', { name: 'Publish api' })
     await form.getByLabel('Port').fill('3000')

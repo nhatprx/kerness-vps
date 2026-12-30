@@ -11,6 +11,12 @@ on:
       isRelease: # then also with what waits for a long time at GitHub
         type: boolean
         default: false
+  workflow_dispatch: # by hand, for what a pull request does not wait for
+    inputs:
+      macs:
+        description: The Macs to test on. Only one with Intel can have a VPS here
+        type: string
+        default: '["macos-15-intel", "macos-26-intel"]'
 
 permissions:
   contents: read
@@ -217,15 +223,16 @@ jobs:
         run: deploy/test-windows.ps1 -Setup files/vps-setup-windows-amd64.exe -Agent bin/vps-agent.exe -Connect files/vps-connect-windows-amd64.exe ${{ matrix.how }}
 
   # A Mac can wait for a long time until GitHub has one, so a run asks for one only, and it does everything. It has the
-  # newer processor, and also starts what is for Macs with one of Intel. A real one of those only comes before a release.
+  # newer processor, and also starts what is for Macs with one of Intel. A real one of those only comes before a release, and
+  # only there a VPS can run: the others are virtual machines without virtualization.
   mac:
     needs: files
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.isRelease && '["macos-26", "macos-15-intel"]' || '["macos-26"]') }}
+        os: ${{ fromJSON(inputs.macs || inputs.isRelease && '["macos-26", "macos-15-intel"]' || '["macos-26"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -268,13 +275,19 @@ jobs:
             [ "$("files/vps-setup-darwin-$kind" version)" = 0.0.1 ]
             "files/vps-setup-darwin-$kind" uninstall --check
           done
-      - name: A Mac cannot have a VPS yet, and vps-setup says so
+      - name: Everything of a VPS on this Mac except the virtual machine, with real services
         run: |
-          code=0
-          "files/vps-setup-darwin-$(go env GOARCH)" add </dev/null >said 2>&1 || code=$?
-          cat said
-          [ "$code" = 1 ]
-          grep -q 'cannot have a VPS of its own yet' said
+          CGO_ENABLED=0 go build -o bin/ ./cmd/vps-agent ./cmd/vps-setup
+          go test -v -run '^TestRealLaunchd$' -exec "sudo TEST_PROGRAMS=$PWD/bin" ./cmd/vps-setup | tee said
+          grep -q '^--- PASS: TestRealLaunchd' said
+      - name: A real VPS, made and removed by vps-setup as an owner does it, or a clear no
+        run: |
+          what=refused
+          [ "$(uname -m)" = arm64 ] || what=try # without virtualization this fails, and is never left out
+          deploy/test-host.sh $what files
+      - name: What the Mac and the VPS say
+        if: failure()
+        run: deploy/test-host.sh logs
 
   # A real VPS in QEMU, made and removed by vps-setup as an owner does it. Without KVM this fails, and is never left out.
   host:

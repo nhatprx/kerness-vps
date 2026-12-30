@@ -16,8 +16,9 @@ var system hypervisor = qemu{}
 // Sockets is the folder with the sockets of a VPS. systemd makes it.
 func Sockets(name string) string { return "/run/vps-host/" + name }
 
-// awake: a service of its own keeps the computer awake, see vps-awake.service.
-func awake(int) {}
+// attend has nothing to do. A service of its own keeps the computer awake, see vps-awake.service, and systemd ends a virtual
+// machine together with its supervisor.
+func attend(int) (hasEnded func()) { return func() {} }
 
 // processes are the commands that the user of this program runs, with their arguments. Which hypervisor it is does not matter:
 // on some systems QEMU is started by a script.

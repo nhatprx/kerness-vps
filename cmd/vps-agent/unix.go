@@ -31,14 +31,12 @@ var (
 	logFolder      = ""                               // systemd keeps what the programs say, and launchd does not
 )
 
-var errNotYet = errors.New("This program cannot read the sensors of this system yet") // see sensors_darwin.go
-
 func init() {
 	if runtime.GOOS == "darwin" {
 		settingsFolder = "/Library/Application Support/VPS Control"
 		updatesFolder = filepath.Join(settingsFolder, "updates")
 		triggerFile = filepath.Join(settingsFolder, "agent", "update")
-		logFolder = "/Library/Logs/VPS Control"
+		logFolder = filepath.Join(settingsFolder, "logs") // not in /Library/Logs, where others than root may write
 	}
 }
 
@@ -88,6 +86,7 @@ func keepLog(name string) {
 	}
 	if file, err := machine.OpenLog(filepath.Join(logFolder, name+".log")); err == nil {
 		log.SetOutput(file)
+		_ = file.CatchCrashes()
 	}
 }
 

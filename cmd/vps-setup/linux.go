@@ -29,7 +29,7 @@ import (
 	"vps-control/internal/terminal"
 )
 
-//go:embed units
+//go:embed units/*.service units/*.path
 var units embed.FS
 
 // linux is a computer with systemd, KVM and QEMU.
@@ -66,18 +66,6 @@ func placesIn(root string) places {
 		updates:  filepath.Join(root, "/var/lib/vps-host-update"),
 		trigger:  filepath.Join(root, "/var/lib/vps-host-agent/update"),
 	}
-}
-
-func runProgram(ctx context.Context, program string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, program, args...)
-	cmd.Env = cleanEnvironment()
-	var said, problems bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &said, &problems
-	err := cmd.Run()
-	if err != nil {
-		err = fmt.Errorf("%s: %w %s", filepath.Base(program), err, lastLines(problems.String(), 5))
-	}
-	return said.String(), err
 }
 
 func (l linux) path(path string) string { return filepath.Join(l.root, path) }
@@ -251,6 +239,8 @@ func (l linux) missing() string {
 	}
 	return "QEMU, which runs virtual machines"
 }
+
+func (l linux) limits(context.Context) []terminal.Row { return nil }
 
 func (l linux) simulate(ctx context.Context, p packager, args []string, packages []string) (string, error) {
 	said, err := l.run(ctx, p.program, slices.Concat(args, packages)...)
@@ -899,23 +889,19 @@ func (l linux) people(ctx context.Context) ([]person, error) {
 	} else if owner != nil && !slices.Contains(list, *owner) {
 		list = append(list, *owner)
 	}
-	return slices.DeleteFunc(list, func(p person) bool {
-		var stat syscall.Stat_t
-		return syscall.Stat(l.path(p.home), &stat) == nil && int(stat.Uid) != p.uid
-	}), nil
+	return withOwnHome(l.root, list), nil
 }
 
-// owner believes only the number, which sudo sets. A name could belong to somebody else by now.
 func (l linux) owner(ctx context.Context) (*person, error) {
-	id, err := strconv.ParseUint(os.Getenv("SUDO_UID"), 10, 32)
-	if os.Geteuid() != 0 || err != nil || id == 0 {
+	id := sudoUser()
+	if id == "" {
 		return nil, nil
 	}
-	said, err := l.run(ctx, "getent", "passwd", strconv.FormatUint(id, 10))
+	said, err := l.run(ctx, "getent", "passwd", id)
 	if list := parsePeople(said); len(list) == 1 {
 		return &list[0], nil
 	}
-	return nil, errors.Join(fmt.Errorf("The user %d, who started sudo, is not known here", id), err)
+	return nil, errors.Join(fmt.Errorf("The user %s, who started sudo, is not known here", id), err)
 }
 
 func (l linux) as(ctx context.Context, p person, program string, args ...string) (cmd *exec.Cmd, hasDesktop bool) {

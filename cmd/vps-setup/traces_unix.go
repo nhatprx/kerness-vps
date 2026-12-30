@@ -62,7 +62,7 @@ func (h host) traces() []trace {
 		{name: "Files", found: h.foundFiles, remove: h.removeFiles},
 		downloads,
 		// It has computer.json, which everything above may still need in the next try.
-		{name: "Programs and settings", isLast: true, found: func(context.Context) ([]finding, error) { return findAll(h.programs, h.settings) }, remove: h.removePrograms},
+		{name: "Programs and settings", isLast: true, found: h.foundPrograms, remove: h.removePrograms},
 	}
 }
 
@@ -96,7 +96,7 @@ func (h host) recordTrace(name string) trace {
 }
 
 func (h host) questions(ctx context.Context, isQuiet bool) ([]trace, []terminal.Row, error) {
-	if !h.hasHost() {
+	if !h.hasHost() || isMac { // there, everything that setup brings is in its own folder, or has its path
 		return nil, nil, nil
 	}
 	before, isKnown, err := h.computerBefore()
@@ -205,7 +205,7 @@ func (h host) foundFiles(context.Context) ([]finding, error) {
 	ours, others, err := h.ownFiles()
 	list, e := findAll(append(ours, h.data)...)
 	if others > 0 && len(ours) == 0 {
-		list[len(list)-1].stays = "There is something in it that setup did not make"
+		list[len(list)-1].stays = notOurs
 	}
 	return list, errors.Join(err, e)
 }
@@ -229,7 +229,57 @@ func (h host) removePrograms(context.Context, *terminal.Step) error {
 	for _, folder := range before.Folders {
 		_ = os.Remove(folder) // others may use it by now
 	}
+	if h.isOneFolder() {
+		return h.removeSettings()
+	}
 	return removeFolder(h.settings)
+}
+
+// isOneFolder is so on macOS: the folder with the settings has everything else in it. What setup did not make there stays.
+func (h host) isOneFolder() bool { return isInside(h.data, h.settings) }
+
+func (h host) isOwn(name string) bool {
+	for _, end := range []string{".json", ".conf", ".pub", newFile} {
+		if strings.HasSuffix(name, end) {
+			return true
+		}
+	}
+	return slices.Contains([]string{h.programs, h.data, h.updates, filepath.Dir(h.trigger), filepath.Join(h.settings, logFolder)}, filepath.Join(h.settings, name))
+}
+
+const notOurs = "There is something in it that setup did not make"
+
+func (h host) foundPrograms(ctx context.Context) ([]finding, error) {
+	list, err := findAll(h.programs, h.settings)
+	if err != nil || len(list) == 0 || !h.isOneFolder() {
+		return list, err
+	}
+	entries, err1 := os.ReadDir(h.settings)
+	files, err2 := h.foundFiles(ctx)
+	isLeft := len(entries) == 0 // an empty folder is ours
+	for _, entry := range entries {
+		hasOthers := entry.Name() == filepath.Base(h.data) && len(files) > 0 && files[len(files)-1].stays != ""
+		isLeft = isLeft || h.isOwn(entry.Name()) && !hasOthers
+	}
+	if !isLeft {
+		list[len(list)-1].stays = notOurs
+	}
+	return list, errors.Join(err1, err2)
+}
+
+// removeSettings leaves the folders in it to the other traces.
+func (h host) removeSettings() error {
+	entries, err := os.ReadDir(h.settings)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() && h.isOwn(entry.Name()) {
+			err = errors.Join(err, removeFile(filepath.Join(h.settings, entry.Name())))
+		}
+	}
+	_ = os.Remove(h.settings) // when something is still in it, foundPrograms says so
+	return err
 }
 
 func (h host) downloadsTrace() trace {

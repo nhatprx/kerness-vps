@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Looks for a new version of the programs on this Mac and installs it, when VPS Agent touches the file. Nobody reads what is in
+it. See internal/hostupdate. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>vps-control.update</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Library/Application Support/VPS Control/bin/vps-setup</string>
+		<string>service</string>
+		<string>now</string>
+	</array>
+	<key>WatchPaths</key>
+	<array>
+		<string>/Library/Application Support/VPS Control/agent/update</string>
+	</array>
+	<key>StandardOutPath</key>
+	<string>/Library/Application Support/VPS Control/logs/update.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Library/Application Support/VPS Control/logs/update.log</string>
+</dict>
+</plist>

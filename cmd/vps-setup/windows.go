@@ -132,7 +132,15 @@ func (in installer) removeCommand() string { return fmt.Sprintf(`  & "%s" delete
 
 // prepare makes the folder of setup. Only what installs something calls this, and only when nothing speaks against it any
 // more: by this folder, isHere knows that an installation has begun.
-func (in installer) prepare() error { return in.pc.privateDir(in.dir, "") }
+func (in installer) prepare() error { return in.pc.ownDir(in.dir) }
+
+// prepareHome is for the folder on another drive that the last try has used. When it is gone, it stays gone.
+func (in installer) prepareHome(p plan) error {
+	if home := in.home(p); home != in.dir && exists(home) {
+		return in.pc.ownDir(home)
+	}
+	return nil
+}
 
 func (in installer) add(ctx context.Context, o options) error {
 	if o.port != 0 {
@@ -266,9 +274,13 @@ func (in installer) savedPlan() (p plan, isThere bool, err error) {
 
 const newFile = ".new" // the end of a file that is not complete yet
 
-// replaceFile leaves the old file or the new one, also when the power goes. Only administrators can read it.
+// replaceFile leaves the old file or the new one, also when the power goes. Only administrators can read it. It writes into no
+// file that is there already, because that keeps its owner and its rights.
 func replaceFile(path string, content []byte) error {
-	file, err := os.OpenFile(path+newFile, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err := removeFile(path + newFile); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path+newFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -376,6 +388,9 @@ func (in installer) goOn(ctx context.Context, p plan) error {
 	if !exists(in.key(p, windowsKey)) {
 		return cmp.Or(in.markFinished(), errors.New("This PC has a VPS already, and cannot have several yet. To bring its programs up to date, use the command update"))
 	}
+	if err := in.prepareHome(p); err != nil {
+		return err
+	}
 	done, err := in.takeOver()
 	if err != nil {
 		return err
@@ -399,11 +414,18 @@ func newInstaller(screen *terminal.Screen) (installer, error) {
 		return installer{}, err
 	}
 	real, err := newPC()
-	return installer{screen, filepath.Join(files, product), filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"), setup.Script, real}, err
+	in := installer{screen, filepath.Join(files, product), filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"), setup.Script, real}
+	own := in.folders()
+	in.pc.ownDir, in.pc.isOurs = own.own, own.isOurs
+	return in, err
 }
 
-// privateDir gives a directory, and all that comes into it, to administrators and Windows itself only.
-// more adds to who may use it.
+func (in installer) folders() folders {
+	return folders{dir: in.dir, programs: []string{in.programDir(), in.agentDir()}, root: in.pc.root, machine: in.pc.machine, held: map[string]windows.Handle{}}
+}
+
+// privateDir gives a directory, and all that comes into it, to administrators and Windows itself only. It is for a folder in
+// one that only they can change, see folders for the others. more adds to who may use it.
 func privateDir(path, more string) error {
 	acl, err := windows.SecurityDescriptorFromString("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" + more)
 	if err != nil {
@@ -418,67 +440,19 @@ func privateDir(path, more string) error {
 	if err := windows.CreateDirectory(name, &attributes); !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
 		return err
 	}
-	// Everybody may create folders here, so one that somebody else has prepared is not to be trusted.
-	strange := fmt.Errorf("This setup did not make the folder %s. Rename or delete it, then try again", path)
-	handle, isOurs, err := openFolder(path, windows.WRITE_DAC)
+	handle, is, err := openItem(path, windows.WRITE_DAC, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE)
 	if err != nil {
-		return errors.Join(strange, err)
+		return errors.Join(notMadeHere(path), err)
 	}
 	defer windows.CloseHandle(handle)
-	if !isOurs {
-		return strange
+	if !is.isFolder || !is.owner.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
+		return notMadeHere(path)
 	}
 	dacl, _, err := acl.DACL()
 	if err != nil {
 		return err
 	}
 	return windows.SetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
-}
-
-// openFolder also says whether the folder is a real one that administrators made.
-func openFolder(path string, access uint32) (handle windows.Handle, isOurs bool, err error) {
-	name, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return 0, false, err
-	}
-	handle, err = windows.CreateFile(name, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES|access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil,
-		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
-	if err != nil {
-		return 0, false, &os.PathError{Op: "open", Path: path, Err: err}
-	}
-	defer func() {
-		if err != nil {
-			windows.CloseHandle(handle)
-		}
-	}()
-	var info windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
-		return 0, false, err
-	}
-	security, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
-	if err != nil {
-		return 0, false, err
-	}
-	owner, _, err := security.Owner()
-	if err != nil {
-		return 0, false, err
-	}
-	isLink := info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0
-	isFolder := info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
-	return handle, !isLink && isFolder && owner.IsWellKnown(windows.WinBuiltinAdministratorsSid), nil
-}
-
-// isOurs is false for a folder that somebody else has prepared. this is the folder that the answer is about, because there
-// can be another one at that path a moment later.
-func isOurs(path string) (this os.FileInfo, isOurs bool, err error) {
-	handle, isOurs, err := openFolder(path, 0)
-	if err != nil {
-		return nil, false, err
-	}
-	folder := os.NewFile(uintptr(handle), path)
-	defer folder.Close()
-	this, err = folder.Stat()
-	return this, isOurs && err == nil, err
 }
 
 type request struct {

@@ -436,17 +436,11 @@ func TestPrivateDirRefusesWhatOthersMade(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "file")
 	write(t, file, "x")
 	wantError(t, privateDir(file, ""), "did not make")
-	if _, isMine, err := isOurs(file); isMine || err != nil {
-		t.Errorf("a file: %v, %v", isMine, err)
-	}
 	if windows.GetCurrentProcessToken().IsElevated() {
 		return // what an administrator makes is fine
 	}
 	folder := t.TempDir()
 	wantError(t, privateDir(folder, ""), "did not make")
-	if _, isMine, err := isOurs(folder); isMine || err != nil {
-		t.Errorf("a folder of somebody else: %v, %v", isMine, err)
-	}
 	if err := os.WriteFile(filepath.Join(folder, "x"), nil, 0o600); err != nil {
 		t.Errorf("changed the rights anyway: %v", err)
 	}

@@ -13,6 +13,9 @@ import (
 // IsNeeded is false once the program has the rights.
 func IsNeeded() bool { return os.Geteuid() != 0 }
 
+// NewFolder is for a program that runs from there and then is deleted. Nobody else can write to it.
+func NewFolder(name string) (string, error) { return os.MkdirTemp("", name) }
+
 // AndWait runs this program once more with sudo, in the same terminal, and returns its exit code. Without args it gets the
 // ones of this program.
 func AndWait(args ...string) (code int, err error) {

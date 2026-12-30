@@ -3,12 +3,15 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 
 	"vps-control/internal/agent"
+	"vps-control/internal/release"
 	"vps-control/internal/tunnel"
 )
 
@@ -18,6 +21,10 @@ const (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "version" { // an installer asks, see internal/hostupdate
+		fmt.Println(cmp.Or(release.Version, "development"))
+		return
+	}
 	log.SetFlags(log.Ldate | log.Ltime)
 	isService, err := runService(os.Args[1:]) // when the system has started it
 	if err != nil {

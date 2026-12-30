@@ -86,11 +86,14 @@ func failed(err error) (int, error) {
 	return exitFailed, err
 }
 
+// temporary is how the name of a folder begins that is there only for a moment. A removal looks for it.
+const temporary = "vps-control-"
+
 var isChildRunning atomic.Bool
 
 // runConnect runs vps-connect in this window, with the rights of this program.
 func runConnect(args ...string) (int, error) {
-	dir, err := os.MkdirTemp("", "vps-connect-") // in the person's own profile
+	dir, err := elevate.NewFolder(temporary)
 	if err != nil {
 		return exitFailed, err
 	}

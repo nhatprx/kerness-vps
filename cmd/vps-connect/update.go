@@ -336,11 +336,21 @@ func clean(program string, endings ...string) {
 	}
 }
 
-// installedVersion asks the installed program. It is empty when that has none, or does not work.
+// installedVersion asks the installed program, or the one from before while a new one has its try and has not passed yet. It is
+// empty when that has none, or does not work.
 func installedVersion(ctx context.Context, program string) string {
-	if isInTry(program) { // it has not passed yet
-		return ""
+	version := ""
+	for try := 0; try < 2 && version == ""; try++ { // a try can end, and take the file away, just when it is asked
+		if before := beside(program, beforeFile); isInTry(program) {
+			version = versionOf(ctx, before)
+		} else {
+			version = versionOf(ctx, program)
+		}
 	}
+	return version
+}
+
+func versionOf(ctx context.Context, program string) string {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	out, _ := exec.CommandContext(ctx, program, "version").Output()
@@ -384,7 +394,7 @@ func update(ctx context.Context, screen *terminal.Screen) error {
 	if !release.IsNewer(newest.Version, release.Version) {
 		// The installed one may be older than this one, or this one is installed but has not passed its try.
 		if self, err := os.Executable(); err != nil || !isSameFile(self, program) || isInTry(program) {
-			return reinstall(ctx, screen)
+			return reinstall(ctx, screen, whenNewer{})
 		}
 		screen.Success("This is the newest version", terminal.Row{Name: "Version", Text: release.Version})
 		return nil

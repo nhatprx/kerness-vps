@@ -31,6 +31,7 @@ type machine interface {
 	needsRights() bool
 	status() []terminal.Row // what everybody can see
 	list(context.Context) ([]vps, error)
+	installed(context.Context) string   // the version of the programs here that work, or "". Those of a person compare by themselves
 	add(context.Context, options) error // asks what it needs
 	resume(context.Context) error       // goes on with an installation, and asks nothing that was answered before
 	start(context.Context, vps) error

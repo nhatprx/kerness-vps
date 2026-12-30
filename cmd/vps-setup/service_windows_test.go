@@ -96,6 +96,7 @@ func (u updateWorld) installer() (installer, error) {
 			self: self, programFiles: u.file("Program Files"), machine: hive{registry.CURRENT_USER, u.Registry + `\machine\`},
 			isElevated: func() bool { return true },
 			privateDir: func(path, _ string) error { return os.MkdirAll(path, 0o700) },
+			ownDir:     func(path string) error { return os.MkdirAll(path, 0o700) },
 			isOurs:     statIsOurs,
 			service:    func(string) (string, error) { raw, err := os.ReadFile(u.file("state")); return string(raw), err },
 			restartAgent: func(context.Context) error {
@@ -147,8 +148,13 @@ func (u updateWorld) hang() error {
 
 // playProgram is for a copy of this test that one of our programs has started. It does not return then.
 func playProgram(args []string) {
-	if !slices.Contains([]string{"programs", "service", "-no-wait", "agent", "stay"}, args[0]) {
+	if !slices.Contains([]string{"programs", "service", "-no-wait", "agent", "stay", "version"}, args[0]) {
 		return
+	}
+	if args[0] == "version" {
+		self, _ := os.Executable()
+		fmt.Println(versionOf(self))
+		os.Exit(0)
 	}
 	fail := func(err error) {
 		fmt.Fprintln(os.Stderr, err)

@@ -341,7 +341,7 @@ func deleteAtRestart(file string) error {
 	return windows.MoveFileEx(name, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT)
 }
 
-// isDeletedAtRestart looks into the list that Windows goes through then: always a file and its new name, which is empty here.
+// isDeletedAtRestart looks into the list that Windows goes through then.
 func isDeletedAtRestart(file string) (bool, error) {
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\Session Manager`, registry.QUERY_VALUE)
 	if err != nil {
@@ -352,7 +352,19 @@ func isDeletedAtRestart(file string) (bool, error) {
 	if errors.Is(err, registry.ErrNotExist) {
 		return false, nil
 	}
-	return slices.ContainsFunc(list, func(entry string) bool { return strings.EqualFold(entry, `\??\`+file) }), err
+	return isToDelete(list, file), err
+}
+
+// isToDelete knows that the list always has a file and its new name, which is empty when the file goes. Newer versions of
+// Windows write something like *1 before the path.
+func isToDelete(list []string, file string) bool {
+	for i := 0; i < len(list); i += 2 {
+		_, path, _ := strings.Cut(list[i], `\??\`)
+		if strings.EqualFold(path, file) && (i+1 == len(list) || list[i+1] == "") {
+			return true
+		}
+	}
+	return false
 }
 
 // realFolder is where path in root really is, which is how Windows names the file of a program that runs.

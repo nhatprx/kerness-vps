@@ -1109,3 +1109,22 @@ func TestWindowsAnswers(t *testing.T) {
 		t.Errorf("%+v, %v", people, err)
 	}
 }
+
+func TestIsToDelete(t *testing.T) {
+	const moved = `C:\Program Files\vps-setup-abc.old`
+	for name, tc := range map[string]struct {
+		list []string
+		want bool
+	}{
+		"nothing":                {nil, false},
+		"older Windows":          {[]string{`\??\C:\x`, "", `\??\` + moved, ""}, true},
+		"newer Windows":          {[]string{`*1\??\C:\x`, `*1!\??\C:\y`, `*1\??\` + moved, ""}, true},
+		"last, and cut off":      {[]string{`*1\??\c:\PROGRAM FILES\vps-setup-abc.old`}, true},
+		"gets another name":      {[]string{`*1\??\` + moved, `*1!\??\C:\y`}, false},
+		"another gets this name": {[]string{`*1\??\C:\x`, `*1!\??\` + moved}, false},
+	} {
+		if got := isToDelete(tc.list, moved); got != tc.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}

@@ -1,10 +1,4 @@
-The command vps: on the computer that runs the VPS, open a new terminal and type vps. If it is not found, sign out and in again.
-The VPS no longer starts together with the computer: this update switches that off once. If you want it back, run: vps autostart on
-Restart and Shut down are gone from the dashboard. Use vps restart and vps stop on the computer that runs the VPS.
-That computer now has an SSH key for the VPS. Start, stop and restart need it and your dashboard password.
-Save a spare copy of the key with: vps key. Whoever has that file can set a new password. It does not bring a VPS back after Windows was installed again.
-Forgot the password? vps reset-password.
-vps update brings the VPS and the programs of the computer to the newest version.
-The temperature on Overview is now the one of the CPU. On Windows, turn it on with: vps temperature on
-A new look in the terminal, and a new setup.
-Not everything has been tried on real computers yet. docs/guide.md says what.
+"SSH key detected" now says in which file the key is.
+vps update says when no spare key is saved yet. Since 1.0.1, the computer of the VPS has an SSH key, also after an update from 1.0.0. Save a spare copy with: vps key
+Ctrl+C during vps reset-password no longer lets the new password through.
+The README is short, and docs/guide.md has the details.

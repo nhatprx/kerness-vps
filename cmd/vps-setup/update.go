@@ -86,6 +86,9 @@ func (a *app) toNewest(ctx context.Context, has string) (int, error) {
 		return failed(err)
 	}
 	title, rows := n.result(away, a.machine.typed())
+	if !hasSpare(a.machine) { // the key can be as new as this version
+		rows = append(rows, terminal.Row{Name: "Spare key", Text: "None is saved yet. Save one with: " + a.machine.typed() + " key"})
+	}
 	_, err = a.screen.Done(title, "", rows...)
 	return failed(err)
 }

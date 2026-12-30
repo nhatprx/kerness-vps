@@ -35,12 +35,13 @@ const (
 	// lookNow is what the agent starts it with. Windows starts it without that, and then it only repairs.
 	lookNow = "now"
 
-	// updateFolder is in the folder of setup, and private like all of it.
 	updateFolder = "update"
 	updateLog    = "update.log"
 )
 
-func (in installer) updateDir() string { return filepath.Join(in.dir, updateFolder) }
+// updateDir is next to the installed program, where only administrators can change something. Everybody may read it, so
+// Explorer gives nobody more rights when he looks at the log. In the folder of setup it did, and then no update came any more.
+func (in installer) updateDir() string { return filepath.Join(in.programDir(), updateFolder) }
 
 // updateHost is this PC for an update of the programs on it.
 func (in installer) updateHost() hostupdate.Host {
@@ -100,12 +101,7 @@ func (in installer) showVersion(version string) error {
 	return key.SetStringValue("DisplayVersion", version)
 }
 
-func (in installer) prepareUpdates() error {
-	if err := in.prepare(); err != nil {
-		return err
-	}
-	return in.pc.privateDir(in.updateDir(), "")
-}
+func (in installer) prepareUpdates() error { return os.MkdirAll(in.updateDir(), 0o755) }
 
 // addUpdater comes after the agent, which it is for.
 func (in installer) addUpdater() error {
@@ -142,21 +138,24 @@ func (in installer) runService(_ context.Context, now bool) error {
 	if !isService {
 		return errors.New("Only Windows starts this, as a service. To bring the programs on this PC up to date, use the command update")
 	}
-	return svc.Run(updaterService, updates{func(ctx context.Context, asked bool) error {
-		if err := in.prepareUpdates(); err != nil {
-			return err
-		}
-		file, err := openLog(filepath.Join(in.updateDir(), updateLog))
-		if err != nil {
-			return err
-		}
-		defer file.Close()
-		log.SetOutput(file)
-		if err = in.runUpdate(ctx, now || asked); err != nil {
-			log.Print(err)
-		}
-		return err
-	}})
+	return svc.Run(updaterService, updates{func(ctx context.Context, asked bool) error { return in.runLogged(ctx, now || asked) }})
+}
+
+func (in installer) runLogged(ctx context.Context, now bool) error {
+	err := in.prepareUpdates()
+	var file *os.File
+	if err == nil {
+		file, err = openLog(filepath.Join(in.updateDir(), updateLog))
+	}
+	if err != nil { // the dashboard is the only place left that can say why
+		return errors.Join(err, hostupdate.Refuse(in.programDir(), release.Version, err))
+	}
+	defer file.Close()
+	log.SetOutput(file)
+	if err = in.runUpdate(ctx, now); err != nil {
+		log.Print(err)
+	}
+	return err
 }
 
 // openLog begins again when the file is long, because the VPS decides how often something is written.

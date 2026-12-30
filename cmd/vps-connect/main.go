@@ -472,7 +472,12 @@ func removeFiles(dir string) (left string, err error) {
 	if runtime.GOOS == "windows" {
 		left, err = moveOut(dir)
 	}
-	return left, errors.Join(err, os.RemoveAll(dir)) // the key has to go in any case
+	// During a try there are two copies. The second one ends a moment after the one that was stopped.
+	gone := os.RemoveAll(dir) // the key has to go in any case
+	for end := time.Now().Add(5 * time.Second); gone != nil && runtime.GOOS == "windows" && time.Now().Before(end); gone = os.RemoveAll(dir) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	return left, errors.Join(err, gone)
 }
 
 // moveOut does nothing when this program is not in dir.

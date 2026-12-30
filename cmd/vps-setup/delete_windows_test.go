@@ -179,7 +179,7 @@ func TestFolderWithASecretOwner(t *testing.T) {
 	quick(t)
 	withoutBackupRights(t)
 	w := newWorld(t)
-	w.pc.isOurs = w.folders().isOurs // the real one
+	w.pc.isOurs = folders{machine: w.pc.machine}.isOurs // the real one
 	target := filepath.Join(t.TempDir(), "protected")
 	disk := filepath.Join(target, "web", "disk.vhdx")
 	link(t, w.drive("V"), target)

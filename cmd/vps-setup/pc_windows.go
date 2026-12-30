@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -35,6 +36,7 @@ type pc struct {
 	isPresent     func(letter string) bool                                       // the drive is connected and unlocked
 	privateDir    func(path, more string) error                                  // see there
 	ownDir        func(path string) error                                        // folders.own
+	letGo         func()                                                         // folders.letGo
 	isOurs        func(folder string) (this os.FileInfo, isOurs bool, err error) // folders.isOurs
 	people        func() ([]person, error)
 	service       func(name string) (string, error) // its state, or "" without it
@@ -211,6 +213,13 @@ func (p pc) newFolder() (string, error) {
 	return os.MkdirTemp(p.temp, temporary)
 }
 
+// newPrivateFolder is the same for something that nobody else may read. It is not in the folder of setup: whoever had rights
+// to that once can still have it open, and give himself rights to what comes into it.
+func (p pc) newPrivateFolder(name string) (string, error) {
+	folder := filepath.Join(p.programFiles, temporary+name+strings.ToLower(rand.Text()))
+	return folder, p.privateDir(folder, "")
+}
+
 // peopleIn leaves out the accounts of Windows itself and of services.
 func peopleIn(machine hive) ([]person, error) {
 	list, err := machine.open(profileList, registry.ENUMERATE_SUB_KEYS)
@@ -332,7 +341,7 @@ func deleteAtRestart(file string) error {
 	return windows.MoveFileEx(name, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT)
 }
 
-// isDeletedAtRestart looks into the list that Windows goes through then: always a file and its new name, which is empty here.
+// isDeletedAtRestart looks into the list that Windows goes through then.
 func isDeletedAtRestart(file string) (bool, error) {
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\Session Manager`, registry.QUERY_VALUE)
 	if err != nil {
@@ -343,7 +352,19 @@ func isDeletedAtRestart(file string) (bool, error) {
 	if errors.Is(err, registry.ErrNotExist) {
 		return false, nil
 	}
-	return slices.ContainsFunc(list, func(entry string) bool { return strings.EqualFold(entry, `\??\`+file) }), err
+	return isToDelete(list, file), err
+}
+
+// isToDelete knows that the list always has a file and its new name, which is empty when the file goes. Newer versions of
+// Windows write something like *1 before the path.
+func isToDelete(list []string, file string) bool {
+	for i := 0; i < len(list); i += 2 {
+		_, path, _ := strings.Cut(list[i], `\??\`)
+		if strings.EqualFold(path, file) && (i+1 == len(list) || list[i+1] == "") {
+			return true
+		}
+	}
+	return false
 }
 
 // realFolder is where path in root really is, which is how Windows names the file of a program that runs.

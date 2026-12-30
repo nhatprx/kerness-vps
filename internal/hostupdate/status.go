@@ -51,6 +51,11 @@ func ReadStatus(folder string) (*Status, error) {
 	return &s, nil
 }
 
+// Refuse is for when an update cannot even begin. Without it, whoever asked for one would wait for nothing.
+func Refuse(folder, installed string, why error) error {
+	return writeStatus(folder, Status{Stage: Refused, From: installed, Error: why.Error()})
+}
+
 func writeStatus(folder string, s Status) error {
 	s.At = time.Now().UnixMilli()
 	raw, err := json.Marshal(s)

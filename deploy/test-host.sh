@@ -67,7 +67,7 @@ type_answers() { printf '\n%s\n%s\n\n\n' "$password" "$password"; }
 # computer lists what an installation could leave. Only names, owners and rights: a time or a cache may change.
 computer() {
   sudo find /etc /home /opt /root /srv /usr /var/lib /var/spool -xdev \
-    \( -path /home/runner/work -o -path /home/runner/actions-runner -o -path /var/lib/apt -o -path /var/lib/docker -o -path /var/lib/containerd \) -prune \
+    \( -path /home/runner/work -o -path /home/runner/actions-runner -o -path '/home/runner/*/_diag' -o -path /var/lib/apt -o -path /var/lib/docker -o -path /var/lib/containerd \) -prune \
     -o -printf 'file %p %y %m %U:%G\n'
   sudo find /run /tmp /var/tmp /var/log /var/cache -xdev -name '*vps*' ! -path "$work*" -printf 'file %p\n'
   getent passwd | sed 's/^/user /'
@@ -199,14 +199,18 @@ same
 # --- The installation, which is killed in every part of it
 
 accounts() { getent passwd; getent group; }
-# unpacking waits until dpkg unpacks the packages of QEMU. Their accounts come later, when it configures them.
-unpacking() {
-  local end=$((SECONDS + 600))
-  until pgrep -f '^/usr/bin/dpkg .*--unpack' >/dev/null; do
-    [ $SECONDS -lt $end ] || fail "dpkg does not unpack anything"
+# whileRuns SECONDS COMMAND...: until the command succeeds. The vps-setup of killAt has to run for all of that time.
+whileRuns() {
+  local end=$((SECONDS + $1))
+  shift
+  until "$@" >/dev/null; do
+    ps -o stat= -p $setup | grep -qv Z || { cat "$log"; fail "vps-setup ended before this: $*"; }
+    [ $SECONDS -lt $end ] || { cat "$log"; fail "This did not happen in time: $*"; }
     sleep 0.05
   done
 }
+# When dpkg unpacks the packages of QEMU, they have no accounts yet. Those come later, when it configures them.
+unpacks() { pgrep -f '^/usr/bin/dpkg .*--unpack'; }
 
 # killAt STEP COMMAND...: kills vps-setup when it has begun with this step and the command is done. The answers are on stdin.
 killAt() {
@@ -215,12 +219,8 @@ killAt() {
   say "Killed in the step \"$step\""
   : >"$log"
   sudo VPS_TEST_SMALL=1 "$work/vps-setup" add >"$log" 2>&1 <&0 &
-  local setup=$! end=$((SECONDS + 900)) code=0
-  until grep -qF "$step" "$log"; do # after a question it is in the same line
-    ps -o stat= -p $setup | grep -qv Z || { cat "$log"; fail "vps-setup ended before this step"; }
-    [ $SECONDS -lt $end ] || { cat "$log"; fail "vps-setup does not get to this step"; }
-    sleep 0.1
-  done
+  local setup=$! code=0
+  whileRuns 900 grep -F "$step" "$log" # after a question it is in the same line
   "$@"
   sudo pkill -KILL -x vps-setup || true
   wait $setup || code=$?
@@ -228,7 +228,7 @@ killAt() {
   is "The end of vps-setup" "$code" 137
 }
 accounts >"$work/accounts"
-type_answers | killAt "Install the virtual machine program" unpacking
+type_answers | killAt "Install the virtual machine program" whileRuns 600 unpacks
 # apt-get goes on alone. What its packages make from now on, no vps-setup sees being made, and still it all has to go in the end.
 pgrep -x apt-get >/dev/null || fail "apt-get has ended together with vps-setup, so this shows nothing"
 accounts | cmp - "$work/accounts" || fail "vps-setup was killed too late, when the packages had their accounts, so this shows nothing"
@@ -258,7 +258,7 @@ for address in 127.0.0.1 "$own"; do
 done
 "$work/vps-connect" connect "$key" --window >"$work/connect.log" 2>&1 &
 connect=$!
-within 60 answers_page
+within 60 answers_page || { cat "$work/connect.log"; exit 1; }
 within 60 isBack
 inside 'touch /root/still-here && sync'
 

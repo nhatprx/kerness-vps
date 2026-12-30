@@ -18,6 +18,8 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"vps-control/internal/setup"
 )
 
 // folders knows which folders called "VPS Control" are from this program: the one of setup, and one for VPSs on each other
@@ -25,11 +27,8 @@ import (
 // belongs to administrators can still be from somebody else, with everything in it. So each has a file with a secret,
 // which only administrators can read, and the registry has the hash of it, which only they can write.
 type folders struct {
-	dir      string   // the one of setup
-	programs []string // folders in Program Files, where only administrators can put something
-	root     func(letter string) string
-	machine  hive
-	held     map[string]windows.Handle // nobody can rename or delete these for as long as this program runs
+	machine hive
+	held    map[string]windows.Handle // nobody can rename or delete these during a command
 }
 
 const (
@@ -38,7 +37,21 @@ const (
 )
 
 func notMadeHere(path string) error {
-	return fmt.Errorf("This setup did not make the folder %s. Rename or delete it, then try again", path)
+	why := fmt.Sprintf("This setup did not make the folder %s, so it uses nothing in it. ", path)
+	if disks := disksIn(path); len(disks) > 0 {
+		return errors.New(why + holdsDisks(disks))
+	}
+	return errors.New(why + "Look into it, then rename or delete it, and try again")
+}
+
+// disksIn are the disks of VPSs in a folder that is not ours. Nothing may advise to delete these without a warning.
+func disksIn(home string) []string {
+	disks, _ := filepath.Glob(filepath.Join(literal(home), "*", setup.DiskFile)) // the pattern is fine
+	return disks
+}
+
+func holdsDisks(disks []string) string {
+	return "Do not delete it: there is the disk of a VPS in it, " + strings.Join(disks, ", ") + ". Is it yours? Then first copy your data out of that VPS, and delete its machine in Hyper-V Manager"
 }
 
 // own makes the folder, or makes certain that the one that is there is ours and that nobody else can change something in it.
@@ -50,26 +63,30 @@ func (f folders) own(path string) error {
 	if err != nil {
 		return err
 	}
-	if this, err := os.Lstat(path); err == nil && this.IsDir() {
-		name, err := windows.UTF16PtrFromString(path)
-		if err != nil {
-			return err
-		}
-		_ = windows.RemoveDirectory(name) // works only when it is empty, such as after a removal that was cut off
-	}
+	f.removeLeftover(path)
 	handle, err := makeFolder(path, rights)
-	if errors.Is(err, windows.STATUS_OBJECT_NAME_COLLISION) {
+	if err == nil {
+		err = f.sign(path)
+	} else if errors.Is(err, windows.STATUS_OBJECT_NAME_COLLISION) {
 		handle, err = f.openOwn(path, rights)
 	}
 	if err != nil {
-		return err
-	}
-	if err := f.sign(path); err != nil {
-		windows.CloseHandle(handle)
+		if handle != 0 {
+			windows.CloseHandle(handle)
+		}
 		return err
 	}
 	f.held[path] = handle
 	return nil
+}
+
+// letGo comes at the end of each command. Without it, a window that waits for Enter would keep a removal in another one from
+// deleting the folder.
+func (f folders) letGo() {
+	for path, handle := range f.held {
+		windows.CloseHandle(handle)
+		delete(f.held, path)
+	}
 }
 
 // makeFolder does it in one step, so that the handle is that of the new folder and of no other.
@@ -108,6 +125,9 @@ func (f folders) openOwn(path string, rights *windows.SECURITY_DESCRIPTOR) (hand
 	if !isOurs {
 		return 0, notMadeHere(path)
 	}
+	if err := f.note(path); err != nil {
+		return 0, err
+	}
 	// Somebody can have changed the rights since, and Explorer does that when an administrator looks into the folder.
 	list, _, err := rights.DACL()
 	if err != nil {
@@ -131,11 +151,45 @@ func (f folders) isOurs(path string) (this os.FileInfo, isOurs bool, err error) 
 	if this, err = folder.Stat(); err != nil {
 		return nil, false, err
 	}
-	if isOurs, err = f.isProven(path, is); isOurs || err != nil || !is.isFolder {
+	if isOurs, err = f.isProven(path, is); isOurs || err != nil {
 		return this, isOurs, err
 	}
+	isOurs, err = isLeftover(path, is)
+	return this, isOurs, err
+}
+
+// isLeftover is for a folder in which nothing is, or only a secret that the registry does not know: the power went while it
+// was made, or a removal was cut off. Nothing in it is ever used.
+func isLeftover(path string, is item) (bool, error) {
+	if !is.isFolder || !isTrusted(is.owner) {
+		return false, nil
+	}
 	entries, err := os.ReadDir(path)
-	return this, err == nil && len(entries) == 0 && isTrusted(is.owner), err // a removal was cut off, see removeHome
+	return err == nil && !slices.ContainsFunc(entries, func(e os.DirEntry) bool { return !isOrigin(e.Name()) || !e.Type().IsRegular() }), err
+}
+
+func (f folders) removeLeftover(path string) {
+	if isInUse(path) != nil {
+		return // another program can be making it right now
+	}
+	handle, is, err := openItem(path, holdsFolder, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE)
+	if err != nil {
+		return // own says why
+	}
+	isOurs, err1 := f.isProven(path, is)
+	isLeft, err2 := isLeftover(path, is)
+	if isOurs || !isLeft || err1 != nil || err2 != nil {
+		windows.CloseHandle(handle)
+		return
+	}
+	if root, err := os.OpenRoot(path); err == nil {
+		_, _ = root.Remove(originFile), root.Remove(originFile+newFile)
+		root.Close()
+	}
+	windows.CloseHandle(handle)
+	if name, err := windows.UTF16PtrFromString(path); err == nil {
+		_ = windows.RemoveDirectory(name) // works only when it is empty
+	}
 }
 
 // isProven is for while there is a handle that holds the folder.
@@ -144,18 +198,11 @@ func (f folders) isProven(path string, is item) (bool, error) {
 		return false, nil
 	}
 	name, err := hashOfOrigin(path)
-	if err != nil {
+	if err != nil || name == "" {
 		return false, err
 	}
-	if name != "" {
-		if where, err := f.machine.value(originKey, name); where != "" || err != nil {
-			return err == nil, err
-		}
-	}
-	if !is.isPrivate {
-		return false, nil
-	}
-	return f.isFromBefore(path)
+	where, err := f.machine.value(originKey, name)
+	return where != "" && err == nil, err
 }
 
 // hashOfOrigin is "" without a secret. It follows no link out of the folder, because that could lead to the secret of a real one.
@@ -185,55 +232,46 @@ func hashOf(secret string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// isFromBefore is about versions that wrote down no secret. They have left other things that only administrators can: programs,
-// and the letter of the drive in the folder of setup. It is never true for a path that had a folder with a secret.
-func (f folders) isFromBefore(path string) (bool, error) {
-	noted, err := f.machine.foldersNoted()
-	if err != nil || slices.ContainsFunc(noted, func(known string) bool { return strings.EqualFold(known, path) }) {
-		return false, err
+// sign is for a new folder. The registry is first, and on the disk before anything else is in the folder. When the power goes
+// in between, the folder is a leftover, and not one of somebody else.
+func (f folders) sign(path string) error {
+	secret := rand.Text()
+	if err := f.noteAs(hashOf(secret), path); err != nil {
+		return err
 	}
-	if strings.EqualFold(path, f.dir) {
-		hasEntry, err := f.machine.has(appsKey)
-		return err == nil && (hasEntry || slices.ContainsFunc(f.programs, exists)), err
-	}
-	files, err := filepath.Glob(filepath.Join(literal(f.dir), driveFile+"*"))
-	if err != nil || len(files) == 0 {
-		return false, err
-	}
-	if _, isOurs, err := f.isOurs(f.dir); !isOurs || err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(files, func(file string) bool {
-		letter, err := os.ReadFile(file)
-		return err == nil && validLetter.Match(letter) && strings.EqualFold(path, filepath.Join(f.root(string(letter)), product))
-	}), nil
+	return replaceFile(filepath.Join(path, originFile), []byte(secret))
 }
 
-// sign comes when it is certain that the folder is ours.
-func (f folders) sign(path string) error {
+// note is for a folder that has its secret. The drive can have another letter since.
+func (f folders) note(path string) error {
 	name, err := hashOfOrigin(path)
 	if err != nil {
 		return err
 	}
-	isNoted, err := f.machine.hasValue(originKey, name)
-	if err != nil {
+	if where, err := f.machine.value(originKey, name); err != nil || where == path {
 		return err
 	}
-	if name == "" || !isNoted {
-		// The file is first: a folder from an older version whose path is in the registry already would not be ours any more.
-		secret := rand.Text()
-		if err := replaceFile(filepath.Join(path, originFile), []byte(secret)); err != nil {
-			return err
-		}
-		name = hashOf(secret)
-	}
+	return f.noteAs(name, path)
+}
+
+func (f folders) noteAs(name, path string) error {
 	key, _, err := registry.CreateKey(f.machine.key, f.machine.path+originKey, registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
 	defer key.Close()
-	return errors.Join(key.SetStringValue(name, path), // the drive can have another letter since
+	return errors.Join(key.SetStringValue(name, path), flushKey(key),
 		f.machine.forgetFolders(func(hash, known string) bool { return hash != name && strings.EqualFold(known, path) }))
+}
+
+var regFlushKey = windows.NewLazySystemDLL("advapi32.dll").NewProc("RegFlushKey")
+
+// flushKey writes it to the disk now. Windows does that some seconds later, and a power cut can come before.
+var flushKey = func(key registry.Key) error {
+	if code, _, _ := regFlushKey.Call(uintptr(key)); code != 0 {
+		return windows.Errno(code)
+	}
+	return nil
 }
 
 func (h hive) foldersNoted() (paths []string, err error) {
@@ -282,20 +320,62 @@ func (h hive) forgetFolders(isGone func(hash, path string) bool) error {
 	return registry.DeleteKey(h.key, h.path+originKey)
 }
 
-// removeHome deletes in.dir or a folder for VPSs on another drive when nothing is left in it but the secret. The registry
-// still knows it then. Otherwise a new one that somebody else makes there could look like one from before.
-func (in installer) removeHome(home string) {
-	entries, err := os.ReadDir(home)
-	if err != nil || slices.ContainsFunc(entries, func(e os.DirEntry) bool { return !isOrigin(e.Name()) }) {
-		return
+// removeHome deletes in.dir or a folder for VPSs on another drive when nothing is left in it but the secret and own.
+func (in installer) removeHome(home string, own ...string) error {
+	if !exists(home) {
+		return nil
+	}
+	return patiently(func() error {
+		entries, err := os.ReadDir(home)
+		if err != nil {
+			return err
+		}
+		var goes []string
+		hasMore := false
+		for _, e := range entries {
+			if path := filepath.Join(home, e.Name()); isOrigin(e.Name()) || slices.Contains(own, e.Name()) {
+				goes = append(goes, path)
+			} else {
+				hasMore = true
+			}
+		}
+		if hasMore { // the secret stays too, so that a new installation can use the folder
+			goes = slices.DeleteFunc(goes, func(path string) bool { return isOrigin(filepath.Base(path)) })
+			return in.deleteFrom(home, goes)
+		}
+		// This is first, because without its secret a folder that stays would not be ours any more.
+		if err = isInUse(home); err == nil {
+			err = in.deleteFrom(home, goes)
+		}
+		if err == nil {
+			err = os.Remove(home)
+		}
+		if errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+			return fmt.Errorf("Something still uses the folder %s. Perhaps another window of VPS Control is open. Close it, then run this again", home)
+		}
+		return err
+	})
+}
+
+func (in installer) deleteFrom(home string, paths []string) error {
+	if len(paths) == 0 {
+		return nil
 	}
 	root, err := in.openOurs(home)
 	if err != nil {
-		return
+		return err
 	}
-	_, _ = root.Remove(originFile), root.Remove(originFile+newFile)
-	root.Close()
-	_ = os.Remove(home)
+	defer root.Close()
+	return deleteIn(root, paths...)
+}
+
+// isInUse is an error when a program holds the folder, see own.
+func isInUse(folder string) error {
+	handle, _, err := openItem(folder, windows.DELETE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE)
+	if err == nil {
+		windows.CloseHandle(handle)
+	}
+	return err
 }
 
 // isGone is also true when another folder is there now.

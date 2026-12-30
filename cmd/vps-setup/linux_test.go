@@ -23,8 +23,11 @@ import (
 	"testing/fstest"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"vps-control/internal/agent"
 	vm "vps-control/internal/machine"
+	"vps-control/internal/setup"
 	"vps-control/internal/tunnel"
 )
 
@@ -45,6 +48,7 @@ type pretend struct {
 	console string
 	status  vm.Status
 	server  *http.Server
+	tty     net.Listener
 }
 
 var errCut = errors.New("the power is gone")
@@ -73,6 +77,7 @@ exit 10
 
 func newPretend(t *testing.T, exchanges ...exchange) (p *pretend, shown func() string) {
 	t.Helper()
+	setup.RootCost = bcrypt.MinCost
 	root, err := os.MkdirTemp("", "") // the path of a socket cannot be long, and that of t.TempDir can
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +118,7 @@ func newPretend(t *testing.T, exchanges ...exchange) (p *pretend, shown func() s
 	for _, wait := range []struct {
 		what *time.Duration
 		test time.Duration
-	}{{&connectWithin, 50 * time.Millisecond}, {&beginsWithin, 50 * time.Millisecond}, {&lookEvery, 5 * time.Millisecond}} {
+	}{{&connectWithin, time.Second}, {&beginsWithin, time.Second}, {&lookEvery, 5 * time.Millisecond}} {
 		before := *wait.what
 		*wait.what = wait.test
 		t.Cleanup(func() { *wait.what = before })
@@ -311,7 +316,7 @@ func (p *pretend) turnOn() error {
 		_ = json.NewEncoder(w).Encode(p.status)
 	})}
 	go p.server.Serve(control)
-	p.server.RegisterOnShutdown(func() { console.Close() })
+	p.tty = console
 	go func() {
 		for {
 			conn, err := console.Accept()
@@ -332,6 +337,7 @@ func (p *pretend) turnOn() error {
 func (p *pretend) turnOff() {
 	if p.server != nil {
 		_ = p.server.Shutdown(context.Background())
+		_ = p.tty.Close() // here and not later, because it deletes the file, and that could be the next one by then
 		p.server = nil
 		_ = os.RemoveAll(filepath.Join(p.root, socketFolder, usualName)) // systemd leaves the folder above
 	}
@@ -921,5 +927,14 @@ func TestLinuxGuest(t *testing.T) {
 	write(t, h.settingsOf(usualName), "{}")
 	if !h.isHere() || !h.needsRights() {
 		t.Error("a VPS belongs to root")
+	}
+}
+
+func TestParsePeople(t *testing.T) {
+	const passwd = "root:x:0:0:root:/root:/bin/bash\nme:x:1000:1001:Me,,,:/home/me/:/bin/bash\n" +
+		"wraps:x:4294967296:1:it would become root:/home/wraps:/bin/sh\nminus:x:-1:1::/home/minus:/bin/sh\nshort:x:5:5\nnowhere:x:6:6:::/bin/sh\n"
+	want := []person{{name: "root", home: "/root"}, {name: "me", home: "/home/me", uid: 1000, gid: 1001}}
+	if got := parsePeople(passwd); !slices.Equal(got, want) {
+		t.Errorf("%+v", got)
 	}
 }

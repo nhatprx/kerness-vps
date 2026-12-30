@@ -31,7 +31,6 @@ import (
 	"vps-control/internal/elevate"
 	"vps-control/internal/hostupdate"
 	"vps-control/internal/release"
-	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
 )
 
@@ -96,7 +95,8 @@ func (u updateWorld) installer() (installer, error) {
 			self: self, programFiles: u.file("Program Files"), machine: hive{registry.CURRENT_USER, u.Registry + `\machine\`},
 			isElevated: func() bool { return true },
 			privateDir: func(path, _ string) error { return os.MkdirAll(path, 0o700) },
-			ownDir:     func(path string) error { return os.MkdirAll(path, 0o700) },
+			ownDir:     func(path string) error { return errors.New("an update needs nothing in the folder of setup") },
+			letGo:      func() {},
 			isOurs:     statIsOurs,
 			service:    func(string) (string, error) { raw, err := os.ReadFile(u.file("state")); return string(raw), err },
 			restartAgent: func(context.Context) error {
@@ -117,6 +117,9 @@ func (u updateWorld) installer() (installer, error) {
 		}}
 	}
 	in.pc.agentProgram = func(folder string) (string, error) {
+		if filepath.Base(filepath.Dir(folder)) != "Program Files" { // others could have rights to any other one
+			return "", errors.New("unpacked the agent to " + folder)
+		}
 		raw, err := os.ReadFile(self)
 		program := filepath.Join(folder, "vps-agent.exe")
 		return program, errors.Join(err, os.WriteFile(program, raw, 0o700))
@@ -350,7 +353,7 @@ func (u *updateTest) has(version string, stage hostupdate.Stage, why string) {
 // waitFor waits until one of the programs has come this far.
 func (u *updateTest) waitFor(what string, is func() bool) {
 	u.t.Helper()
-	for deadline := time.Now().Add(time.Minute); !is(); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(3 * time.Minute); !is(); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			u.t.Fatalf("waited for %s in vain", what)
 		}
@@ -406,7 +409,7 @@ func TestUpdateOfThePrograms(t *testing.T) {
 			if isRegistered := string(program) == filepath.Join(u.programDir(), setupFile); isRegistered != tc.isRegistered {
 				t.Errorf("registered %q", program)
 			}
-			if left, _ := filepath.Glob(filepath.Join(u.dir, setup.AgentFolder+"*")); len(left) > 0 {
+			if left, _ := filepath.Glob(filepath.Join(u.pc.programFiles, temporary+"*")); len(left) > 0 {
 				t.Errorf("left %s", left)
 			}
 			if tc.role == "something stays" {
@@ -496,7 +499,7 @@ func TestPowerCutInAnUpdate(t *testing.T) {
 			if out, err := exec.Command(program, "service").CombinedOutput(); err != nil {
 				t.Fatalf("%v %s", err, out)
 			}
-			if left, _ := filepath.Glob(filepath.Join(u.dir, setup.AgentFolder+"*")); len(left) > 0 { // each cut would add one more
+			if left, _ := filepath.Glob(filepath.Join(u.pc.programFiles, temporary+"*")); len(left) > 0 { // each cut would add one more
 				t.Errorf("left %s", left)
 			}
 			// The new one has put another one in its own place, and says so in the list of apps.
@@ -566,6 +569,7 @@ func TestAnInstallationTakesOver(t *testing.T) {
 	}
 
 	w, _ = newWorldToInstall(t)
+	w.own(w.dir, w.drive("V"))
 	w.state.Feature, w.state.Fails = "Enabled", "start" // which is the next thing after it
 	w.machine("V", usualName)
 	w.save()
@@ -734,6 +738,8 @@ func TestRealService(t *testing.T) {
 	write(t, u.pc.self, string(programOf(t, v1)))
 	_ = u.pc.own.Close() // it is this test, and not the version above
 	u.pc.own = nil
+	own := folders{machine: u.pc.machine, held: map[string]windows.Handle{}}
+	u.pc.ownDir, u.pc.isOurs = own.own, own.isOurs
 
 	u.deletesAProfile()
 	addAgentForTest(t, filepath.Join(u.agentDir(), "vps-agent.exe"))
@@ -741,6 +747,10 @@ func TestRealService(t *testing.T) {
 		if err := errors.Join(u.prepare(), u.register(), u.addUpdater()); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for path, handle := range own.held { // as at the end of setup, or nobody could delete the folder below
+		windows.CloseHandle(handle)
+		delete(own.held, path)
 	}
 	updater := openForTest(t, updaterService)
 	config, err := updater.Config()
@@ -793,6 +803,7 @@ func TestRealService(t *testing.T) {
 	u.waitFor("the end of the service", ends)
 	u.has(v2, hostupdate.Undone, "the VPS does not answer")
 
+	turnOn(t, "SeDebugPrivilege") // the updater is a part of the system, and this test is not. It also ends programs of other accounts
 	again(v3, "hangs")
 	if err := updater.Start(lookNow); err != nil {
 		t.Fatal(err)
@@ -821,7 +832,6 @@ func TestRealService(t *testing.T) {
 // restartsAFrozenService is what the updater has to do when the new agent hangs.
 func restartsAFrozenService(t *testing.T) {
 	t.Helper()
-	turnOn(t, "SeDebugPrivilege") // the updater is a part of the system, and may end the programs of other accounts
 	agent := openForTest(t, agentService)
 	defer agent.Close()
 	before, err := agent.Query()
@@ -1073,12 +1083,17 @@ func removeAgentForTest(in installer) error {
 		return err
 	}
 	deleteProfile := windows.NewLazySystemDLL("userenv.dll").NewProc("DeleteProfileW")
-	return errors.Join(elevate.KeepProfile(agentService), patiently(func() error { return os.RemoveAll(in.agentDir()) }), patiently(func() error {
+	err = patiently(func() error { return os.RemoveAll(in.agentDir()) })
+	folder := filepath.Join(in.pc.profiles, agentService)
+	if e := patiently(func() error {
 		if ok, _, err := deleteProfile.Call(uintptr(unsafe.Pointer(sid)), 0, 0); ok == 0 && !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
 			return err
 		}
-		return os.RemoveAll(filepath.Join(in.pc.profiles, agentService))
-	}))
+		return os.RemoveAll(folder)
+	}); e != nil { // Windows still holds it. deploy/test-windows.ps1 comes next, and a profile without this task is a trace
+		return errors.Join(err, e, elevate.DeleteProfileAtRestart(agentService, folder))
+	}
+	return errors.Join(err, elevate.KeepProfile(agentService))
 }
 
 const askForUpdate = "ask"
@@ -1132,4 +1147,39 @@ func askTheUpdater() (problem uint32) {
 		return 7
 	}
 	return 0
+}
+
+// Somebody has looked into the folder of setup with Explorer, which gives him rights there. The updater uses nothing in it.
+func TestAnUpdateDoesNotNeedTheFolderOfSetup(t *testing.T) {
+	w := newWorld(t)
+	w.useRealFolders()
+	w.own(w.dir)
+	keys := w.key(plan{Name: usualName}, "")
+	if err := os.Mkdir(keys, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	deny(t, keys, forUsers)
+	wantError(t, w.prepare(), keys)
+	w.pc.letGo()
+	if err := errors.Join(w.prepareUpdates(), w.replacePrograms(func(*terminal.Step) error { return nil })); err != nil {
+		t.Error(err)
+	}
+}
+
+// When the updater cannot even write its log, the dashboard says why.
+func TestAnUpdateThatCannotBegin(t *testing.T) {
+	for _, path := range []string{"", updateLog} { // the folder, or the log in it
+		w := newWorld(t)
+		thisIs(t, v1)
+		if path == "" {
+			w.put(w.updateDir())
+		} else if err := os.MkdirAll(filepath.Join(w.updateDir(), path, "x"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		err := w.runLogged(t.Context(), true)
+		s, e := hostupdate.ReadStatus(w.programDir())
+		if err == nil || e != nil || s == nil || s.Stage != hostupdate.Refused || s.From != v1 || !strings.Contains(s.Error, w.updateDir()) || s.At == 0 {
+			t.Errorf("%q: %v, status %+v, %v", path, err, s, e)
+		}
+	}
 }

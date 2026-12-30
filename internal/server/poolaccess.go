@@ -294,6 +294,13 @@ func (a *PoolAccess) Share(ctx context.Context, projects []string, give func() e
 	return give()
 }
 
+// mayHaveKeys says whether a new project of this name would be taken for one with a key for Agent Pool that still works.
+func (a *PoolAccess) mayHaveKeys(name string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.keys.mayWork(name) || slices.ContainsFunc(a.keys.In[name], a.keys.mayWork)
+}
+
 // Gone is for a project that was deleted.
 func (a *PoolAccess) Gone(ctx context.Context, name string) error {
 	a.mu.Lock()

@@ -87,6 +87,7 @@ type server struct {
 	previews previews
 	shells   shells
 	orders   orders
+	changes  changes
 
 	firstWithin time.Duration // the tests shorten it
 }
@@ -140,6 +141,7 @@ func (s *server) routes() *router {
 	private.handle("POST /api/people", ownerOnly, api(s.addPerson))
 	private.handle("DELETE /api/people/{person}", ownerOnly, api(s.removePerson))
 	private.handle("PUT /api/people/{person}/rights", ownerOnly, api(s.setRights))
+	private.handle("PUT /api/people/{person}/limits", ownerOnly, api(s.setLimits))
 	private.handle("PUT /api/people/{person}/state", ownerOnly, api(s.setPersonState))
 	private.handle("POST /api/people/{person}/password", ownerOnly, api(s.resetPassword))
 	private.handle("POST /api/people/{person}/sign-out", ownerOnly, api(s.signOutPerson))
@@ -155,10 +157,12 @@ func (s *server) routes() *router {
 	private.handle("GET /api/dyndns", ownerOnly, api(s.dynDNS))
 	private.handle("PUT /api/dyndns", ownerOnly, api(s.setDynDNS))
 	private.handle("GET /api/projects", anyMember, api(s.listProjects))
-	private.handle("POST /api/projects", ownerOnly, api(s.createProject))
-	private.handle("PUT /api/projects/{project}", ownerOnly, api(s.configureProject))
+	private.handle("POST /api/projects", developer, api(s.createProject))
+	private.handle("PUT /api/projects/{project}", ownProject, api(s.configureProject))
 	private.handle("POST /api/projects/{project}/state", onProject(accounts.Manage), api(s.setProjectState))
-	private.handle("DELETE /api/projects/{project}", ownerOnly, api(s.deleteProject))
+	private.handle("DELETE /api/projects/{project}", ownProject, api(s.deleteProject))
+	private.handle("PUT /api/projects/{project}/public/{port}", publisher, api(s.publishProject))
+	private.handle("DELETE /api/projects/{project}/public/{port}", publisher, api(s.unpublishProject))
 	private.handle("GET /api/domains", anyMember, api(s.domains))
 	private.handle("PUT /api/projects/{project}/domains/{domain}", ownerOnly, api(s.setDomain)) // a name of the owner's in wrong hands could host a fake page
 	private.handle("DELETE /api/projects/{project}/domains/{domain}", ownerOnly, api(s.removeDomain))
@@ -195,6 +199,8 @@ func (s *server) routes() *router {
 	private.handle("POST /api/sites/{name}/live", ownerOnly, api(s.goToDeployment))
 	private.handle("GET /api/sites/{name}/log", ownerOnly, api(s.siteLog))
 	private.handle("POST /api/sites/{name}/open", ownerOnly, api(s.openSite))
+	private.handle("PUT /api/sites/{name}/public", ownerOnly, api(s.publishSite))
+	private.handle("DELETE /api/sites/{name}/public", ownerOnly, api(s.unpublishSite))
 	private.handle("PUT /api/sites/{name}/domains/{domain}", ownerOnly, api(s.setSiteDomain))
 	private.handle("DELETE /api/sites/{name}/domains/{domain}", ownerOnly, api(s.removeSiteDomain))
 	private.handle("GET /api/storage", ownerOnly, api(s.storage))
@@ -331,7 +337,7 @@ func fail(w http.ResponseWriter, err error) {
 		errors.Is(err, system.ErrBadName), errors.Is(err, store.ErrBadRange),
 		errors.Is(err, tunnel.ErrBadName), errors.Is(err, tunnel.ErrNameTaken), errors.Is(err, tunnel.ErrNoDevice), errors.Is(err, tunnel.ErrBadEndpoint),
 		errors.Is(err, accounts.ErrNoPerson), errors.Is(err, accounts.ErrNameTaken), errors.Is(err, accounts.ErrBadName), errors.Is(err, accounts.ErrBadRight),
-		errors.Is(err, accounts.ErrBadPassword), errors.Is(err, accounts.ErrSamePassword), errors.Is(err, accounts.ErrTooMany),
+		errors.Is(err, accounts.ErrBadPassword), errors.Is(err, accounts.ErrSamePassword), errors.Is(err, accounts.ErrTooMany), errors.Is(err, accounts.ErrBadLimits), errors.Is(err, accounts.ErrOwnProject),
 		errors.Is(err, update.ErrRunning), errors.Is(err, update.ErrNoOffer):
 		status = http.StatusBadRequest
 	}

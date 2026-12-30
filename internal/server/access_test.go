@@ -39,6 +39,8 @@ func (f *fixture) routes() []sample {
 				return "bank"
 			case "{person}":
 				return "m-none"
+			case "{port}":
+				return "3000"
 			}
 			return "ipad"
 		})
@@ -198,6 +200,14 @@ func TestEveryRouteRefusesMembersByDefault(t *testing.T) {
 			continue
 		}
 		lan.expect(403, r.method, r.path, "{}")
+	}
+	// Limits open one route more, and nothing about the projects of others.
+	minh, _ := f.newDeveloper("minh", 2)
+	f.machine.actions = nil
+	for _, r := range routes {
+		if !slices.Contains(openToMembers, r.pattern) && r.pattern != "POST /api/projects" {
+			minh.expect(403, r.method, r.path, "{}")
+		}
 	}
 	if got := f.machine.recorded(); len(got) != 0 {
 		t.Errorf("refused requests did %q", got)

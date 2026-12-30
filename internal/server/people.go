@@ -92,7 +92,8 @@ func sessionCookie(value string, maxAge int) *http.Cookie {
 // me tells the UI what to show. The server decides on each request again.
 func (s *server) me(_ http.ResponseWriter, r *http.Request) (any, error) {
 	p := visitor(r)
-	return map[string]any{"name": p.Name, "isOwner": p.IsOwner(), "mustChoosePassword": p.MustChoosePassword(), "rights": rightsOf(p)}, nil
+	limits, used := s.myLimits(r.Context(), p)
+	return map[string]any{"limits": limits, "used": used, "name": p.Name, "isOwner": p.IsOwner(), "mustChoosePassword": p.MustChoosePassword(), "rights": rightsOf(p)}, nil
 }
 
 func rightsOf(p accounts.Person) map[string]accounts.Right {
@@ -156,6 +157,8 @@ type personView struct {
 	IsTemporary bool                      `json:"isTemporary"` // the password
 	Rights      map[string]accounts.Right `json:"rights"`
 	Devices     []string                  `json:"devices"`
+	Limits      accounts.Limits           `json:"limits"`
+	Own         []string                  `json:"own"` // projects
 }
 
 func (s *server) people(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -165,7 +168,7 @@ func (s *server) people(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	list := []personView{}
 	for _, p := range s.Accounts.People() {
-		v := personView{ID: p.ID, Name: p.Name, IsOwner: p.IsOwner(), IsDisabled: p.Disabled, IsTemporary: p.MustChoosePassword(), Rights: rightsOf(p), Devices: []string{}}
+		v := personView{ID: p.ID, Name: p.Name, IsOwner: p.IsOwner(), IsDisabled: p.Disabled, IsTemporary: p.MustChoosePassword(), Rights: rightsOf(p), Devices: []string{}, Limits: p.Limits, Own: append([]string{}, p.Own...)}
 		for _, d := range devices {
 			if d.Person == p.ID {
 				v.Devices = append(v.Devices, d.Name)

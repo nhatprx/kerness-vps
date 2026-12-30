@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"net/http"
-	"slices"
 
 	"vps-control/internal/accounts"
 	"vps-control/internal/domains"
@@ -31,11 +30,7 @@ func (s *server) listProjects(_ http.ResponseWriter, r *http.Request) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	if p := visitor(r); !p.IsOwner() {
-		list.Projects = slices.DeleteFunc(list.Projects, func(one project.Project) bool { return !p.May(accounts.View, one.Name) })
-		list.Capacity = project.Capacity{} // is about the VPS
-	}
-	return list, nil
+	return s.viewProjects(visitor(r), list), nil
 }
 
 func (s *server) createProject(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -48,6 +43,9 @@ func (s *server) createProject(_ http.ResponseWriter, r *http.Request) (any, err
 		return nil, err
 	}
 	return nil, s.logged(r, "Create project "+in.Name, func(ctx context.Context) error {
+		if !visitor(r).IsOwner() {
+			return s.createOwn(r, in.Name, in.Image, in.Limits)
+		}
 		if err := s.forgetMissing(ctx, in.Name); err != nil {
 			return err
 		}
@@ -62,6 +60,9 @@ func (s *server) configureProject(_ http.ResponseWriter, r *http.Request) (any, 
 	}
 	name := r.PathValue("project")
 	return nil, s.logged(r, "Change resources of project "+name, func(ctx context.Context) error {
+		if !visitor(r).IsOwner() {
+			return s.configureOwn(r, name, in)
+		}
 		return s.Projects.Configure(ctx, name, in)
 	})
 }
@@ -79,6 +80,9 @@ func (s *server) setProjectState(_ http.ResponseWriter, r *http.Request) (any, e
 	if !ok {
 		return nil, badRequest("This action is not valid")
 	}
+	if err := s.mayStill(r, onProject(accounts.Manage)); err != nil {
+		return nil, err
+	}
 	name := r.PathValue("project")
 	return nil, s.logged(r, verbLabel[in.Verb]+" project "+name, func(ctx context.Context) error { return act(ctx, name) })
 }
@@ -94,6 +98,11 @@ func (s *server) deleteProject(_ http.ResponseWriter, r *http.Request) (any, err
 	if in.Confirm != name {
 		return nil, badRequest("The project name you typed does not match")
 	}
+	release, err := s.hold(r, name, ownProject)
+	if err != nil {
+		return nil, err
+	}
+	defer release() // when nothing of it is left that a new one of this name could get
 	if err := s.logged(r, "Delete project "+name, func(ctx context.Context) error { return s.Projects.Delete(ctx, name) }); err != nil {
 		return nil, err
 	}

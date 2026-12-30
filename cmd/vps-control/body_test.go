@@ -34,17 +34,18 @@ func TestABodyThatDoesNotComeEnds(t *testing.T) {
 		"read":    func(_ http.ResponseWriter, r *http.Request) { _, _ = io.Copy(io.Discard, r.Body) },
 		"refused": func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) },
 	} {
-		conn := serveInTime(t, 300*time.Millisecond, handler)()
+		const within = 1500 * time.Millisecond
+		conn := serveInTime(t, within, handler)()
 		_, _ = io.WriteString(conn, posted)
 		go func() {
-			for err := error(nil); err == nil; time.Sleep(50 * time.Millisecond) {
+			for err := error(nil); err == nil; time.Sleep(100 * time.Millisecond) {
 				_, err = io.WriteString(conn, "x")
 			}
 		}()
 		began := time.Now()
 		_, _ = io.Copy(io.Discard, conn)
-		if took := time.Since(began); took > 5*time.Second {
-			t.Errorf("%s: still open after %s", name, took)
+		if took := time.Since(began); took > within+1100*time.Millisecond { // the server itself waits for 500 ms at the end
+			t.Errorf("%s: open for %s", name, took)
 		}
 	}
 }

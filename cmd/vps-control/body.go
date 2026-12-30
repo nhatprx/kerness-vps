@@ -30,7 +30,7 @@ func inTime(next http.Handler, within time.Duration) http.Handler {
 		mine := r.WithContext(r.Context())
 		mine.Body = b
 		next.ServeHTTP(w, mine)
-		if !b.isWhole.Load() { // the server reads some of the rest
+		if !b.isOver.Load() { // the server reads some of the rest
 			_ = b.conn.SetReadDeadline(time.Now().Add(within))
 		}
 	})
@@ -38,9 +38,9 @@ func inTime(next http.Handler, within time.Duration) http.Handler {
 
 type body struct {
 	io.ReadCloser
-	conn    *http.ResponseController
-	left    time.Duration // only the time counts that somebody waits here, not what Agent Pool needs in between
-	isWhole atomic.Bool
+	conn   *http.ResponseController
+	left   time.Duration // only the time counts that somebody waits here, not what Agent Pool needs in between
+	isOver atomic.Bool   // it was read to the end, or did not come in time
 }
 
 func (b *body) Read(p []byte) (int, error) {
@@ -48,8 +48,10 @@ func (b *body) Read(p []byte) (int, error) {
 	_ = b.conn.SetReadDeadline(began.Add(b.left))
 	size, err := b.ReadCloser.Read(p)
 	b.left += time.Duration(size)*time.Second/bodyRate - time.Since(began)
+	if err != nil {
+		b.isOver.Store(true)
+	}
 	if err == io.EOF {
-		b.isWhole.Store(true)
 		_ = b.conn.SetReadDeadline(time.Time{})
 	}
 	return size, err

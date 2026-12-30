@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -22,10 +23,16 @@ func (g guest) runService(context.Context, bool) error { return errNotYet }
 // workFolder is private, unlike the folder with the status of an update around it.
 func (h host) workFolder() string { return filepath.Join(h.updates, "work") }
 
+// neverAsked is the time of a new trigger. launchd can see a file as changed that was made shortly before it watches it.
+var neverAsked = time.Unix(0, 0)
+
 // runService is started by the system: with now when VPS Agent asks for an update, and without it with the computer.
 func (h host) runService(ctx context.Context, now bool) error {
 	if !exists(h.workFolder()) {
 		return errNone
+	}
+	if info, err := os.Stat(h.trigger); now && err == nil && info.ModTime().Equal(neverAsked) {
+		return nil
 	}
 	err := hostupdate.Host{
 		Folder: h.updates, Work: h.workFolder(), Installed: release.Version,

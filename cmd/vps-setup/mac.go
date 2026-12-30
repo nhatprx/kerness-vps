@@ -252,7 +252,7 @@ func (m mac) prepare(ctx context.Context) error {
 		return err
 	}
 	if !exists(h.trigger) {
-		if err := h.place(h.trigger, nil, 0o600, ""); err != nil {
+		if err := errors.Join(h.place(h.trigger, nil, 0o600, ""), os.Chtimes(h.trigger, neverAsked, neverAsked)); err != nil {
 			return err
 		}
 	}

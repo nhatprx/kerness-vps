@@ -25,6 +25,7 @@ import (
 
 	"vps-control/internal/agent"
 	orders "vps-control/internal/host"
+	"vps-control/internal/hostupdate"
 	vm "vps-control/internal/machine"
 	"vps-control/internal/setup"
 	"vps-control/internal/tunnel"
@@ -573,6 +574,16 @@ func TestMacUpdate(t *testing.T) {
 	p, _ := newPretendMac(t, exchange{"", macAnswers})
 	if err := p.do(exitDone, "add"); err != nil {
 		t.Fatal(err)
+	}
+	// launchd starts it once by itself sometimes, right after the installation.
+	if info, err := os.Stat(p.trigger); err != nil || !info.ModTime().Equal(neverAsked) {
+		t.Error("the trigger looks as if somebody had asked for an update", err)
+	}
+	if err := p.host.runService(t.Context(), true); err != nil {
+		t.Error(err)
+	}
+	if status, err := hostupdate.ReadStatus(p.updates); status != nil || err != nil {
+		t.Errorf("nobody has asked for an update: %+v, %v", status, err)
 	}
 	kept := p.keep()
 	for _, file := range []string{p.program("vps-setup"), p.program("vps-agent"), p.program(vfkitFile), p.path(plistOf(agentLabel)), p.m.offFile(usualName)} {

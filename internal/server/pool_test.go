@@ -29,18 +29,27 @@ type fakePool struct {
 }
 
 func (f fakePool) State(_ context.Context, domain string) pool.State {
-	if !f.isPoolOn {
+	if !f.IsOn() {
 		return pool.State{Condition: pool.Off, Domain: domain}
 	}
 	return pool.State{Condition: pool.Running, Proxy: true, Accounts: 3, Domain: domain}
 }
-func (f fakePool) IsOn() bool { return f.isPoolOn }
+func (f fakePool) IsOn() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.isPoolOn
+}
+func (f fakePool) turn(isOn bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.isPoolOn = isOn
+}
 func (f fakePool) TurnOn(context.Context) error {
-	f.isPoolOn = true
+	f.turn(true)
 	return errors.Join(f.record("pool on"), f.poolFails)
 }
 func (f fakePool) TurnOff(context.Context) error {
-	f.isPoolOn = false
+	f.turn(false)
 	return errors.Join(f.record("pool off"), f.poolFails)
 }
 func (f fakePool) Erase(context.Context) error {
@@ -83,7 +92,7 @@ func (f fakePool) RemoveKey(_ context.Context, name string) error {
 	return f.keyFails
 }
 func (f fakePool) SetAddress(_ context.Context, name string) error {
-	if !f.isPoolOn {
+	if !f.IsOn() {
 		return pool.ErrOff
 	}
 	return f.record("pool is", name)

@@ -320,7 +320,9 @@ func TestKeysEndWhenARestoredPoolStarts(t *testing.T) {
 		if err := errors.Join(f.access.Import(ctx, old), f.access.Restore(ctx, func(begins func()) error { begins(); return nil })); err != nil {
 			t.Fatal(err)
 		}
+		f.machine.mu.Lock()
 		f.machine.poolKeys = map[string]int{"project wiki": 1, "project shop": 2}
+		f.machine.mu.Unlock()
 		give := func() error { return f.access.Share(ctx, []string{"shop"}, func() error { return nil }) }
 		if time.Sleep(time.Hour); give() == nil {
 			t.Error("shared while its key can work again")

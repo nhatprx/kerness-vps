@@ -198,28 +198,47 @@ same
 
 # --- The installation, which is killed in every part of it
 
-# killAt STEP SECONDS: kills vps-setup so long after it began with this step. The answers are on stdin.
+accounts() { getent passwd; getent group; }
+# unpacking waits until dpkg unpacks the packages of QEMU. Their accounts come later, when it configures them.
+unpacking() {
+  local end=$((SECONDS + 600))
+  until pgrep -f '^/usr/bin/dpkg .*--unpack' >/dev/null; do
+    [ $SECONDS -lt $end ] || fail "dpkg does not unpack anything"
+    sleep 0.05
+  done
+}
+
+# killAt STEP COMMAND...: kills vps-setup when it has begun with this step and the command is done. The answers are on stdin.
 killAt() {
-  say "Killed in the step \"$1\""
+  local step=$1
+  shift
+  say "Killed in the step \"$step\""
   : >"$log"
   sudo VPS_TEST_SMALL=1 "$work/vps-setup" add >"$log" 2>&1 <&0 &
   local setup=$! end=$((SECONDS + 900)) code=0
-  until grep -qF "$1" "$log"; do # after a question it is in the same line
+  until grep -qF "$step" "$log"; do # after a question it is in the same line
     ps -o stat= -p $setup | grep -qv Z || { cat "$log"; fail "vps-setup ended before this step"; }
     [ $SECONDS -lt $end ] || { cat "$log"; fail "vps-setup does not get to this step"; }
     sleep 0.1
   done
-  sleep "$2"
+  "$@"
   sudo pkill -KILL -x vps-setup || true
   wait $setup || code=$?
   cat "$log"
   is "The end of vps-setup" "$code" 137
 }
-type_answers | killAt "Install the virtual machine program" 3
+accounts >"$work/accounts"
+type_answers | killAt "Install the virtual machine program" unpacking
+# apt-get goes on alone. What its packages make from now on, no vps-setup sees being made, and still it all has to go in the end.
+pgrep -x apt-get >/dev/null || fail "apt-get has ended together with vps-setup, so this shows nothing"
+accounts | cmp - "$work/accounts" || fail "vps-setup was killed too late, when the packages had their accounts, so this shows nothing"
+hasEnded() { ! pgrep -x apt-get; }
+within 600 hasEnded
+accounts | diff "$work/accounts" - || echo "The packages have made these accounts after that"
 # From here on it offers to go on, and Enter chooses that.
-echo | killAt "Download Ubuntu" 3
-echo | killAt "Create the VPS" 1
-echo | killAt "Install the software in the VPS" 30
+echo | killAt "Download Ubuntu" sleep 3
+echo | killAt "Create the VPS" sleep 1
+echo | killAt "Install the software in the VPS" sleep 30
 say "And now to the end"
 echo | setup 0 add
 grep -q 'Your VPS is ready' "$log"

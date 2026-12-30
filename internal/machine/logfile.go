@@ -1,7 +1,9 @@
 package machine
 
 import (
+	"errors"
 	"os"
+	"runtime/debug"
 	"sync"
 )
 
@@ -20,6 +22,15 @@ type LogFile struct {
 func OpenLog(path string) (*LogFile, error) {
 	l := &LogFile{path: path}
 	return l, l.open()
+}
+
+// CatchCrashes also has the last words of this program in the file. Go writes them past everything else.
+func (l *LogFile) CatchCrashes() error {
+	file, err := os.OpenFile(l.path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return err
+	}
+	return errors.Join(debug.SetCrashOutput(file, debug.CrashOptions{}), file.Close()) // it keeps a copy that is open
 }
 
 func (l *LogFile) open() error {

@@ -39,15 +39,15 @@ func TestLook(t *testing.T) {
 		rows    string
 	}{
 		"runs": {seen: wire.Now{Name: "vps", State: wire.IsRunning, Answers: true}, answers: true, light: terminal.On,
-			rows: "Open the dashboard, Stop, Restart, Update, New password, Start with the computer, Remove"},
+			rows: "Open the dashboard, Stop, Restart, Update, New password, Start with the computer, Make another VPS, Remove"},
 		"starts": {seen: wire.Now{Name: "vps", State: wire.IsRunning}, light: terminal.Busy, doing: "On, no answer yet",
-			rows: "Open the dashboard, Stop, Restart, Update, New password, Start with the computer, Remove"},
+			rows: "Open the dashboard, Stop, Restart, Update, New password, Start with the computer, Make another VPS, Remove"},
 		// The dashboard can be that of another VPS, which this computer is connected to.
 		"is off": {seen: wire.Now{Name: "vps", State: wire.IsOff, NeedsSpareKey: true}, answers: true, light: terminal.Off,
-			rows: "Start, Spare key, Update, New password, Start with the computer, Remove"},
+			rows: "Start, Spare key, Update, New password, Start with the computer, Make another VPS, Remove"},
 		"an old agent": {vpss: main, answers: true, light: terminal.On,
-			rows: "Open the dashboard, Stop, Restart, Update, New password, Start with the computer, Remove"},
-		"nobody knows": {vpss: main, rows: "Open the dashboard, Start, Stop, Restart, Update, New password, Start with the computer, Remove"},
+			rows: "Open the dashboard, Stop, Restart, Update, New password, Start with the computer, Make another VPS, Remove"},
+		"nobody knows": {vpss: main, rows: "Open the dashboard, Start, Stop, Restart, Update, New password, Start with the computer, Make another VPS, Remove"},
 	} {
 		s, _ := talk(t)
 		a := appOn(&computerOf{seen: tc.seen, vpss: tc.vpss}, s)
@@ -93,7 +93,7 @@ func TestFigures(t *testing.T) {
 func TestRowsAreCommands(t *testing.T) {
 	s, _ := talk(t)
 	a := appOn(&computerOf{}, s)
-	g := glance{seen: wire.Now{NeedsSpareKey: true}}
+	g := glance{seen: []wire.Now{{NeedsSpareKey: true}}}
 	for _, r := range append(a.rows(terminal.VPS{Name: "vps"}, g, "", true), a.rowsWithoutVPS(g)...) {
 		if r.ask != nil {
 			continue
@@ -176,7 +176,7 @@ func TestNewVersion(t *testing.T) {
 		{"1.0.1", "", "Version 1.0.1, the newest"},
 		{"", "1.0.1", "Version 1.0.1"},
 	} {
-		if got := versionText(tc.newest, "vps", wire.Now{Version: tc.inVPS}); got != tc.text {
+		if got := versionText(tc.newest, "vps", []wire.Now{{Version: tc.inVPS}}); got != tc.text {
 			t.Errorf("%+v: %s", tc, got)
 		}
 	}

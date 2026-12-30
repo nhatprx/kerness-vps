@@ -49,7 +49,8 @@ func (t terminal) Close() error {
 	return t.File.Close()
 }
 
-// This version of vfkit cannot make a terminal, but wants one: it changes the mode of its input.
+// This version of vfkit cannot make a terminal, but wants one: it changes the mode of its input. It also writes a line for each
+// request of shutdown there, which nobody can turn off.
 func (vfkit) console(cmd *exec.Cmd, _ string) (func(context.Context) (io.ReadWriteCloser, error), error) {
 	ours, theirs, err := pty.Open()
 	if err != nil {

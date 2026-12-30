@@ -36,6 +36,15 @@ type options struct {
 	uninstall, noWait bool
 	update            bool // by the updater, see cmd/vps-setup
 	older             bool // somebody has typed that he wants this version, also when it is older
+	another           bool // vm is not the main one, and the program that is there stays
+}
+
+// folder has what the agent needs for this VPS. The program is in root.
+func (o options) folder(root string) string {
+	if o.another {
+		return filepath.Join(root, agent.OthersFolder, o.vm)
+	}
+	return root
 }
 
 func readOptions(args []string) (options, error) {
@@ -48,8 +57,14 @@ func readOptions(args []string) (options, error) {
 	flags.BoolVar(&o.noWait, "no-wait", false, "close at the end, for the installer")
 	flags.BoolVar(&o.update, "update", false, "only replace the program, and leave the limits and the network of the VPS as they are")
 	flags.BoolVar(&o.older, "older", false, "replace a newer version with this one")
+	flags.BoolVar(&o.another, "another", false, "only add one more virtual machine to the agent that is there. Needs -vm")
 	if err := flags.Parse(args); err != nil {
 		return o, err // it has said why
+	}
+	if o.another && (o.vm == "" || !filepath.IsLocal(o.vm) || filepath.Base(o.vm) != o.vm) { // it becomes the name of a folder
+		err := errors.New("-another needs the name of a virtual machine that can be the name of a folder, with -vm")
+		fmt.Fprintln(flags.Output(), err)
+		return o, err
 	}
 	if flags.NArg() > 0 { // uninstall without a hyphen would install
 		err := fmt.Errorf("%q is not an option", flags.Arg(0))
@@ -116,27 +131,34 @@ func programDir() (string, error) {
 // program is this one, see hostupdate.OpenSelf.
 func install(screen *terminal.Screen, program *os.File, o options) error {
 	self := program.Name()
-	dir, err := programDir()
+	root, err := programDir()
 	if err != nil {
 		return err
 	}
-	if isInstalled(self, dir) {
+	dir := o.folder(root)
+	if isInstalled(self, root) {
 		return errors.New("This is the installed copy. Open vps-agent.exe in the folder that you copied to this PC")
 	}
-	if !o.older {
+	if o.another {
+		if _, err := os.Stat(filepath.Join(root, "vps-agent.exe")); err != nil {
+			return fmt.Errorf("VPS Agent is not on this PC yet, so nothing can be added to it: %w", err)
+		}
+	} else if !o.older {
 		if err := mayReplace(filepath.Join(dir, "vps-agent.exe")); err != nil {
 			return err
 		}
 	}
 	newKey := filepath.Join(filepath.Dir(self), keyFile)
-	key, err := readKey(newKey, filepath.Join(dir, keyFile))
-	if err != nil {
-		return err
+	var key []byte
+	if isMainGone := foldersIn(root)[0] != root; !o.update || !isMainGone {
+		if key, err = readKey(newKey, filepath.Join(dir, keyFile)); err != nil {
+			return err
+		}
 	}
 
 	const installing, connecting, joining = "Install VPS Agent", "Connect to the VPS", "Bring the VPS into your home network"
 	names := []string{installing, connecting, joining}
-	if o.update {
+	if o.update || o.another { // setup has brought another one into the network already
 		names = names[:2]
 	}
 	steps := screen.Steps(names...)
@@ -149,22 +171,25 @@ func install(screen *terminal.Screen, program *os.File, o options) error {
 	var settings agent.Settings
 	var service *mgr.Service
 	err = steps.Run(installing, func(*terminal.Step) (err error) {
-		settings, service, err = replaceService(manager, dir, program, key, o)
+		settings, service, err = replaceService(manager, root, program, key, o)
 		return err
 	})
 	if err != nil {
 		return err
 	}
 	defer service.Close()
-	logPath := filepath.Join(dir, logFile)
-	err = steps.Run(connecting, func(*terminal.Step) error { return waitForConnection(logPath) })
+	logPath, want := filepath.Join(root, logFile), agent.ConnectedLog // of any VPS: the others can be off
+	if _, err := os.Stat(newKey); err == nil {
+		want = agent.ConnectedTo(settings.VMName)
+	}
+	err = steps.Run(connecting, func(*terminal.Step) error { return waitForConnection(logPath, want) })
 	if o.update {
 		return withoutLog(err)
 	}
-	if err != nil {
+	if err != nil || o.another {
 		return err
 	}
-	vm, err := hyperV(dir, settings.VMName)
+	vm, err := hyperV(root, settings.VMName)
 	if err != nil {
 		return err
 	}
@@ -209,18 +234,21 @@ func readKey(newKey, installed string) ([]byte, error) {
 	return key, err
 }
 
-// replaceService puts the files in place and starts the service with them.
-func replaceService(manager *mgr.Mgr, dir string, program *os.File, key []byte, o options) (settings agent.Settings, service *mgr.Service, err error) {
+// replaceService puts the files in place and starts the service with them. Without a key, there are only other VPSs than the main
+// one, and an update changes nothing of theirs.
+func replaceService(manager *mgr.Mgr, root string, program *os.File, key []byte, o options) (settings agent.Settings, service *mgr.Service, err error) {
 	fail := func(err error) (agent.Settings, *mgr.Service, error) { return settings, nil, err }
+	dir := o.folder(root)
 	if err := os.MkdirAll(dir, 0o755); err != nil { // Program Files: only administrators can write here
 		return fail(err)
 	}
 	removeLeftovers(dir)
 	// Before the old service stops, because this is where a wrong option shows.
-	if o.update {
-		settings, err = savedSettings(dir)
-	} else {
+	switch {
+	case !o.update:
 		settings, err = newSettings(dir, o)
+	case key != nil:
+		settings, err = savedSettings(dir)
 	}
 	if err != nil {
 		return fail(err)
@@ -236,9 +264,11 @@ func replaceService(manager *mgr.Mgr, dir string, program *os.File, key []byte, 
 	if err := stopService(manager); err != nil {
 		return fail(err)
 	}
-	exe := filepath.Join(dir, "vps-agent.exe")
-	if err := errors.Join(hostupdate.ReplaceWith(program, exe), replaceWith(filepath.Join(dir, scriptFile), agent.Script)); err != nil {
-		return fail(err)
+	exe := filepath.Join(root, "vps-agent.exe")
+	if !o.another {
+		if err := errors.Join(hostupdate.ReplaceWith(program, exe), replaceWith(filepath.Join(root, scriptFile), agent.Script)); err != nil {
+			return fail(err)
+		}
 	}
 	if !o.update {
 		raw, err := json.MarshalIndent(settings, "", "  ")
@@ -270,30 +300,37 @@ func replaceService(manager *mgr.Mgr, dir string, program *os.File, key []byte, 
 	}
 	// Older versions needed it for a sensor of the mainboard, which is not shown any more.
 	_ = changeGroup(procNetLocalGroupDelMembers, windows.WinBuiltinPerfMonitoringUsersSid, sid)
-	learned := learnedAddresses(filepath.Join(dir, keyFile), key)
-	letters := keptLetters(dir, key)
-	// The service may read its key file, and note new addresses of the VPS in a file of their own. Nobody else but administrators can open them.
-	if err := writePrivate(filepath.Join(dir, keyFile), key, sid, "FR"); err != nil {
-		return fail(err)
-	}
-	if err := writePrivate(tunnel.AddressesFile(filepath.Join(dir, keyFile)), learned, sid, "FRFW"); err != nil {
-		return fail(err)
-	}
-	for _, name := range host.OwnerFiles() {
-		if err := writePrivate(filepath.Join(dir, name), letters[name], sid, "FRFW"); err != nil {
+	if key != nil {
+		if err := writeFiles(dir, key, sid); err != nil {
 			return fail(err)
 		}
 	}
-	if err := writeFor(filepath.Join(dir, host.NowFile), nil, everybodyReads+allow("FRFW", sid)); err != nil {
-		return fail(err)
-	}
-	if err := writePrivate(filepath.Join(dir, logFile), nil, sid, "FRFW"); err != nil {
+	if err := writePrivate(filepath.Join(root, logFile), nil, sid, "FRFW"); err != nil {
 		return fail(err)
 	}
 	if err := service.Start(); err != nil {
 		return fail(fmt.Errorf("Could not start the service: %w", err))
 	}
 	return settings, service, nil
+}
+
+// writeFiles is for what the service has of one VPS. It may read its key file, and note new addresses of the VPS in a file of
+// their own. Nobody else but administrators can open them.
+func writeFiles(dir string, key []byte, service *windows.SID) error {
+	path := filepath.Join(dir, keyFile)
+	learned, letters := learnedAddresses(path, key), keptLetters(dir, key)
+	if err := writePrivate(path, key, service, "FR"); err != nil {
+		return err
+	}
+	if err := writePrivate(tunnel.AddressesFile(path), learned, service, "FRFW"); err != nil {
+		return err
+	}
+	for _, name := range host.OwnerFiles() {
+		if err := writePrivate(filepath.Join(dir, name), letters[name], service, "FRFW"); err != nil {
+			return err
+		}
+	}
+	return writeFor(filepath.Join(dir, host.NowFile), nil, everybodyReads+allow("FRFW", service))
 }
 
 const temporary = "new-" // the beginning of what is in dir only for a moment
@@ -354,7 +391,7 @@ func joinHomeNetwork(vm agent.HyperV, manager *mgr.Mgr, service *mgr.Service, lo
 		if err := service.Start(); err != nil {
 			return err
 		}
-		return waitForConnection(logPath)
+		return waitForConnection(logPath, agent.ConnectedTo(vm.VMName))
 	}
 	undo, err := vm.JoinHomeNetwork(context.Background())
 	if err != nil || undo == nil {
@@ -707,8 +744,8 @@ func withoutLog(err error) error {
 	return err
 }
 
-// waitForConnection follows the log until the service reached both the VPS and Hyper-V.
-func waitForConnection(path string) error {
+// waitForConnection follows the log until the service has written want into it: that it reached both a VPS and Hyper-V.
+func waitForConnection(path, want string) error {
 	var text string
 	for range 120 { // the VPS may be getting a new address
 		time.Sleep(time.Second)
@@ -716,7 +753,7 @@ func waitForConnection(path string) error {
 		if err != nil {
 			return err
 		}
-		if text = string(raw); strings.Contains(text, agent.ConnectedLog) {
+		if text = string(raw); strings.Contains(text, want) {
 			return nil
 		}
 	}

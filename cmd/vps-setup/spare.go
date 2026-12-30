@@ -23,6 +23,7 @@ type spareKey struct {
 	notPlace func(folder string) string    // what is wrong with a path that somebody has typed
 	plugIn   string                        // how a stick gets on the list
 	example  string                        // of a folder
+	fileName string                        // of the spare key
 	isBegun  func(public string) bool      // an installation needs this key, also one in another window
 	tidy     func() error                  // takes away what open has made
 
@@ -107,7 +108,7 @@ func (k *spareKey) ask(name string, canGoBack bool) error {
 			problem = errors.New("There is no USB stick yet. Plug one in and wait a few seconds, or choose another place")
 		}
 		if problem == nil {
-			if problem, err = k.save(filepath.Join(folder, hostkey.SpareName)); err != nil {
+			if problem, err = k.save(filepath.Join(folder, k.fileName)); err != nil {
 				return err
 			}
 		}
@@ -146,9 +147,9 @@ func (k *spareKey) wrongFolder(folder string) string {
 	if info, err := os.Stat(folder); err != nil || !info.IsDir() {
 		return "There is no folder " + folder + ". Make it first, or type another one."
 	}
-	file := filepath.Join(folder, hostkey.SpareName)
+	file := filepath.Join(folder, k.fileName)
 	if _, err := os.Lstat(file); err == nil && !k.isSpare(file) {
-		return "There is a " + hostkey.SpareName + " in this folder already, perhaps of another VPS. Move it away, or type another folder."
+		return "There is a " + k.fileName + " in this folder already, perhaps of another VPS. Move it away, or type another folder."
 	}
 	return ""
 }
@@ -214,14 +215,15 @@ func (k *spareKey) write(file string) error {
 
 // noteSetupSpare is for the end of an installation. There the key is always from the questions, which also save a spare one,
 // unless a version before the key has begun it.
-func noteSetupSpare(m machine) {
-	store, err := m.keys(vps{})
+func noteSetupSpare(m machine, v vps) {
+	store, err := m.keys(v)
 	if err != nil {
 		return
 	}
+	_ = store.TellSpare()
 	store.Agent = store.Folder
 	if _, err := store.Find(nil); err == nil {
-		_ = noteSpare(m) // without it, the first screen only advises to save one
+		_ = noteSpare(m, v) // without it, the first screen only advises to save one
 	}
 }
 

@@ -6,7 +6,7 @@ devices: vps-connect ── WireGuard ──> VPS: vps-control ──> projects 
 host:    vps-agent ──── WireGuard ─────────┘   changes the CPU and memory of the VPS
 ```
 
-The host is the computer that runs the VPS, with Hyper-V on Windows and QEMU on Linux. The VPS is Ubuntu 26.04. In it, [Incus](https://linuxcontainers.org/incus/) runs the projects on ZFS, [Garage](https://garagehq.deuxfleurs.fr) is Storage, [restic](https://restic.net) makes the copies outside, and `cloudflared` brings visitors.
+The host is the computer that runs the VPS, with Hyper-V on Windows, QEMU on Linux and vfkit on macOS. A VPS on a Mac is a preview: no person has tried it on a real one. The VPS is Ubuntu 26.04. In it, [Incus](https://linuxcontainers.org/incus/) runs the projects on ZFS, [Garage](https://garagehq.deuxfleurs.fr) is Storage, [restic](https://restic.net) makes the copies outside, and `cloudflared` brings visitors.
 
 | Program | Runs on | Job |
 |---|---|---|
@@ -14,15 +14,15 @@ The host is the computer that runs the VPS, with Hyper-V on Windows and QEMU on 
 | `vps-sites` | The VPS | The web server for static sites |
 | `vps-connect` | Devices | Brings the dashboard to `http://localhost:8787` |
 | `vps-setup` | The host | Installs, updates and removes everything |
-| `vps` | A Windows host | What somebody types: starts the installed `vps-setup.exe`. On Linux, a link to `vps-setup` does that |
-| `vps-agent` | The host | A service: figures of the host, and changes of the VPS. On Linux it also runs the VPS |
+| `vps` | A Windows host | What somebody types: starts the installed `vps-setup.exe`. On Linux and macOS, a link to `vps-setup` does that |
+| `vps-agent` | The host | A service: figures of the host, and changes of the VPS. On Linux and macOS it also runs the VPS |
 | `vps-release` | GitHub | Signs new versions |
 
 ## Where things are
 
 | Folder | Content |
 |---|---|
-| `cmd/` | The programs. In `vps-setup`: `commands.go` has the commands, `remove.go` the removal, `traces_*.go` the list of what may be there, `command_*.go` the command `vps` and the PATH, `units/` the services of a Linux host. In `vps-connect`: `update.go` gets new versions of itself and tries them |
+| `cmd/` | The programs. In `vps-setup`: `commands.go` has the commands, `remove.go` the removal, `traces_*.go` the list of what may be there, `command_*.go` the command `vps` and the PATH, `units/` the services of a host with Linux or macOS, `agents_unix.go` the folders of VPS Agent for each VPS. In `vps-connect`: `update.go` gets new versions of itself and tries them |
 | `internal/server` | The API. Every route names who may use it, see `access.go` |
 | `internal/accounts` | People, passwords, access per project, and the limits of developers |
 | `internal/secondstep`, `internal/allowed` | Codes of authenticator apps, and the addresses from which the owner may come through the internet |
@@ -37,7 +37,7 @@ The host is the computer that runs the VPS, with Hyper-V on Windows and QEMU on 
 | `internal/hostupdate` | The same for the programs on the host |
 | `internal/release` | What a version consists of, its signed list, and how to get it from GitHub |
 | `internal/setup` | Parts of the installer: disk image, first start, `setup.ps1` |
-| `internal/machine`, `internal/usernet` | Run a VPS on Linux, later on macOS, and its network card, which needs no rights |
+| `internal/machine`, `internal/usernet` | Run a VPS on Linux and macOS, and its network card, which needs no rights |
 | `internal/agent`, `internal/host` | Both ends of the conversation between the host and the VPS, and the files through which the agent passes orders |
 | `internal/hostkey` | The SSH key of the host, the check of the password while the VPS is off, and signed orders to the VPS |
 | `internal/temperature` | The temperature of the CPU on Windows, through the driver PawnIO. A mode of `vps-setup` runs it as the service `vps-temperature`, and VPS Agent finds the number in the registry |
@@ -74,6 +74,22 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - An order is signed over its challenge, action and body, and each challenge works once. Only the first key comes without a signature, to a VPS that has none.
 - The private key stays on the host. The password goes to the VPS as a hash, never as text.
 
+**Several VPSs on one host**
+
+- `vps` is the main one. Its files are where 1.0.0 has put them, and those of any other VPS have its name in them.
+- There is one VPS Agent for all. It runs a loop of its own for each VPS, with a key, limits and files that no other one sees. For VPS `web` they are in `others/web` below the folder of the agent (Windows), or below its two folders (Linux and macOS, see `agents_unix.go`).
+- Each VPS has an SSH key of its own: `ssh-web` in the private folder of setup. Its spare key is `vps-spare-key-web.txt`, so that all of them fit on one USB stick.
+- Deleting a VPS takes its part away from the agent. The agent, the updater and the command `vps` go with the last one, also when that is not the main one.
+- An update of the programs is good when the agent has reached one of the VPSs. The others can be off.
+- `add NAME` changes no program: the installed ones have the same version as `vps-setup`, or it refuses.
+- A new file or folder of setup next to those of the VPSs needs its name in `ownNames` or `ownStarts` in `cmd/vps-setup/machine.go`.
+- The host writes down the public key of each VPS (Windows: `Key of NAME` in the registry, Linux and macOS: `NAME.pub` next to the settings). By it, `open` and `delete` find the right key file of VPS Connect.
+- Whatever makes or removes a VPS takes the lock of `hold` after its last question, and then looks again at everything that the questions can have outlived.
+- On Linux, all VPSs run as the user `vps-host`. `vps-machine@.service` hides the disks, sockets and processes of the others, also from somebody who broke out of QEMU. That is not a full wall: a user can still send signals to its own processes, so he could end the other VPSs. Only one user for each VPS would close that. `PrivateUsers` looks needless there and is not: without it, `/proc/PID/root` leads to the disk of another VPS.
+- On a Mac there is no such wall: the programs that run the VPSs are all root, because macOS asks somebody at the screen before another user reaches the network at home. Whoever breaks out of one has the Mac.
+- On a Mac, macOS starts every service that has a file in `/Library/LaunchDaemons`. So the service of a VPS that stays off is in the folder `off` of setup. The firewall there has one rule for all VPSs, and it goes with the last one.
+- On Linux and macOS, `limits_unix.go` lowers what the dashboard can give the main VPS when others come, so that the computer keeps some memory for itself.
+
 **Between versions**
 
 - `internal/update/health.go`, `vps-connect try KEY_FILE` and the messages in `internal/host` are contracts between an old and a new version. Fields of messages are only ever added.
@@ -94,6 +110,6 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - On a Linux host, `/var/lib/vps-host-agent/orders` belongs to the agent. What writes there with all rights follows no link, as `internal/hostkey`.
 - `internal/release` and `cmd/vps-release` use only the standard library, so that no code of others runs next to the key. In the workflows, only the job `sign` of `release.yml` sees it.
 - The supervisor of a VPS on Linux (`internal/machine`) checks the limits again, although the agent did, because the agent talks to the VPS. It only ends an old virtual machine that runs as its own user.
-- `10.213.76.0/24` is the network between a Linux host and its VPS. It must never get into a key file. The port in `tunnel.json` is the one outside. Inside the VPS it is always UDP 51820.
+- `10.213.76.0/24` is the network between a host with Linux or macOS and its VPS. It must never get into a key file. The port in `tunnel.json` is the one outside. Inside the VPS it is always UDP 51820.
 - PowerShell scripts are ASCII only, and get their request as data, never as part of a command.
 - `.gitattributes` keeps Unix line endings. Scripts with those of Windows break the VPS.

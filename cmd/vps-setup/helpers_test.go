@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -79,4 +80,25 @@ func wantError(t *testing.T, err error, part string) {
 	if err == nil || !strings.Contains(err.Error(), part) {
 		t.Errorf("error %v, want %q", err, part)
 	}
+}
+
+// image is a disk of 1 MB in the format of Ubuntu's downloads, with one word on it.
+func image() []byte {
+	const cluster = 1 << 16
+	raw := make([]byte, 4*cluster)
+	for at, value := range map[int]uint32{0: 0x514649fb, 4: 2, 20: 16, 36: 1} {
+		binary.BigEndian.PutUint32(raw[at:], value)
+	}
+	for at, value := range map[int]uint64{24: 1 << 20, 40: cluster, cluster: 2 * cluster, 2 * cluster: 3 * cluster} {
+		binary.BigEndian.PutUint64(raw[at:], value)
+	}
+	copy(raw[3*cluster:], "Ubuntu")
+	return raw
+}
+
+// spareDrive is the only drive on which a spare key can be.
+func spareDrive(t *testing.T, folder string) {
+	before := findPlaces
+	findPlaces = func() []place { return []place{{name: "Drive E:", detail: "another drive", folder: folder}} }
+	t.Cleanup(func() { findPlaces = before })
 }

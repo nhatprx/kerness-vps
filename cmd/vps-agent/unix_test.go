@@ -29,6 +29,18 @@ func TestWords(t *testing.T) {
 	}
 }
 
+// Those of the main VPS are where version 1.0.2 had them, and cmd/vps-setup makes the same ones.
+func TestFoldersOfTheAgent(t *testing.T) {
+	before := settingsFolder
+	defer func() { settingsFolder = before }()
+	settingsFolder = "/etc/vps-host"
+	for dir, want := range map[string]string{settingsFolder: "/var/lib/vps-host-agent", settingsFolder + "/others/web": "/var/lib/vps-host-agent/others/web"} {
+		if got := nowFile(dir); got != want+"/now.json" || string(ordersFolder(dir)) != want+"/orders" {
+			t.Errorf("%s: %s, %s", dir, got, ordersFolder(dir))
+		}
+	}
+}
+
 // The file name decides which service this is, so the settings of another VPS are a mistake.
 func TestSettingsOfAnotherVPS(t *testing.T) {
 	settingsFolder = t.TempDir()

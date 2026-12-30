@@ -56,7 +56,7 @@ func never(options) bool  { return false }
 // commands gives the words after the name of the program, and the help.
 func commands() []command {
 	return []command{
-		{name: "add", args: "[NAME] [--port N] [--older]", text: "Makes a VPS on this computer", flags: []string{"--port", "--older"}, needsRights: always, run: (*app).add},
+		{name: "add", args: "[NAME] [--port N] [--older]", text: "Makes a VPS on this computer. Only those after the first one have a NAME", flags: []string{"--port", "--older"}, needsRights: always, run: (*app).add},
 		{name: "delete", args: "[NAME]", text: "Deletes one VPS with all of its data", needsRights: always, run: (*app).delete},
 		{name: "uninstall", args: "[--check] [--yes]", text: "Removes everything: VPS, programs and settings. --check only looks", flags: []string{"--check", "--yes"},
 			needsRights: func(o options) bool { return !o.check }, run: (*app).uninstall},
@@ -68,15 +68,15 @@ func commands() []command {
 		{name: "key", args: "[NAME]", text: "Saves a spare copy of the SSH key of this computer", needsRights: always, run: (*app).key},
 		{name: "autostart", args: "[on|off]", text: "Shows or changes whether a VPS starts with this computer", needsRights: always, run: (*app).autostart},
 		{name: "console", args: "[NAME]", text: "Opens the screen of a VPS, for when the dashboard is broken", needsRights: always, run: (*app).console},
-		{name: "open", args: "[NAME]", text: "Opens the dashboard", needsRights: never, run: (*app).open},
-		{name: "update", args: "[--older]", text: "Updates the VPS and the programs on this computer. --older installs the programs of exactly this version", flags: []string{"--older"}, needsRights: always, run: (*app).update},
+		{name: "open", args: "[NAME]", text: "Opens the dashboard. With a NAME, first connects this computer to that VPS", needsRights: never, run: (*app).open},
+		{name: "update", args: "[NAME] [--older]", text: "Updates a VPS and the programs on this computer. --older installs the programs of exactly this version", flags: []string{"--older"}, needsRights: always, run: (*app).update},
 		{name: "connect", args: "[KEY_FILE] [--window] [--older]", text: "Connects this computer to a VPS", flags: []string{"--window", "--older"}, needsRights: never, run: (*app).connect},
 		{name: "disconnect", text: "Undoes connect", needsRights: never, run: (*app).disconnect},
 		{name: "temperature", args: "[on|off]", text: "Shows the temperature of the CPU in the dashboard, or stops that",
 			needsRights: func(o options) bool { return o.turn != "" && runtime.GOOS == "windows" }, run: (*app).temperature},
 		{name: "help", text: "Shows this list", needsRights: never, run: (*app).help},
 		{name: "version", text: "Shows the version", needsRights: never, run: (*app).version},
-		{name: "resume", flags: []string{"--older"}, isHidden: true, needsRights: always, run: (*app).resume},
+		{name: "resume", flags: []string{"--older", "--port"}, isHidden: true, needsRights: always, run: (*app).resume},
 		{name: "programs", isHidden: true, needsRights: always, run: (*app).programs},
 		{name: "thermometer", isHidden: true, needsRights: never, run: (*app).thermometer}, // Windows starts it with the rights that it needs
 		{name: "service", args: "[now]", isHidden: true, needsRights: always, run: (*app).service},
@@ -102,7 +102,7 @@ func (a *app) chooseCommand(ctx context.Context, args []string) (int, error) {
 		return exitWrongUse, err
 	case !a.machine.isHere():
 		return a.do(ctx, []string{"add"})
-	case a.machine.isUnfinished():
+	case a.machine.unfinished() != "":
 		if code, isDone, err := a.offer(ctx, options{}); isDone || err != nil {
 			return code, err
 		}
@@ -282,22 +282,63 @@ func (a *app) version(context.Context, options) (int, error) {
 }
 
 func (a *app) add(ctx context.Context, o options) (int, error) {
-	if o.name != "" {
-		if err := checkName(o.name); err != nil {
-			return exitWrongUse, err
-		}
-		if o.name != usualName {
-			return exitFailed, errors.New("One computer cannot have several VPSs yet. To make the first one, leave the name out")
-		}
+	o.name = cmp.Or(o.name, usualName)
+	if err := checkName(o.name); err != nil {
+		return exitWrongUse, err
 	}
-	if a.machine.isUnfinished() {
+	if a.machine.unfinished() != "" {
 		code, _, err := a.offer(ctx, o)
 		return code, err
+	}
+	if err := a.notBusy(); err != nil {
+		return exitFailed, err
 	}
 	if err := a.mayInstall(ctx, o); err != nil {
 		return exitFailed, err
 	}
+	if o.name != usualName {
+		if err := a.mayAddAnother(ctx, o.name); err != nil {
+			return exitFailed, err
+		}
+	}
 	return failed(a.machine.add(ctx, o, a.undo.add))
+}
+
+// sameVersion is for a VPS next to the main one: it uses the programs that are here, and does not touch them.
+func (a *app) sameVersion(ctx context.Context, name string) error {
+	if has := a.machine.installed(ctx); release.Version != "" && has != "" && has != release.Version {
+		return fmt.Errorf("The programs on this computer are version %s, and this is version %s. Run %s update first, then add %s", has, release.Version, a.machine.typed(), name)
+	}
+	return nil
+}
+
+// notBusy is an early answer, so that nobody types a lot for nothing. What counts is the lock after the last question.
+func (a *app) notBusy() error {
+	unlock, err := a.machine.hold()
+	if err == nil {
+		unlock()
+	}
+	return err
+}
+
+// mayAddAnother is for a VPS next to the main one, which brings what all of them need on this computer.
+func (a *app) mayAddAnother(ctx context.Context, name string) error {
+	if err := a.sameVersion(ctx, name); err != nil {
+		return err
+	}
+	all, err := a.machine.list(ctx)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(all, func(v vps) bool { return v.IsMain && v.ID != "" }) {
+		return errors.New("The first VPS has no name of its own. Make it with add alone, and then this one")
+	}
+	for _, v := range all {
+		if v.ID != "" && (strings.EqualFold(v.Name, name) || strings.EqualFold(filepath.Base(v.Folder), name)) {
+			return fmt.Errorf("There is a VPS called %s already. Choose another name", name)
+		}
+	}
+	return nil
 }
 
 // mayInstall refuses to replace programs that are newer than this one. This program can be an old download, or somebody can
@@ -317,8 +358,15 @@ func (a *app) mayInstall(ctx context.Context, o options) error {
 
 // offer is for an installation that did not get to its end. isDone is false when everything is to stay as it is.
 func (a *app) offer(ctx context.Context, o options) (code int, isDone bool, err error) {
-	a.screen.Say("The installation did not get to its end", "What do you want to do? Use the arrows, then Enter.")
-	chosen, err := a.screen.Choose([]terminal.Option{{Name: "Continue", Detail: "go on where it stopped"}, {Name: "Remove", Detail: "delete everything that it has put on this computer"},
+	if err := a.notBusy(); err != nil { // it only looks as if it was cut off
+		return exitFailed, true, err
+	}
+	title, removes, words := "The installation "+notDone, "delete everything that it has put on this computer", []string{"uninstall"}
+	if name := a.machine.unfinished(); name != usualName { // the main VPS works, and must not go with this one
+		title, removes, words = "The installation of "+name+" "+notDone, "delete "+name+", and nothing else", []string{"delete", name}
+	}
+	a.screen.Say(title, "What do you want to do? Use the arrows, then Enter.")
+	chosen, err := a.screen.Choose([]terminal.Option{{Name: "Continue", Detail: "go on where it stopped"}, {Name: "Remove", Detail: removes},
 		{Name: "Nothing", Detail: "leave everything as it is"}})
 	if err != nil {
 		code, err = failed(err)
@@ -327,22 +375,43 @@ func (a *app) offer(ctx context.Context, o options) (code int, isDone bool, err 
 	if chosen == 2 {
 		return exitDone, false, nil
 	}
-	words := []string{"uninstall"}
 	if chosen == 0 {
 		words = []string{"resume"}
 		if o.older {
 			words = append(words, "--older")
+		}
+		if o.port != 0 && o.name == a.machine.unfinished() {
+			words = append(words, "--port", strconv.Itoa(o.port))
 		}
 	}
 	code, err = a.do(ctx, words)
 	return code, true, err
 }
 
+const notDone = "did not get to its end"
+
+// unfinishedText is what status says after the version.
+func unfinishedText(m machine) string {
+	switch name := m.unfinished(); name {
+	case "":
+		return ""
+	case usualName:
+		return ", but the installation " + notDone
+	default:
+		return ", but the installation of " + name + " " + notDone
+	}
+}
+
 func (a *app) resume(ctx context.Context, o options) (int, error) {
 	if err := a.mayInstall(ctx, o); err != nil {
 		return exitFailed, err
 	}
-	return failed(a.machine.resume(ctx, a.undo.add))
+	if name := a.machine.unfinished(); name != "" && name != usualName {
+		if err := a.sameVersion(ctx, name); err != nil {
+			return exitFailed, err
+		}
+	}
+	return failed(a.machine.resume(ctx, o, a.undo.add))
 }
 func (a *app) programs(ctx context.Context, o options) (int, error) {
 	if err := a.mayInstall(ctx, o); err != nil {
@@ -438,8 +507,14 @@ func (a *app) answers(ctx context.Context) bool {
 }
 
 func (a *app) open(ctx context.Context, o options) (int, error) {
-	if o.name != "" && !strings.EqualFold(o.name, usualName) {
-		return exitFailed, fmt.Errorf("This computer opens only one dashboard, and cannot switch to %s yet", o.name)
+	if o.name != "" {
+		file, isInUse, err := a.machine.keyOf(ctx, strings.ToLower(o.name))
+		if err != nil {
+			return exitFailed, err
+		}
+		if file != "" && (!isInUse || !a.answers(ctx)) {
+			return a.connectTo(ctx, file)
+		}
 	}
 	if !a.answers(ctx) {
 		return exitFailed, fmt.Errorf("The dashboard does not answer at %s. Is the VPS on, and is this computer connected to it? %s status shows more", a.dashboard, a.machine.typed())
@@ -448,6 +523,15 @@ func (a *app) open(ctx context.Context, o options) (int, error) {
 		return exitFailed, fmt.Errorf("Could not open the browser. Open %s yourself (%w)", a.dashboard, err)
 	}
 	return exitDone, nil
+}
+
+// connectTo lets VPS Connect use another one of the keys that it has, and then it opens the dashboard. A newer VPS Connect
+// stays, because nobody asked for a version here.
+func (a *app) connectTo(ctx context.Context, keyFile string) (int, error) {
+	if isDone, err := a.machine.connect(ctx, keyFile); isDone || err != nil {
+		return failed(err)
+	}
+	return a.runConnect("connect", keyFile, "--keep-newer")
 }
 
 func (v vps) String() string {

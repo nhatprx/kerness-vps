@@ -11,11 +11,11 @@ import (
 	"strings"
 	"unicode/utf16"
 	"unsafe"
-	"vps-control/internal/hostkey"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
+	"vps-control/internal/hostkey"
 	"vps-control/internal/hostupdate"
 	"vps-control/internal/terminal"
 )
@@ -260,12 +260,17 @@ func isCommandPart(name string) bool {
 
 // lastSteps are those that must not make an installation fail, or an update.
 func (in installer) lastSteps(ctx context.Context, warn func(string)) {
-	_ = hostkey.Store{Folder: in.dir, Agent: in.agentDir()}.TellSpare()
+	for _, name := range append(in.othersWithAgent(), usualName) {
+		_ = in.store(name).TellSpare()
+	}
 	if err := in.addCommand(); err != nil {
 		warn(noCommand + err.Error())
 	}
 	if err := in.renewReader(ctx); err != nil {
 		warn("The temperature of the CPU is not measured: " + err.Error())
+	}
+	if !in.hasAgent(usualName) { // the main one is gone, and the others were made with a key and stay off
+		return
 	}
 	if err := offerKey(ctx, in); err != nil {
 		warn(noHostKey + err.Error())
@@ -323,6 +328,21 @@ func (in installer) commandTrace() trace {
 	}
 }
 
-func (in installer) keys(vps) (hostkey.Store, error) {
-	return hostkey.Store{Folder: in.dir, Agent: in.agentDir()}, in.prepare()
+// sshDir has the SSH key for the VPS with this name.
+func (in installer) sshDir(name string) string {
+	if name == usualName {
+		return in.dir
+	}
+	return filepath.Join(in.dir, sshFolder+name)
+}
+
+func (in installer) store(name string) hostkey.Store {
+	return hostkey.Store{Folder: in.sshDir(name), Agent: in.agentFolder(name), Spare: spareNameFor(name)}
+}
+
+func (in installer) keys(v vps) (hostkey.Store, error) {
+	if v.hasTwin {
+		return hostkey.Store{}, errors.New("Another VPS has a folder with the same name, and the SSH key on this PC is for that one. Use Hyper-V Manager for this one")
+	}
+	return in.store(v.own()), in.prepare()
 }

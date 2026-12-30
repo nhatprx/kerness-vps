@@ -76,7 +76,7 @@ func (v *supervisor) routes() http.Handler {
 			refuse(w, http.StatusBadRequest, errors.New("The request is not understood"))
 			return
 		}
-		if err := v.allows(want); err != nil {
+		if err := v.latest().allows(want); err != nil {
 			refuse(w, http.StatusConflict, err)
 			return
 		}

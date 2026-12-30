@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Lets the dashboard see how busy this Mac is, and change how much of it the VPS has. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>vps-control.agent</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Library/Application Support/VPS Control/bin/vps-agent</string>
+		<string>run</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<!-- It waits for a change of the VPS that is in progress. -->
+	<key>ExitTimeOut</key>
+	<integer>30</integer>
+</dict>
+</plist>

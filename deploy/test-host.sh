@@ -320,7 +320,7 @@ say "The commands of vps-setup"
 setup 0 status </dev/null
 grep -q running "$log"
 before=$(boot)
-setup 0 update </dev/null
+setup 0 update --older </dev/null
 within 60 isBack
 is "The start of the VPS after an update of the programs" "$(boot)" "$before"
 # The owner types these without sudo, and the program asks for the rights itself.
@@ -331,7 +331,7 @@ vps autostart </dev/null | tee "$log"
 grep -qw off "$log" || fail "It does not say that the VPS stays off"
 vps autostart on </dev/null
 starts enabled
-setup 0 update </dev/null
+setup 0 update --older </dev/null
 starts enabled # an update does not change what the owner has decided
 vps autostart off </dev/null
 starts disabled
@@ -341,7 +341,7 @@ is "The start of the VPS after all of that" "$(boot)" "$before"
 say "An update of version 1.0.0, which had no command, and whose VPS started with the computer"
 sudo rm $command_link /etc/vps-host/autostart-decided
 sudo systemctl enable $unit
-setup 0 update </dev/null
+setup 0 update --older </dev/null
 hears 'To change that, type: vps autostart on'
 starts disabled
 is "What vps leads to" "$(readlink $command_link)" $installed
@@ -350,11 +350,11 @@ is "The start of the VPS after that" "$(boot)" "$before"
 say "Another program has the name vps"
 sudo rm $command_link
 echo 'echo mine' | sudo tee $command_link >/dev/null
-setup 0 update </dev/null
+setup 0 update --older </dev/null
 hears "There is another program at $command_link"
 is "The other program" "$(cat $command_link)" 'echo mine'
 sudo rm $command_link
-setup 0 update </dev/null
+setup 0 update --older </dev/null
 within 60 isBack
 
 say "Off, on, and both"

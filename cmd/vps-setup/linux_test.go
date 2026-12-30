@@ -900,6 +900,14 @@ func TestLinuxUpdate(t *testing.T) {
 	if p.read("usr/local/libexec/vps-host/vps-setup") != "newer setup" {
 		t.Error("vps-setup was replaced too early")
 	}
+	// The command update only touches the file that systemd watches.
+	trigger, long := filepath.Join(p.root, "var/lib/vps-host-agent/update"), time.Now().Add(-time.Hour)
+	if err := errors.Join(os.Chtimes(trigger, long, long), p.host.startUpdater(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(trigger); err != nil || time.Since(info.ModTime()) > time.Minute {
+		t.Errorf("the updater does not start: %v", err)
+	}
 	// Nobody can reach a VPS that is off, and its programs can still be new.
 	p.status.State = vm.Stopped
 	if err := p.do(exitDone, "update"); err != nil {

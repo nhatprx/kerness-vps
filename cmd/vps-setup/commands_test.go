@@ -118,7 +118,8 @@ func TestSplit(t *testing.T) {
 
 // computerOf is a computer on which each trace is the name of something that is there.
 type computerOf struct {
-	store hostkey.Store
+	updates fakeUpdates // see update_test.go
+	store   hostkey.Store
 	guestless
 	there      []string
 	locked     map[string]error // what cannot be removed, and why
@@ -162,7 +163,6 @@ func (c *computerOf) isHere() bool                        { return !c.isNew }
 func (c *computerOf) isUnfinished() bool                  { return c.isHalf }
 func (c *computerOf) list(context.Context) ([]vps, error) { return c.vpss, c.listErr }
 func (c *computerOf) resume(context.Context) error        { c.did = append(c.did, "resume"); return nil }
-func (c *computerOf) installed(context.Context) string    { return c.version }
 func (c *computerOf) installPrograms(context.Context) error {
 	c.did = append(c.did, "programs")
 	return nil
@@ -172,7 +172,10 @@ func (c *computerOf) runService(_ context.Context, now bool) error {
 	return nil
 }
 func (c *computerOf) add(context.Context, options) error { c.did = append(c.did, "add"); return nil }
-func (c *computerOf) update(context.Context) error       { return errors.New("no network") }
+func (c *computerOf) update(context.Context) error {
+	c.updates.isItself = true
+	return errors.New("no network")
+}
 func (c *computerOf) start(_ context.Context, v vps) error {
 	c.did = append(c.did, "start "+v.ID)
 	return nil

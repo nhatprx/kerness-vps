@@ -1,0 +1,9 @@
+# VPS Agent has no rights to change programs. It can only touch this file, and nobody reads what is in it.
+[Unit]
+Description=Waits until VPS Agent asks for an update
+
+[Path]
+PathChanged=/var/lib/vps-host-agent/update
+
+[Install]
+WantedBy=multi-user.target

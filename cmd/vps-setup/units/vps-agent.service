@@ -1,0 +1,33 @@
+# Lets the dashboard see how busy this computer is, and change how much of it the VPS has. It talks to the VPS, so it has no
+# rights here but one socket of vps-machine@ and the file that asks for an update.
+[Unit]
+Description=VPS Agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=vps-agent
+ExecStart=/usr/local/libexec/vps-host/vps-agent run
+Restart=always
+RestartSec=5
+# It waits for a change of the VPS that is in progress.
+TimeoutStopSec=30
+ReadWritePaths=-/var/lib/vps-host-agent/update
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target

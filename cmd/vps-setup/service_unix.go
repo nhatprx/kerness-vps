@@ -2,6 +2,93 @@
 
 package main
 
-import "context"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"vps-control/internal/hostupdate"
+	"vps-control/internal/release"
+)
 
 func (g guest) runService(context.Context, bool) error { return errNotYet }
+
+// workFolder is private, unlike the folder with the status of an update around it.
+func (h host) workFolder() string { return filepath.Join(h.updates, "work") }
+
+// runService is started by the system: with now when VPS Agent asks for an update, and without it with the computer.
+func (h host) runService(ctx context.Context, now bool) error {
+	if !exists(h.workFolder()) {
+		return errNone
+	}
+	return hostupdate.Host{
+		Folder: h.updates, Work: h.workFolder(), Installed: release.Version,
+		Keep:    append(h.system.serviceFiles(), h.program("vps-agent"), h.program("vps-setup")),
+		Install: runNew, Restart: h.system.restartAgent,
+	}.Run(ctx, now)
+}
+
+// runNew lets the new version install itself. It returns only when nothing of that runs any more: the old files may be put
+// back right after.
+func runNew(ctx context.Context, program string) error {
+	cmd := exec.CommandContext(ctx, program, "programs")
+	cmd.Env = cleanEnvironment()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
+	said, err := cmd.CombinedOutput()
+	// What it started can live longer than itself, but has its group. That is the number of cmd until all of them are gone.
+	if cmd.Process != nil {
+		for end := time.Now().Add(5 * time.Second); syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) == nil && time.Now().Before(end); {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("%w %s", err, lastLines(string(said), 5))
+	}
+	return nil
+}
+
+// installPrograms is what the version before this one starts, see runNew. It asks nobody, and leaves VPS Connect out: that
+// belongs to a person, and updates itself.
+func (h host) installPrograms(ctx context.Context) error {
+	if err := h.isComplete(); err != nil {
+		return err
+	}
+	return h.replacePrograms(ctx, func(string) {}, true)
+}
+
+// isComplete is an error when there is no installation that got to its end.
+func (h host) isComplete() error {
+	switch {
+	case h.isUnfinished():
+		return errors.New("The installation did not get to its end. The command add goes on with it")
+	case !exists(h.settingsOf(usualName)):
+		return errors.New("There is no VPS on this computer, so there is nothing to update. The command add makes one")
+	}
+	return nil
+}
+
+// replacePrograms restarts only the agent. The VPS runs on, with the program that it was started with until its next restart.
+func (h host) replacePrograms(ctx context.Context, detail func(string), mustConnect bool) error {
+	if err := h.system.prepare(ctx); err != nil {
+		return err
+	}
+	if err := h.placeProgram("vps-agent"); err != nil {
+		return err
+	}
+	detail("Restarting VPS Agent")
+	if err := h.system.restartAgent(ctx); err != nil {
+		return err
+	}
+	if mustConnect {
+		if err := h.waitForAgent(ctx); err != nil {
+			return err
+		}
+	}
+	return h.placeProgram("vps-setup") // last: until everything works, the one from before is the better one to start
+}

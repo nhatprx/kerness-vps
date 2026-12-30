@@ -1,0 +1,12 @@
+# Keeps this computer from going to sleep, only for as long as a VPS runs. It changes no setting, so there is none to put back.
+[Unit]
+Description=Keeps the computer awake for the VPS
+StopWhenUnneeded=yes
+
+[Service]
+ExecStart=/usr/bin/systemd-inhibit --what=sleep:idle:handle-lid-switch --mode=block --who="VPS Control" --why="The VPS runs on this computer" sleep infinity
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes

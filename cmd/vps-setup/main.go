@@ -49,22 +49,27 @@ func main() {
 	}
 	keyboard := int(os.Stdin.Fd())
 	before, noKeyboard := term.GetState(keyboard)
-	go func() {
-		interrupts := make(chan os.Signal, 1)
-		signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM) // Go calls it SIGTERM when somebody closes the window
-		for why := range interrupts {
-			if why != os.Interrupt || !isChildRunning.Load() { // it got Ctrl+C as well, and ends by itself
-				screen.Freeze()
-				a.undo.stop() // before Close, because it can write to the window
-				screen.Close()
-				if noKeyboard == nil { // it shows nothing while somebody types a password
-					_ = term.Restore(keyboard, before)
+	ctx := context.Background()
+	if isForSystem(os.Args[1:]) {
+		ctx = untilInterrupted(ctx)
+	} else {
+		go func() {
+			interrupts := make(chan os.Signal, 1)
+			signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM) // Go calls it SIGTERM when somebody closes the window
+			for why := range interrupts {
+				if why != os.Interrupt || !isChildRunning.Load() { // it got Ctrl+C as well, and ends by itself
+					screen.Freeze()
+					a.undo.stop() // before Close, because it can write to the window
+					screen.Close()
+					if noKeyboard == nil { // it shows nothing while somebody types a password
+						_ = term.Restore(keyboard, before)
+					}
+					os.Exit(exitInterrupted)
 				}
-				os.Exit(exitInterrupted)
 			}
-		}
-	}()
-	code, err := a.run(context.Background(), os.Args[1:])
+		}()
+	}
+	code, err := a.run(ctx, os.Args[1:])
 	if err != nil {
 		screen.Fail("Stopped", err)
 	}
@@ -73,6 +78,18 @@ func main() {
 	}
 	screen.Close()
 	os.Exit(code)
+}
+
+// isForSystem is true for what Windows or systemd starts to update the programs. Nobody sees that.
+func isForSystem(args []string) bool {
+	return len(args) > 0 && (args[0] == "service" || args[0] == "programs")
+}
+
+// untilInterrupted lets an update that the system stops put the old programs back. With os.Exit, half of the new ones would
+// stay until the next start of the computer.
+func untilInterrupted(ctx context.Context) context.Context {
+	ctx, _ = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	return ctx
 }
 
 // failed is the exit code for an error.

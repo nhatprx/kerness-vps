@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -116,5 +117,23 @@ func TestGuest(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Setenv("SUDO_UID", "1")
 		wantError(t, run(exitFailed, "uninstall"), "without sudo")
+	}
+}
+
+// systemd stops an update when the computer shuts down. That may not end the program at once, because it puts the old files back.
+func TestSystemStopsAnUpdate(t *testing.T) {
+	for args, want := range map[string]bool{"service now": true, "service": true, "programs": true, "add service": false, "": false} {
+		if got := isForSystem(strings.Fields(args)); got != want {
+			t.Errorf("%q: %v", args, got)
+		}
+	}
+	ctx := untilInterrupted(t.Context())
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Error("the update does not know that it has to stop")
 	}
 }

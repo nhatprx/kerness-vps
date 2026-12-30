@@ -45,6 +45,7 @@ type pretend struct {
 	console string
 	status  vm.Status
 	server  *http.Server
+	tty     net.Listener
 }
 
 var errCut = errors.New("the power is gone")
@@ -311,7 +312,7 @@ func (p *pretend) turnOn() error {
 		_ = json.NewEncoder(w).Encode(p.status)
 	})}
 	go p.server.Serve(control)
-	p.server.RegisterOnShutdown(func() { console.Close() })
+	p.tty = console
 	go func() {
 		for {
 			conn, err := console.Accept()
@@ -332,6 +333,7 @@ func (p *pretend) turnOn() error {
 func (p *pretend) turnOff() {
 	if p.server != nil {
 		_ = p.server.Shutdown(context.Background())
+		_ = p.tty.Close() // here and not later, because it deletes the file, and that could be the next one by then
 		p.server = nil
 		_ = os.RemoveAll(filepath.Join(p.root, socketFolder, usualName)) // systemd leaves the folder above
 	}

@@ -67,7 +67,7 @@ type_answers() { printf '\n%s\n%s\n\n\n' "$password" "$password"; }
 # computer lists what an installation could leave. Only names, owners and rights: a time or a cache may change.
 computer() {
   sudo find /etc /home /opt /root /srv /usr /var/lib /var/spool -xdev \
-    \( -path /home/runner/work -o -path /home/runner/actions-runner -o -path /var/lib/apt -o -path /var/lib/docker -o -path /var/lib/containerd \) -prune \
+    \( -path /home/runner/work -o -path /home/runner/actions-runner -o -path '/home/runner/*/_diag' -o -path /var/lib/apt -o -path /var/lib/docker -o -path /var/lib/containerd \) -prune \
     -o -printf 'file %p %y %m %U:%G\n'
   sudo find /run /tmp /var/tmp /var/log /var/cache -xdev -name '*vps*' ! -path "$work*" -printf 'file %p\n'
   getent passwd | sed 's/^/user /'
@@ -258,7 +258,7 @@ for address in 127.0.0.1 "$own"; do
 done
 "$work/vps-connect" connect "$key" --window >"$work/connect.log" 2>&1 &
 connect=$!
-within 60 answers_page
+within 60 answers_page || { cat "$work/connect.log"; exit 1; }
 within 60 isBack
 inside 'touch /root/still-here && sync'
 

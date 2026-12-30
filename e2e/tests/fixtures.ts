@@ -5,7 +5,9 @@ import { PASSWORD, Vps } from './vps.ts'
 export { expect, PASSWORD }
 
 interface Fixtures {
-  /** What a browser complained about in this test. Must be empty at the end, apart from `expected`. */
+  /** What the browser may complain about in this file or test. */
+  expected: RegExp | undefined
+  /** What a browser complained about in this test. Must be empty at the end, apart from `expected`. It also sees to it that the key of the session is in no address. */
   watch: (context: BrowserContext, expected?: RegExp) => void
   /** The owner on their own computer, signed in. `page` is the same computer before that. */
   owner: Page
@@ -22,10 +24,24 @@ export const test = base.extend<Fixtures, { vps: Vps }>({
     } finally { await vps.stop() }
   }, { scope: 'worker', auto: true }],
 
-  watch: async ({}, use) => {
+  expected: [undefined, { option: true }],
+
+  watch: async ({ expected: ofTest }, use) => {
     const problems: string[] = []
-    await use((context, expected) => {
+    const addresses: string[] = [], keys = new Set<string>()
+    await use((context, expected = ofTest) => {
       const add = (text: string) => { if (!expected?.test(text)) problems.push(text) }
+      const visit = (page: Page) => {
+        page.on('websocket', socket => addresses.push(socket.url()))
+        page.on('framenavigated', frame => addresses.push(frame.url()))
+      }
+      context.pages().forEach(visit)
+      context.on('page', visit)
+      context.on('request', request => {
+        addresses.push(request.url(), request.headers()['referer'] ?? '')
+        const key = request.headers()['x-vps-key']
+        if (key) keys.add(key)
+      })
       context.on('weberror', error => add(`Error: ${error.error().stack}`))
       context.on('console', message => {
         // The answers behind these are looked at below.
@@ -39,6 +55,8 @@ export const test = base.extend<Fixtures, { vps: Vps }>({
       })
     })
     expect(problems, 'The browser reports no errors').toEqual([])
+    const all = decodeURIComponent(addresses.join('\n'))
+    expect([...keys].filter(key => all.includes(key)), 'The key of the session is in no address').toEqual([])
   },
 
   page: async ({ page, watch }, use) => {
@@ -48,8 +66,7 @@ export const test = base.extend<Fixtures, { vps: Vps }>({
 
   owner: async ({ page }, use) => {
     await page.goto('/')
-    await page.getByLabel('Password').fill(PASSWORD)
-    await page.getByRole('button', { name: 'Sign in' }).click()
+    await signInAgain(page)
     await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
     await use(page)
   },
@@ -101,6 +118,12 @@ export async function lookLike(page: Page, name: string, topic: string) {
   }
 }
 
+/** On a device of the owner. */
+export const signInAgain = async (page: Page) => {
+  await page.getByLabel('Password').fill(PASSWORD)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+}
+
 export const signIn = async (page: Page, name: string, password: string) => {
   await page.getByLabel('Name').fill(name)
   await page.getByLabel('Password').fill(password)
@@ -114,9 +137,19 @@ export async function download(page: Page, button: string | RegExp): Promise<str
   return Buffer.concat(parts).toString()
 }
 
+/** The half of the session that is not in the cookie. */
+export const keyOf = (page: Page) => page.evaluate(() => localStorage.getItem('vps-key') ?? '')
+
 /** What the browser gets when it asks for more than the page offers. `page.request` would not go through its computer. */
-export const statusOf = (page: Page, method: string, path: string, body: object = {}) =>
-  page.evaluate(async ([method, path, body]) => (await fetch(path, { method, ...(method !== 'GET' && { body }) })).status, [method, `/api/${path}`, JSON.stringify(body)] as const)
+export const statusOf = async (page: Page, method: string, path: string, body: object = {}) =>
+  page.evaluate(async ([method, path, body, key]) => (await fetch(path, { method, headers: { 'x-vps-key': key }, ...(method !== 'GET' && { body }) })).status,
+    [method, `/api/${path}`, JSON.stringify(body), await keyOf(page)] as const)
+
+export const opensSocket = async (page: Page, path: string) => page.evaluate(([path, key]) => new Promise<boolean>(done => {
+  const ws = new WebSocket(`ws://${location.host}/ws/${path}`, ['vps', `vps-key.${key}`])
+  ws.onopen = () => { ws.close(); done(true) }
+  ws.onerror = () => done(false)
+}), [path, await keyOf(page)] as const)
 
 export async function act(page: Page, row: string, action: string) {
   await page.getByRole('button', { name: `Actions for ${row}` }).click()

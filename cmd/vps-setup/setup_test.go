@@ -26,6 +26,7 @@ import (
 // This program also stands for PowerShell and for the programs that setup runs, so that nothing here changes the computer.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
+		playProgram(os.Args[1:])
 		switch os.Args[1] {
 		case "-NoProfile":
 			fakePowerShell()
@@ -121,6 +122,7 @@ func TestCheck(t *testing.T) {
 		{`"otherUser":true`, "not an administrator"},
 		{`"virtualization":false`, "BIOS"},
 		{`"memory":4294967296`, "at least 8 GB"},
+		{`"arm":true`, "ARM processor"},
 	} {
 		// In JSON, the last one counts.
 		in, _ := onPC(t, "", map[string]string{"facts": strings.TrimSuffix(goodPC, "}}") + "," + tc.change + "}}"})
@@ -205,12 +207,13 @@ func TestThePlanOutlivesTheRestart(t *testing.T) {
 	if err := os.Remove(in.dir); err != nil { // the first time, there is none
 		t.Fatal(err)
 	}
+	write(t, in.pc.self, "this program")
 	wantError(t, in.run(t.Context(), false), "broken")
-	if got := actions(requests()); got != "facts drives enable resume" {
+	if got := actions(requests()); got != "facts drives machines enable resume" {
 		t.Errorf("did %s", got)
 	}
-	program := filepath.Join(in.dir, "vps-setup.exe")
-	if last := requests()[3]; last.Program != program || !isThere(program) {
+	program := filepath.Join(in.programDir(), "vps-setup.exe")
+	if last := requests()[4]; last.Program != program || !isThere(program) {
 		t.Errorf("Windows would start %q", last.Program)
 	}
 	raw, err := os.ReadFile(filepath.Join(in.dir, "plan.json"))
@@ -229,6 +232,7 @@ func TestThePlanOutlivesTheRestart(t *testing.T) {
 	// Nobody types now, so a question would be another error.
 	dir := in.dir
 	in, requests = onPC(t, "", answers)
+	write(t, in.pc.self, "this program")
 	in.dir = dir
 	wantError(t, in.run(t.Context(), true), "broken")
 	if got := actions(requests()); got != "facts drives enable resume" {
@@ -432,17 +436,11 @@ func TestPrivateDirRefusesWhatOthersMade(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "file")
 	write(t, file, "x")
 	wantError(t, privateDir(file, ""), "did not make")
-	if _, isMine, err := isOurs(file); isMine || err != nil {
-		t.Errorf("a file: %v, %v", isMine, err)
-	}
 	if windows.GetCurrentProcessToken().IsElevated() {
 		return // what an administrator makes is fine
 	}
 	folder := t.TempDir()
 	wantError(t, privateDir(folder, ""), "did not make")
-	if _, isMine, err := isOurs(folder); isMine || err != nil {
-		t.Errorf("a folder of somebody else: %v, %v", isMine, err)
-	}
 	if err := os.WriteFile(filepath.Join(folder, "x"), nil, 0o600); err != nil {
 		t.Errorf("changed the rights anyway: %v", err)
 	}

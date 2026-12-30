@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"vps-control/internal/elevate"
+	"vps-control/internal/hostupdate"
 	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
 )
@@ -33,10 +34,8 @@ const (
 )
 
 func (in installer) warning() string {
-	return "This cannot be undone. A VPS goes with ALL data in it: projects, files, settings, and the backups that are on this PC.\n" + allKeysGo + "\n" + cloudflareStays
+	return "This cannot be undone. A VPS goes with ALL data in it: projects, files, settings, and the backups that are on this PC.\n" + allKeysGo
 }
-
-const cloudflareStays = "Domains and the tunnel at Cloudflare stay. It is easier to remove them in the dashboard first than at Cloudflare afterwards."
 
 func (in installer) elsewhere() []terminal.Row {
 	return []terminal.Row{
@@ -49,7 +48,8 @@ func (in installer) mayUninstall() error { return nil }
 
 func (in installer) traces() []trace {
 	return []trace{
-		in.taskTrace(), // first, or a restart in the middle would start setup again
+		in.taskTrace(),    // first, or a restart in the middle would start setup again
+		in.updaterTrace(), // before what it could bring back
 		in.agentTrace(),
 		in.connectTrace(everything),
 		in.firewallTrace(false),
@@ -73,7 +73,7 @@ func (in installer) tracesOf(v vps) [][]trace {
 					break
 				}
 			}
-			if in.isForeign(in.dir) {
+			if v.hasTwin || in.isForeign(in.dir) {
 				return list, err
 			}
 			name := filepath.Base(v.Folder)
@@ -87,7 +87,7 @@ func (in installer) tracesOf(v vps) [][]trace {
 	}
 	// The programs on Windows are for this one, and it needs them for as long as it is there. The agent goes after VPS
 	// Connect, because its key says which VPS this was.
-	return [][]trace{{itself}, {in.connectTrace(in.keysFor(v))}, {in.agentTrace(), in.firewallTrace(true), in.switchTrace([]string{v.Folder})}}
+	return [][]trace{{itself}, {in.connectTrace(in.keysFor(v))}, {in.updaterTrace(), in.agentTrace(), in.firewallTrace(true), in.switchTrace([]string{v.Folder})}}
 }
 
 func (in installer) former(name string) vps {
@@ -108,6 +108,22 @@ func (in installer) taskTrace() trace {
 	}
 }
 
+func (in installer) updaterTrace() trace {
+	return trace{
+		name: "Updates",
+		found: func(context.Context) ([]finding, error) {
+			state, err := in.pc.service(updaterService)
+			if err != nil || state == "" {
+				return nil, err
+			}
+			return []finding{{text: "the service " + updaterService + ", " + state}}, nil
+		},
+		remove: func(context.Context, *terminal.Step) error { return in.pc.removeUpdater() },
+	}
+}
+
+const goesAtRestart = "Windows still has it open, and deletes it when you restart Windows. To shut down is not always enough"
+
 func (in installer) agentTrace() trace {
 	sid := elevate.ServiceSID(agentService)
 	return trace{
@@ -117,21 +133,41 @@ func (in installer) agentTrace() trace {
 			if state != "" {
 				list = append(list, finding{text: "the service " + agentService + ", " + state})
 			}
+			// With the service there, somebody has installed it again since, and then the profile is not left over.
+			goes, err5 := in.pc.profileGoes()
+			goes = goes && state == ""
 			isMember, err2 := in.pc.isInGroups()
 			if isMember {
 				list = append(list, finding{text: "the rights of its account, in two groups of Windows"})
 			}
 			hasProfile, err3 := in.pc.machine.has(profileList + `\` + sid)
-			if hasProfile {
+			folder, err4 := findAll(filepath.Join(in.pc.profiles, agentService))
+			if goes {
+				folder = []finding{{text: "The profile of its account, " + filepath.Join(in.pc.profiles, agentService), stays: goesAtRestart}}
+			} else if hasProfile {
 				list = append(list, finding{text: `the profile of its account in the registry, ProfileList\` + sid})
 			}
-			files, err4 := findAll(in.agentDir(), filepath.Join(in.pc.profiles, agentService))
-			return append(list, files...), errors.Join(err1, err2, err3, err4)
+			files, err6 := findAll(in.agentDir())
+			return append(append(list, files...), folder...), errors.Join(err1, err2, err3, err4, err5, err6)
 		},
 		remove: func(context.Context, *terminal.Step) error {
-			return in.pc.runOwn("vps-agent.exe", "-no-wait", "-uninstall")
+			return in.pc.runOwn(agentProgram, "-no-wait", "-uninstall")
 		},
 	}
+}
+
+const agentProgram = "vps-agent.exe"
+
+// mayRemoveAgent is for a build for development. Without this, it would delete the VPS first and only then get stuck.
+func (in installer) mayRemoveAgent(ctx context.Context) error {
+	if in.pc.hasOwn(agentProgram) {
+		return nil
+	}
+	isLeft := func(f finding) bool { return f.stays == "" }
+	if list, err := in.agentTrace().found(ctx); err != nil || slices.ContainsFunc(list, isLeft) {
+		return errors.Join(errors.New("VPS Agent is on this PC, and this is a build for development without "+agentProgram+" in it, so it cannot remove it. Use a released version"), err)
+	}
+	return nil
 }
 
 // firewallTrace is about rules that Windows made, when somebody allowed one of our programs to use the network. VPS Connect
@@ -143,22 +179,31 @@ func (in installer) firewallTrace(mayStay bool) trace {
 			return nil, err
 		}
 		people, err := in.pc.people()
-		folders := []string{in.agentDir(), in.programDir(), in.dir}
+		// Each only once, because there can be many rules and a slow drive.
+		folders := []string{realPath(in.agentDir()), realPath(in.programDir()), realPath(in.dir)}
+		temps := []string{realPath(in.pc.programFiles)} // see elevate.NewFolder
+		var roaming []string
 		for _, p := range people {
-			folders = append(folders, p.roaming, p.cache)
+			temps, roaming = append(temps, realPath(p.temp)), append(roaming, realPath(p.roaming))
+			folders = append(folders, realPath(p.roaming), realPath(p.cache))
 		}
+		self := realPath(in.pc.self)
 		var ours []string
 		for _, program := range programs {
 			if !strings.Contains(strings.ToLower(program), "vps") { // there can be hundreds, and the rest is slow
 				continue
 			}
-			isFromUs := slices.ContainsFunc(folders, func(folder string) bool { return isBelow(program, folder) }) ||
-				slices.ContainsFunc(people, func(p person) bool {
-					rel, err := filepath.Rel(realPath(p.temp), program)
+			real := realPath(program)
+			isIn := func(folder string) bool { return isInside(real, folder) }
+			isFromUs := slices.ContainsFunc(folders, isIn) ||
+				slices.ContainsFunc(temps, func(temp string) bool {
+					rel, err := filepath.Rel(temp, real)
 					first, _, isFolder := strings.Cut(rel, `\`)
-					return err == nil && isFolder && strings.HasPrefix(strings.ToLower(first), "vps-connect-")
+					first = strings.ToLower(first)
+					return err == nil && isFolder && (strings.HasPrefix(first, "vps-connect-") || strings.HasPrefix(first, temporary))
 				})
-			if mayStay && exists(program) && slices.ContainsFunc(people, func(p person) bool { return isBelow(program, p.roaming) }) {
+			isFromUs = isFromUs || strings.EqualFold(real, self) // see leaveCloudflare
+			if mayStay && exists(program) && slices.ContainsFunc(roaming, isIn) {
 				continue
 			}
 			if isFromUs && !slices.ContainsFunc(ours, func(known string) bool { return strings.EqualFold(known, program) }) {
@@ -315,7 +360,11 @@ func (in installer) list(ctx context.Context) ([]vps, error) {
 		}
 	}
 	for i := range all {
-		all[i].IsMain = strings.EqualFold(filepath.Base(all[i].Folder), usualName)
+		name := filepath.Base(all[i].Folder)
+		isTwin := func(v vps) bool { return v.Folder != all[i].Folder && strings.EqualFold(filepath.Base(v.Folder), name) }
+		// Somebody can rename a machine and make another VPS on another drive. The file with the drive is about the new one.
+		all[i].hasTwin = slices.ContainsFunc(all, isTwin) && !strings.EqualFold(all[i].Folder, in.folder(plan{Name: name}))
+		all[i].IsMain = strings.EqualFold(name, usualName) && !all[i].hasTwin
 	}
 	return all, err
 }
@@ -328,6 +377,9 @@ func (in installer) contents(home string) (vpss, others []string, err error) {
 	}
 	for _, entry := range entries {
 		path := filepath.Join(home, entry.Name())
+		if isOrigin(entry.Name()) { // it goes with the folder, see removeHome
+			continue
+		}
 		if entry.IsDir() && isVPSFolder(path) && !(home == in.dir && isPart(entry.Name())) {
 			vpss = append(vpss, path)
 		} else {
@@ -339,7 +391,7 @@ func (in installer) contents(home string) (vpss, others []string, err error) {
 
 // isPart is for the folders that setup has next to those of the VPSs.
 func isPart(name string) bool {
-	return slices.ContainsFunc([]string{keysFolder, setup.SeedFolder, setup.AgentFolder}, func(own string) bool { return strings.HasPrefix(name, own) })
+	return name == updateFolder || slices.ContainsFunc([]string{keysFolder, setup.SeedFolder, setup.AgentFolder}, func(own string) bool { return strings.HasPrefix(name, own) })
 }
 
 func isVPSFolder(path string) bool {
@@ -356,6 +408,21 @@ func (in installer) obstacles(ctx context.Context, folder string) error {
 	folders := in.homes()
 	if folder != "" {
 		folders = []string{folder}
+	}
+	if folder == "" || strings.EqualFold(filepath.Base(folder), usualName) { // the agent is only for this one
+		if err := in.mayRemoveAgent(ctx); err != nil {
+			return err
+		}
+	}
+	if folder == "" {
+		_, foreign := in.presentHomes()
+		switch list, err := in.machinesIn(ctx, foreign); {
+		case err != nil:
+			return err
+		case len(list) > 0:
+			return fmt.Errorf("There is %s, but nothing says that VPS Control made that folder, so it touches neither. Is it your VPS? Then copy your data out of it, "+
+				"delete the machine in Hyper-V Manager and then the folder, and try again", strings.Join(list, ", and "))
+		}
 	}
 	m, err := in.machines(ctx, folders)
 	if err != nil {
@@ -374,9 +441,9 @@ func (in installer) obstacles(ctx context.Context, folder string) error {
 			}
 		}
 	}
-	files, err := filepath.Glob(filepath.Join(in.dir, driveFile+"*"))
-	if err != nil {
-		return err
+	var files []string
+	if !in.isForeign(in.dir) {
+		files, _ = filepath.Glob(filepath.Join(literal(in.dir), driveFile+"*")) // the pattern is fine
 	}
 	for _, file := range files {
 		if folder != "" && !strings.EqualFold(filepath.Base(file), driveFile+filepath.Base(folder)) {
@@ -421,15 +488,52 @@ func (in installer) foundVPSs(ctx context.Context) (list []finding, err error) {
 			for _, path := range others {
 				list = append(list, finding{text: path, stays: notOurs})
 			}
+			if len(vpss) == 0 {
+				list = append(list, finding{text: home, stays: hasStrange + in.withSecret(home)})
+			}
 		}
 	}
+	inForeign, e := in.machinesIn(ctx, foreign)
+	for _, vm := range inForeign {
+		list = append(list, finding{text: vm})
+	}
 	for _, folder := range foreign {
-		list = append(list, finding{text: folder, stays: "This folder does not belong to administrators, so somebody else has made it"})
+		f := finding{text: folder, stays: "Nothing says that VPS Control made this folder, so perhaps somebody else has made it"}
+		if disks := disksIn(folder); len(disks) > 0 {
+			f.stays += ". " + holdsDisks(disks)
+		}
+		list = append(list, f)
+	}
+	return list, errors.Join(err, e)
+}
+
+const (
+	notOurs    = "VPS Control did not put it there"
+	hasStrange = "It has files in it that VPS Control did not put there"
+)
+
+// withSecret is about what stays together with a folder that has files of somebody else.
+func (in installer) withSecret(home string) string {
+	if !exists(filepath.Join(home, originFile)) {
+		return ""
+	}
+	return `. So the file ` + originFile + ` in it and the key HKEY_LOCAL_MACHINE\` + originKey + ` stay too, and a new installation can use the folder. Without them, you can delete all three`
+}
+
+// machinesIn finds virtual machines that look like a VPS of ours, in folders that nothing says are ours. Nobody but an
+// administrator can make a machine, so VPS Control is not gone while there is one.
+func (in installer) machinesIn(ctx context.Context, foreign []string) (list []string, err error) {
+	if len(foreign) == 0 {
+		return nil, nil
+	}
+	m, err := in.machines(ctx, foreign)
+	for _, vm := range m.Mine {
+		if folder := folderOf(vm.Path, foreign); strings.EqualFold(vm.Name, usualName) || strings.EqualFold(filepath.Base(folder), usualName) {
+			list = append(list, "the virtual machine "+vm.Name+" in "+folder)
+		}
 	}
 	return list, err
 }
-
-const notOurs = "VPS Control did not put it there"
 
 func (in installer) removeVPSs(ctx context.Context, step *terminal.Step) error {
 	all, err := in.list(ctx)
@@ -450,7 +554,7 @@ func (in installer) removeVPSs(ctx context.Context, step *terminal.Step) error {
 	homes, _ := in.presentHomes()
 	for _, home := range homes {
 		if home != in.dir {
-			_ = os.Remove(home) // when it is empty now
+			err = errors.Join(err, in.removeHome(home))
 		}
 	}
 	return err
@@ -482,11 +586,25 @@ func (in installer) removeVPS(ctx context.Context, v vps, step *terminal.Step) e
 	if !isInHome {
 		return nil // the machine was right in one of the homes, and other things are there too
 	}
-	if err := errors.Join(deleteFolder(), in.deleteOurs(filepath.Join(in.dir, keysFolder+name))); err != nil {
+	err := deleteFolder()
+	if !v.hasTwin {
+		err = errors.Join(err, in.deleteOurs(filepath.Join(in.dir, keysFolder+name)))
+	}
+	if err != nil {
 		return err
 	}
 	if home != in.dir {
-		_ = os.Remove(home) // when it is empty now
+		if err := in.removeHome(home); err != nil {
+			return err
+		}
+	}
+	if v.hasTwin {
+		return nil
+	}
+	if strings.EqualFold(name, usualName) && !exists(in.planFile()) {
+		if err := in.markFinished(); err != nil { // there is nothing to go on with any more
+			return err
+		}
 	}
 	return in.deleteOurs(in.driveFile(plan{Name: name}))
 }
@@ -547,7 +665,7 @@ func (in installer) files() (ours []file, strange []string, err error) {
 	_, others, e := in.contents(in.dir)
 	for _, path := range others {
 		switch name := filepath.Base(path); {
-		case slices.Contains([]string{"ubuntu.img", "plan.json", "hyperv.ps1", "setup.ps1", setupFile}, name),
+		case name == updateFolder, isOldProgram(name), slices.Contains([]string{"ubuntu.img", "plan.json", "hyperv.ps1", "setup.ps1", setupFile}, strings.TrimSuffix(name, newFile)), name == filepath.Base(in.computerFile())+newFile,
 			strings.HasPrefix(name, setup.SeedFolder), strings.HasPrefix(name, setup.AgentFolder):
 			ours = append(ours, file{path, func() error { return in.deleteOurs(path) }})
 		case strings.HasPrefix(name, keysFolder), strings.HasPrefix(name, driveFile), path == in.computerFile():
@@ -597,12 +715,15 @@ func (in installer) removeFiles(context.Context, *terminal.Step) error {
 	return err
 }
 
-// removeRunning moves this program out of the way, and Windows deletes it when it starts the next time. Under its old
-// name it would also delete the one of a new installation.
+// removeRunning moves a program out of the way that runs, such as this one, and Windows deletes it when it starts the next
+// time. Under its old name it would also delete the one of a new installation.
 func (in installer) removeRunning(program string) error {
 	folder := filepath.Dir(program)
 	if strings.EqualFold(folder, in.programDir()) || strings.EqualFold(folder, in.dir) { // these have to go now
 		folder = in.pc.programFiles
+	}
+	if strings.EqualFold(program, in.pc.self) {
+		_ = in.pc.own.Close() // nothing is installed any more, see newPC
 	}
 	path := filepath.Join(folder, strings.Replace(movedFiles, "*", strings.ToLower(rand.Text()), 1))
 	if err := os.Rename(program, path); err != nil {
@@ -617,9 +738,13 @@ func (in installer) foundPrograms(context.Context) (list []finding, err error) {
 	if hasEntry {
 		list = append(list, finding{text: "VPS Control in the list of installed apps"})
 	}
+	noted, e := in.pc.machine.foldersNoted()
+	if err = errors.Join(err, e); slices.ContainsFunc(noted, in.isGone) {
+		list = append(list, finding{text: `folders of VPS Control that are gone, in the registry under HKEY_LOCAL_MACHINE\` + originKey})
+	}
 	programs, e := os.ReadDir(in.programDir())
 	if e == nil {
-		list = append(list, in.folderFinding(in.programDir(), programs, setupFile))
+		list = append(list, in.folderFinding(in.programDir(), programs, isProgramPart))
 	} else if !errors.Is(e, fs.ErrNotExist) {
 		err = errors.Join(err, e)
 	}
@@ -632,29 +757,62 @@ func (in installer) foundPrograms(context.Context) (list []finding, err error) {
 		list = append(list, finding{text: in.dir})
 		err = errors.Join(err, e)
 	default:
-		list = append(list, in.folderFinding(in.dir, entries, filepath.Base(in.computerFile())))
+		entries = slices.DeleteFunc(entries, func(e os.DirEntry) bool { return isOrigin(e.Name()) }) // goes when nothing else is there
+		f := in.folderFinding(in.dir, entries, func(name string) bool { return name == filepath.Base(in.computerFile()) })
+		if f.stays != "" {
+			f.stays += in.withSecret(in.dir)
+		}
+		list = append(list, f)
 	}
 	return list, err
 }
 
 // folderFinding is a folder that stays when it has more in it than own.
-func (in installer) folderFinding(folder string, entries []os.DirEntry, own string) finding {
-	hasOwn := slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == own })
+func (in installer) folderFinding(folder string, entries []os.DirEntry, isOwn func(name string) bool) finding {
+	hasOwn := slices.ContainsFunc(entries, func(e os.DirEntry) bool { return isOwn(e.Name()) })
 	if len(entries) == 0 || hasOwn {
 		return finding{text: folder}
 	}
-	return finding{text: folder, stays: "It has files in it that VPS Control did not put there"}
+	return finding{text: folder, stays: hasStrange}
+}
+
+// isProgramPart is about the program, and what the updater leaves next to it: how the last update went, and old programs that
+// still ran then. See internal/hostupdate.
+func isProgramPart(name string) bool {
+	name = strings.TrimSuffix(name, newFile)
+	return isOldProgram(name) || name == setupFile || name == hostupdate.StatusFile || name == updateFolder
+}
+
+func isOldProgram(name string) bool {
+	isOld, _ := filepath.Match(setupFile+"-*.old", name)
+	return isOld
 }
 
 func (in installer) removePrograms(context.Context, *terminal.Step) (err error) {
 	if !in.isForeign(in.dir) {
-		err = in.deleteOurs(in.computerFile())
-		_ = os.Remove(in.dir) // when it is empty now
+		// Before the programs, so that everything is there for another try.
+		if err := in.removeHome(in.dir, filepath.Base(in.computerFile())); err != nil {
+			return err
+		}
 	}
-	if program := filepath.Join(in.programDir(), setupFile); strings.EqualFold(program, in.pc.self) {
-		err = errors.Join(err, in.removeRunning(program))
-	} else {
-		err = errors.Join(err, removeFile(program))
+	err = errors.Join(err, in.pc.machine.forgetFolders(func(_, folder string) bool { return in.isGone(folder) }))
+	entries, _ := os.ReadDir(in.programDir())
+	for _, e := range entries {
+		path := filepath.Join(in.programDir(), e.Name())
+		switch {
+		case !isProgramPart(e.Name()):
+		case e.Name() == updateFolder:
+			err = errors.Join(err, patiently(func() error { return os.RemoveAll(path) }))
+		case strings.EqualFold(path, in.pc.self):
+			err = errors.Join(err, in.removeRunning(path))
+		default:
+			problem := patiently(func() error { return removeFile(path) }) // the updater ended only just now
+			// It can still run in another window.
+			if problem != nil && (isOldProgram(e.Name()) || e.Name() == setupFile) {
+				problem = in.removeRunning(path)
+			}
+			err = errors.Join(err, problem)
+		}
 	}
 	_ = os.Remove(in.programDir()) // the same
 	if err != nil {
@@ -712,7 +870,7 @@ func (in installer) aboutHyperV(ctx context.Context, isQuiet bool, before comput
 	if err := in.do(ctx, request{Action: "facts"}, &f); err != nil {
 		return nil, nil, err
 	}
-	if isKnown && before.HyperVWasOn || f.Feature != "Enabled" && f.Feature != "EnablePending" {
+	if isKnown && before.HyperVWasOn || !isOn(f.Feature) {
 		return nil, nil, nil
 	}
 	stays := []terminal.Row{{Name: "Hyper-V", Text: "It is a part of Windows and stays on. You can turn it off under \"Turn Windows features on or off\"."}}

@@ -103,7 +103,7 @@ test('members are offered what their right allows', async () => {
 
 test('the owner is offered everything, but nothing while a project is busy', async () => {
   const { actions } = await openProjects()
-  expect(actions('shop')).toEqual(['Terminal', 'Change resources', 'Domains', 'Restart', 'Stop', 'Delete'])
+  expect(actions('shop')).toEqual(['Terminal', 'Change resources', 'Domains', 'Stop using Agent Pool', 'Restart', 'Stop', 'Delete'])
   expect(actions('blog')).toEqual(['Change resources', 'Domains', 'Start', 'Delete'])
   expect(actions('new')).toEqual([])
 })

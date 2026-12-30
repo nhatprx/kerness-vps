@@ -12,6 +12,23 @@ import (
 // IsNeeded is false once the program has the rights.
 func IsNeeded() bool { return !windows.GetCurrentProcessToken().IsElevated() }
 
+// NewFolder is for a program that runs from there and then is deleted. With administrator rights it is where only
+// administrators can write: every program of a person can change what is in his temporary files.
+func NewFolder(name string) (string, error) {
+	return newFolder(name, IsNeeded(), func() (string, error) { return windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0) })
+}
+
+func newFolder(name string, isPerson bool, programFiles func() (string, error)) (string, error) {
+	if isPerson {
+		return os.MkdirTemp("", name)
+	}
+	folder, err := programFiles()
+	if err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(folder, name)
+}
+
 const withRights = "runas"
 
 // Again starts this program once more, with the administrator prompt. The caller has to end.

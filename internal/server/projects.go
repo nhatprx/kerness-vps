@@ -22,6 +22,7 @@ type Projects interface {
 	Restart(ctx context.Context, name string) error
 	Delete(ctx context.Context, name string) error
 	SetStorage(ctx context.Context, name string, on bool) error
+	SetPool(ctx context.Context, name string, on bool) error
 	Shell(ctx context.Context, name string) (command []string, err error)
 }
 
@@ -100,11 +101,41 @@ func (s *server) deleteProject(_ http.ResponseWriter, r *http.Request) (any, err
 		s.event(r, store.Alert, "Permissions on "+name+": "+err.Error(), false)
 	}
 	s.requests.checkAgain()
-	// The project is gone either way, so this is reported on its own.
+	// The project is gone either way, so these are reported on their own.
+	if err := s.PoolAccess.Gone(context.WithoutCancel(r.Context()), name); err != nil {
+		s.event(r, store.Alert, err.Error(), false)
+	}
 	if err := s.Domains.RemoveAll(context.WithoutCancel(r.Context()), domains.Domain{Project: name}); err != nil {
 		s.event(r, store.Alert, "Domains of "+name+": "+err.Error(), false)
 	}
 	return nil, nil
+}
+
+// setProjectPool also makes the key, which is in the answer and nowhere else.
+func (s *server) setProjectPool(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		On *bool `json:"on"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if in.On == nil {
+		return nil, badRequest("The data sent is not valid")
+	}
+	name := r.PathValue("project")
+	label := "Turn off Agent Pool in project " + name
+	if *in.On {
+		label = "Turn on Agent Pool in project " + name
+	}
+	var key string
+	err := s.logged(r, label, func(ctx context.Context) (err error) {
+		key, err = s.PoolAccess.Use(ctx, name, *in.On)
+		return err
+	})
+	if err != nil || key == "" {
+		return nil, err
+	}
+	return map[string]string{"key": key}, nil
 }
 
 // forgetMissing makes sure that a new project does not start with the rights on a former one of the same name, for

@@ -4,6 +4,9 @@ Only what runs is here: src/, package.json, LICENSE. Its plugin for Claude Code 
 Local changes:
 - VPS Control: `loginCodex` in `src/codex-auth.js` also lets the address be pasted, and waits 5 minutes instead of 2, when `TEAMCLAUDE_PASTE=1` says that a page stands in for the terminal.
 - VPS Control: `src/own-server.js` (new), used in `src/index.js` wherever a command asks the running server: with `AGENT_POOL_OWN_PORT` the key only goes to a server of the same user.
+- VPS Control: `src/model-requests.js` (new), asked in `src/server.js` for requests and upgrades and in `src/mitm.js` for CONNECT: a client key with the scope "inference" only gets requests to a model through. It opens no tunnel, and the `Host` it names chooses no provider.
+- VPS Control: `classificationPath` in `src/classification-path.js` leaves out empty segments, and `src/server.js` also goes by it for `/v1/oauth/token` and `/api/event_logging`.
+- VPS Control: `src/server.js` answers the websocket of Codex with 426, for every key: the relay led to Anthropic and without an account.
 - `src/server.js`: the browser dashboard route (`GET /teamclaude/dashboard`) is removed; the Agent Pool app shows the same information.
 - `src/server.js`: `GET /teamclaude/chats` lists the session ids seen lately, for the app's Telegram feature.
 - `src/stop-guard.js` (new), its call in `forwardRequest` in `src/server.js`, `stopped` in `getStatus` in `src/account-manager.js`, and `stopWhenOut` in `src/index.js`: stops serving when the accounts the user chose are out of quota or, all of them, need a new sign-in.

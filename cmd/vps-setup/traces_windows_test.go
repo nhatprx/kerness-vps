@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,7 +55,19 @@ func answerFrom(file string, r request) string {
 	var result any
 	switch r.Action {
 	case "facts":
-		result = map[string]any{"feature": s.Feature}
+		result = map[string]any{"feature": s.Feature, "edition": "Professional", "memory": 32 * int64(gigabyte), "threads": 20, "virtualization": true, "hyperV": s.Feature == "Enabled", "cables": 1}
+	case "drives":
+		result = []any{map[string]any{"letter": "C", "kind": "SSD", "free": 20 * int64(gigabyte), "size": 99 * int64(gigabyte), "isSystem": true},
+			map[string]any{"letter": "V", "kind": "SSD", "free": 100 * int64(gigabyte), "size": 100 * int64(gigabyte)}}
+	case "enable":
+		s.Feature = "EnablePending"
+	case "resume":
+		s.Task = true
+	case "ready", "start":
+	case "shared":
+		result = false
+	case "exists":
+		result = slices.ContainsFunc(s.Machines, func(m fakeMachine) bool { return m.Name == r.Name })
 	case "task":
 		result = s.Task
 	case "forget":
@@ -85,7 +99,9 @@ func answerFrom(file string, r request) string {
 		}
 		result = map[string]any{"mine": mine, "strangers": strangers, "others": others}
 	case "remove":
-		i := slices.IndexFunc(s.Machines, func(m fakeMachine) bool { return m.ID == r.ID && isOurs(m.Path) })
+		i := slices.IndexFunc(s.Machines, func(m fakeMachine) bool {
+			return m.ID == r.ID && m.Name != r.Name && isOurs(m.Path) || r.ID == "" && m.Name == r.Name && isOurs(m.Path)
+		})
 		if i < 0 {
 			return `{"error":"not ours"}`
 		}
@@ -99,6 +115,13 @@ func answerFrom(file string, r request) string {
 		return `{"error":"no answer"}`
 	}
 	return string(answer)
+}
+
+// noDashboard is for the many tests in which nobody types the password.
+type noDashboard struct{}
+
+func (noDashboard) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("not expected")
 }
 
 const mySID, otherSID = "S-1-5-21-1-2-3-1001", "S-1-5-21-1-2-3-1002"
@@ -115,18 +138,27 @@ func installerIn(t *testing.T, dir string) installer {
 	t.Cleanup(func() { deleteKey(path) })
 	drives := filepath.Join(dir, "drives")
 	p := pc{
-		self: filepath.Join(dir, "download.exe"), programFiles: filepath.Join(drives, "C", "Program Files"), temp: t.TempDir(), profiles: filepath.Join(drives, "C", "Windows", "ServiceProfiles"),
+		self: filepath.Join(dir, "download.exe"), sid: mySID, programFiles: filepath.Join(drives, "C", "Program Files"), temp: t.TempDir(), profiles: filepath.Join(drives, "C", "Windows", "ServiceProfiles"),
 		machine: hive{registry.CURRENT_USER, path + `\machine\`}, users: hive{registry.CURRENT_USER, path + `\users\`},
-		isElevated: func() bool { return true },
-		root:       func(letter string) string { return filepath.Join(drives, letter) },
-		privateDir: func(path, _ string) error { return os.MkdirAll(path, 0o700) },
-		isOurs: func(folder string) (os.FileInfo, bool, error) {
-			this, err := os.Lstat(folder)
-			return this, err == nil, err
-		},
-		service:    func(string) (string, error) { return "", nil },
-		isInGroups: func() (bool, error) { return false, nil },
-		runOwn:     func(string, ...string) error { return errors.New("not expected") },
+		isElevated:  func() bool { return true },
+		root:        func(letter string) string { return filepath.Join(drives, letter) },
+		privateDir:  func(path, _ string) error { return os.MkdirAll(path, 0o700) },
+		ownDir:      func(path string) error { return os.MkdirAll(path, 0o700) },
+		letGo:       func() {},
+		isOurs:      statIsOurs,
+		service:     func(string) (string, error) { return "", nil },
+		isInGroups:  func() (bool, error) { return false, nil },
+		runOwn:      func(string, ...string) error { return errors.New("not expected") },
+		hasOwn:      func(string) bool { return true },
+		profileGoes: func() (bool, error) { return false, nil },
+		connectTo:   func(context.Context, string) (connection, error) { return connection{noDashboard{}, func() {}}, nil },
+		openProgram: func(string) error { return errors.New("not expected") },
+		restart:     func() error { return errors.New("not expected") },
+
+		agentProgram:    func(string) (string, error) { return "", errors.New("not expected") },
+		restartAgent:    func(context.Context) error { return errors.New("not expected") },
+		registerUpdater: func(string) error { return errors.New("not expected") },
+		removeUpdater:   func() error { return nil },
 	}
 	p.isPresent = func(letter string) bool { return exists(p.root(letter)) }
 	p.people = func() ([]person, error) { return peopleIn(p.machine) }
@@ -150,6 +182,13 @@ func installerIn(t *testing.T, dir string) installer {
 		t.Fatal(err)
 	}
 	return installer{dir: filepath.Join(drives, "C", "ProgramData", product), powerShell: self, pc: p}
+}
+
+const madeByOthers = "perhaps somebody else has made it"
+
+func statIsOurs(folder string) (os.FileInfo, bool, error) {
+	this, err := os.Lstat(folder)
+	return this, err == nil, err
 }
 
 func deleteKey(path string) {
@@ -182,7 +221,11 @@ type world struct {
 	state     windowsState
 	stateFile string
 	service   string
+	updater   string // its state
 	groups    bool
+	// Windows does not let go of the profile of the service before it restarts.
+	holdsProfile, hasProfileTask bool
+	held                         map[string]windows.Handle // see useRealFolders
 }
 
 func newWorld(t *testing.T) *world {
@@ -191,20 +234,45 @@ func newWorld(t *testing.T) *world {
 	_ = os.Remove(w.dir) // it is clean
 	w.stateFile = filepath.Join(t.TempDir(), "state")
 	t.Setenv(fakeState, w.stateFile)
-	w.pc.service = func(string) (string, error) { return w.service, nil }
+	w.pc.service = func(name string) (string, error) {
+		return map[string]string{agentService: w.service, updaterService: w.updater}[name], nil
+	}
+	w.pc.removeUpdater = func() error { w.updater = ""; return nil }
 	w.pc.isInGroups = func() (bool, error) { return w.groups, nil }
 	w.pc.runOwn = func(name string, args ...string) error { // as cmd/vps-agent does it
 		if name != "vps-agent.exe" || strings.Join(args, " ") != "-no-wait -uninstall" {
 			return fmt.Errorf("ran %s %q", name, args)
 		}
-		w.service, w.groups = "", false
-		key := profileList + `\` + elevate.ServiceSID(agentService)
-		if has, _ := w.pc.machine.has(key); has {
-			deleteKey(w.pc.machine.path + key)
+		if w.updater != "" {
+			return errors.New("the updater can bring the agent back")
 		}
-		return errors.Join(os.RemoveAll(w.agentDir()), os.RemoveAll(filepath.Join(w.pc.profiles, agentService)))
+		w.service, w.groups = "", false
+		if w.hasProfileTask = w.holdsProfile; w.holdsProfile {
+			return os.RemoveAll(w.agentDir())
+		}
+		return errors.Join(os.RemoveAll(w.agentDir()), w.deleteProfile())
 	}
+	w.pc.profileGoes = func() (bool, error) { return w.hasProfileTask, nil }
 	return w
+}
+
+func (w *world) deleteProfile() error {
+	key := profileList + `\` + elevate.ServiceSID(agentService)
+	if has, _ := w.pc.machine.has(key); has {
+		deleteKey(w.pc.machine.path + key)
+	}
+	return os.RemoveAll(filepath.Join(w.pc.profiles, agentService))
+}
+
+// restart does what the task for the profile does, see internal/elevate.
+func (w *world) restart() {
+	w.holdsProfile = false
+	if w.hasProfileTask && w.service == "" {
+		if err := w.deleteProfile(); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+	w.hasProfileTask = false
 }
 
 func (w *world) saved() windowsState {
@@ -298,6 +366,28 @@ var plants = []struct {
 	{"the program", "Entry in Apps", func(w *world) { w.put(filepath.Join(w.programDir(), setupFile)) }},
 	{"an old program", "Files", func(w *world) { w.put(filepath.Join(w.pc.programFiles, "vps-setup-abc.old")) }},
 	{"an unpacked program", "Files", func(w *world) { w.put(filepath.Join(w.pc.programFiles, "vps-control-123", "vps-agent.exe")) }},
+	{"an unpacked agent with its key", "Files", func(w *world) {
+		folder, err := w.pc.newPrivateFolder(unpackedAgent)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		w.put(filepath.Join(folder, agentKey))
+	}},
+	{"the updater", "Updates", func(w *world) { w.updater = "stopped" }},
+	{"its folder", "Entry in Apps", func(w *world) {
+		w.put(filepath.Join(w.updateDir(), "previous", "files.json"), filepath.Join(w.updateDir(), updateLog))
+	}},
+	{"its empty folder", "Entry in Apps", func(w *world) {
+		if err := os.MkdirAll(w.updateDir(), 0o700); err != nil {
+			w.t.Fatal(err)
+		}
+	}},
+	{"what it says", "Entry in Apps", func(w *world) {
+		w.put(filepath.Join(w.programDir(), "update.json"), filepath.Join(w.programDir(), "update.json.new"))
+	}},
+	{"a program that it replaced", "Entry in Apps", func(w *world) {
+		w.put(filepath.Join(w.programDir(), "vps-setup.exe-0a1b2c3d.old"), filepath.Join(w.programDir(), "vps-setup.exe.new"))
+	}},
 	{"the entry in Apps", "Entry in Apps", func(w *world) { setValue(w.t, w.pc.machine, appsKey, "DisplayName", product) }},
 	{"the service", "VPS Agent", func(w *world) { w.service = "running" }},
 	{"the files of the agent", "VPS Agent", func(w *world) { w.put(filepath.Join(w.agentDir(), "agent.conf")) }},
@@ -312,7 +402,8 @@ var plants = []struct {
 	{"its switch in the Task Manager", "VPS Connect", func(w *world) { setValue(w.t, w.pc.users, mySID+`\`+approvedKey, runValue, "x") }},
 	{"rules of the firewall", "Windows Firewall", func(w *world) {
 		me := w.person(mySID)
-		w.state.Rules = append(w.state.Rules, strings.ToLower(filepath.Join(me.roaming, "vps-connect.exe")), filepath.Join(me.temp, "vps-connect-1", "vps-connect.exe"))
+		w.state.Rules = append(w.state.Rules, strings.ToLower(filepath.Join(me.roaming, "vps-connect.exe")), filepath.Join(shortName(w.t, me.temp), "vps-connect-1", "vps-connect.exe"),
+			filepath.Join(me.temp, "vps-control-1", "vps-connect.exe"), filepath.Join(w.pc.programFiles, "vps-control-1", "vps-connect.exe"))
 	}},
 	{"files for a moment", "Files", func(w *world) {
 		me := w.person(mySID)
@@ -511,8 +602,14 @@ func TestAFolderOfSomebodyElse(t *testing.T) {
 		this, isOurs, err := answer(folder)
 		return this, isOurs && folder != w.drive("V"), err
 	}
+	if code, err, shown := w.uninstall("--yes"); code != exitFailed || err == nil || !strings.Contains(err.Error(), "the virtual machine vps in "+w.drive("V", usualName)) || !exists(w.dir) {
+		t.Errorf("a VPS that somebody may still use is called gone: %d, %v\n%s", code, err, shown)
+	}
+	// Machines with other names are not from us.
+	w.state.Machines[0].Name, w.state.Machines[0].Path = "web", w.drive("V", "web")
+	w.save()
 	code, err, shown := w.uninstall("--yes")
-	if code != exitGone || err != nil || !strings.Contains(shown, "somebody else has made it") || !exists(w.drive("V", usualName, "disk.vhdx")) || len(w.saved().Machines) != 1 {
+	if code != exitGone || err != nil || !strings.Contains(shown, madeByOthers) || !exists(w.drive("V", usualName, "disk.vhdx")) || len(w.saved().Machines) != 1 {
 		t.Errorf("%d, %v\n%s", code, err, shown)
 	}
 }
@@ -568,6 +665,91 @@ func TestTheProgramThatRuns(t *testing.T) {
 	}
 }
 
+// The updater has replaced the program while somebody had it open, and now this window removes everything.
+func TestProgramsThatStillRunGoAtTheRestart(t *testing.T) {
+	quick(t)
+	w := newWorld(t)
+	program := filepath.Join(w.programDir(), setupFile)
+	aside := program + "-0a1b2c3d.old"
+	write(t, aside, string(programOf(t, v1)))
+	runs := exec.Command(aside, "stay")
+	if err := runs.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = runs.Process.Kill(); _ = runs.Wait() }()
+	w.put(program)
+	setValue(t, w.pc.machine, appsKey, "DisplayName", product)
+	w.save()
+	code, err, shown := w.uninstall("--yes")
+	if has, _ := w.pc.machine.has(appsKey); code != exitGone || err != nil || has || exists(w.programDir()) {
+		t.Errorf("%d, %v\n%s", code, err, shown)
+	}
+	if code, err, shown = w.uninstall("--check"); code != exitDone || err != nil || !strings.Contains(shown, "at the next restart") {
+		t.Errorf("a look afterwards: %d, %v\n%s", code, err, shown)
+	}
+}
+
+// Whoever can write next to a download could otherwise exchange it before it copies itself to Program Files.
+func TestTheProgramCopiesWhatItHasOpen(t *testing.T) {
+	w := newWorld(t)
+	write(t, w.pc.self, "bad")
+	w.put(w.pc.self + ".open") // as if it had been there at the start
+	own, err := os.Open(w.pc.self + ".open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer own.Close()
+	w.pc.own = own
+	if err := w.register(); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(w.programDir(), setupFile)); string(raw) != "x" {
+		t.Errorf("installed %q", raw)
+	}
+	w.pc.own, w.pc.notOpen = nil, errors.New("somebody has it open")
+	if err := w.register(); !errors.Is(err, w.pc.notOpen) {
+		t.Errorf("copied it all the same: %v", err)
+	}
+}
+
+// shortName is what TEMP has for somebody with a long name, such as JOHNSM~1. Some drives have no short names, and then it is
+// path itself.
+func shortName(t *testing.T, path string) string {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := make([]uint16, windows.MAX_LONG_PATH)
+	if _, err := windows.GetShortPathName(name, &short[0], uint32(len(short))); err != nil {
+		t.Fatal(err)
+	}
+	return windows.UTF16ToString(short)
+}
+
+func TestShortNames(t *testing.T) {
+	long, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0) // on the drive of Windows, which has short names
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := shortName(t, long)
+	t.Log(short)
+	t.Setenv("TMP", short)
+	if p, err := newPC(); err != nil || filepath.Clean(p.temp) != long {
+		t.Errorf("%s, %v", p.temp, err)
+	}
+	if got := realPath(short); got != long {
+		t.Error(got)
+	}
+	const gone = `not there\vps-connect-1\vps-connect.exe`
+	if got := realPath(filepath.Join(short, gone)); got != filepath.Join(long, gone) {
+		t.Error(got)
+	}
+	if got := realPath(`?:\` + gone); got != `?:\`+gone {
+		t.Error(got)
+	}
+}
+
 // VPS Connect runs all the time, and Windows keeps the file of a program that runs.
 func TestRunningPrograms(t *testing.T) {
 	w := newWorld(t)
@@ -581,7 +763,7 @@ func TestRunningPrograms(t *testing.T) {
 	}
 	start := func(path, signal string) (ended chan struct{}) {
 		write(t, path, string(raw))
-		cmd := exec.Command(path, "/t", "60", signal)
+		cmd := exec.Command(shortName(t, path), "/t", "60", signal)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -669,7 +851,8 @@ func TestDeleteOneVPS(t *testing.T) {
 	w.machine("V", usualName)
 	w.machine("V", "vps-test")
 	w.service = "running"
-	w.put(filepath.Join(w.dir, "keys-vps", windowsKey), filepath.Join(w.dir, "keys-vps-test", windowsKey), filepath.Join(w.dir, "ubuntu.img"))
+	w.put(filepath.Join(w.dir, "keys-vps-test", windowsKey), filepath.Join(w.dir, "ubuntu.img"))
+	write(t, filepath.Join(w.dir, "keys-vps", windowsKey), keyOf("this"))
 	write(t, filepath.Join(w.agentDir(), agentKey), keyOf("this"))
 	write(t, filepath.Join(w.person(mySID).roaming, "device.conf"), keyOf("this"))
 	w.state.HasSwitch = true
@@ -700,8 +883,12 @@ func TestDeleteOneVPS(t *testing.T) {
 
 // keyOf is a key file for the VPS with this name.
 func keyOf(server string) string {
+	return ownKeyOf("private", server)
+}
+
+func ownKeyOf(private, server string) string {
 	text := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf("%-32s", s))) }
-	return "[Interface]\nPrivateKey = " + text("private") + "\nAddress = 10.213.77.2/32\n[Peer]\nPublicKey = " + text(server) + "\nEndpoint = 192.0.2.1:51820\n"
+	return "[Interface]\nPrivateKey = " + text(private) + "\nAddress = 10.213.77.2/32\n[Peer]\nPublicKey = " + text(server) + "\nEndpoint = 192.0.2.1:51820\n"
 }
 
 // VPS Connect can have keys for VPSs on other computers, and a file may be the only copy.
@@ -920,5 +1107,24 @@ func TestWindowsAnswers(t *testing.T) {
 	people, err := peopleIn(hive{key: registry.LOCAL_MACHINE})
 	if err != nil || len(people) == 0 {
 		t.Errorf("%+v, %v", people, err)
+	}
+}
+
+func TestIsToDelete(t *testing.T) {
+	const moved = `C:\Program Files\vps-setup-abc.old`
+	for name, tc := range map[string]struct {
+		list []string
+		want bool
+	}{
+		"nothing":                {nil, false},
+		"older Windows":          {[]string{`\??\C:\x`, "", `\??\` + moved, ""}, true},
+		"newer Windows":          {[]string{`*1\??\C:\x`, `*1!\??\C:\y`, `*1\??\` + moved, ""}, true},
+		"last, and cut off":      {[]string{`*1\??\c:\PROGRAM FILES\vps-setup-abc.old`}, true},
+		"gets another name":      {[]string{`*1\??\` + moved, `*1!\??\C:\y`}, false},
+		"another gets this name": {[]string{`*1\??\C:\x`, `*1!\??\` + moved}, false},
+	} {
+		if got := isToDelete(tc.list, moved); got != tc.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }

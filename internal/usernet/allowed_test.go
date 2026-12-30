@@ -76,8 +76,51 @@ func TestThisComputerIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, a := range addresses {
-		if ip, ok := netip.AddrFromSlice(a.(*net.IPNet).IP); ok && Allowed(ip.Unmap()) {
-			t.Error("the VPS reaches this computer at", ip)
+		n := a.(*net.IPNet)
+		ip, ok := netip.AddrFromSlice(n.IP)
+		if ip = ip.Unmap(); !ok || !ip.Is4() {
+			continue
+		}
+		first, last := ip.As4(), ip.As4()
+		for i, mask := range n.Mask[len(n.Mask)-4:] {
+			first[i] &= mask
+			last[i] |= ^mask
+		}
+		for _, to := range []netip.Addr{ip, netip.AddrFrom4(first), netip.AddrFrom4(last)} {
+			if Allowed(to) {
+				t.Errorf("the VPS reaches this computer at %s, which is in %s", to, n)
+			}
+		}
+	}
+}
+
+func TestIsForAll(t *testing.T) {
+	for _, test := range []struct {
+		to, network string
+		want        bool
+	}{
+		{"192.168.1.255", "192.168.1.5/24", true},
+		{"192.168.1.0", "192.168.1.5/24", true},
+		{"192.168.1.254", "192.168.1.5/24", false},
+		{"192.168.2.255", "192.168.1.5/24", false}, // of another network, behind the router
+		{"192.168.0.255", "192.168.1.5/23", false}, // a computer like any other
+		{"192.168.1.0", "192.168.1.5/23", false},
+		{"192.168.1.255", "192.168.1.5/23", true},
+		{"10.0.0.3", "10.0.0.1/30", true},
+		{"10.0.0.2", "10.0.0.1/30", false},
+		{"10.0.0.1", "10.0.0.0/31", false}, // both are computers
+		{"10.0.0.0", "10.0.0.1/31", false},
+		{"10.0.0.1", "10.0.0.1/32", false},
+		{"10.255.255.255", "10.1.2.3/8", true},
+		{"10.0.0.0", "fd00::1/64", false},
+	} {
+		ip, n, err := net.ParseCIDR(test.network)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.IP = ip // as net.InterfaceAddrs has it
+		if got := isForAll(netip.MustParseAddr(test.to), n); got != test.want {
+			t.Errorf("%s in %s: %v", test.to, test.network, got)
 		}
 	}
 }

@@ -8,16 +8,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 
 	"vps-control/internal/agent"
 	"vps-control/internal/config"
+	"vps-control/internal/release"
 	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
@@ -26,6 +30,9 @@ import (
 const (
 	// usualMAC lets the settings in the modem survive a new installation.
 	usualMAC = "00155D010401"
+
+	// inTerminal works everywhere. Without .cmd, PowerShell refuses to run it on most PCs.
+	inTerminal = "npx.cmd @nhatprx/vps-controller"
 
 	gigabyte    = 1 << 30
 	leastMemory = 8 // GB
@@ -71,6 +78,9 @@ func (in installer) status() []terminal.Row {
 	installed, err := in.pc.machine.value(appsKey, "DisplayVersion")
 	if err != nil || installed == "" {
 		installed = "not known"
+	}
+	if in.isUnfinished() {
+		installed += ", but the installation did not get to its end"
 	}
 	service, err := in.pc.service(agentService)
 	if err != nil {
@@ -122,7 +132,15 @@ func (in installer) removeCommand() string { return fmt.Sprintf(`  & "%s" delete
 
 // prepare makes the folder of setup. Only what installs something calls this, and only when nothing speaks against it any
 // more: by this folder, isHere knows that an installation has begun.
-func (in installer) prepare() error { return in.pc.privateDir(in.dir, "") }
+func (in installer) prepare() error { return in.pc.ownDir(in.dir) }
+
+// prepareHome is for the folder on another drive that the last try has used. When it is gone, it stays gone.
+func (in installer) prepareHome(p plan) error {
+	if home := in.home(p); home != in.dir && exists(home) {
+		return in.pc.ownDir(home)
+	}
+	return nil
+}
 
 func (in installer) add(ctx context.Context, o options) error {
 	if o.port != 0 {
@@ -140,25 +158,39 @@ func (in installer) run(ctx context.Context, resume bool) error {
 		}
 	}
 	screen := in.screen
-	screen.Card(product, version, terminal.Row{Text: "Your own server, on this PC."})
-	p := plan{Name: usualName}
-	saved := filepath.Join(in.dir, "plan.json")
+	screen.Card(product, release.Version, terminal.Row{Text: "Your own server, on this PC."})
+	p, hasPlan := plan{Name: usualName}, false
 	if resume {
-		raw, err := os.ReadFile(saved)
-		if err != nil {
-			return err
-		}
-		if err := json.Unmarshal(raw, &p); err != nil {
+		var err error
+		if p, hasPlan, err = in.savedPlan(); err != nil {
 			return err
 		}
 	}
-	facts, drives, exists, err := in.look(ctx, p)
+	facts, drives, isMade, err := in.look(ctx, p)
 	if err != nil {
 		return err
 	}
-	if exists {
-		_ = os.Remove(saved)
+	if isMade && hasPlan && exists(in.key(p, "")) && !exists(in.key(p, addressFile)) {
+		// It was cut off while the machine was made, so nobody has ever used it. See also setup.ClearFailedTry.
+		if err := in.do(ctx, request{Action: "remove", Name: p.Name, Folders: in.homes()}, nil); err != nil {
+			return fmt.Errorf("Could not take away what the last try has left: %w", err)
+		}
+		if facts, drives, isMade, err = in.look(ctx, p); err != nil {
+			return err
+		}
+	}
+	if isMade {
+		_ = os.Remove(in.planFile())
 		return in.goOn(ctx, p)
+	}
+	if resume && !hasPlan && exists(in.key(p, windowsKey)) && !facts.HyperV { // so nobody knows whether the machine is there
+		screen.Say("Hyper-V is off", "Without it, the VPS cannot run. Setup turns it on again. After the restart it goes on where it stopped.")
+		return in.enableHyperV(ctx)
+	}
+	if resume && !hasPlan && exists(in.key(p, windowsKey)) { // the machine was deleted by hand, or a removal was cut off
+		screen.Say("The virtual machine of the last try is gone", "So the installation begins again. If you gave the machine another name in Hyper-V Manager, close this window and give it its old name back.")
+	} else if resume && !hasPlan { // somebody has removed it, and the task was still there
+		return cmp.Or(errors.Join(in.forget(ctx), in.markFinished()), errors.New("There is no installation to go on with. The command add makes a VPS"))
 	}
 	if err := facts.fits(); err != nil {
 		return err
@@ -182,21 +214,81 @@ func (in installer) run(ctx context.Context, resume bool) error {
 			terminal.Row{Name: "Passwords", Text: passwords})
 		screen.Wait("Press Enter to install, or close this window to stop.")
 	}
-	if err := in.prepare(); err != nil {
+	done, err := in.takeOver()
+	if err != nil {
+		return err
+	}
+	defer done()
+	if err := in.begin(ctx, p, facts); err != nil {
 		return err
 	}
 	if !facts.HyperV {
-		raw, err := json.Marshal(p)
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(saved, raw, 0o600); err != nil {
-			return err
-		}
 		return in.enableHyperV(ctx)
 	}
-	_ = os.Remove(saved)
 	return in.install(ctx, p, facts, drive)
+}
+
+// begin comes before the first change of Windows. Whatever stops the installation after this, it can go on, and Windows
+// has it in the list of installed apps, so that it can be removed too.
+func (in installer) begin(ctx context.Context, p plan, f facts) error {
+	if err := in.prepare(); err != nil {
+		return err
+	}
+	if err := in.recordComputer(ctx, f); err != nil {
+		return err
+	}
+	if err := in.savePlan(p); err != nil {
+		return err
+	}
+	if err := in.register(); err != nil {
+		return fmt.Errorf("Could not put VPS Control into the list of installed apps: %w", err)
+	}
+	return in.markUnfinished()
+}
+
+// The plan stays until there is a virtual machine. From then on, its keys say that something is still to do.
+func (in installer) planFile() string { return filepath.Join(in.dir, "plan.json") }
+
+func (in installer) savePlan(p plan) error {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	return replaceFile(in.planFile(), raw)
+}
+
+// savedPlan leaves everything open that is not in the file, and then somebody is asked again.
+func (in installer) savedPlan() (p plan, isThere bool, err error) {
+	raw, err := os.ReadFile(in.planFile())
+	if errors.Is(err, fs.ErrNotExist) {
+		return plan{Name: usualName}, false, nil
+	}
+	if err != nil {
+		return p, false, err
+	}
+	if json.Unmarshal(raw, &p) != nil || p.Name != usualName { // damaged
+		p = plan{Name: usualName}
+	}
+	return p, true, nil
+}
+
+const newFile = ".new" // the end of a file that is not complete yet
+
+// replaceFile leaves the old file or the new one, also when the power goes. Only administrators can read it. It writes into no
+// file that is there already, because that keeps its owner and its rights.
+func replaceFile(path string, content []byte) error {
+	if err := removeFile(path + newFile); err != nil {
+		return err
+	}
+	file, err := os.OpenFile(path+newFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(content)
+	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(path+newFile, path)
 }
 
 const usualServer = "vps"
@@ -269,19 +361,41 @@ func (in installer) look(ctx context.Context, p plan) (f facts, drives []drive, 
 	return f, drives, exists, err
 }
 
-// isUnfinished says that the VPS is there, and that its installation did not get to its end.
-func (in installer) isUnfinished(p plan) bool { return exists(in.key(p, windowsKey)) }
+// unfinished is a value next to our entry in the list of apps, because everybody can read it there.
+const unfinished = "Unfinished"
+
+func (in installer) isUnfinished() bool {
+	isMarked, _ := in.pc.machine.hasValue(appsKey, unfinished)
+	return isMarked || slices.ContainsFunc([]string{in.planFile(), in.key(plan{Name: usualName}, windowsKey)}, func(path string) bool {
+		_, err := os.Lstat(path) // versions before 1.0.0 left only these, and without administrator rights nobody can see them
+		return err == nil
+	})
+}
+
+func (in installer) markUnfinished() error {
+	key, err := in.pc.machine.open(appsKey, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	return key.SetDWordValue(unfinished, 1)
+}
+
+func (in installer) markFinished() error { return in.pc.machine.deleteValue(appsKey, unfinished) }
 
 // goOn is for a computer that has the VPS already.
 func (in installer) goOn(ctx context.Context, p plan) error {
-	if !in.isUnfinished(p) {
-		return errors.New("This PC has a VPS already, and cannot have several yet. To bring its programs up to date, use the command update")
+	if !exists(in.key(p, windowsKey)) {
+		return cmp.Or(in.markFinished(), errors.New("This PC has a VPS already, and cannot have several yet. To bring its programs up to date, use the command update"))
 	}
-	in.screen.Say("This installation did not get to its end", "What do you want to do? Use the arrows, then Enter. To start over, delete the VPS first, with the command delete.")
-	chosen, err := in.screen.Choose([]terminal.Option{{Name: "Continue", Detail: "go on where it stopped"}, {Name: "Nothing", Detail: "leave everything as it is"}})
-	if err != nil || chosen == 1 {
+	if err := in.prepareHome(p); err != nil {
 		return err
 	}
+	done, err := in.takeOver()
+	if err != nil {
+		return err
+	}
+	defer done()
 	if err := in.do(ctx, request{Action: "start", Name: p.Name}, nil); err != nil {
 		return err
 	}
@@ -300,11 +414,17 @@ func newInstaller(screen *terminal.Screen) (installer, error) {
 		return installer{}, err
 	}
 	real, err := newPC()
-	return installer{screen, filepath.Join(files, product), filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"), setup.Script, real}, err
+	in := installer{screen, filepath.Join(files, product), filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"), setup.Script, real}
+	own := folders{machine: real.machine, held: map[string]windows.Handle{}}
+	in.pc.ownDir, in.pc.isOurs, in.pc.letGo = own.own, own.isOurs, own.letGo
+	return in, err
 }
 
-// privateDir gives a directory, and all that comes into it, to administrators and Windows itself only.
-// more adds to who may use it.
+// letGo is for app.do.
+func (in installer) letGo() { in.pc.letGo() }
+
+// privateDir gives a directory, and all that comes into it, to administrators and Windows itself only. It is for a folder in
+// one that only they can change, see folders for the others. more adds to who may use it.
 func privateDir(path, more string) error {
 	acl, err := windows.SecurityDescriptorFromString("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" + more)
 	if err != nil {
@@ -319,67 +439,19 @@ func privateDir(path, more string) error {
 	if err := windows.CreateDirectory(name, &attributes); !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
 		return err
 	}
-	// Everybody may create folders here, so one that somebody else has prepared is not to be trusted.
-	strange := fmt.Errorf("This setup did not make the folder %s. Rename or delete it, then try again", path)
-	handle, isOurs, err := openFolder(path, windows.WRITE_DAC)
+	handle, is, err := openItem(path, windows.WRITE_DAC, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE)
 	if err != nil {
-		return errors.Join(strange, err)
+		return errors.Join(notMadeHere(path), err)
 	}
 	defer windows.CloseHandle(handle)
-	if !isOurs {
-		return strange
+	if !is.isFolder || !is.owner.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
+		return notMadeHere(path)
 	}
 	dacl, _, err := acl.DACL()
 	if err != nil {
 		return err
 	}
 	return windows.SetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
-}
-
-// openFolder also says whether the folder is a real one that administrators made.
-func openFolder(path string, access uint32) (handle windows.Handle, isOurs bool, err error) {
-	name, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return 0, false, err
-	}
-	handle, err = windows.CreateFile(name, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES|access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil,
-		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
-	if err != nil {
-		return 0, false, &os.PathError{Op: "open", Path: path, Err: err}
-	}
-	defer func() {
-		if err != nil {
-			windows.CloseHandle(handle)
-		}
-	}()
-	var info windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
-		return 0, false, err
-	}
-	security, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
-	if err != nil {
-		return 0, false, err
-	}
-	owner, _, err := security.Owner()
-	if err != nil {
-		return 0, false, err
-	}
-	isLink := info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0
-	isFolder := info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
-	return handle, !isLink && isFolder && owner.IsWellKnown(windows.WinBuiltinAdministratorsSid), nil
-}
-
-// isOurs is false for a folder that somebody else has prepared. this is the folder that the answer is about, because there
-// can be another one at that path a moment later.
-func isOurs(path string) (this os.FileInfo, isOurs bool, err error) {
-	handle, isOurs, err := openFolder(path, 0)
-	if err != nil {
-		return nil, false, err
-	}
-	folder := os.NewFile(uintptr(handle), path)
-	defer folder.Close()
-	this, err = folder.Stat()
-	return this, isOurs && err == nil, err
 }
 
 type request struct {
@@ -434,6 +506,7 @@ type facts struct {
 	HyperV         bool   `json:"hyperV"`
 	Cables         int    `json:"cables"`
 	OtherUser      bool   `json:"otherUser"`
+	IsArm          bool   `json:"arm"`
 	IsShared       bool   `json:"-"` // a cable, by a switch of Hyper-V. Known only once that runs
 }
 
@@ -445,6 +518,8 @@ func (in installer) check(ctx context.Context) (facts, error) {
 		return f, err
 	}
 	switch {
+	case f.IsArm: // this program starts there as well, because Windows translates it
+		return f, errors.New("This PC has an ARM processor. Its Hyper-V cannot run this VPS, which needs one from Intel or AMD")
 	case strings.HasPrefix(f.Edition, "Core"):
 		return f, errors.New("Windows Home has no Hyper-V. This needs Windows Pro")
 	case f.OtherUser:
@@ -476,19 +551,9 @@ func (in installer) enableHyperV(ctx context.Context) error {
 	err := steps.Run(enabling, func(step *terminal.Step) error {
 		step.Detail("This is a part of Windows. It takes a few minutes")
 		// A copy, since the downloaded file may be gone after the restart, and other programs could change it there.
-		self, err := os.Executable()
+		program, err := in.placeSetup()
 		if err != nil {
 			return err
-		}
-		program := filepath.Join(in.dir, "vps-setup.exe")
-		if !strings.EqualFold(self, program) {
-			raw, err := os.ReadFile(self)
-			if err != nil {
-				return err
-			}
-			if err := os.WriteFile(program, raw, 0o700); err != nil {
-				return err
-			}
 		}
 		if err := in.do(ctx, request{Action: "enable"}, nil); err != nil {
 			return err
@@ -499,9 +564,9 @@ func (in installer) enableHyperV(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	in.screen.Say("Windows has to restart once", "Save your work first. After you sign in again, this setup goes on by itself.")
+	in.screen.Say("Windows has to restart once", "Save your work first. After you sign in again, this setup goes on by itself. If it does not, type this into a terminal:\n  "+inTerminal)
 	in.screen.Wait("Press Enter to restart now.")
-	if err := exec.Command("shutdown.exe", "/r", "/t", "3").Run(); err != nil {
+	if err := in.pc.restart(); err != nil {
 		return err
 	}
 	time.Sleep(time.Minute)

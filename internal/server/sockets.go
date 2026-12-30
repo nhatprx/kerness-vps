@@ -54,7 +54,7 @@ func (s *shells) done(person string) {
 
 // accept upgrades the request. Accept itself refuses other origins. The context ends when the request is no longer allowed.
 func accept(w http.ResponseWriter, r *http.Request) (*websocket.Conn, context.Context, context.CancelFunc, error) {
-	conn, err := websocket.Accept(w, r, nil)
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{socketProtocol}})
 	if err != nil {
 		return nil, nil, nil, err
 	}

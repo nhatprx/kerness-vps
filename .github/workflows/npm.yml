@@ -1,6 +1,6 @@
 # Publishes the launcher at npm after a change in npm/, with the version in npm/package.json. That is rare: the launcher
 # gets the newest programs by itself. The owner has to approve it in the environment "npm". There is no secret: npm trusts
-# this file in this repository with this environment. The first version comes from the owner's computer, see README.md.
+# this file in this repository with this environment. The first version comes from the owner's computer, see docs/release.md.
 name: npm
 
 on:
@@ -52,7 +52,7 @@ jobs:
           status=$(curl -sS --retry 3 -o "$RUNNER_TEMP/package.json" -w '%{http_code}' https://registry.npmjs.org/@nhatprx%2fvps-controller)
           isNew=false
           case $status in
-            404) echo "::notice::npm only takes the first version from a person. README.md says how" ;;
+            404) echo "::notice::npm only takes the first version from a person. docs/release.md says how" ;;
             200)
               if jq -e --arg version "$version" '.versions[$version]' "$RUNNER_TEMP/package.json" >/dev/null; then
                 echo "::notice::Version $version is at npm already. To publish a change, raise the version in npm/package.json"

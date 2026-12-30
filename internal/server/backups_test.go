@@ -29,6 +29,12 @@ func (f fakeBackups) DeleteSnapshot(_ context.Context, project, snapshot string)
 	return f.record("delete snapshot", project, snapshot)
 }
 func (f fakeBackups) RestoreSnapshot(_ context.Context, project, snapshot, as string) error {
+	if f.saveFails != nil {
+		if f.appears != "" {
+			f.moreProjects = append(f.moreProjects, f.appears)
+		}
+		return f.saveFails
+	}
 	return f.record("restore snapshot", project, snapshot, as)
 }
 func (f fakeBackups) RestoreCopy(_ context.Context, project, id, as string) error {

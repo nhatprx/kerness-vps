@@ -43,9 +43,37 @@ test('without Node it cannot be turned on, and says when it is tried again', asy
   expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull()
 })
 
-test('a version without Agent Pool offers nothing', async () => {
-  await poolPage({ condition: 'missing' }, {}, /comes without Agent Pool/)
-  expect(screen.queryAllByRole('button')).toEqual([])
+test('a version without Agent Pool still removes what an earlier one left', async () => {
+  const sent = await poolPage({ condition: 'missing' }, { 'DELETE /pool/domains/agents.example.com': { ok: true }, 'POST /pool/off': { ok: true }, 'POST /pool/erase': { ok: true } }, /comes without Agent Pool/)
+  expect(screen.queryByRole('button', { name: /Turn|log|Share/ })).toBeNull()
+  click('Remove this domain')
+  expect(await status()).toBe('agents.example.com is removed')
+  click('Delete everything')
+  type('Type "delete" to confirm', 'delete')
+  click('Delete', await dialog('Delete everything in Agent Pool?'))
+  await waitFor(() => expect(noDialog()).toBeNull())
+  expect(sent().map(({ method, path }) => `${method} ${path}`)).toEqual(['DELETE /pool/domains/agents.example.com', 'POST /pool/off', 'POST /pool/erase'])
+})
+
+test('the page in the frame can do its work, but not lead the dashboard away', async () => {
+  await poolPage()
+  const may = (await screen.findByTitle('Agent Pool')).getAttribute('sandbox')!.split(' ')
+  expect(may).toEqual(expect.arrayContaining(['allow-scripts', 'allow-same-origin', 'allow-popups', 'allow-popups-to-escape-sandbox']))
+  expect(may.filter(one => one.includes('top-navigation'))).toEqual([])
+})
+
+test('without a secure context it has only a tab of its own, because the browser would not keep a frame apart', async () => {
+  vi.stubGlobal('isSecureContext', false)
+  const tab = { opener: window as unknown, close: vi.fn(), location: { replace: vi.fn() } }
+  vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window)
+  const sent = open(<PoolPage />, { 'GET /pool': pool, 'POST /pool/open': { url: 'http://10.213.77.1:8788/?pass=one' } })
+  await screen.findByText(/^Click Open in a new tab to see and change your accounts\./)
+  expect(screen.queryByTitle('Agent Pool')).toBeNull()
+  expect(sent()).toEqual([]) // no pass is made that nobody uses
+  click('Open in a new tab')
+  await waitFor(() => expect(tab.location.replace.mock.calls).toEqual([['http://10.213.77.1:8788/?pass=one']]))
+  expect(tab.opener).toBeNull()
+  await waitFor(() => expect(button('Open in a new tab').disabled).toBe(false))
 })
 
 test('one that does not start shows its log, and can be turned off', async () => {
@@ -58,10 +86,10 @@ test('one that does not start shows its log, and can be turned off', async () =>
 })
 
 test.for([
-  [{ accounts: 0 }, 'There is no account yet. Click Add account below.'],
+  [{ accounts: 0 }, 'There is no account yet. Click Add account in Agent Pool.'],
   [{ accounts: 1 }, '1 account, ready for your devices. Share says how they connect.'],
-  [{ accounts: 1, proxy: false }, '1 account, but the proxy is off, so no device can use it. Start it below.'],
-  [{ accounts: 2, proxy: false }, '2 accounts, but the proxy is off, so no device can use them. Start it below.'],
+  [{ accounts: 1, proxy: false }, '1 account, but the proxy is off, so no device can use it. Start it in Agent Pool.'],
+  [{ accounts: 2, proxy: false }, '2 accounts, but the proxy is off, so no device can use them. Start it in Agent Pool.'],
 ] as const)('says how it is: %o', async ([state, text]) => {
   await poolPage(state, {}, new RegExp(`^${text.replaceAll('.', '\\.')}$`))
 })

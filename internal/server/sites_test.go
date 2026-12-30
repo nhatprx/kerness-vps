@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -56,10 +57,15 @@ func TestSites(t *testing.T) {
 
 func TestPreviewNeedsAPass(t *testing.T) {
 	f := newLoggedInServer(t)
-	session := f.client.Jar.Cookies(f.request("GET", "/", "").URL)[0]
+	session := f.cookie()
 	send := func(h http.Handler, host, path string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("GET", path, nil)
+		method := "GET"
+		if strings.HasPrefix(path, "/api/") && strings.HasSuffix(path, "/open") {
+			method = "POST"
+		}
+		r := httptest.NewRequest(method, path, nil)
 		r.Host = host
+		r.Header.Set(keyHeader, f.key)
 		for _, c := range cookies {
 			r.AddCookie(c)
 		}
@@ -74,15 +80,28 @@ func TestPreviewNeedsAPass(t *testing.T) {
 	if w := send(f.handler, f.network.host, "/api/sites/blog/open", session); w.Code != 400 {
 		t.Errorf("at an address that shares its cookies with the sites = %d", w.Code)
 	}
-	w := send(f.handler, tunnel.LocalHost, "/api/sites/blog/open", session)
-	link, err := url.Parse(w.Header().Get("Location"))
-	if err != nil || w.Code != 303 || link.Host != blog {
-		t.Fatalf("%d, %v, %v", w.Code, link, err)
+	open := func() *url.URL {
+		t.Helper()
+		w := send(f.handler, tunnel.LocalHost, "/api/sites/blog/open", session)
+		var got struct{ URL string }
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != 200 {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		link, err := url.Parse(got.URL)
+		if err != nil || link.Host != blog {
+			t.Fatalf("%v, %v", link, err)
+		}
+		return link
 	}
+	f.expect(404, "GET", "/api/sites/blog/open", "") // an address that anybody could have the browser open
+	if w := send(f.handler, tunnel.LocalHost, "/api/sites/none/open", session); w.Code != 400 {
+		t.Errorf("an unknown site = %d", w.Code)
+	}
+	link := open()
 	if w := send(f.sites.Previews, shop, link.RequestURI()); w.Code != 401 {
 		t.Errorf("the link opens another site: %d", w.Code)
 	}
-	w = send(f.sites.Previews, blog, link.RequestURI())
+	w := send(f.sites.Previews, blog, link.RequestURI())
 	if w.Code != 303 || w.Header().Get("Location") != "/" || len(w.Result().Cookies()) != 1 {
 		t.Fatalf("%d, %v", w.Code, w.Header())
 	}
@@ -90,8 +109,7 @@ func TestPreviewNeedsAPass(t *testing.T) {
 	if !cookie.HttpOnly || cookie.Domain != "" || cookie.Value == session.Value || cookie.Value == link.Query().Get("pass") {
 		t.Errorf("cookie %v", cookie)
 	}
-	asPass := &http.Cookie{Name: previewCookie, Value: send(f.handler, tunnel.LocalHost, "/api/sites/blog/open", session).Header().Get("Location")}
-	asPass.Value = asPass.Value[strings.Index(asPass.Value, "=")+1:]
+	asPass := &http.Cookie{Name: previewCookie, Value: open().Query().Get("pass")}
 	for name, tc := range map[string]struct {
 		host, path string
 		cookie     *http.Cookie

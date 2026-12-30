@@ -1,5 +1,5 @@
 import { KeyRound, LogOut } from 'lucide-react'
-import { api, type ApiError } from '../lib.ts'
+import { api, KEY, remember, type ApiError } from '../lib.ts'
 import type { Me } from '../types.ts'
 import { DotStatus, type Tone } from '../ui/Status.tsx'
 import { ThemeSwitch } from '../ui/ThemeSwitch.tsx'
@@ -15,9 +15,10 @@ const quiet = 'text-text-secondary hover:bg-hover hover:text-text'
 export function Sidebar({ me, vpsName, status, page, hasPool, newVersion, onNavigate, onChangePassword, onSignOut }: Props) {
   const toast = useToast()
   const signOut = () => {
-    void api('/logout', 'POST').then(onSignOut, ({ status, message }: ApiError) => {
+    const leave = () => { remember(KEY, null); onSignOut() }
+    void api('/logout', 'POST').then(leave, ({ status, message }: ApiError) => {
       // The session may still work, so the page must not look as if it had ended.
-      if (status === 401) onSignOut()
+      if (status === 401) leave()
       else toast(`Could not sign out. ${message}`, true)
     })
   }

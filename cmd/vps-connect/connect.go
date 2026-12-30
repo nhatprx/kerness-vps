@@ -64,9 +64,6 @@ func connect(ctx context.Context, keyFile string, ready func(), look *lookout) e
 	srv := &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
 	defer srv.Close()
 	served := make(chan error, len(listeners))
-	for _, listener := range listeners {
-		go func() { served <- srv.Serve(listener) }()
-	}
 	for _, f := range tunnel.Forwards {
 		listeners, err := listen(f.Local)
 		if err != nil {
@@ -77,6 +74,10 @@ func connect(ctx context.Context, keyFile string, ready func(), look *lookout) e
 		for _, listener := range listeners {
 			go forward(ctx, listener, conn, f)
 		}
+	}
+	// Last, so that the other ports are open for whoever sees the dashboard.
+	for _, listener := range listeners {
+		go func() { served <- srv.Serve(listener) }()
 	}
 	log.Printf("Connected to the VPS through %s", conn.Endpoint)
 	ready()
@@ -212,7 +213,11 @@ func background(ctx context.Context, keyFile string) error {
 // foreground reconnects too, but not when it never had a connection: then the person at the window has to do something.
 func foreground(ctx context.Context, keyFile string, ready func()) error {
 	connected, look := false, &lookout{}
-	err := connect(ctx, keyFile, func() { connected = true; ready() }, look)
+	begin := func() error { return connect(ctx, keyFile, func() { connected = true; ready() }, look) }
+	err := begin()
+	if errors.Is(err, tunnel.ErrNoAnswer) && ctx.Err() == nil {
+		err = begin() // the VPS ignores a device that calls twice at the same moment, such as right after a connection has ended
+	}
 	if err == nil || !connected {
 		return err
 	}

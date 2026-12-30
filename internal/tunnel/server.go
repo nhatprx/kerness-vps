@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"golang.zx2c4.com/wireguard/device"
+	"golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/tun/netstack"
+	"gvisor.dev/gvisor/pkg/tcpip"
 
 	"vps-control/internal/accounts"
 )
@@ -33,7 +35,7 @@ const (
 // Server is the VPS side of the tunnel.
 type Server struct {
 	device *device.Device
-	stack  *netstack.Net
+	card   *card
 
 	mu    sync.Mutex
 	state *State
@@ -56,11 +58,15 @@ func Listen(state *State, port int) (*Server, error) {
 	for _, p := range state.Peers {
 		settings.WriteString(p.allow())
 	}
-	dev, stack, err := start(ServerIP, settings.String())
+	card, err := newCard()
 	if err != nil {
 		return nil, err
 	}
-	return &Server{device: dev, stack: stack, state: state}, nil
+	dev, err := turnOn(card, settings.String())
+	if err != nil {
+		return nil, err
+	}
+	return &Server{device: dev, card: card, state: state}, nil
 }
 
 // allow lets a peer in, and only from its own address: WireGuard drops packets that claim another one.
@@ -68,17 +74,23 @@ func (p peer) allow() string {
 	return fmt.Sprintf("public_key=%s\nallowed_ip=%s/32\n", p.PublicKey.hex(), p.IP)
 }
 
+// start is for a device. The VPS has a card of its own.
 func start(ip netip.Addr, settings string) (*device.Device, *netstack.Net, error) {
 	tun, stack, err := netstack.CreateNetTUN([]netip.Addr{ip}, nil, mtu)
 	if err != nil {
 		return nil, nil, err
 	}
-	dev := device.NewDevice(tun, newBind(), device.NewLogger(device.LogLevelError, "WireGuard: "))
+	dev, err := turnOn(tun, settings)
+	return dev, stack, err
+}
+
+func turnOn(card tun.Device, settings string) (*device.Device, error) {
+	dev := device.NewDevice(card, newBind(), device.NewLogger(device.LogLevelError, "WireGuard: "))
 	if err := errors.Join(dev.IpcSet(settings), dev.Up()); err != nil {
 		dev.Close()
-		return nil, nil, fmt.Errorf("Could not start WireGuard: %w", err)
+		return nil, fmt.Errorf("Could not start WireGuard: %w", err)
 	}
-	return dev, stack, nil
+	return dev, nil
 }
 
 func (s *Server) Host() string { return ServerIP.String() }
@@ -86,26 +98,26 @@ func (s *Server) Close()       { s.device.Close() }
 
 // HTTP accepts connections that arrive through the tunnel. No socket is opened on the VPS itself.
 func (s *Server) HTTP() (net.Listener, error) {
-	return s.stack.ListenTCP(&net.TCPAddr{Port: httpPort})
+	return s.card.listen(httpPort)
 }
 
 // Pool and PoolAPI are HTTP for Agent Pool.
 func (s *Server) Pool() (net.Listener, error) {
-	return s.stack.ListenTCP(&net.TCPAddr{Port: PoolPort})
+	return s.card.listen(PoolPort)
 }
 func (s *Server) PoolAPI() (net.Listener, error) {
-	return s.stack.ListenTCP(&net.TCPAddr{Port: poolAPIPort})
+	return s.card.listen(poolAPIPort)
 }
 
 // Sites is HTTP for the static sites, as their owner sees them before they have a domain.
 func (s *Server) Sites() (net.Listener, error) {
-	return s.stack.ListenTCP(&net.TCPAddr{Port: sitesPort})
+	return s.card.listen(sitesPort)
 }
 
 // ServeSSH passes connections to port 22 on to the SSH server of the VPS, so that SSH needs no open port either.
 // The SSH server still asks for its own key. Only the owner's devices get there.
 func (s *Server) ServeSSH(sshServer string) error {
-	listener, err := s.stack.ListenTCP(&net.TCPAddr{Port: sshPort})
+	listener, err := s.card.listen(sshPort)
 	if err != nil {
 		return err
 	}
@@ -140,7 +152,7 @@ func (s *Server) isOwners(conn net.Conn) bool {
 
 // Answers checks that the dashboard replies to a request through the tunnel's own network. What it says does not matter.
 func (s *Server) Answers(ctx context.Context) error {
-	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialContext: s.stack.DialContext}}
+	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialContext: s.card.dial}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+s.Host()+"/", nil)
 	if err != nil {
 		return err
@@ -251,7 +263,9 @@ func (s *Server) remove(name string) error {
 		s.state.Peers = before // still in the list, so that the owner can try again
 		return err
 	}
-	return s.device.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", before[i].PublicKey.hex()))
+	err := s.device.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", before[i].PublicKey.hex()))
+	s.card.forget(tcpip.AddrFrom4(before[i].IP.As4()))
+	return err
 }
 
 func (s *Server) Devices(_ context.Context, remoteAddr string) ([]Device, error) {

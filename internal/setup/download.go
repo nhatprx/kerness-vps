@@ -119,7 +119,8 @@ func fetch(ctx context.Context, url, path string, progress func(done, total int6
 		return err
 	}
 	defer res.Body.Close()
-	file, err := os.Create(path)
+	_ = os.Remove(path) // a file that is there already would keep its owner and its rights
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o666)
 	if err != nil {
 		return err
 	}

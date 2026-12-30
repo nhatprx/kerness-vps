@@ -53,7 +53,7 @@ const domains: DomainState = {
 }
 export const cloudflare: CloudflareState = {
   kind: 'oauth', canSignIn: true, ownClient: '', since: NOW, error: null,
-  zones: [{ name: 'example.com', account: 'Nhat', status: 'active' }, { name: 'example.org', account: 'Nhat', status: 'active' }, { name: 'new.example', account: 'Work', status: 'pending' }],
+  zones: [{ name: 'example.com', account: 'Home', status: 'active' }, { name: 'example.org', account: 'Home', status: 'active' }, { name: 'new.example', account: 'Work', status: 'pending' }],
   tokenPage: 'https://dash.cloudflare.com/?to=/:account/api-tokens&name=VPS%20Control', userTokenPage: 'https://dash.cloudflare.com/profile/api-tokens?name=VPS%20Control',
 }
 /** Before the owner connected it, and while there is no OAuth client. */
@@ -105,7 +105,7 @@ const people: Person[] = [
 const devices: Device[] = [
   { name: 'laptop', person: 'admin', ip: '10.213.77.2', agent: false, current: true, online: true, lastSeen: NOW, createdAt: NOW },
   { name: 'phone', person: 'minh', ip: '10.213.77.3', agent: false, current: false, online: false, lastSeen: null, createdAt: NOW },
-  { name: 'windows', person: '', ip: '10.213.77.4', agent: true, current: false, online: true, lastSeen: NOW, createdAt: NOW },
+  { name: 'windows-agent', person: '', ip: '10.213.77.4', agent: true, current: false, online: true, lastSeen: NOW, createdAt: NOW },
 ]
 const containers: Container[] = [
   { id: 'c1', name: 'cache', image: 'redis:8', state: 'running', status: 'Up 2 hours', ports: '6379/tcp', cpu: '0.5%', mem: '10MiB / 8GiB' },

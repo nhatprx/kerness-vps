@@ -1,4 +1,4 @@
-import { act, download, expect, open, PASSWORD, shot, statusOf, test } from './fixtures.ts'
+import { act, download, expect, keyOf, open, PASSWORD, shot, statusOf, test } from './fixtures.ts'
 
 test('a wrong password is refused and the right one opens the dashboard', async ({ page }) => {
   await page.goto('/')
@@ -20,13 +20,16 @@ test('a wrong password is refused and the right one opens the dashboard', async 
   await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
 })
 
-test('signing out ends the session, also for a copy of its cookie', async ({ owner }) => {
-  const cookies = await owner.context().cookies()
+test('signing out ends the session, also for a copy of its cookie and key', async ({ owner }) => {
+  const cookies = await owner.context().cookies(), key = await keyOf(owner)
+  expect(key).not.toBe('')
   await owner.getByRole('button', { name: 'Sign out' }).click()
   await expect(owner.getByRole('heading', { name: 'Sign in' })).toBeVisible()
   await owner.reload()
   await expect(owner.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  expect(await keyOf(owner)).toBe('')
   await owner.context().addCookies(cookies)
+  await owner.evaluate(key => localStorage.setItem('vps-key', key), key)
   expect(await statusOf(owner, 'GET', 'me')).toBe(401)
 })
 

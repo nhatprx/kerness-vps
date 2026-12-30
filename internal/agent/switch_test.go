@@ -11,7 +11,7 @@ import (
 func TestJoinHomeNetworkWithACable(t *testing.T) {
 	shell, err := exec.LookPath("pwsh")
 	if err != nil {
-		t.Skip("needs PowerShell; see README")
+		t.Skip("needs PowerShell; see CONTRIBUTING.md")
 	}
 	modules, err := filepath.Abs("testdata")
 	if err != nil {

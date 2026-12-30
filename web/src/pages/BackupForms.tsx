@@ -26,7 +26,7 @@ export function ScheduleModal({ current, onSaved, onClose }: ScheduleProps) {
   }
   return (
     <Modal title="Schedule" size="medium" submitLabel="Save" isPending={isPending} onSubmit={save} onClose={onClose}>
-      <SettingRow label="Every day at" hint={`In your time zone, ${zone}. Choose a quiet hour in which the PC is on.`} type="time" required value={time} onChange={setTime} />
+      <SettingRow label="Every day at" hint={`In your time zone, ${zone}. Choose a quiet hour in which the host computer is on.`} type="time" required value={time} onChange={setTime} />
       <SettingRow label="Keep snapshots for" hint="More days need more space on the VPS. A snapshot only takes the space of what has changed since." unit="days" type="number" required min={1} max={90} value={snapshotDays} onChange={setSnapshotDays} />
       <SettingRow label="Keep outside copies for" hint="The last copy of each project and of Agent Pool always stays, also after you delete them." unit="days" type="number" required min={1} max={3650} value={copyDays} onChange={setCopyDays} />
       <SettingRow label="Limit the upload to" hint="In Mbit/s, so that the internet at home does not get slow. 0 is no limit." type="number" required min={0} max={10000} value={uploadMbit} onChange={setUploadMbit} />
@@ -89,7 +89,7 @@ export function PasswordModal({ password, isConfirmed, onSaved, onClose }: Passw
   const { isPending, run } = useAction()
   const close = useWhileShown(onClose)
   const copy = useCopy()
-  const url = useMemo(() => URL.createObjectURL(new Blob([`Password for the backups of my VPS\n\n${password}\n\nWithout it, the backups cannot be read. Do not keep it on the VPS or its PC.\n`], { type: 'text/plain' })), [password])
+  const url = useMemo(() => URL.createObjectURL(new Blob([`Password for the backups of my VPS\n\n${password}\n\nWithout it, the backups cannot be read. Do not keep it only on the VPS or the host computer.\n`], { type: 'text/plain' })), [password])
   useEffect(() => () => URL.revokeObjectURL(url), [url])
   const confirm = async () => {
     if (!await run(() => api('/backups/place/confirm', 'POST', { password: typed }), 'Set up. The first copy starts soon.')) return
@@ -111,8 +111,8 @@ export function PasswordModal({ password, isConfirmed, onSaved, onClose }: Passw
         {!isConfirmed && <Button look="primary" onClick={() => setIsAsking(true)}>I have saved it</Button>}
       </>}>
       <p className="rounded-control border border-line bg-page p-3 text-center font-mono text-small text-text">{password}</p>
-      <Notice tone="warning">Without this password the copies are worthless after this PC dies. Nobody can recover it, neither the service nor this program.</Notice>
-      <p>Keep it in a password manager or on paper. Do not keep it only on this PC.</p>
+      <Notice tone="warning">Without this password the copies are worthless after the host computer dies. Nobody can recover it, neither the service nor this program.</Notice>
+      <p>Keep it in a password manager or on paper. Do not keep it only on the VPS or the host computer.</p>
     </Modal>
   )
 }

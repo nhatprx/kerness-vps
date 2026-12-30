@@ -192,7 +192,9 @@ func call(t testing.TB, to string) net.Conn {
 // ask says something, once, and returns the answer.
 func ask(c net.Conn, text string) string {
 	_ = c.SetDeadline(time.Now().Add(2 * time.Second))
-	c.Write([]byte(text))
+	if _, err := c.Write([]byte(text)); err != nil {
+		return err.Error()
+	}
 	b := make([]byte, 65536)
 	n, err := c.Read(b)
 	if err != nil {
@@ -750,6 +752,8 @@ func TestSound(t *testing.T) {
 	ping, tooBig, noPort := "\x08\x00\x00\x00\x00\x00\x00\x00", "\x03\x04\x00\x00\x00\x00\x00\x01", "\x03\x03\x00\x00\x00\x00\x00\x00"
 	arp := macs + "\x08\x06" + strings.Repeat("a", 46)
 	full := macs + "\x08\x00E\x00\x05\xdc" + strings.Repeat("a", mtu-4)
+	// The header of TCP says how long it is: 5 times 4 bytes, or more with options.
+	tcp := func(words string) string { return strings.Repeat("\x00", 12) + words + strings.Repeat("\x00", 11) }
 	options := strings.Replace(packet("\x01", "\x00\x00", "\x00\x00\x00\x00"+tooBig), "\x08\x00E", "\x08\x00F", 1)
 	for _, test := range []struct{ name, frame, want string }{
 		{"nothing", "", ""},
@@ -765,6 +769,11 @@ func TestSound(t *testing.T) {
 		{"the same in a first fragment", packet("\x01", "\x20\x00", tooBig), ""},
 		{"the same in a later fragment", packet("\x01", "\x00\x01", tooBig), ""},
 		{"a fragment of UDP", packet("\x11", "\x20\x00", tooBig), packet("\x11", "\x20\x00", tooBig)},
+		{"a first fragment of TCP", packet("\x06", "\x20\x00", tcp("\x50")), packet("\x06", "\x20\x00", tcp("\x50"))},
+		{"a header of TCP in pieces", packet("\x06", "\x20\x00", tcp("\x50")[:16]), ""},
+		{"options of TCP in pieces", packet("\x06", "\x20\x00", tcp("\x70")), ""},
+		{"a later fragment of TCP", packet("\x06", "\x20\x02", tcp("\x70")), packet("\x06", "\x20\x02", tcp("\x70"))},
+		{"TCP that is too short, and whole", packet("\x06", "\x00\x00", "data"), packet("\x06", "\x00\x00", "data")},
 	} {
 		if got := string(sound([]byte(test.frame))); got != test.want {
 			t.Errorf("%s: %q", test.name, got)

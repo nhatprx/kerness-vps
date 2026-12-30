@@ -23,6 +23,7 @@ Whole folders are copied, and what a server has no use for is switched off with 
 | `src/server/hosted.mjs` (new), `environment.mjs` | `AP_HOSTED`, the two sockets, which routes are allowed, and keeping the proxy on |
 | `src/server/server.mjs`, `http-server.mjs` | The page on its socket, no route that is switched off, `hosted.mjs` looks after the proxy |
 | `src/server/{remote,remote-gateway}.mjs`, `api/remote.mjs` | The way in for devices is a socket that is always there and takes only their keys. `POST /api/remote/address` says the name it has |
+| `engine/src/model-requests.js` (new), `src/server/{gateway-headers,remote-gateway}.mjs`, `engine/src/{server,mitm,classification-path}.js` | The key of a device is only for requests to a model. **The original needs this too** |
 | `src/server/remote-devices.mjs` | The proxy is told of a change with the pool's key. **The original needs this too**, as soon as `proxy.trustLoopback` is false |
 | `src/server/{pool-config,config-edit}.mjs` | `proxy.trustLoopback` is false at every start, so programs on the server need a key as well |
 | `src/server/own-port.mjs`, `engine/src/own-server.js` (new), `src/server/{proxy-status,overview,remote-devices,remote-gateway,telegram-service,engine}.mjs`, `engine/src/index.js` | Keys and requests go to the port of the proxy only while the user of the service holds it, as any other user of a server can take it |
@@ -36,6 +37,7 @@ Whole folders are copied, and what a server has no use for is switched off with 
 | `src/ui/js/base/toast.mjs` | Copying also works on `http://`, where a browser has no clipboard to give |
 | `test/{shutdown,telegram-tabs,ui-theme,api-run}.test.mjs` | Without the cases that read a file that is left out, and the words above |
 | `test/{open-chats,telegram-wrapper,telegram-tabs}.test.mjs` | They wait long enough for what they look at, also on a busy computer |
+| `test/model-requests.test.mjs` (new), `test/{proxy-*,remote-*}.test.mjs`, `test/support/{remote-world,tunnel}.mjs` | What such a key gets and does not get. What only the key of the pool may do is tried with that one |
 | `test/hosted-*.test.mjs`, `test/support/{hosted-world,five-minutes,other-user}.mjs` (new) | How it behaves with `AP_HOSTED=1` |
 
 ## Bring changes over

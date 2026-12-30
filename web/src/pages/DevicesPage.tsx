@@ -13,6 +13,9 @@ import { useToast } from '../ui/toast.tsx'
 import { useAction, useWhileShown } from '../ui/useAction.ts'
 import { CloudflareNotice, DomainField, hostOf, useCloudflare, useSetDomain } from './DomainParts.tsx'
 
+/** The agent has a name inside the VPS that says nothing to people. */
+const nameOf = ({ name, agent }: Device) => (agent ? 'Host computer' : name)
+
 export interface NewKey { name: string; file: string }
 
 export function DevicesPage() {
@@ -23,11 +26,11 @@ export function DevicesPage() {
   const [created, setCreated] = useState<NewKey | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const toast = useToast()
-  const askRemove = ({ name, agent }: Device) => setConfirmation({
-    title: `Delete ${name}?`, button: 'Delete', isDanger: true, typeName: name,
-    text: agent ? 'The dashboard can no longer change the resources of the VPS, until you create a new key file on the Host page.'
+  const askRemove = (device: Device) => setConfirmation({
+    title: `Delete ${nameOf(device)}?`, button: 'Delete', isDanger: true, typeName: nameOf(device),
+    text: device.agent ? 'The dashboard can no longer change the resources of the VPS, until you create a new key file on the Host page.'
       : 'This device loses its connection right away, and its key file stops working.',
-    action: async () => { await api(`/devices/${name}`, 'DELETE'); toast(`Deleted ${name}`); await reload() },
+    action: async () => { await api(`/devices/${device.name}`, 'DELETE'); toast(`Deleted ${nameOf(device)}`); await reload() },
   })
   return (
     <>
@@ -40,10 +43,10 @@ export function DevicesPage() {
         </div>
       </div>
       {(!data || error) && <Loading error={error} />}
-      {data && <Table label="Devices" items={data} idOf={({ name }) => name} nameOf={({ name }) => name} empty="No devices yet."
+      {data && <Table label="Devices" items={data} idOf={({ name }) => name} nameOf={nameOf} empty="No devices yet."
         actionsOf={device => (device.current ? [] : [{ name: 'Delete', onSelect: () => askRemove(device) }])}
         columns={[
-          { name: 'Device', show: ({ name, agent, current, ip }) => <TwoLines main={name} sub={agent ? `Windows computer that runs the VPS · ${ip}` : current ? `This device · ${ip}` : ip} /> },
+          { name: 'Device', show: device => <TwoLines main={nameOf(device)} sub={device.agent ? `Runs the VPS · ${device.ip}` : device.current ? `This device · ${device.ip}` : device.ip} /> },
           { name: 'Person', width: 'w-32', show: ({ person, agent }) => person || (agent ? '–' : 'Removed') },
           { name: 'Status', width: 'w-36', show: ({ online, lastSeen }) => <Status tone={online ? 'success' : 'neutral'}>{online ? 'Connected' : lastSeen ? 'Offline' : 'Never connected'}</Status> },
           { name: 'Last connected', width: 'w-44', isNumber: true, show: ({ lastSeen }) => (lastSeen ? dateTime(lastSeen) : '–') },
@@ -90,7 +93,12 @@ function EditAddress({ onClose }: { onClose: () => void }) {
   const [endpoint, setEndpoint] = useState('')
   const { isPending, run } = useAction()
   const close = useWhileShown(onClose)
-  useEffect(() => { void run(async () => setEndpoint((await api<{ endpoint: string }>('/endpoint')).endpoint)) }, [])
+  useEffect(() => {
+    void run(async () => {
+      const now = (await api<{ endpoint: string }>('/endpoint')).endpoint
+      setEndpoint(typed => typed || now) // the person may have been faster
+    })
+  }, [])
   const save = () => run(async () => { await api('/endpoint', 'PUT', { endpoint }); close() })
   return (
     <Modal title="VPS address" submitLabel="Save" isPending={isPending} onSubmit={save} onClose={onClose}>
@@ -108,8 +116,9 @@ function FollowAddress({ onClose }: { onClose: () => void }) {
   const { isPending: isSaving, set, question, answer } = useSetDomain()
   const close = useWhileShown(onClose)
   const host = hostOf(name)
-  // Save waits for this, because the name is empty until then, and saving that would turn it off.
-  useEffect(() => { void run(async () => { const now = await api<DynDNS>('/dyndns'); setState(now); setName(now.name) }) }, [])
+  // Save waits for this, because the name is empty until then, and saving that would turn it off. What somebody has typed
+  // meanwhile stays, for the same reason.
+  useEffect(() => { void run(async () => { const now = await api<DynDNS>('/dyndns'); setState(now); setName(typed => typed || now.name) }) }, [])
   const save = () => set({ name: host, path: '/dyndns', body: { name: host }, success: host ? 'Auto-update IP is on' : 'Auto-update IP is off', then: close })
   if (question) return <ConfirmModal confirmation={question} onClose={answer} />
   // What is on can be turned off without Cloudflare.

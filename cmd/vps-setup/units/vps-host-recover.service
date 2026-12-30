@@ -1,0 +1,11 @@
+# Puts back what an update left behind that was cut off, for example by a power cut. It waits for nothing and nothing waits for
+# it, because it may restart VPS Agent.
+[Unit]
+Description=Repairs an update of VPS Control that was cut off
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/vps-host/vps-setup service
+
+[Install]
+WantedBy=multi-user.target

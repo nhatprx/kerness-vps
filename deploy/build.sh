@@ -80,11 +80,6 @@ for system in windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 d
   file=vps-setup-$os-$arch$end
   [ $system != windows/arm64 ] || continue # nobody could try Hyper-V there
   wanted "$file" || continue
-  # For Windows it must always work, so there the build itself says what is wrong.
-  if [ "$os" != windows ] && ! GOOS=$os GOARCH=$arch go list ./cmd/vps-setup ./cmd/vps-agent >/dev/null 2>&1; then
-    echo "There is no vps-setup for $system yet."
-    continue
-  fi
   # The installer has the VPS and the programs for this computer in it.
   vps "$arch"
   clean

@@ -54,6 +54,7 @@ func (f *fixture) routes() []sample {
 // as returns the same server seen by another person, whose connections come from their own device.
 func (f *fixture) as(caller tunnel.Caller) *fixture {
 	other := *f
+	other.key = ""
 	transport := f.client.Transport.(*http.Transport).Clone()
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		conn, err := new(net.Dialer).DialContext(ctx, network, address)
@@ -111,16 +112,76 @@ func TestEveryRouteNeedsASession(t *testing.T) {
 			t.Errorf("websocket %s: err = %v, want a 401", path, err)
 		}
 	}
-	req := f.request("GET", "/api/snapshot", "")
-	req.AddCookie(&http.Cookie{Name: cookieName, Value: "forged"})
-	if res, _ := f.send(req); res.StatusCode != 401 {
-		t.Errorf("forged cookie = %d, want 401", res.StatusCode)
-	}
 	if got := f.machine.recorded(); len(got) != 0 {
 		t.Errorf("actions ran without a session: %q", got)
 	}
 	if got := f.expect(200, "GET", "/", ""); got != "the page" {
 		t.Errorf("the login page is not public: %q", got)
+	}
+}
+
+// The cookie goes to every port of localhost, so it is worth nothing without the key, and the key nothing without it.
+func TestEveryRouteNeedsTheCookieAndItsKey(t *testing.T) {
+	f := newLoggedInServer(t)
+	mine := f.key
+	f.expect(200, "POST", "/api/login", loginBody(password)) // a second session, on the same device
+	cookie, other := f.cookie(), mine
+	f.client.Jar = nil
+	send := func(r sample, cookie, key string) int {
+		t.Helper()
+		if strings.HasPrefix(r.path, "/ws/") {
+			opt := &websocket.DialOptions{HTTPClient: f.client, HTTPHeader: http.Header{"Origin": {f.url}, "Cookie": {cookieName + "=" + cookie}, keyHeader: {key}}, Subprotocols: []string{socketProtocol, keyProtocol + key}}
+			conn, res, err := websocket.Dial(t.Context(), f.url+r.path, opt)
+			if err == nil {
+				if conn.Subprotocol() != socketProtocol {
+					t.Errorf("%s: the server chose %q", r.pattern, conn.Subprotocol())
+				}
+				conn.CloseNow()
+				return 101
+			}
+			return res.StatusCode
+		}
+		req := f.request(r.method, r.path, "{}")
+		req.Header.Set(keyHeader, key)
+		if key == "" {
+			req.Header.Del(keyHeader)
+		}
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: cookieName, Value: cookie})
+		}
+		res, _ := f.send(req)
+		return res.StatusCode
+	}
+	routes := f.routes()
+	if len(routes) < 80 || !slices.ContainsFunc(routes, func(r sample) bool { return strings.HasPrefix(r.path, "/ws/") }) {
+		t.Fatalf("only %d routes", len(routes))
+	}
+	for _, r := range append(routes, sample{"no such route", "GET", "/api/no-such-route"}) {
+		for name, with := range map[string][2]string{
+			"no key": {cookie.Value, ""}, "no cookie": {"", f.key}, "key of another session": {cookie.Value, other},
+			"forged cookie": {"forged", f.key}, "forged key": {cookie.Value, "forged"}, "the cookie as key": {cookie.Value, cookie.Value}, "the key as cookie": {f.key, f.key},
+			"two unknown": {"forged", ""},
+		} {
+			if got := send(r, with[0], with[1]); got != 401 {
+				t.Errorf("%s with %s = %d, want 401", r.pattern, name, got)
+			}
+		}
+	}
+	if got := f.machine.recorded(); len(got) != 0 {
+		t.Errorf("actions ran: %q", got)
+	}
+	for _, r := range routes { // the last one signs out
+		if got := send(r, cookie.Value, f.key); got == 401 || got == 403 {
+			t.Errorf("%s with both = %d", r.pattern, got)
+		}
+	}
+	// Neither place stands in for the other: a page sets no header for a socket, and a request has no protocols.
+	f = newLoggedInServer(t)
+	req := f.request("GET", "/api/me", "")
+	req.Header.Del(keyHeader)
+	req.Header.Set("Sec-WebSocket-Protocol", keyProtocol+f.key)
+	if res, _ := f.send(req); res.StatusCode != 401 {
+		t.Errorf("the key as a protocol of a request = %d", res.StatusCode)
 	}
 }
 
@@ -157,7 +218,8 @@ func TestRouteWithoutARuleRefusesEverybody(t *testing.T) {
 	rt := f.server.newRouter()
 	rt.handle("GET /api/forgotten", nil, text("secret"))
 	r := httptest.NewRequest("GET", "/api/forgotten", nil)
-	r.AddCookie(f.client.Jar.Cookies(f.request("GET", "/", "").URL)[0])
+	r.AddCookie(f.cookie())
+	r.Header.Set(keyHeader, f.key)
 	w := httptest.NewRecorder()
 	rt.mux.ServeHTTP(w, r)
 	if w.Code != 403 {
@@ -278,31 +340,23 @@ func TestDisabledPersonIsOut(t *testing.T) {
 func TestPortsForTheOwnerOnly(t *testing.T) {
 	f := newLoggedInServer(t)
 	lan, id := f.newMember("lan", `{"shop":"manage"}`)
-	cookies := map[string]*http.Cookie{}
-	for who, one := range map[string]*fixture{"owner": f, "lan": lan} {
-		cookies[who] = one.client.Jar.Cookies(f.request("GET", "/", "").URL)[0]
-	}
+	f.network.callers["10.213.77.8:1"] = tunnel.Caller{Device: "ipad", Person: accounts.Owner}
 	f.network.callers["10.213.77.9:1"] = tunnel.Caller{Device: "lan-pc", Person: id}
-	status := func(h http.Handler, device, cookie string) int {
-		r := httptest.NewRequest("GET", "/", nil)
+	status := func(h http.Handler, device, path string) int {
+		r := httptest.NewRequest("GET", path, nil)
 		r.Host, r.RemoteAddr = tunnel.LocalPool, device
-		r.AddCookie(cookies[cookie])
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		return w.Code
 	}
-	const owners, members = "10.213.77.2:1", "10.213.77.9:1"
-	for _, tc := range []struct {
-		device, cookie string
-		ui, api        int
-	}{
-		{owners, "owner", 200, 200},
-		{owners, "lan", 401, 200}, // the API has its own key, and no sessions
-		{members, "lan", 403, 403},
-		{members, "owner", 403, 403},
+	for device, want := range map[string][4]int{
+		"10.213.77.2:1": {401, 200, 200, 200},
+		"10.213.77.8:1": {401, 200, 401, 200}, // where nobody is signed in. What the tools use has its own key, and no sessions
+		"10.213.77.9:1": {403, 403, 403, 403},
 	} {
-		if ui, api := status(f.sites.PoolUI, tc.device, tc.cookie), status(f.sites.PoolAPI, tc.device, tc.cookie); ui != tc.ui || api != tc.api {
-			t.Errorf("%s with the cookie of %s = %d and %d, want %d and %d", tc.device, tc.cookie, ui, api, tc.ui, tc.api)
+		got := [4]int{status(f.sites.PoolUI, device, "/"), status(f.sites.PoolUI, device, "/js/main.mjs"), status(f.sites.PoolUI, device, "/api/overview"), status(f.sites.PoolAPI, device, "/v1/messages")}
+		if got != want {
+			t.Errorf("%s = %v, want %v", device, got, want)
 		}
 	}
 	if _, res, err := lan.dial(host.Path, ""); err == nil || res == nil || res.StatusCode != 404 {
@@ -331,11 +385,12 @@ func TestDeviceAndPersonBelongTogether(t *testing.T) {
 	f.expect(401, "POST", "/api/login", memberLogin("lan", memberPassword))
 
 	at := f.request("GET", "/", "").URL
-	for who, cookies := range map[string][]*http.Cookie{"owner": f.client.Jar.Cookies(at), "minh": minh.client.Jar.Cookies(at)} {
+	for who, stolen := range map[string]*fixture{"owner": f, "minh": minh} {
 		phone.client.Jar, _ = cookiejar.New(nil)
-		phone.client.Jar.SetCookies(at, cookies)
+		phone.client.Jar.SetCookies(at, []*http.Cookie{stolen.cookie()})
+		phone.key = stolen.key
 		if got := phone.expect(401, "GET", "/api/me", ""); strings.Contains(got, "name") {
-			t.Errorf("the cookie of %s: %s", who, got)
+			t.Errorf("the session of %s: %s", who, got)
 		}
 	}
 	if got := f.expect(200, "GET", "/api/login", "") + phone.expect(200, "GET", "/api/login", ""); got != "{\"asksName\":false}\n{\"asksName\":true}\n" {
@@ -376,13 +431,17 @@ func TestPasswordChangeEndsOtherSessions(t *testing.T) {
 	f := newLoggedInServer(t)
 	ipad := f.as(tunnel.Caller{Device: "ipad", Person: accounts.Owner})
 	ipad.expect(200, "POST", "/api/login", loginBody(password))
-	old := f.client.Jar.Cookies(f.request("GET", "/", "").URL)[0]
+	old, oldKey := f.cookie(), f.key
 	f.expect(200, "PUT", "/api/me/password", fmt.Sprintf(`{"current":%q,"password":"another long password"}`, password))
+	if f.key == oldKey {
+		t.Error("the new session has the key of the old one")
+	}
 	f.expect(200, "GET", "/api/snapshot", "") // this browser has a new session
 	ipad.expect(401, "GET", "/api/snapshot", "")
 	ipad.expect(401, "POST", "/api/login", loginBody(password))
 	ipad.expect(200, "POST", "/api/login", loginBody("another long password"))
 	fresh := f.as(tunnel.Caller{Device: "mac", Person: accounts.Owner})
+	fresh.key = oldKey
 	req := fresh.request("GET", "/api/snapshot", "")
 	req.AddCookie(old)
 	if res, _ := fresh.send(req); res.StatusCode != 401 {
@@ -397,11 +456,33 @@ func TestSessionFromAnOldPassword(t *testing.T) {
 	if err := f.server.Accounts.SignOut(accounts.Owner); err != nil {
 		t.Fatal(err)
 	}
-	req := f.as(tunnel.Caller{Device: "mac", Person: accounts.Owner}).request("GET", "/api/snapshot", "")
-	req.AddCookie(&http.Cookie{Name: cookieName, Value: f.server.sessions.create(p, "mac")})
+	var token string
+	token, f.key = f.server.sessions.create(p, "mac")
 	f.client.Jar = nil
+	req := f.request("GET", "/api/snapshot", "")
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
 	if res, _ := f.send(req); res.StatusCode != 401 {
 		t.Errorf("status = %d, want 401", res.StatusCode)
+	}
+}
+
+// Another program on this computer can lead the browser to its own port of localhost, and set a cookie there that comes first.
+func TestSecondCookieDoesNotLockOut(t *testing.T) {
+	s := newSessions(t.Context())
+	token, key := s.create(accounts.Person{ID: accounts.Owner}, "mac")
+	other, _ := s.create(accounts.Person{ID: accounts.Owner}, "mac")
+	for cookies, want := range map[string]bool{
+		"forged; " + cookieName + "=" + token:   true,
+		other + "; " + cookieName + "=" + token: true,
+		"forged; " + cookieName + "=" + other:   false, // the key belongs to another session
+		"forged":                                false,
+	} {
+		r := httptest.NewRequest("GET", "/api/snapshot", nil)
+		r.Header.Set("Cookie", cookieName+"="+cookies)
+		r.Header.Set(keyHeader, key)
+		if _, ok := s.find(r); ok != want {
+			t.Errorf("%s: %v, want %v", cookies, ok, want)
+		}
 	}
 }
 
@@ -504,17 +585,22 @@ func TestOldestSessionsEnd(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		s := newSessions(ctx)
-		isLive := func(token string) bool {
+		create := func(person, device string) [2]string {
+			token, key := s.create(accounts.Person{ID: person}, device)
+			return [2]string{token, key}
+		}
+		isLive := func(session [2]string) bool {
 			r := httptest.NewRequest("GET", "/", nil)
-			r.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+			r.AddCookie(&http.Cookie{Name: cookieName, Value: session[0]})
+			r.Header.Set(keyHeader, session[1])
 			_, ok := s.find(r)
 			return ok
 		}
-		others := s.create(accounts.Person{ID: accounts.Owner}, "mac")
-		var tokens []string
+		others := create(accounts.Owner, "mac")
+		var tokens [][2]string
 		for range maxSessions + 2 {
 			time.Sleep(time.Second)
-			tokens = append(tokens, s.create(accounts.Person{ID: "m-1"}, "pc"))
+			tokens = append(tokens, create("m-1", "pc"))
 		}
 		for i, token := range tokens {
 			if want := i >= 2; isLive(token) != want {

@@ -33,7 +33,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/environments?per_page=100" >environments.json
           environment=$(jq -c --arg name "$NAME" '.environments[] | select(.name == $name)' environments.json)
           if [ -z "$environment" ]; then
-            echo "::notice::There is no environment \"$NAME\" yet, so nothing happens. README.md says how to make it."
+            echo "::notice::There is no environment \"$NAME\" yet, so nothing happens. docs/release.md says how to make it."
             echo "ready=false" >>"$GITHUB_OUTPUT"
             exit
           fi

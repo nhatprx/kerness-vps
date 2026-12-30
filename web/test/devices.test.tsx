@@ -68,6 +68,8 @@ test('a device is deleted only after its name is typed', async () => {
 test('the device in use cannot be deleted', async () => {
   await devices()
   expect(within(await row('laptop')).queryByRole('button', { name: 'Delete' })).toBeNull()
+  // The agent has a name that only the VPS uses.
+  expect((await row('Host computer')).textContent).toContain('Runs the VPS')
 })
 
 test('the VPS address is loaded, changed and saved', async () => {
@@ -112,6 +114,20 @@ test('Auto-update IP is turned on with what people paste made clean', async () =
   await waitFor(() => expect(noDialog()).toBeNull())
   expect(screen.getByRole('status').textContent).toBe('Auto-update IP is on')
   expect(sent()).toEqual([{ method: 'PUT', path: '/dyndns', body: { name: 'home.example.com', takeOver: false } }])
+})
+
+test('what somebody types before the present state is there stays', async () => {
+  const dyndns = held()
+  const sent = await devices({ 'GET /dyndns': dyndns.answer, 'PUT /dyndns': { ok: true } })
+  click('Auto-update IP')
+  await dialog('Auto-update IP')
+  await waitFor(() => expect(field('Domain name')).toBeTruthy())
+  type('Domain name', 'home.example.com')
+  dyndns.resolve({ name: '', ip: '', error: null })
+  await waitFor(() => expect(button('Save').disabled).toBe(false))
+  click('Save')
+  await waitFor(() => expect(noDialog()).toBeNull())
+  expect(sent()[0]!.body).toEqual({ name: 'home.example.com', takeOver: false })
 })
 
 test('an empty domain name turns it off', async () => {

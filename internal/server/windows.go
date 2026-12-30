@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/coder/websocket"
 
@@ -12,11 +13,13 @@ import (
 	"vps-control/internal/store"
 )
 
-// Windows is the machine that runs the VPS, reached through its agent.
+// Windows is the computer that runs the VPS, reached through its agent. It can also have Linux or macOS.
 type Windows interface {
 	Serve(ctx context.Context, conn *websocket.Conn)
 	State(ctx context.Context) (host.State, error)
 	Configure(ctx context.Context, c host.Config, restart bool) (restarting bool, err error)
+	Programs() *host.Programs
+	UpdatePrograms(ctx context.Context) error
 }
 
 // agentOnly is the only thing that the agent's key opens.
@@ -49,7 +52,11 @@ func (s *server) configureHost(_ http.ResponseWriter, r *http.Request) (any, err
 	if errors.Is(err, host.ErrNeedsRestart) {
 		return nil, err // only a question so far
 	}
-	label := fmt.Sprintf("Change VPS resources to %d vCPU and %d to %d GB RAM", in.CPU, in.MinGB, in.MaxGB)
+	ram := strconv.Itoa(in.MaxGB)
+	if in.MinGB != in.MaxGB { // they are the same where a running VPS always has all of its memory
+		ram = fmt.Sprintf("%d to %d", in.MinGB, in.MaxGB)
+	}
+	label := fmt.Sprintf("Change VPS resources to %d vCPU and %s GB RAM", in.CPU, ram)
 	switch {
 	case err != nil:
 		label += ": " + err.Error()
@@ -65,6 +72,6 @@ func (s *server) replaceAgent(_ http.ResponseWriter, r *http.Request) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	s.event(r, store.Auth, "Created a new key file for the Windows computer", true)
+	s.event(r, store.Auth, "Created a new key file for the host computer", true)
 	return map[string]string{"file": file}, nil
 }

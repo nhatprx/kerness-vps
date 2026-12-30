@@ -6,12 +6,16 @@ import (
 	"context"
 	"embed"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
 	"sync/atomic"
+	"syscall"
+
+	"golang.org/x/term"
 
 	"vps-control/internal/elevate"
 	"vps-control/internal/terminal"
@@ -33,29 +37,39 @@ const (
 	exitInterrupted    = 130
 )
 
-// version is set by deploy/build.sh.
-var version string
-
 //go:embed payload
 var payload embed.FS
 
 func main() {
 	screen := terminal.Open(product)
+	screen.LeaveInterrupts() // what a removal has changed is put back below
 	a := &app{
 		screen: screen, machine: newMachine(screen), dashboard: "http://" + tunnel.LocalHost,
-		lacksRights: elevate.IsNeeded, withRights: elevate.AndWait, runConnect: runConnect,
+		lacksRights: elevate.IsNeeded, withRights: elevate.AndWait, runConnect: runConnect, askPassword: askPassword,
 	}
-	go func() {
-		interrupts := make(chan os.Signal, 1)
-		signal.Notify(interrupts, os.Interrupt)
-		for range interrupts {
-			if !isChildRunning.Load() { // it got Ctrl+C as well, and ends by itself
-				screen.Close()
-				os.Exit(exitInterrupted)
+	keyboard := int(os.Stdin.Fd())
+	before, noKeyboard := term.GetState(keyboard)
+	ctx := context.Background()
+	if isForSystem(os.Args[1:]) {
+		ctx = untilInterrupted(ctx)
+	} else {
+		go func() {
+			interrupts := make(chan os.Signal, 1)
+			signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM) // Go calls it SIGTERM when somebody closes the window
+			for why := range interrupts {
+				if why != os.Interrupt || !isChildRunning.Load() { // it got Ctrl+C as well, and ends by itself
+					screen.Freeze()
+					a.undo.stop() // before Close, because it can write to the window
+					screen.Close()
+					if noKeyboard == nil { // it shows nothing while somebody types a password
+						_ = term.Restore(keyboard, before)
+					}
+					os.Exit(exitInterrupted)
+				}
 			}
-		}
-	}()
-	code, err := a.run(context.Background(), os.Args[1:])
+		}()
+	}
+	code, err := a.run(ctx, os.Args[1:])
 	if err != nil {
 		screen.Fail("Stopped", err)
 	}
@@ -64,6 +78,18 @@ func main() {
 	}
 	screen.Close()
 	os.Exit(code)
+}
+
+// isForSystem is true for what Windows or systemd starts to update the programs. Nobody sees that.
+func isForSystem(args []string) bool {
+	return len(args) > 0 && (args[0] == "service" || args[0] == "programs")
+}
+
+// untilInterrupted lets an update that the system stops put the old programs back. With os.Exit, half of the new ones would
+// stay until the next start of the computer.
+func untilInterrupted(ctx context.Context) context.Context {
+	ctx, _ = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	return ctx
 }
 
 // failed is the exit code for an error.
@@ -77,11 +103,14 @@ func failed(err error) (int, error) {
 	return exitFailed, err
 }
 
+// temporary is how the name of a folder begins that is there only for a moment. A removal looks for it.
+const temporary = "vps-control-"
+
 var isChildRunning atomic.Bool
 
 // runConnect runs vps-connect in this window, with the rights of this program.
 func runConnect(args ...string) (int, error) {
-	dir, err := os.MkdirTemp("", "vps-connect-") // in the person's own profile
+	dir, err := elevate.NewFolder(temporary)
 	if err != nil {
 		return exitFailed, err
 	}
@@ -108,6 +137,11 @@ func programName(name string) string {
 		return name + ".exe"
 	}
 	return name
+}
+
+func isUnpackable(name string) bool {
+	_, err := fs.Stat(payload, "payload/"+name)
+	return err == nil
 }
 
 func unpack(name, dir string) (string, error) {

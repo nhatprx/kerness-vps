@@ -15,6 +15,7 @@ import (
 
 	"vps-control/internal/agent"
 	"vps-control/internal/host"
+	"vps-control/internal/release"
 	"vps-control/internal/tunnel"
 )
 
@@ -50,9 +51,33 @@ func TestOptions(t *testing.T) {
 	if got, err := readOptions(strings.Fields("-no-wait -uninstall")); err != nil || !got.uninstall {
 		t.Errorf("%+v, %v", got, err)
 	}
+	if got, err := readOptions(strings.Fields("-no-wait -vm vps -update")); err != nil || got != (options{vm: "vps", noWait: true, update: true}) { // from cmd/vps-setup
+		t.Errorf("%+v, %v", got, err)
+	}
+	if got, err := readOptions([]string{"-older"}); err != nil || got != (options{older: true}) {
+		t.Errorf("%+v, %v", got, err)
+	}
 	for _, args := range []string{"uninstall", "-max-cpu many", "-vm vps extra"} {
 		if _, err := readOptions(strings.Fields(args)); err == nil {
 			t.Errorf("%s: no error", args)
+		}
+	}
+}
+
+// Somebody opens an old download by hand.
+func TestAnOlderAgentDoesNotReplaceANewerOne(t *testing.T) {
+	before := release.Version
+	t.Cleanup(func() { release.Version = before })
+	release.Version = "1.9.0"
+	installed := filepath.Join(t.TempDir(), "vps-agent.cmd")
+	if err := mayReplace(installed); err != nil {
+		t.Errorf("the first time: %v", err)
+	}
+	for has, isRefused := range map[string]bool{"1.10.0": true, "1.9.0": false, "1.8.0": false, "broken": false} {
+		write(t, installed, "@echo "+has+"\r\n")
+		err := mayReplace(installed)
+		if (err != nil) != isRefused || isRefused && !(strings.Contains(err.Error(), has) && strings.Contains(err.Error(), "1.9.0")) {
+			t.Errorf("%s: %v", has, err)
 		}
 	}
 }
@@ -166,8 +191,12 @@ func TestWritePrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + user.User.Sid.String() + ")"
-	if got := security.String(); strings.Replace(got, "D:PAI", "D:P", 1) != want {
+	// Windows writes some accounts in another way, such as LA for its own Administrator, so want goes through it too.
+	want, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + user.User.Sid.String() + ")")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := security.String(); strings.Replace(got, "D:PAI", "D:P", 1) != want.String() {
 		t.Errorf("who may use it: %s, want %s", got, want)
 	}
 

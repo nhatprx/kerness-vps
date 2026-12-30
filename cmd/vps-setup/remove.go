@@ -97,7 +97,23 @@ func (a *app) uninstall(ctx context.Context, o options) (int, error) {
 			return failed(err)
 		}
 	}
-	return a.removeAll(ctx, traces, before, o.yes)
+	vpss, err := a.machine.list(ctx)
+	if err != nil {
+		return exitFailed, fmt.Errorf("Nothing was deleted. %w", err)
+	}
+	// All questions come first. Whoever stops at one of them still has his domains, and the connection to the VPS.
+	work, settings, err := a.machine.questions(ctx, o.yes)
+	if err != nil {
+		return failed(err)
+	}
+	rows, err := a.leaveCloudflare(ctx, o.yes, vpss...)
+	if err != nil {
+		return failed(err)
+	}
+	if len(rows) > 0 && !o.yes {
+		before = a.lookWithSign(ctx, stepLook, traces) // the connection can have left a rule of the firewall
+	}
+	return a.removeAll(ctx, traces, before, work, append(rows, settings...))
 }
 
 var errNothingDeleted = errors.New("Nothing was deleted")
@@ -138,11 +154,9 @@ func (a *app) check(ctx context.Context, r report) int {
 	return exitDone
 }
 
-func (a *app) removeAll(ctx context.Context, traces []trace, before report, isQuiet bool) (int, error) {
-	work, rows, err := a.machine.questions(ctx, isQuiet)
-	if err != nil {
-		return failed(err)
-	}
+// removeAll asks nothing. work and rows come from the questions before.
+func (a *app) removeAll(ctx context.Context, traces []trace, before report, work []trace, rows []terminal.Row) (int, error) {
+	a.undo.forget()
 	var here, all, last []trace
 	for _, t := range traces {
 		switch {
@@ -163,7 +177,7 @@ func (a *app) removeAll(ctx context.Context, traces []trace, before report, isQu
 		}
 		after = end
 	}
-	return exitFailed, notGone(after, err, "this")
+	return exitFailed, notGone(after, err, "Run this again. What is gone already does no harm")
 }
 
 // clear removes these traces, and then looks at all of them again. One that fails is no reason to leave out the others.
@@ -195,8 +209,8 @@ func (a *app) clear(ctx context.Context, work, all []trace) (after report, err e
 	return after, err
 }
 
-// notGone also tells which command to run again.
-func notGone(r report, err error, again string) error {
+// notGone also tells what to do about it.
+func notGone(r report, err error, advice string) error {
 	var lines []string
 	for _, row := range append(r.there, r.unseen...) {
 		lines = append(lines, row.Name+": "+row.Text)
@@ -204,7 +218,22 @@ func notGone(r report, err error, again string) error {
 	if err != nil {
 		lines = append(lines, err.Error())
 	}
-	return errors.New("Not everything is gone. This is left:\n" + strings.Join(lines, "\n") + "\nRun " + again + " again. What is gone already does no harm")
+	return errors.New("Not everything is gone. This is left:\n" + strings.Join(lines, "\n") + "\n" + advice)
+}
+
+// deleteAgain says how to go on after a deletion that failed.
+func (a *app) deleteAgain(ctx context.Context, v vps) string {
+	name := filepath.Base(v.Folder) // another name is gone with the machine
+	if v.hasTwin {                  // that name leads to the other one
+		all, err := a.machine.list(ctx)
+		if err == nil && !slices.ContainsFunc(all, func(one vps) bool { return one.ID == v.ID }) {
+			return "Delete the folder " + v.Folder + " yourself. Do not run delete " + name + ": there is another VPS with a folder of that name"
+		}
+		if name = v.Name; strings.Contains(name, " ") {
+			name = `"` + name + `"`
+		}
+	}
+	return "Run delete " + name + " again. What is gone already does no harm"
 }
 
 func (a *app) farewell(rows []terminal.Row) {
@@ -232,18 +261,22 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 	if !left.isClean() {
 		text, rows = "The VPS itself is not here any more. What is left of it on this computer goes as well.", append(left.there, left.unseen...)
 	} else if v.IsMain {
-		text += " This computer also loses its connection to it.\nDomains and the tunnel at Cloudflare stay. It is easier to remove them in the dashboard first than at Cloudflare afterwards."
+		text += " This computer also loses its connection to it."
 	}
 	a.screen.Card("Delete "+v.Name, "", rows...)
 	a.screen.Say("This cannot be undone", text)
 	if err := a.agree(); err != nil {
 		return failed(err)
 	}
-	var stays []terminal.Row
+	stays, err := a.leaveCloudflare(ctx, false, v)
+	if err != nil {
+		return failed(err)
+	}
+	a.undo.forget()
 	for _, part := range a.machine.tracesOf(v) {
 		after, err := a.clear(ctx, part, part)
 		if err != nil || !after.isClean() {
-			return exitFailed, notGone(after, err, "delete "+filepath.Base(v.Folder)) // another name is gone with the machine
+			return exitFailed, notGone(after, err, a.deleteAgain(ctx, v))
 		}
 		stays = append(stays, after.stays...)
 	}
@@ -260,8 +293,12 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 	if err := a.machine.obstacles(ctx, ""); err != nil { // until now it was only about the one VPS
 		return exitFailed, fmt.Errorf("The programs and settings stay. %w", err)
 	}
+	work, rows, err := a.machine.questions(ctx, false)
+	if err != nil {
+		return failed(err)
+	}
 	traces := a.machine.traces()
-	return a.removeAll(ctx, traces, a.lookWithSign(ctx, stepLook, traces), false)
+	return a.removeAll(ctx, traces, a.lookWithSign(ctx, stepLook, traces), work, rows)
 }
 
 // findAll is found for files and folders.
@@ -293,9 +330,20 @@ func isInside(path, folder string) bool {
 	return err == nil && rel != "." && filepath.IsLocal(rel)
 }
 
+// realPath is behind all links, and without the short names of Windows, such as RUNNER~1. The end of path may be gone already:
+// a rule of the firewall still has it.
 func realPath(path string) string {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		return real
 	}
-	return path
+	folder := filepath.Dir(path)
+	if folder == path {
+		return path
+	}
+	if drive := filepath.VolumeName(path); drive != "" { // a computer in the network that is off takes a long time to not answer
+		if _, err := os.Lstat(drive + `\`); err != nil {
+			return path
+		}
+	}
+	return filepath.Join(realPath(folder), filepath.Base(path))
 }

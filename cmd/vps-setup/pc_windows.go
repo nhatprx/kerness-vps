@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,11 +17,15 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"vps-control/internal/elevate"
+	"vps-control/internal/hostupdate"
 )
 
 // pc is what exists only once on a computer, so tests put something else in its place.
 type pc struct {
-	self          string // this program
+	self          string   // this program
+	own           *os.File // the same, held open so that nobody exchanges it. nil for the installed copy, see newPC
+	notOpen       error    // instead of own
+	sid           string   // of the person who runs this
 	programFiles  string
 	temp          string // of the person who runs this
 	profiles      string // the folder that Windows has for the accounts of services
@@ -28,14 +35,26 @@ type pc struct {
 	root          func(letter string) string
 	isPresent     func(letter string) bool                                       // the drive is connected and unlocked
 	privateDir    func(path, more string) error                                  // see there
-	isOurs        func(folder string) (this os.FileInfo, isOurs bool, err error) // see there
+	ownDir        func(path string) error                                        // folders.own
+	letGo         func()                                                         // folders.letGo
+	isOurs        func(folder string) (this os.FileInfo, isOurs bool, err error) // folders.isOurs
 	people        func() ([]person, error)
 	service       func(name string) (string, error) // its state, or "" without it
 	isInGroups    func() (bool, error)              // the account of vps-agent
 	runOwn        func(string, ...string) error     // one of our programs, see runUnpacked
+	hasOwn        func(string) bool                 // it is in this build
+	profileGoes   func() (bool, error)              // Windows deletes the profile of vps-agent at its next start
 	atRestart     func(file string) error           // deletes it then
 	goesAtRestart func(file string) (bool, error)
 	sleep         sleepSettings
+	restart       func() error // of Windows, in a moment
+	connectTo     func(ctx context.Context, keyFile string) (connection, error)
+	openProgram   func(path string) error // without administrator rights
+
+	agentProgram    func(folder string) (string, error) // unpacks vps-agent into folder, and returns its path
+	restartAgent    func(context.Context) error
+	registerUpdater func(program string) error // see service_windows.go
+	removeUpdater   func() error
 }
 
 // hive is a part of the registry.
@@ -119,11 +138,12 @@ func newPC() (pc, error) {
 	files, err2 := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
 	system, err3 := windows.GetSystemWindowsDirectory()
 	p := pc{
-		self: self, programFiles: files, temp: os.TempDir(), profiles: filepath.Join(system, "ServiceProfiles"),
+		self: longName(self), programFiles: files, temp: longName(os.TempDir()), profiles: filepath.Join(system, "ServiceProfiles"),
 		machine: hive{key: registry.LOCAL_MACHINE}, users: hive{key: registry.USERS},
 		isElevated: func() bool { return !elevate.IsNeeded() },
 		root:       func(letter string) string { return letter + `:\` },
-		privateDir: privateDir, isOurs: isOurs, service: serviceState, isInGroups: isAgentInGroups, atRestart: deleteAtRestart, goesAtRestart: isDeletedAtRestart, sleep: windowsSleep,
+		privateDir: privateDir, service: serviceState, isInGroups: isAgentInGroups, atRestart: deleteAtRestart, goesAtRestart: isDeletedAtRestart, sleep: windowsSleep, connectTo: connectTo, openProgram: openInExplorer,
+		restart: func() error { return exec.Command("shutdown.exe", "/r", "/t", "3").Run() },
 	}
 	p.isPresent = func(letter string) bool {
 		root, err := windows.UTF16PtrFromString(p.root(letter))
@@ -135,20 +155,57 @@ func newPC() (pc, error) {
 	}
 	me := windows.GetCurrentProcessToken()
 	user, err4 := me.GetTokenUser()
+	if err4 == nil {
+		p.sid = user.User.Sid.String()
+	}
 	p.people = func() ([]person, error) {
 		people, err := peopleIn(p.machine)
 		for i := range people { // somebody may have moved these folders, but only the person himself can see that
-			if roaming, e := os.UserConfigDir(); e == nil && people[i].sid == user.User.Sid.String() {
+			if roaming, e := os.UserConfigDir(); e == nil && people[i].sid == p.sid {
 				people[i].roaming, people[i].temp = filepath.Join(roaming, product), p.temp
 			}
 		}
 		return people, err
 	}
-	p.runOwn = p.runUnpacked
+	p.runOwn, p.hasOwn = p.runUnpacked, isUnpackable
+	p.profileGoes = func() (bool, error) { return elevate.GoesAtRestart(agentService) }
+	p.agentProgram = func(folder string) (string, error) { return unpack("vps-agent.exe", folder) }
+	p.restartAgent, p.registerUpdater, p.removeUpdater = restartAgent, registerUpdater, removeUpdater
+	// With administrator rights it copies itself to Program Files, also after a long download. Until then others must not change
+	// it. In Program Files they cannot do that anyway, and there the updater has to replace it.
+	if p.isElevated() && !isInside(p.self, p.programFiles) {
+		p.own, p.notOpen = hostupdate.OpenSelf()
+	}
 	return p, errors.Join(err1, err2, err3, err4)
 }
 
-// newFolder is for a moment. With administrator rights it is where only administrators can write.
+// copySelf puts a copy of this program there.
+func (p pc) copySelf(to string) error {
+	switch {
+	case p.notOpen != nil:
+		return p.notOpen
+	case p.own != nil:
+		return hostupdate.ReplaceWith(p.own, to)
+	}
+	return hostupdate.Replace(p.self, to)
+}
+
+// longName takes away the short names, which Windows itself puts into TEMP when somebody has a long name or one with a space:
+// JOHNSM~1. All other paths have the long ones. Unlike realPath, it follows no link, see open.
+func longName(path string) string {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return path
+	}
+	long := make([]uint16, windows.MAX_LONG_PATH)
+	if size, err := windows.GetLongPathName(name, &long[0], uint32(len(long))); err != nil || int(size) >= len(long) {
+		return path
+	}
+	return windows.UTF16ToString(long)
+}
+
+// newFolder is for a moment. With administrator rights it is where only administrators can write. Everybody can read
+// it there, see reach.
 func (p pc) newFolder() (string, error) {
 	if p.isElevated() {
 		return os.MkdirTemp(p.programFiles, temporary)
@@ -156,7 +213,12 @@ func (p pc) newFolder() (string, error) {
 	return os.MkdirTemp(p.temp, temporary)
 }
 
-const temporary = "vps-control-"
+// newPrivateFolder is the same for something that nobody else may read. It is not in the folder of setup: whoever had rights
+// to that once can still have it open, and give himself rights to what comes into it.
+func (p pc) newPrivateFolder(name string) (string, error) {
+	folder := filepath.Join(p.programFiles, temporary+name+strings.ToLower(rand.Text()))
+	return folder, p.privateDir(folder, "")
+}
 
 // peopleIn leaves out the accounts of Windows itself and of services.
 func peopleIn(machine hive) ([]person, error) {
@@ -205,6 +267,9 @@ func serviceState(service string) (string, error) {
 	handle, err := windows.OpenService(manager, name, windows.SERVICE_QUERY_STATUS)
 	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
 		return "", nil
+	}
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) { // such as the updater, which only administrators and the agent may look at
+		return "there", nil
 	}
 	if err != nil {
 		return "", err
@@ -276,7 +341,7 @@ func deleteAtRestart(file string) error {
 	return windows.MoveFileEx(name, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT)
 }
 
-// isDeletedAtRestart looks into the list that Windows goes through then: always a file and its new name, which is empty here.
+// isDeletedAtRestart looks into the list that Windows goes through then.
 func isDeletedAtRestart(file string) (bool, error) {
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\Session Manager`, registry.QUERY_VALUE)
 	if err != nil {
@@ -287,7 +352,19 @@ func isDeletedAtRestart(file string) (bool, error) {
 	if errors.Is(err, registry.ErrNotExist) {
 		return false, nil
 	}
-	return slices.ContainsFunc(list, func(entry string) bool { return strings.EqualFold(entry, `\??\`+file) }), err
+	return isToDelete(list, file), err
+}
+
+// isToDelete knows that the list always has a file and its new name, which is empty when the file goes. Newer versions of
+// Windows write something like *1 before the path.
+func isToDelete(list []string, file string) bool {
+	for i := 0; i < len(list); i += 2 {
+		_, path, _ := strings.Cut(list[i], `\??\`)
+		if strings.EqualFold(path, file) && (i+1 == len(list) || list[i+1] == "") {
+			return true
+		}
+	}
+	return false
 }
 
 // realFolder is where path in root really is, which is how Windows names the file of a program that runs.
@@ -337,7 +414,8 @@ func endIfIn(id uint32, folder string) error {
 		return nil // has ended, or is a part of Windows
 	}
 	defer windows.CloseHandle(process)
-	if windows.QueryFullProcessImageName(process, 0, &path[0], &size) != nil || !isInside(windows.UTF16ToString(path[:size]), folder) {
+	// Windows names a program by the path that started it, also when that has short names.
+	if windows.QueryFullProcessImageName(process, 0, &path[0], &size) != nil || !isInside(realPath(windows.UTF16ToString(path[:size])), folder) {
 		return nil
 	}
 	// The same process: its number is not given to another one while there is a handle.

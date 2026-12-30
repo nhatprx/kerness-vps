@@ -1,12 +1,17 @@
 package server
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"path"
+	"regexp"
 
 	"vps-control/internal/domains"
 	"vps-control/internal/pool"
@@ -23,6 +28,8 @@ type Pool interface {
 	TurnOff(ctx context.Context) error
 	Erase(ctx context.Context) error
 	AddKey(ctx context.Context, name string, weeklyUSD *float64) (key string, err error)
+	RemoveKey(ctx context.Context, name string) error
+	Keys(ctx context.Context) (names []string, err error)
 	SetAddress(ctx context.Context, hostname string) error
 	UI() http.Handler
 	API() http.Handler
@@ -66,9 +73,16 @@ func (s *server) erasePool(_ http.ResponseWriter, r *http.Request) (any, error) 
 	}
 	return nil, s.logged(r, "Delete everything of Agent Pool", func(ctx context.Context) error {
 		// The accounts go also when Cloudflare cannot be reached. The VPS keeps trying to remove the name, and only that.
-		return errors.Join(s.Domains.RemoveAll(ctx, domains.Domain{Pool: true}), s.Pool.Erase(ctx))
+		err := s.Domains.RemoveAll(ctx, domains.Domain{Pool: true})
+		erased := s.Pool.Erase(ctx)
+		if erased == nil {
+			s.PoolAccess.Erased(ctx)
+		}
+		return errors.Join(err, erased)
 	})
 }
+
+var errReserved = badRequest("Names that start with \"project\" and a space are for the projects. Choose another name")
 
 func (s *server) addPoolKey(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
@@ -77,6 +91,9 @@ func (s *server) addPoolKey(_ http.ResponseWriter, r *http.Request) (any, error)
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
+	}
+	if isReserved(in.Name) {
+		return nil, errReserved
 	}
 	// Not with the request: when the browser leaves, Agent Pool makes the key all the same, and the events must say so.
 	key, err := s.Pool.AddKey(context.WithoutCancel(r.Context()), in.Name, in.WeeklyUSD)
@@ -123,7 +140,7 @@ func (s *server) namePool(ctx context.Context) {
 	}
 }
 
-// openPool gives the address of the page of Agent Pool for the way that this browser came.
+// openPool gives the address of the page of Agent Pool for the way that this browser came. It works once.
 func (s *server) openPool(_ http.ResponseWriter, r *http.Request) (any, error) {
 	host := cmp.Or(map[string]string{tunnel.LocalHost: tunnel.LocalPool}[r.Host], s.poolHost())
 	return map[string]string{"url": "http://" + host + "/?pass=" + s.previews.add(pass{session: currentSession(r), isLink: true})}, nil
@@ -131,11 +148,20 @@ func (s *server) openPool(_ http.ResponseWriter, r *http.Request) (any, error) {
 
 func (s *server) poolHost() string { return fmt.Sprintf("%s:%d", s.Network.Host(), tunnel.PoolPort) }
 
+// poolFile and poolAPI are what the page of Agent Pool asks for after it has opened. Every other address could be the page
+// itself in disguise, such as /index.html or //x/.
+var (
+	poolFile = regexp.MustCompile(`^/((css|js|fonts)/[\w./-]+|logo\.svg|favicon\.(svg|ico))$`)
+	poolAPI  = regexp.MustCompile(`^/api/[\w./-]+$`)
+)
+
 // poolUI is the page of Agent Pool, on a port of its own: as another origin it cannot reach into the dashboard that
-// shows it. It opens on the owner's devices, with a pass from openPool or with the owner's session in the dashboard,
-// since cookies do not tell ports apart.
+// shows it. The cookie of the dashboard proves nothing here, because every program at a port of localhost gets it. So the
+// page opens only with a pass from openPool, on the same device. Its files are no secret, and its API wants a token that is
+// only in the page.
 func (s *server) poolUI() http.Handler {
-	next := http.NewCrossOriginProtection().Handler(s.whileAllowed(s.signedIn(ownerOnly), s.Pool.UI()))
+	files := s.Pool.UI()
+	calls := http.NewCrossOriginProtection().Handler(s.whileAllowed(s.withOwnerSignedIn, noReservedNames(s.Pool.UI())))
 	host := s.poolHost()
 	return s.whileAllowed(s.ownersDevice, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != host && r.Host != tunnel.LocalPool { // blocks DNS rebinding
@@ -143,16 +169,62 @@ func (s *server) poolUI() http.Handler {
 			return
 		}
 		w.Header().Set("Content-Security-Policy", fmt.Sprintf("frame-ancestors http://%s http://%s", tunnel.LocalHost, s.Network.Host()))
-		if token := r.URL.Query().Get("pass"); token != "" {
-			r = r.Clone(r.Context())
-			r.URL.RawQuery = "" // Agent Pool does not get to see it
-			if link, ok := s.previews.find(token, "", true); ok && r.Method == http.MethodGet && r.URL.Path == "/" {
-				s.whileAllowed(s.withLink(link), s.Pool.UI()).ServeHTTP(w, r)
+		asked := r.URL.EscapedPath()
+		isPlain := asked == path.Clean(asked)
+		switch {
+		case isPlain && poolAPI.MatchString(asked):
+			calls.ServeHTTP(w, r)
+			return
+		case isPlain && poolFile.MatchString(asked) && r.Method == http.MethodGet:
+			files.ServeHTTP(w, r)
+			return
+		}
+		link, ok := s.previews.find(r.URL.Query().Get("pass"), "", true)
+		if !ok || asked != "/" || r.Method != http.MethodGet {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, "Open Agent Pool from the dashboard", http.StatusUnauthorized)
+			return
+		}
+		r = r.Clone(r.Context())
+		r.URL.RawQuery = "" // Agent Pool does not get to see the pass
+		s.whileAllowed(s.withLink(link), s.Pool.UI()).ServeHTTP(w, r)
+	}))
+}
+
+// noReservedNames is for the page of Agent Pool, which can make keys too. One with the name of a project would end without a
+// word as soon as somebody uses the switch of that project.
+func noReservedNames(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/remote/device-add" {
+			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+			if err != nil {
+				fail(w, badRequest("The data sent is not valid"))
 				return
 			}
+			var in map[string]any
+			_ = json.Unmarshal(raw, &in) // Agent Pool itself says what is wrong with it
+			if name, _ := in["name"].(string); isReserved(name) {
+				fail(w, errReserved)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(raw))
 		}
 		next.ServeHTTP(w, r)
-	}))
+	})
+}
+
+// withOwnerSignedIn is for a page that is open already. It goes on only while the owner is signed in on this device, so
+// signing out there also ends it.
+func (s *server) withOwnerSignedIn(r *http.Request) (session, error) {
+	caller, err := s.caller(r)
+	if err != nil {
+		return session{}, errBadDevice
+	}
+	found, ok := s.sessions.newestOn(caller.Device)
+	if !ok || !s.stillAllowed(found, caller, r, ownerOnly) {
+		return session{}, errNotSignedIn
+	}
+	return found, nil
 }
 
 func (s *server) withLink(link pass) check {

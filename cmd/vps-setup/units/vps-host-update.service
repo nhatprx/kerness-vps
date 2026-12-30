@@ -1,0 +1,11 @@
+# Looks for a new version of the programs on this computer and installs it. See internal/hostupdate.
+[Unit]
+Description=Update of the programs of VPS Control on this computer
+Wants=network-online.target
+After=network-online.target
+# Otherwise one that is asked for too often would stop vps-host-update.path for good. The program itself refuses that.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/vps-host/vps-setup service now

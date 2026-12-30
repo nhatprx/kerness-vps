@@ -158,18 +158,17 @@ func (p *previews) find(token, site string, isLink bool) (pass, bool) {
 
 func previewHost(site string) string { return site + "." + tunnel.LocalSites }
 
-func (s *server) openSite(w http.ResponseWriter, r *http.Request) {
+// openSite gives the address that opens a site in this browser. It works once.
+func (s *server) openSite(_ http.ResponseWriter, r *http.Request) (any, error) {
 	name := r.PathValue("name")
 	switch {
 	case !s.StaticSites.Exists(name):
-		fail(w, sites.ErrMissing)
+		return nil, sites.ErrMissing
 	case r.Host != tunnel.LocalHost:
-		fail(w, badRequest("A site without a domain opens only on a computer with vps-connect, at http://"+tunnel.LocalHost))
-	default:
-		token := s.previews.add(pass{name, currentSession(r), true})
-		w.Header().Set("Cache-Control", "no-store")
-		http.Redirect(w, r, "http://"+previewHost(name)+previewPath+"?pass="+token, http.StatusSeeOther)
+		return nil, badRequest("A site without a domain opens only on a computer with vps-connect, at http://" + tunnel.LocalHost)
 	}
+	token := s.previews.add(pass{name, currentSession(r), true})
+	return map[string]string{"url": "http://" + previewHost(name) + previewPath + "?pass=" + token}, nil
 }
 
 func (s *server) preview(w http.ResponseWriter, r *http.Request) {

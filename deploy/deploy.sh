@@ -1,5 +1,5 @@
 #!/bin/sh
-# Updates the dashboard on the VPS, and vps-connect for this computer: deploy/deploy.sh vps, see README.md
+# Updates the dashboard on the VPS, and vps-connect for this computer: deploy/deploy.sh vps, see CONTRIBUTING.md
 # A new VPS comes from the installer instead; see build.sh.
 set -eu
 target=${1:?Usage: deploy/deploy.sh user@vps}

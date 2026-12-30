@@ -191,7 +191,7 @@ func receive(link Link, card *channel.Endpoint) error {
 }
 
 // sound is the part of a frame that may go on, or nil. An honest VPS loses nothing by it, except pings in
-// fragments. One that was taken over could otherwise use far more memory than gVisor counts.
+// fragments. One that was taken over could otherwise use far more memory than gVisor counts, or crash this program.
 func sound(frame []byte) []byte {
 	if len(frame) < header.EthernetMinimumSize || len(frame) > header.EthernetMinimumSize+mtu {
 		return nil
@@ -212,6 +212,15 @@ func sound(frame []byte) []byte {
 		}
 		icmp := header.ICMPv4(ip[min(int(ip.HeaderLength()), len(ip)):])
 		if len(icmp) < header.ICMPv4MinimumSize || icmp.Type() == header.ICMPv4DstUnreachable && icmp.Code() == header.ICMPv4FragmentationNeeded {
+			return nil
+		}
+	}
+	// gVisor joins a header of TCP that comes in pieces, and then reads the memory of a piece that it has given back. When
+	// another packet is there by then, this program can crash. At the MTU of this cable
+	// nobody honest cuts a header. A far smaller one, such as 68, has no room for the longest.
+	if len(ip) >= header.IPv4MinimumSize && ip.TransportProtocol() == header.TCPProtocolNumber && ip.More() && ip.FragmentOffset() == 0 {
+		tcp := header.TCP(ip[min(int(ip.HeaderLength()), len(ip)):])
+		if len(tcp) < header.TCPMinimumSize || len(tcp) < int(tcp.DataOffset()) {
 			return nil
 		}
 	}

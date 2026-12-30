@@ -52,8 +52,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, signInFailure(err)
 	}
 	s.Monitor.EventBy(p.Name, store.Auth, "Signed in to the dashboard from "+caller.Device, true)
-	s.startSession(w, p, caller.Device)
-	return nil, nil
+	return s.startSession(w, p, caller.Device), nil
 }
 
 func signInFailure(err error) error {
@@ -67,18 +66,25 @@ func signInFailure(err error) error {
 	return err
 }
 
-func (s *server) startSession(w http.ResponseWriter, p accounts.Person, device string) {
-	http.SetCookie(w, sessionCookie(s.sessions.create(p, device), int(sessionLife.Seconds())))
+// startSession sets the cookie, and returns the answer with the key.
+func (s *server) startSession(w http.ResponseWriter, p accounts.Person, device string) map[string]string {
+	token, key := s.sessions.create(p, device)
+	http.SetCookie(w, sessionCookie(token, int(sessionLife.Seconds())))
+	return map[string]string{"key": key}
 }
 
+// logout ends all sessions on this device. One can be left over, when the browser has lost its cookie or its key, and would
+// keep the page of Agent Pool open: see withOwnerSignedIn.
 func (s *server) logout(w http.ResponseWriter, r *http.Request) (any, error) {
-	currentSession(r).end()
+	device := currentSession(r).device
+	s.sessions.endWhere(func(one session) bool { return one.device == device })
 	http.SetCookie(w, sessionCookie("", -1))
 	return nil, nil
 }
 
-// sessionCookie is not marked Secure: the browser sees plain HTTP, and WireGuard does the encryption. Two risks remain,
-// see Security in README.md: programs at other ports of localhost get the cookie, and a phone without WireGuard.
+// sessionCookie is not marked Secure: the browser sees plain HTTP, and WireGuard does the encryption. Programs at other
+// ports of localhost get it too, but it is worth nothing without the key. See Security in README.md about a phone without
+// WireGuard.
 func sessionCookie(value string, maxAge int) *http.Cookie {
 	return &http.Cookie{Name: cookieName, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteStrictMode}
 }
@@ -123,10 +129,10 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request) (any, er
 	if p, err = s.Accounts.SetPassword(p, in.Password); err != nil {
 		return nil, err
 	}
-	s.startSession(w, p, caller.Device)
+	key := s.startSession(w, p, caller.Device)
 	s.endOldSessions()
 	s.event(r, store.Auth, "Changed their password", true)
-	return nil, nil
+	return key, nil
 }
 
 // endOldSessions has to follow every change of a person.
@@ -200,21 +206,21 @@ func (s *server) setRights(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	var given []string
+	var given, more []string
 	for name, right := range in {
 		given = append(given, fmt.Sprintf("%s (%s)", name, right))
-		if _, had := p.Rights[name]; had {
-			continue // taking rights away must work even while Incus does not answer
-		}
-		list, err := s.Projects.List(r.Context())
-		if err != nil {
-			return nil, err
-		}
-		if !list.Has(name) { // or a later project of that name would be shared by surprise
-			return nil, badRequest("There is no project named " + name)
+		if _, had := p.Rights[name]; !had {
+			more = append(more, name)
 		}
 	}
-	if err := s.Accounts.SetRights(p.ID, in); err != nil {
+	give := func() error { return s.Accounts.SetRights(p.ID, in) }
+	if len(more) == 0 { // taking rights away must work even while Incus does not answer
+		err = give()
+	} else {
+		slices.Sort(more)
+		err = s.PoolAccess.Share(r.Context(), more, give)
+	}
+	if err != nil {
 		return nil, err
 	}
 	s.requests.checkAgain()

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -8,8 +9,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"vps-control/internal/tunnel"
 )
 
 // link makes a junction, for which nobody needs administrator rights.
@@ -142,24 +146,53 @@ func deny(t *testing.T, path, rights string) {
 	}
 }
 
+// withoutBackupRights is for administrators who run the tests in Git Bash. It turns on the rights to back up and to restore, and
+// with these a program reads every folder, whatever its owner says. Windows leaves them off, also in setup.
+func withoutBackupRights(t *testing.T) {
+	t.Helper()
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { token.Close() })
+	for _, name := range []string{"SeBackupPrivilege", "SeRestorePrivilege"} {
+		var id windows.LUID
+		if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr(name), &id); err != nil {
+			t.Fatal(err)
+		}
+		off := windows.Tokenprivileges{PrivilegeCount: 1, Privileges: [1]windows.LUIDAndAttributes{{Luid: id}}}
+		var before windows.Tokenprivileges // empty when nothing changed, also when somebody does not have this right at all
+		var size uint32
+		if err := windows.AdjustTokenPrivileges(token, false, &off, uint32(unsafe.Sizeof(before)), &before, &size); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := windows.AdjustTokenPrivileges(token, false, &before, 0, nil, nil); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
 // A folder that does not say whose it is, is not from setup, which gives administrators all rights.
 func TestFolderWithASecretOwner(t *testing.T) {
 	quick(t)
+	withoutBackupRights(t)
 	w := newWorld(t)
-	w.pc.isOurs = isOurs // the real one
+	w.pc.isOurs = folders{machine: w.pc.machine}.isOurs // the real one
 	target := filepath.Join(t.TempDir(), "protected")
 	disk := filepath.Join(target, "web", "disk.vhdx")
 	link(t, w.drive("V"), target)
 	w.put(disk)
 	deny(t, w.drive("V"), "D:P(D;;RC;;;OW)(D;;RC;;;WD)(A;;0x1500ff;;;WD)")
 	t.Cleanup(func() { deny(t, w.drive("V"), "D:P(A;;FA;;;WD)") })
-	if _, _, err := isOurs(w.drive("V")); !errors.Is(err, os.ErrPermission) {
+	if _, _, err := w.pc.isOurs(w.drive("V")); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("the test does not work: %v", err)
 	}
 	w.state.Task = true // so that there is something to remove
 	w.save()
 	code, err, shown := w.uninstall("--yes")
-	if code != exitGone || err != nil || !exists(disk) || !strings.Contains(shown, "somebody else has made it") {
+	if code != exitGone || err != nil || !exists(disk) || !strings.Contains(shown, madeByOthers) {
 		t.Errorf("%d, %v, the disk is there: %v\n%s", code, err, exists(disk), shown)
 	}
 	// Without administrator rights that is normal, and says nothing.
@@ -190,7 +223,7 @@ func TestDeleteAgain(t *testing.T) {
 		} else {
 			more = []exchange{{"last VPS", "1\n"}}
 		}
-		w.service, w.state.HasSwitch = "running", true
+		w.service, w.updater, w.state.HasSwitch = "running", "stopped", true
 		w.put(filepath.Join(w.person(mySID).roaming, "device.conf"))
 		w.save()
 		works := w.pc.runOwn
@@ -206,7 +239,7 @@ func TestDeleteAgain(t *testing.T) {
 		}
 		w.pc.runOwn = works
 		code, err, shown := w.delete("vps", more...)
-		if code != exitDone || err != nil || w.service != "" || w.saved().HasSwitch || !strings.Contains(shown, "the service vps-agent, running") {
+		if code != exitDone || err != nil || w.service+w.updater != "" || w.saved().HasSwitch || !strings.Contains(shown, "the service vps-agent, running") {
 			t.Errorf("%d, %v, service %q\n%s", code, err, w.service, shown)
 		}
 		if hasOther != exists(w.drive("V", "vps-test", "disk.vhdx")) {
@@ -215,6 +248,112 @@ func TestDeleteAgain(t *testing.T) {
 		if code, err, _ = w.delete("vps"); code != exitFailed || !errors.As(err, new(notHere)) {
 			t.Errorf("a third time: %d, %v", code, err)
 		}
+	}
+}
+
+// Somebody has renamed the machine, and made another VPS on another drive. Both have a folder with the usual name.
+func TestDeleteOneOfTwins(t *testing.T) {
+	quick(t)
+	for _, isReady := range []bool{true, false} { // the new one
+		w := newWorld(t)
+		w.machine("W", usualName)
+		w.state.Machines[0].Name = "old"
+		w.machine("V", usualName) // from now on, the file with the drive is about this one
+		w.service, w.state.HasSwitch = "running", true
+		key := w.key(plan{Name: usualName}, windowsKey)
+		if isReady {
+			write(t, filepath.Join(w.agentDir(), agentKey), keyOf("new"))
+			write(t, filepath.Join(w.person(mySID).roaming, "device.conf"), keyOf("new"))
+		} else {
+			write(t, filepath.Join(w.agentDir(), agentKey), keyOf("old"))
+			write(t, filepath.Join(w.person(mySID).roaming, "device.conf"), keyOf("old"))
+			write(t, key, keyOf("new"))
+			setValue(t, w.pc.machine, appsKey, unfinished, "1")
+		}
+		w.save()
+		asked := 0
+		w.pc.connectTo = func(context.Context, string) (connection, error) {
+			asked++
+			return connection{noDashboard{}, func() {}}, nil
+		}
+		list, err := w.list(t.Context())
+		if err != nil || len(list) != 2 || list[0].IsMain || !list[1].IsMain {
+			t.Fatalf("%+v, %v", list, err)
+		}
+		if !isReady { // the agent is for the old one, and must not lead there from the new one
+			want, _ := tunnel.ParseClient(keyOf("new"))
+			if ofVPS := w.clientsOf(list[1]); len(ofVPS) != 1 || ofVPS[0].ServerKey != want.ServerKey {
+				t.Errorf("keys of the new one: %+v", ofVPS)
+			}
+		}
+		code, err, shown := w.delete("old")
+		if code != exitDone || err != nil || asked > 0 || exists(w.drive("W", usualName)) || !strings.Contains(shown, "If old had domains there, they stay") {
+			t.Errorf("%d, %v, asked %d VPSs\n%s", code, err, asked, shown)
+		}
+		s := w.saved()
+		if len(s.Machines) != 1 || s.Machines[0].Name != usualName || !s.HasSwitch || w.service == "" || !exists(w.drive("V", usualName, "disk.vhdx")) || !exists(filepath.Join(w.dir, driveFile+usualName)) ||
+			!exists(filepath.Join(w.person(mySID).roaming, "device.conf")) || exists(key) == isReady || w.isUnfinished() == isReady {
+			t.Error("a part of the new one is gone")
+		}
+		if code, err, shown = w.uninstall("--yes"); code != exitGone || err != nil || exists(key) {
+			t.Errorf("%d, %v\n%s", code, err, shown)
+		}
+	}
+}
+
+// The command with the name of the folder would delete the other one, so nobody may hear that he should run it.
+func TestAdviceForOneOfTwins(t *testing.T) {
+	quick(t)
+	w := newWorld(t)
+	w.machine("W", usualName)
+	w.state.Machines[0].Name = "old one"
+	w.machine("V", usualName)
+	w.state.Fails = "remove"
+	w.save()
+	code, err, _ := w.delete("old one") // its machine is still there, and has its own name
+	wantError(t, err, `Run delete "old one" again`)
+	if code != exitFailed || strings.Contains(err.Error(), "yourself") {
+		t.Errorf("%d, %v", code, err)
+	}
+
+	w.state.Fails = ""
+	w.save()
+	lock, err := os.Open(w.drive("W", usualName, "disk.vhdx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err, _ = w.delete("old one")
+	lock.Close()
+	wantError(t, err, "Delete the folder "+w.drive("W", usualName)+" yourself")
+	if code != exitFailed || strings.Contains(err.Error(), "Run ") || len(w.saved().Machines) != 1 || !exists(w.drive("V", usualName, "disk.vhdx")) {
+		t.Errorf("%d, %v", code, err)
+	}
+	// As it says. Then the other one is alone, and everything of it can go.
+	if err := os.RemoveAll(w.drive("W", usualName)); err != nil {
+		t.Fatal(err)
+	}
+	if code, err, shown := w.delete(usualName, exchange{"last VPS", "1\n"}); code != exitDone || err != nil || exists(w.drive("V", usualName)) {
+		t.Errorf("%d, %v\n%s", code, err, shown)
+	}
+}
+
+// Nothing says which of the two the files are for. Everything together still goes.
+func TestTwinsWithoutADrive(t *testing.T) {
+	quick(t)
+	w := newWorld(t)
+	w.machine("W", usualName)
+	w.machine("V", usualName)
+	if err := os.Remove(filepath.Join(w.dir, driveFile+usualName)); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(w.agentDir(), agentKey), keyOf("this"))
+	w.save()
+	list, err := w.list(t.Context())
+	if err != nil || len(list) != 2 || list[0].IsMain || list[1].IsMain || len(w.clientsOf(list[0]))+len(w.clientsOf(list[1])) > 0 {
+		t.Errorf("%+v, %v", list, err)
+	}
+	if code, err, shown := w.uninstall("--yes"); code != exitGone || err != nil {
+		t.Errorf("%d, %v\n%s", code, err, shown)
 	}
 }
 

@@ -261,7 +261,8 @@ func TestReturnsOnlyToLocalhost(t *testing.T) {
 	for host, want := range map[string]string{tunnel.LocalHost: `"returns":true`, f.network.host: `"returns":false`} {
 		r := httptest.NewRequest("POST", "/api/cloudflare/sign-in", nil)
 		r.Host = host
-		r.AddCookie(f.client.Jar.Cookies(f.request("GET", "/", "").URL)[0])
+		r.AddCookie(f.cookie())
+		r.Header.Set(keyHeader, f.key)
 		w := httptest.NewRecorder()
 		f.handler.ServeHTTP(w, r)
 		if w.Code != 200 || !strings.Contains(w.Body.String(), want) {

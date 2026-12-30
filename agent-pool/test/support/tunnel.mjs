@@ -4,11 +4,11 @@ import { request } from 'node:http';
 import { connect as connectHttp2 } from 'node:http2';
 import { connect as connectTls } from 'node:tls';
 import { UPSTREAM } from './engine-world.mjs';
-import { DEVICE_KEY } from './remote-world.mjs';
+import { POOL_KEY } from './remote-world.mjs';
 
-/** An HTTP/2 connection to the proxy in the place of the upstream, as a program with HTTPS_PROXY has it. */
+/** An HTTP/2 connection to the proxy in the place of the upstream, as a program with HTTPS_PROXY has it. Keys of devices open none. */
 export async function tunnel(t, port) {
-  const auth = `Basic ${Buffer.from(`${DEVICE_KEY}:`).toString('base64')}`;
+  const auth = `Basic ${Buffer.from(`${POOL_KEY}:`).toString('base64')}`;
   const req = request({ host: '127.0.0.1', port, method: 'CONNECT', path: `${UPSTREAM}:443`, headers: { 'proxy-authorization': auth } });
   const [answer, socket] = await new Promise((done, failed) => req.on('connect', (...got) => done(got)).on('error', failed).end());
   assert.equal(answer.statusCode, 200);

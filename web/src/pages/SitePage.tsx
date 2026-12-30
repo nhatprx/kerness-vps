@@ -3,7 +3,7 @@ import { api, dateTime, duration, usePoll } from '../lib.ts'
 import type { Deployment, DomainState, Site } from '../types.ts'
 import type { Action } from '../ui/ActionMenu.tsx'
 import { ActionMenu } from '../ui/ActionMenu.tsx'
-import { buttonClass } from '../ui/Button.tsx'
+import { Button } from '../ui/Button.tsx'
 import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
 import { LogModal } from '../ui/LogModal.tsx'
 import { Loading, Notice } from '../ui/Notice.tsx'
@@ -11,6 +11,7 @@ import { Facts, Panel } from '../ui/Panel.tsx'
 import { Status } from '../ui/Status.tsx'
 import { Table, TwoLines } from '../ui/Table.tsx'
 import { DomainLink } from './DomainParts.tsx'
+import { useOpenTab } from './openTab.ts'
 import { canPreview, previewOf, SiteState, useSiteActions } from './SiteParts.tsx'
 
 const STATES = {
@@ -28,6 +29,7 @@ export function SitePage({ name }: { name: string }) {
   const { data: web, reload: reloadWeb } = usePoll<DomainState>('/domains', 5000)
   const [logOf, setLogOf] = useState<number | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
+  const { isOpening, openTab } = useOpenTab()
   const { actionsOf, modals } = useSiteActions({ sites: data, web, reload, reloadWeb, onDeleted: () => { location.hash = 'sites' } })
   if (!data) return <Loading error={error} />
   const site = data.find(one => one.name === name)
@@ -51,7 +53,7 @@ export function SitePage({ name }: { name: string }) {
         <button type="button" className="underline underline-offset-2" onClick={() => setLogOf(last.number)}>Open its log</button>
       </Notice>}
       <Panel title={name} className="shrink-0" actions={<div className="flex items-center gap-2">
-        {canPreview && site.live > 0 && <a href={previewOf(name)} target="_blank" rel="noreferrer" className={buttonClass()}>Open preview</a>}
+        {canPreview && site.live > 0 && <Button disabled={isOpening} onClick={() => openTab(previewOf(name))}>Open preview</Button>}
         <ActionMenu label={`Actions for ${name}`} actions={actionsOf(site)} />
       </div>}>
         <Facts facts={[

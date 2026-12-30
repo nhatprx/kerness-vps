@@ -346,7 +346,7 @@ func TestInstallAfterATryThatWasCutOff(t *testing.T) {
 	write(t, key, []byte(deviceKey(t)), 0o600)
 	started := false
 	system.start = func(string, string, string) error { started = true; return nil }
-	if _, err := install(key, "mac.conf"); err != nil || !started {
+	if _, err := install(key, "mac.conf", false); err != nil || !started {
 		t.Fatal(started, err)
 	}
 	self, err := os.Executable()

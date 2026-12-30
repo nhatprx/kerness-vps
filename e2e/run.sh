@@ -16,7 +16,19 @@ src=${src:-$PWD}
 
 [ -d node_modules ] || npm ci --no-audit --no-fund
 npm run build
-CGO_ENABLED=0 GOOS=linux go build -o "$out/bin/" ./cmd/vps-control ./cmd/vps-connect ./e2e/cloudflare
+export CGO_ENABLED=0 GOOS=linux
+# The programs on the host computer are one version behind those on the VPS.
+of() { echo "-X vps-control/internal/release.Version=$1"; }
+go build -o "$out/bin/" ./cmd/vps-connect ./e2e/cloudflare
+go build -ldflags "$(of 1.2.0)" -o "$out/bin/" ./cmd/vps-control
+go build -ldflags "$(of 1.1.0)" -o "$out/bin/" ./e2e/host
+rm -rf "$out/units" "$out/pool"
+mkdir "$out/units"
+cp deploy/*.service "$out/units/"
+if [ -d agent-pool ]; then # it can be left out, and then its tests are too
+  agent-pool/stage.sh "$out/pool" 1.2.0
+  (cd "$out/pool" && tar -cf ../units/agent-pool.tar -- *)
+fi
 docker build --quiet --tag vps-e2e "$src/e2e"
 
 # The rights are for the other computers in the tests: each gets a network of its own inside this container.

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { act, download, expect, open, PAGES, PASSWORD, shot, signIn, statusOf, test } from './fixtures.ts'
+import { act, download, expect, open, opensSocket, PAGES, PASSWORD, shot, signIn, statusOf, test } from './fixtures.ts'
 
 test.beforeEach(({ vps }) => vps.incus.start('blog', 'secret', 'shop'))
 test.afterEach(({ vps }) => vps.incus.stop())
@@ -40,7 +40,8 @@ const OWNERS = [
   ...['people', 'snapshot', 'history?range=1h', 'events', 'devices', 'endpoint', 'dyndns', 'backups', 'sites', 'storage', 'host', 'pool',
     'containers', 'services', 'processes', 'settings', 'update', 'cloudflare'].map(path => ['GET', path] as const),
   ['POST', 'people'], ['POST', 'devices'], ['DELETE', 'devices/first'], ['PUT', 'endpoint'], ['POST', 'vm/power'], ['POST', 'projects'], ['PUT', 'projects/shop'],
-  ['DELETE', 'projects/shop'], ['PUT', 'projects/shop/domains/example.com'], ['POST', 'projects/shop/snapshots'], ['PUT', 'settings'], ['POST', 'update'],
+  ['DELETE', 'projects/shop'], ['PUT', 'projects/shop/domains/example.com'], ['POST', 'projects/shop/snapshots'], ['PUT', 'settings'], ['POST', 'update'], ['POST', 'update/check'], ['POST', 'update/programs'],
+  ['PUT', 'projects/shop/pool'], ['POST', 'sites/blog/open'],
   ...['sign-in', 'finish', 'token', 'repair', 'disconnect'].map(path => ['POST', `cloudflare/${path}`] as const), ['PUT', 'cloudflare/client'],
   ...['on', 'off', 'erase', 'keys', 'open'].map(path => ['POST', `pool/${path}`] as const),
   ['PUT', 'pool/domains/pool.example.com'], ['DELETE', 'pool/domains/pool.example.com'], ['DELETE', 'backups/folders/pool/copies'],
@@ -59,12 +60,6 @@ async function expectOnlyMembersThings(page: Page) {
   for (const path of ['live', 'terminal', 'projects/secret/terminal']) expect(await opensSocket(page, path), path).toBe(false)
   expect(await statusOf(page, 'POST', 'projects/secret/state', { verb: 'stop' })).toBe(403)
 }
-
-const opensSocket = (page: Page, path: string) => page.evaluate(path => new Promise<boolean>(done => {
-  const ws = new WebSocket(`ws://${location.host}/ws/${path}`)
-  ws.onopen = () => { ws.close(); done(true) }
-  ws.onerror = () => done(false)
-}), path)
 
 /** What a browser reports when it asks for a socket that is not for it, and when the person is disabled. */
 const REFUSED = /WebSocket connection to .* failed|^GET \/: 403$/

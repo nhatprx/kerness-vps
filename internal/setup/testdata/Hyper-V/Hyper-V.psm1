@@ -75,7 +75,7 @@ function Get-PhysicalDisk { foreach ($disk in '0 NVMe SSD', '1 SATA HDD', '2 USB
 function Get-Pc { $env:FAKE_PC | ConvertFrom-Json }
 function Get-CimInstance { param($ClassName)
   $pc = Get-Pc
-  if ($ClassName -eq 'Win32_Processor') { return 1, 2 | ForEach-Object { [pscustomobject]@{ VirtualizationFirmwareEnabled = $pc.firmware } } }
+  if ($ClassName -eq 'Win32_Processor') { return 1, 2 | ForEach-Object { [pscustomobject]@{ VirtualizationFirmwareEnabled = $pc.firmware; Architecture = [uint16]$(if ($pc.arm) { 12 } else { 9 }) } } }
   $user = $pc.user -replace 'ME', [Security.Principal.WindowsIdentity]::GetCurrent().Name
   [pscustomobject]@{ TotalPhysicalMemory = [uint64]34359738368; NumberOfLogicalProcessors = [uint32]20; HypervisorPresent = $pc.hypervisor; UserName = $user }
 }

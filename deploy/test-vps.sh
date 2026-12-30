@@ -115,6 +115,28 @@ for unit in $(cd "$work/first" && find . -name 'vps-control*.service' ! -name '*
   ! systemctl is-failed --quiet "$unit" || fail "$unit has failed"
 done
 
+say "The services that others can reach make no links"
+# The dashboard opens their sockets, and a link in the place of one could lead it to the socket of Docker. Each unit runs
+# here under another name, with a small program that tries it. links UNIT LINES: without the lines that start like this.
+links() {
+  {
+    grep -vE "^(Exec|Condition|LoadCredential|Restart|RuntimeDirectory|WantedBy|$2)" "/etc/systemd/system/$1.service"
+    printf '%s\n' '[Service]' Type=oneshot RuntimeDirectory=vps-control-trial \
+      "ExecStart=/bin/sh -ec 'cd /run/vps-control-trial; touch file; if ln -s /run/docker.sock link; then exit 9; fi'"
+  } | sudo tee /run/systemd/system/vps-control-trial.service >/dev/null
+  sudo systemctl daemon-reload
+  sudo systemctl start vps-control-trial 2>/dev/null || true
+  systemctl show --value -p ExecMainStatus vps-control-trial
+}
+services=(vps-control-sites vps-control-storage)
+[ ! -e "$work/first/agent-pool.tar" ] || services+=(vps-control-pool)
+for unit in "${services[@]}"; do
+  is "What came of a link by $unit" "$(links "$unit" nothing)" 0
+  is "What came of a link by $unit without its filter" "$(links "$unit" SystemCall)" 9 # or this shows nothing
+done
+sudo rm /run/systemd/system/vps-control-trial.service
+sudo systemctl daemon-reload
+
 say "Every file that install.sh makes can be put back"
 # These are systemFiles in internal/update/apply.go.
 back='^(/etc/systemd/system/vps-control[^/]*|/usr/local/bin/vps-control|/usr/local/lib/vps-control/[^/]+|/etc/sudoers\.d/vps-control|/etc/modprobe\.d/vps-control\.conf|/etc/ssh/sshd_config\.d/vps-control\.conf)$'

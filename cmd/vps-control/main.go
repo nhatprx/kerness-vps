@@ -4,6 +4,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -234,12 +235,24 @@ func serve(ctx context.Context, dir string) error {
 	}
 	mon = monitor.New(name, st, machine, windows)
 	agentPool := pool.New(dir, machine)
+	poolFiles := poolFolder(dir, agentPool)
+	poolAccess, err := server.NewPoolAccess(server.PoolAccessParts{
+		Store: st, Projects: projects, Pool: agentPool, Accounts: people, Notice: notice,
+		HasData: func() bool { return agentPool.IsOn() || poolFiles.InUse() },
+	})
+	if err != nil {
+		return err
+	}
+	programs, err := newHostPrograms(windows, updates, st, notice)
+	if err != nil {
+		return err
+	}
 	saver, err := backups.New(backups.Parts{
 		Store: st, Projects: projects, Dir: dir, Alert: mon.Report, Event: notice, Reconnect: webs.Reconnect,
 		Cache: cmp.Or(os.Getenv("CACHE_DIRECTORY"), filepath.Join(dir, "cache")), IsPaused: updates.IsRunning,
 		Folders: []backups.Folder{
 			{Name: "storage", Label: "Storage", Path: storage.Dir, InUse: files.InUse, Prepare: files.Prepare, Restore: files.Restore},
-			poolFolder(dir, agentPool),
+			withoutOldKeys(poolFiles, poolAccess),
 		},
 		Export: func(dir string) error { return static.Save(filepath.Join(dir, "sites")) },
 		Import: func(saved string) error {
@@ -249,7 +262,7 @@ func serve(ctx context.Context, dir string) error {
 			}
 			defer old.Close()
 			// The names of now are only in memory after the import, so they are saved before all that takes longer.
-			if err := errors.Join(st.Import(filepath.Join(saved, "dashboard.db")), names.Reload(), webs.Reload(), people.Restore(old), static.Restore(old, filepath.Join(saved, "sites"))); err != nil {
+			if err := errors.Join(st.Import(filepath.Join(saved, "dashboard.db")), names.Reload(), webs.Reload(), people.Restore(old), poolAccess.Import(ctx, old), static.Restore(old, filepath.Join(saved, "sites"))); err != nil {
 				return err
 			}
 			missingCloudflare(cloud.State(), names.State(), webs.State(), notice)
@@ -260,8 +273,8 @@ func serve(ctx context.Context, dir string) error {
 		return err
 	}
 	handlers := server.New(ctx, server.Parts{
-		Network: tun, Machine: machine, Projects: projects, Windows: windows, Cloudflare: cloud, DynDNS: names, Domains: webs, StaticSites: static, Storage: files, Backups: saver, Updates: updates,
-		Pool: agentPool, Store: st, Monitor: mon, Accounts: people, UI: ui,
+		Network: tun, Machine: machine, Projects: projects, Windows: programs, Cloudflare: cloud, DynDNS: names, Domains: webs, StaticSites: static, Storage: files, Backups: saver, Updates: updates,
+		Pool: agentPool, PoolAccess: poolAccess, Store: st, Monitor: mon, Accounts: people, UI: ui,
 	})
 	monitoring := make(chan struct{})
 	go func() { defer close(monitoring); mon.Run(ctx) }()
@@ -280,6 +293,8 @@ func serve(ctx context.Context, dir string) error {
 		go webs.Run(ctx)
 		go static.Run(ctx)
 		go files.Run(ctx)
+		go programs.Run(ctx)
+		go poolAccess.Run(ctx)
 		protect(ctx, time.Minute, projects.CloseGuestAPI, notice)
 	}()
 	if dir := os.Getenv("RUNTIME_DIRECTORY"); dir != "" { // only as a service
@@ -318,6 +333,29 @@ func poolFolder(dir string, p *pool.Pool) backups.Folder {
 		return func(ctx context.Context) error { return p.Switch(ctx, on) }
 	}
 	return backups.AgentPool{Dir: dir, Accounts: p.Accounts, Hold: p.Hold, TurnOn: turn(true), TurnOff: turn(false)}.Folder()
+}
+
+// poolHasAccounts begins the refusal of package backups to replace accounts. When Agent Pool is off, only root can see them,
+// and from there an error comes as nothing but a text. It is always said before the first file is replaced.
+const poolHasAccounts = "Agent Pool has accounts, "
+
+// withoutOldKeys has the keys of projects end that come back together with the files of Agent Pool. After any other failure
+// than that refusal, some of the files may be there.
+func withoutOldKeys(f backups.Folder, access *server.PoolAccess) backups.Folder {
+	restore := f.Restore
+	f.Restore = func(ctx context.Context, size uint64, description json.RawMessage, fill func(ctx context.Context) error) error {
+		return access.Restore(ctx, func(begins func() (undo func())) error {
+			return restore(ctx, size, description, func(ctx context.Context) error {
+				undo := begins()
+				err := fill(ctx)
+				if err != nil && strings.HasPrefix(err.Error(), poolHasAccounts) {
+					undo()
+				}
+				return err
+			})
+		})
+	}
+	return f
 }
 
 // protect gives projects from before a protection the same as new ones. Incus may still be starting with the VPS, so it
@@ -371,7 +409,7 @@ func missingCloudflare(cloud cloudflare.State, address dyndns.State, webs domain
 
 // serveHTTP answers until ctx ends. What is being answered then gets a moment to finish.
 func serveHTTP(ctx context.Context, listener net.Listener, handler http.Handler) error {
-	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+	srv := &http.Server{Handler: inTime(handler, bodyWithin), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: mostHeaders}
 	finished := make(chan struct{})
 	keep := context.AfterFunc(ctx, func() {
 		defer close(finished)

@@ -20,6 +20,7 @@ function Get-Facts {
     edition = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').EditionID
     memory = $system.TotalPhysicalMemory
     threads = $system.NumberOfLogicalProcessors
+    arm = $cpu.Architecture -eq 12 # its Hyper-V only runs systems for ARM
     feature = "$($state.State)"
     # Once Hyper-V runs, Windows itself is a guest of it and the processor no longer reports the setting.
     virtualization = [bool]($system.HypervisorPresent -or ($cpu.VirtualizationFirmwareEnabled -and -not $enabled))

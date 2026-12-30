@@ -1,0 +1,132 @@
+# The dashboard
+
+- [Host](#host)
+- [Cloudflare](#cloudflare)
+- [Projects](#projects)
+- [Sites](#sites)
+- [Storage](#storage)
+- [Backups](#backups)
+- [Agent Pool](#agent-pool)
+- [People](#people)
+
+## Host
+
+Here you change how much CPU and memory the VPS has. The upper limits are set on the computer that runs the VPS, so that it always keeps enough for itself.
+
+- **On Windows** you set a minimum and a maximum. The VPS gives memory back when it needs little. A lower minimum or a higher maximum works at once. Everything else needs a restart of the VPS.
+- **On Linux** there is one number for the memory, and the VPS always has all of it. Every change needs a restart.
+
+The dashboard asks before it restarts the VPS.
+
+The program `vps-agent` on that computer makes the changes. If its key file is lost, *Create new key file* makes another one, and says what to do with it.
+
+## Cloudflare
+
+Domain names and *Auto-update IP* use your own Cloudflare account. You connect it once, in one of two ways:
+
+- **API token:** the page opens the right form at Cloudflare. Check that all three rights are there (Zone: Read, DNS: Edit, Cloudflare Tunnel: Edit), create the token, and paste it.
+- **One click:** first make an OAuth client in your Cloudflare account. *Use your own OAuth client* shows the values to enter there, and takes its ID. Then press *Connect with Cloudflare*. This is easiest at `http://localhost:8787`. On a phone you copy an address at the end.
+
+*Repair* puts the tunnel and the records at Cloudflare back as the VPS needs them. It never changes a record that VPS Control did not make.
+
+*Disconnect* deletes the tunnel and the records, and names what it could not delete. For *Auto-update IP* you choose whether its record stays.
+
+If Cloudflare ends the connection, websites keep working. New domains and *Auto-update IP* wait until you connect again.
+
+## Projects
+
+- CPU, memory and disk can change while a project runs. The disk cannot get smaller than what is in use.
+- A project reaches the internet, but not other projects, the VPS or your home network.
+- Deleting a project deletes its data and its snapshots. Copies outside the VPS stay.
+
+**Domain names:** in the menu of a project, choose *Domains*. Enter a name and the port of your app, for example `shop.example.com` and `3000`. Visitors use HTTPS, and your router needs no open port.
+
+- The main domain has to be at Cloudflare. Free HTTPS covers `example.com` and one level below it, such as `shop.example.com`.
+- A name that is in use for something else is refused. A name of another VPS with VPS Control is only taken over after a question.
+- The app finds the address of the visitor in the header `CF-Connecting-IP`.
+
+## Sites
+
+Static websites from GitHub: *Sites*, *Add site*. The VPS looks at the repository every minute, builds each new commit, and puts it online.
+
+- For a private repository, the dashboard makes a deploy key that can only read, and shows where to paste it.
+- When a build fails, visitors keep seeing the last version. The five newest ones are kept, and you can go back to one of them.
+- *Open preview* shows a site without a domain, on a computer that is connected with `connect`.
+- An app with a server, such as an API, belongs in a project.
+- Everybody can read variables that begin with `VITE_`, because they end up in the website.
+- Limits: Node.js 24, 15 minutes per build, 500 MB and 20,000 files per site, no submodules, no Git LFS.
+
+## Storage
+
+A store for the files of your apps that understands S3.
+
+1. *Buckets*, *Create bucket*, with a size limit.
+2. *Keys*, *Create key*, with read or write access per bucket. The secret is shown once, with the settings for your app.
+3. *Projects*: connect the project of the app. The app then uses `http://127.0.0.1:3900`, or `http://172.17.0.1:3900` from a Docker container.
+
+- To let browsers upload or download directly, add an address on the tab *Public*, and use signed links. Nothing opens without a key or a signed link.
+- When the disk is nearly full, apps can only read, and you get an alert.
+- After a power cut, files from the last half minute may be missing.
+
+## Backups
+
+| | Helps after | Does not help after |
+|---|---|---|
+| **Snapshots on the VPS** | A mistake, a broken app | A dead disk or a lost computer |
+| **Copies outside the VPS**, encrypted | All of that, and the loss of the computer | The loss of their password |
+
+Snapshots need no setup: every night at 03:00, kept for 7 days. *Schedule* changes that. Open the page once, so that the VPS learns your time zone.
+
+**Set up the copies outside:**
+
+1. Create a private bucket at Cloudflare R2, Backblaze B2 or another service that understands S3, and a key for this bucket only.
+2. On the tab *Outside the VPS*, choose *Set up*, and enter them.
+3. Keep the password that you get somewhere else than on this computer. **Nobody can restore the copies without it.** The copies start after you have typed it in again.
+
+Somebody who takes over the VPS could also delete the copies. The page shows the settings at R2 and B2 that prevent this.
+
+**After you have lost the computer:** install a new VPS. Set up the same bucket and folder with the password that you kept, and choose *Restore everything*. Projects, files, settings, people, sites and Agent Pool come back. You then make new key files for your devices, connect Cloudflare again, and turn Agent Pool on. Do this only when the old VPS is gone for good.
+
+- A running database is saved as if the power had gone out. PostgreSQL, MySQL and SQLite recover from that.
+- Restoring the settings of the dashboard also takes domain names off the internet that the backup does not have.
+- Not in the backups: the connection to Cloudflare, built files of sites, Docker containers that run directly on the VPS, and the history of the charts.
+
+## Agent Pool
+
+Agent Pool puts your Claude and Codex accounts behind one address, spreads the work over them, and moves on when one runs out of quota. The dashboard works fully without it.
+
+**Before you turn it on:**
+
+- It is for the accounts and devices of **one person**. Do not give a key to somebody else. People of the dashboard get no access to it.
+- The terms of [Anthropic](https://code.claude.com/docs/en/legal-and-compliance) and [OpenAI](https://openai.com/policies/row-terms-of-use/) apply to every account. Both forbid sharing an account, and OpenAI also forbids getting around its limits.
+- Anthropic says that other programs may not offer the sign-in to Claude, keep its tokens, or send requests through a subscription for their users, and that it may act without notice. For programs it names API keys. Agent Pool takes both, API keys and subscriptions. **A provider can end your account because of it, and that is your risk.**
+
+Then press *Turn on*, and add your accounts.
+
+| Where a program runs | Address |
+|---|---|
+| A computer connected with `connect` | `http://localhost:8789` |
+| The terminal of the VPS | `http://127.0.0.1:3466` |
+| A project, after *Use Agent Pool* in its menu | `http://localhost:3466` |
+| Any other device, after you set a domain under *Share* | `https://` and the domain |
+
+- *Share*, *Add device* makes a key for one device, with a limit per week if you want. The key is shown once, with the text for Claude Code, VS Code and Codex, and is only for requests to a model. You take it back in Agent Pool, under *Settings*, *Connect*.
+- A project gets a key of its own. Everybody who can open the project can read it, so this does not work for a project with members, and you cannot add members while it is on. The key ends when you turn it off or delete the project.
+- With a domain, Agent Pool can be reached from the internet, but only with a key. Do not turn on Cloudflare Access for it: the programs cannot pass its sign-in page.
+- On a phone, Agent Pool opens in a tab of its own.
+- *Turn off* keeps the accounts. *Delete everything* deletes accounts and keys from the VPS, but copies outside the VPS keep them. If the VPS or a device is in wrong hands, also end the sign-ins at Anthropic and OpenAI.
+- After a restore, some sign-ins may be too old and ask you to sign in again. Never run two VPSs with the same accounts.
+
+## People
+
+*People*, *Add person*, then choose the access to each project:
+
+| Access | Allows |
+|---|---|
+| *No access* | Nothing. The project is not visible |
+| *View* | State, usage and domains |
+| *Manage* | Also start, stop, restart, and a terminal with all rights inside the project |
+
+Everything else is for the owner only. Give the person the temporary password and the key file in two different ways. The password works for 3 days, and they choose their own at the first sign-in.
+
+Taking access away works at once. What the person left inside a project stays, such as a program or an SSH key, so look at the project afterwards.

@@ -1,5 +1,3 @@
-//go:build windows
-
 package main
 
 import (
@@ -7,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io/fs"
 	"os"
@@ -22,9 +21,90 @@ import (
 
 	"vps-control/internal/agent"
 	"vps-control/internal/elevate"
+	"vps-control/internal/hostupdate"
+	"vps-control/internal/release"
 	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
 )
+
+const product = "VPS Agent"
+
+type options struct {
+	vm                string
+	cpu, memoryGB     int // 0 leaves the choice to chooseSettings
+	uninstall, noWait bool
+	update            bool // by the updater, see cmd/vps-setup
+	older             bool // somebody has typed that he wants this version, also when it is older
+}
+
+func readOptions(args []string) (options, error) {
+	var o options
+	flags := flag.NewFlagSet("vps-agent", flag.ContinueOnError)
+	flags.StringVar(&o.vm, "vm", "", "name of the virtual machine, only needed when Hyper-V has several")
+	flags.IntVar(&o.cpu, "max-cpu", 0, "most vCPUs that the dashboard may set")
+	flags.IntVar(&o.memoryGB, "max-memory", 0, "most GB of memory that the dashboard may set")
+	flags.BoolVar(&o.uninstall, "uninstall", false, "remove the agent from this PC")
+	flags.BoolVar(&o.noWait, "no-wait", false, "close at the end, for the installer")
+	flags.BoolVar(&o.update, "update", false, "only replace the program, and leave the limits and the network of the VPS as they are")
+	flags.BoolVar(&o.older, "older", false, "replace a newer version with this one")
+	if err := flags.Parse(args); err != nil {
+		return o, err // it has said why
+	}
+	if flags.NArg() > 0 { // uninstall without a hyphen would install
+		err := fmt.Errorf("%q is not an option", flags.Arg(0))
+		fmt.Fprintln(flags.Output(), err)
+		return o, err
+	}
+	return o, nil
+}
+
+// installPrograms puts this program in its place and registers the service, or removes both.
+func installPrograms(args []string) (code int) {
+	o, err := readOptions(args)
+	if errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	if err != nil {
+		return 2
+	}
+	noWait = o.noWait
+
+	program, err := hostupdate.OpenSelf()
+	if err != nil {
+		return finish(terminal.Open(product), err)
+	}
+	defer program.Close()
+
+	if elevate.IsNeeded() {
+		if err := elevate.Again(); err != nil {
+			return finish(terminal.Open(product), fmt.Errorf("This needs administrator rights. Open it again, and press Yes when Windows asks (%w)", err))
+		}
+		return 0
+	}
+	screen := terminal.Open(product)
+	if o.uninstall {
+		return finish(screen, uninstall(screen))
+	}
+	if !noWait {
+		screen.Card(product, release.Version, terminal.Row{Text: "Lets the dashboard show this PC, and change the CPU and memory of the VPS."})
+	}
+	return finish(screen, install(screen, program, o))
+}
+
+var noWait bool
+
+// finish keeps the window open: it belongs to a double click, and would close before anyone can read it.
+func finish(screen *terminal.Screen, err error) (code int) {
+	if err != nil {
+		screen.Fail("VPS Agent stopped", err)
+		code = 1
+	}
+	if !noWait {
+		screen.Wait("Press Enter to close.")
+	}
+	screen.Close()
+	return code
+}
 
 func programDir() (string, error) {
 	files, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
@@ -32,17 +112,20 @@ func programDir() (string, error) {
 }
 
 // install also updates an existing installation, and then keeps its key and limits unless new ones are given.
-func install(screen *terminal.Screen, o options) error {
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
+// program is this one, see hostupdate.OpenSelf.
+func install(screen *terminal.Screen, program *os.File, o options) error {
+	self := program.Name()
 	dir, err := programDir()
 	if err != nil {
 		return err
 	}
 	if isInstalled(self, dir) {
 		return errors.New("This is the installed copy. Open vps-agent.exe in the folder that you copied to this PC")
+	}
+	if !o.older {
+		if err := mayReplace(filepath.Join(dir, "vps-agent.exe")); err != nil {
+			return err
+		}
 	}
 	newKey := filepath.Join(filepath.Dir(self), keyFile)
 	key, err := readKey(newKey, filepath.Join(dir, keyFile))
@@ -51,7 +134,11 @@ func install(screen *terminal.Screen, o options) error {
 	}
 
 	const installing, connecting, joining = "Install VPS Agent", "Connect to the VPS", "Bring the VPS into your home network"
-	steps := screen.Steps(installing, connecting, joining)
+	names := []string{installing, connecting, joining}
+	if o.update {
+		names = names[:2]
+	}
+	steps := screen.Steps(names...)
 	defer steps.End()
 	manager, err := mgr.Connect()
 	if err != nil {
@@ -61,7 +148,7 @@ func install(screen *terminal.Screen, o options) error {
 	var settings agent.Settings
 	var service *mgr.Service
 	err = steps.Run(installing, func(*terminal.Step) (err error) {
-		settings, service, err = replaceService(manager, dir, self, key, o)
+		settings, service, err = replaceService(manager, dir, program, key, o)
 		return err
 	})
 	if err != nil {
@@ -69,7 +156,11 @@ func install(screen *terminal.Screen, o options) error {
 	}
 	defer service.Close()
 	logPath := filepath.Join(dir, logFile)
-	if err := steps.Run(connecting, func(*terminal.Step) error { return waitForConnection(logPath) }); err != nil {
+	err = steps.Run(connecting, func(*terminal.Step) error { return waitForConnection(logPath) })
+	if o.update {
+		return withoutLog(err)
+	}
+	if err != nil {
 		return err
 	}
 	vm, err := hyperV(dir, settings.VMName)
@@ -95,6 +186,15 @@ func install(screen *terminal.Screen, o options) error {
 
 func isInstalled(self, dir string) bool { return strings.EqualFold(filepath.Dir(self), dir) }
 
+// mayReplace is an error when the installed program is newer than this one. One that does not answer is broken, and gets repaired.
+func mayReplace(program string) error {
+	if has := hostupdate.VersionOf(context.Background(), program); release.IsNewer(has, release.Version) {
+		return fmt.Errorf("Version %s of VPS Agent is on this PC, and this is version %s, which is older. So nothing was changed. "+
+			"An older version can have a hole that is closed by now. If you still want it, start this program with -older", has, release.Version)
+	}
+	return nil
+}
+
 // readKey takes the new key, or the installed one when there is no new one.
 func readKey(newKey, installed string) ([]byte, error) {
 	key, err := os.ReadFile(newKey)
@@ -109,13 +209,18 @@ func readKey(newKey, installed string) ([]byte, error) {
 }
 
 // replaceService puts the files in place and starts the service with them.
-func replaceService(manager *mgr.Mgr, dir, self string, key []byte, o options) (settings agent.Settings, service *mgr.Service, err error) {
+func replaceService(manager *mgr.Mgr, dir string, program *os.File, key []byte, o options) (settings agent.Settings, service *mgr.Service, err error) {
 	fail := func(err error) (agent.Settings, *mgr.Service, error) { return settings, nil, err }
 	if err := os.MkdirAll(dir, 0o755); err != nil { // Program Files: only administrators can write here
 		return fail(err)
 	}
+	removeLeftovers(dir)
 	// Before the old service stops, because this is where a wrong option shows.
-	settings, err = newSettings(dir, o)
+	if o.update {
+		settings, err = savedSettings(dir)
+	} else {
+		settings, err = newSettings(dir, o)
+	}
 	if err != nil {
 		return fail(err)
 	}
@@ -130,26 +235,25 @@ func replaceService(manager *mgr.Mgr, dir, self string, key []byte, o options) (
 	if err := stopService(manager); err != nil {
 		return fail(err)
 	}
-	program, err := os.ReadFile(self)
-	if err != nil {
-		return fail(err)
-	}
 	exe := filepath.Join(dir, "vps-agent.exe")
-	if err := errors.Join(os.WriteFile(exe, program, 0o755), os.WriteFile(filepath.Join(dir, scriptFile), agent.Script, 0o644)); err != nil {
+	if err := errors.Join(hostupdate.ReplaceWith(program, exe), replaceWith(filepath.Join(dir, scriptFile), agent.Script)); err != nil {
 		return fail(err)
 	}
-	raw, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return fail(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, settingsFile), raw, 0o644); err != nil {
-		return fail(err)
+	if !o.update {
+		raw, err := json.MarshalIndent(settings, "", "  ")
+		if err != nil {
+			return fail(err)
+		}
+		if err := replaceWith(filepath.Join(dir, settingsFile), raw); err != nil {
+			return fail(err)
+		}
 	}
 
 	service, err = registerService(manager, exe)
 	if err != nil {
 		return fail(err)
 	}
+	_ = elevate.KeepProfile(serviceName) // of an earlier installation. If this fails, the task sees the service, and keeps it too
 	opened := service
 	defer func() {
 		if err != nil {
@@ -178,6 +282,30 @@ func replaceService(manager *mgr.Mgr, dir, self string, key []byte, o options) (
 		return fail(fmt.Errorf("Could not start the service: %w", err))
 	}
 	return settings, service, nil
+}
+
+const temporary = "new-" // the beginning of what is in dir only for a moment
+
+// removeLeftovers is for what a power cut left there.
+func removeLeftovers(dir string) {
+	old, _ := filepath.Glob(filepath.Join(dir, temporary+"*"))
+	for _, path := range old {
+		_ = os.RemoveAll(path)
+	}
+}
+
+// replaceWith is hostupdate.Replace for something that is not in a file yet. A power cut leaves the old or the new one.
+func replaceWith(path string, content []byte) error {
+	file, err := os.CreateTemp(filepath.Dir(path), temporary)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, err = file.Write(content)
+	if err := errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	return hostupdate.Replace(file.Name(), path)
 }
 
 // learnedAddresses are where the VPS has been since the installation. The key file only has its first address, so an update
@@ -214,7 +342,7 @@ func joinHomeNetwork(vm agent.HyperV, manager *mgr.Mgr, service *mgr.Service, lo
 
 // newSettings asks Hyper-V with a script of its own, because the old service still uses the installed one.
 func newSettings(dir string, o options) (agent.Settings, error) {
-	work, err := os.MkdirTemp(dir, "new-")
+	work, err := os.MkdirTemp(dir, temporary)
 	if err != nil {
 		return agent.Settings{}, err
 	}
@@ -232,12 +360,18 @@ func newSettings(dir string, o options) (agent.Settings, error) {
 	return chooseSettings(work, o)
 }
 
+func savedSettings(dir string) (s agent.Settings, err error) {
+	raw, err := os.ReadFile(filepath.Join(dir, settingsFile))
+	if err == nil {
+		err = json.Unmarshal(raw, &s)
+	}
+	return s, err
+}
+
 func chooseSettings(dir string, o options) (agent.Settings, error) {
-	var s agent.Settings
-	if raw, err := os.ReadFile(filepath.Join(dir, settingsFile)); err == nil {
-		if err := json.Unmarshal(raw, &s); err != nil {
-			return s, err
-		}
+	s, err := savedSettings(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return s, err
 	}
 	ctx := context.Background()
 	if o.vm != "" {
@@ -393,6 +527,8 @@ func patiently(do func() error) error {
 var windowsProfiles = struct {
 	delete func(sid string) error
 	folder func() (string, error)
+	later  func(folder string) error // deletes it when Windows starts the next time
+	forget func() error              // that again
 }{
 	func(sid string) error {
 		name, err := windows.UTF16PtrFromString(sid)
@@ -408,24 +544,33 @@ var windowsProfiles = struct {
 		dir, err := windows.GetSystemWindowsDirectory()
 		return filepath.Join(dir, "ServiceProfiles", serviceName), err
 	},
+	func(folder string) error { return elevate.DeleteProfileAtRestart(serviceName, folder) },
+	func() error { return elevate.KeepProfile(serviceName) },
 }
 
 // removeProfile deletes what Windows made for the account of the service: a folder like those of people, and its registry.
-func removeProfile(sid string) error {
-	err := patiently(func() error {
+// Windows can keep both open until it restarts, and then they go at that time.
+func removeProfile(sid string) (isLater bool, err error) {
+	folder, err := windowsProfiles.folder()
+	if err != nil {
+		return false, err
+	}
+	err = patiently(func() error {
 		if err := windowsProfiles.delete(sid); !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) { // that means none is there
 			return err
 		}
 		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("Windows still uses the profile of the service. Try again after a restart: %w", err)
+	if err == nil {
+		err = os.RemoveAll(folder) // usually gone by now
 	}
-	folder, err := windowsProfiles.folder()
-	if err != nil {
-		return err
+	if err == nil {
+		return false, windowsProfiles.forget() // that an earlier removal has left it to the restart
 	}
-	return os.RemoveAll(folder) // usually gone by now
+	if e := windowsProfiles.later(folder); e != nil {
+		return false, fmt.Errorf("Windows still uses the profile of the service: %w", errors.Join(err, e))
+	}
+	return true, nil
 }
 
 func stopService(manager *mgr.Mgr) error {
@@ -511,6 +656,21 @@ func writePrivate(path string, content []byte, service *windows.SID, rights stri
 	return os.WriteFile(path, content, 0o600)
 }
 
+// notConnected has the log in it, which can have the address of the VPS.
+type notConnected struct{ path, log string }
+
+func (e notConnected) Error() string {
+	return fmt.Sprintf("It is installed, but the service does not work yet. It keeps trying. This is its log, %s:\n%s", e.path, e.log)
+}
+
+// withoutLog is for the updater: its reason goes to the dashboard, and to a file that everybody on this PC can read.
+func withoutLog(err error) error {
+	if e := (notConnected{}); errors.As(err, &e) {
+		return fmt.Errorf("The new VPS Agent did not reach the VPS and Hyper-V. More is in %s, for administrators", e.path)
+	}
+	return err
+}
+
 // waitForConnection follows the log until the service reached both the VPS and Hyper-V.
 func waitForConnection(path string) error {
 	var text string
@@ -524,7 +684,7 @@ func waitForConnection(path string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("It is installed, but the service does not work yet. It keeps trying. This is its log, %s:\n%s", path, text)
+	return notConnected{path, text}
 }
 
 func uninstall(screen *terminal.Screen) error {
@@ -547,9 +707,14 @@ func uninstall(screen *terminal.Screen) error {
 	if err := removeService(manager, filepath.Join(dir, "vps-agent.exe")); err != nil {
 		return err // it still works, so it still needs its files
 	}
-	if err := errors.Join(patiently(func() error { return os.RemoveAll(dir) }), removeProfile(elevate.ServiceSID(serviceName))); err != nil {
+	isLater, err := removeProfile(elevate.ServiceSID(serviceName))
+	if err = errors.Join(patiently(func() error { return os.RemoveAll(dir) }), err); err != nil {
 		return err
 	}
-	screen.Success("VPS Agent is removed", terminal.Row{Text: "The virtual machine stays as it is."})
+	rows := []terminal.Row{{Text: "The virtual machine stays as it is."}}
+	if isLater {
+		rows = append(rows, terminal.Row{Text: "Windows still has the profile of the service open. It deletes it when you restart Windows."})
+	}
+	screen.Success("VPS Agent is removed", rows...)
 	return nil
 }

@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { expect, test, vi } from 'vitest'
-import { api, ApiError, bytes, dateTime, duration, num, reloadIfChanged, time, usePoll, wsUrl } from '../src/lib.ts'
-import { refuse, serve } from './server.ts'
+import { api, ApiError, bytes, dateTime, duration, num, openSocket, recall, reloadIfChanged, remember, startSession, time, usePoll } from '../src/lib.ts'
+import { FakeSocket, refuse, serve, serveSockets } from './server.ts'
 
 /** An answer that waits until the test gives it. */
 function later<T>() {
@@ -22,10 +22,67 @@ test('api sends JSON only when there is something to send', async () => {
   await api('/a', 'PUT', { on: false })
   await api('/a', 'PUT', null)
   expect(seen).toEqual([
-    { method: 'GET', signal: expect.any(AbortSignal) },
+    { method: 'GET', headers: {}, signal: expect.any(AbortSignal) },
     { method: 'PUT', headers: { 'content-type': 'application/json' }, body: '{"on":false}' },
     { method: 'PUT', headers: { 'content-type': 'application/json' }, body: 'null' },
   ])
+})
+
+test('the key of the session goes with every request and socket, and is in no address', async () => {
+  const keys: unknown[] = []
+  const requests = serve({ 'POST /login': () => ({ key: 'KEY1' }), 'GET /a': (_, key) => { keys.push(key); return {} }, 'PUT /a': (_, key) => { keys.push(key); return {} } })
+  serveSockets()
+  await api('/a')
+  await startSession('/login', 'POST', { password: 'right' })
+  await api('/a')
+  await api('/a', 'PUT', {})
+  expect(keys).toEqual([null, 'KEY1', 'KEY1'])
+  openSocket('/ws/live')
+  expect(FakeSocket.all).toMatchObject([{ url: 'ws://localhost:3000/ws/live', protocols: ['vps', 'vps-key.KEY1'] }])
+  expect(requests.map(({ path }) => path)).toEqual(['/a', '/login', '/a', '/a'])
+  expect(localStorage.getItem('vps-key')).toBe('KEY1')
+})
+
+test('a refused sign-in keeps no key', async () => {
+  serve({ 'POST /login': refuse(401, 'Wrong password') })
+  await expect(startSession('/login', 'POST', {})).rejects.toThrow('Wrong password')
+  expect(recall('vps-key')).toBeNull()
+})
+
+test('a browser that keeps nothing still has the key until the page is closed', () => {
+  const no = () => { throw new DOMException('Forbidden', 'SecurityError') }
+  vi.stubGlobal('localStorage', { getItem: no, setItem: no, removeItem: no })
+  remember('vps-key', 'KEY1')
+  expect(recall('vps-key')).toBe('KEY1')
+  remember('vps-key', null)
+  expect(recall('vps-key')).toBeNull()
+})
+
+test('what was sent just before a new password is sent again with the new key', async () => {
+  const heard = countSignOuts()
+  const answer = later<unknown>()
+  const keys: unknown[] = []
+  remember('vps-key', 'OLD')
+  serve({ 'PUT /me/password': () => answer.promise, 'POST /a': (_, key) => { keys.push(key); return key === 'NEW' ? { n: 1 } : refuse(401, 'Sign in first')() } })
+  const change = startSession('/me/password', 'PUT', {})
+  const work = api('/a', 'POST')
+  await act(() => new Promise(done => setTimeout(done, 20)))
+  await answer.give({ key: 'NEW' })
+  await change
+  expect(await work).toEqual({ n: 1 })
+  expect(keys).toEqual(['OLD', 'NEW'])
+  // In another tab, which has kept its key without telling this one.
+  keys.length = 0
+  remember('vps-key', 'OLD')
+  const other = api('/a', 'POST')
+  localStorage.setItem('vps-key', 'NEW')
+  expect(await other).toEqual({ n: 1 })
+  expect(heard).not.toHaveBeenCalled()
+  // A session that is over is over, also with the newest key.
+  localStorage.setItem('vps-key', 'ENDED')
+  await expect(api('/a', 'POST')).rejects.toThrow('Sign in first')
+  expect(heard).toHaveBeenCalledOnce()
+  expect(recall('vps-key')).toBeNull()
 })
 
 test('api passes on the reason of the server, with the status', async () => {
@@ -172,9 +229,8 @@ test('figures', () => {
     ['0 seconds', '1 second', '59 seconds', '1 minute', '59 minutes', '1 hour 0 minutes', '2 hours 1 minute', '1 day 0 hours', '2 days 2 hours'])
 })
 
-test('times and addresses', () => {
+test('times', () => {
   const at = new Date(2026, 0, 2, 3, 4).getTime()
   expect(time(at)).toBe('03:04')
   expect(dateTime(at)).toBe('02/01/2026, 03:04')
-  expect(wsUrl('/ws/live')).toBe('ws://localhost:3000/ws/live')
 })

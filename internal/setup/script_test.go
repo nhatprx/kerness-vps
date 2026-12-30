@@ -319,6 +319,7 @@ func TestScriptUser(t *testing.T) {
 		{"before the restart", request{"edition": "Professional", "feature": "EnablePending", "firmware": true, "user": "ME"}, true, false, false},
 		{"Windows Home", request{"edition": "Core", "firmware": true, "user": "ME"}, true, false, false},
 		{"another user", request{"edition": "Professional", "feature": "Disabled", "firmware": true, "user": `PC\guest`}, true, false, true},
+		{"an ARM processor", request{"edition": "Professional", "feature": "Disabled", "firmware": true, "user": "ME", "arm": true}, true, false, false},
 		{"a remote session", request{"edition": "Professional", "feature": "Disabled", "firmware": true, "user": ""}, true, false, false},
 	} {
 		raw, err := json.Marshal(c.pc)
@@ -331,6 +332,7 @@ func TestScriptUser(t *testing.T) {
 			Memory                            int64
 			Threads, Cables                   int
 			Virtualization, HyperV, OtherUser bool
+			Arm                               bool
 		}
 		if _, err := s.do(request{"action": "facts"}, &got); err != nil {
 			t.Errorf("%s: %v", c.name, err)
@@ -338,6 +340,7 @@ func TestScriptUser(t *testing.T) {
 		want := got
 		want.Edition, want.Memory, want.Threads, want.Cables = c.pc["edition"].(string), 32<<30, 20, 1
 		want.Virtualization, want.HyperV, want.OtherUser = c.virtualization, c.hyperV, c.isOtherUser
+		want.Arm = c.pc["arm"] != nil
 		if got != want {
 			t.Errorf("%s: %+v, want %+v", c.name, got, want)
 		}

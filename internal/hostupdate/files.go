@@ -37,8 +37,20 @@ func exists(path string) bool { _, err := os.Lstat(path); return err == nil }
 // The copy gets the mode of the file, but the owner and, on Windows, the rights that new files in that folder get. So this is
 // not for files with rights of their own, such as keys.
 func Replace(from, to string) error {
+	return replace(to, func(temporary string) error { return copyFile(from, temporary) })
+}
+
+// ReplaceWith is Replace with a file that is open already, whatever is at its path now.
+func ReplaceWith(from *os.File, to string) error {
+	return replace(to, func(temporary string) error { return copyOpen(from, temporary) })
+}
+
+func replace(to string, makeCopy func(temporary string) error) error {
 	temporary := to + ".new"
-	err := errors.Join(remove(temporary), copyFile(from, temporary))
+	err := remove(temporary)
+	if err == nil {
+		err = makeCopy(temporary)
+	}
 	if err == nil {
 		err = rename(temporary, to)
 	}
@@ -111,6 +123,17 @@ func copyFile(from, to string) error {
 		return err
 	}
 	defer in.Close()
+	return copyOpen(in, to)
+}
+
+func copyOpen(in *os.File, to string) error {
+	info, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if _, err := in.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
 	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err

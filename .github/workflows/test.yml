@@ -7,6 +7,10 @@ on:
   push:
     branches: [main]
   workflow_call:
+    inputs:
+      isRelease: # then also with what waits for a long time at GitHub
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -39,6 +43,35 @@ jobs:
       - run: npm run build # first, because Go embeds web/dist
       - run: npm run check
       - run: npm test
+      - name: Go tests
+        run: |
+          go list ./... | grep -v '/internal/update$' | xargs go test -race
+          go test -race -exec sudo ./internal/update # installing and updating is the work of root, also in the tests
+      # These leave themselves out above: they need root, and a program that is built without C, as the real ones are.
+      - name: Go tests of what limits a backup to its folder, and a VPS to its user
+        run: CGO_ENABLED=0 go test -exec sudo ./internal/backups ./internal/machine
+      # With -race a program needs so much memory that the test above allows more.
+      - name: Go test of what one device can take from the dashboard
+        run: |
+          CGO_ENABLED=0 go test -v -run '^TestOneDeviceCannotUseUpTheDashboard$' ./cmd/vps-control | tee said
+          grep -q '^--- PASS: TestOneDeviceCannotUseUpTheDashboard' said
+      - name: VPS Connect as a real service of this user
+        run: |
+          sudo systemctl start "user@$(id -u)" # nobody has signed in here
+          XDG_RUNTIME_DIR=/run/user/$(id -u) TEST_SYSTEMD=1 go test -v -run '^TestRealSystemd$' ./cmd/vps-connect | tee said
+          grep -q '^--- PASS: TestRealSystemd' said
+
+  code:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: mkdir -p web/dist && echo '<!doctype html>' >web/dist/index.html # Go embeds it
       - run: test -z "$(gofmt -l cmd e2e internal web | tee /dev/stderr)"
       - run: go mod tidy -diff
       - run: go vet ./...
@@ -46,18 +79,16 @@ jobs:
         run: |
           GOOS=windows go vet ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect ./cmd/vps-release
           GOOS=darwin go vet ./...
-      - name: Go tests
-        run: |
-          go list ./... | grep -v '/internal/update$' | xargs go test -race
-          go test -race -exec sudo ./internal/update # installing and updating is the work of root, also in the tests
       - name: The program that signs may not use code of others
         run: |
           others=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./cmd/vps-release | grep -v '^vps-control/' || true)
           test -z "$others" || { echo "$others"; exit 1; }
       - name: Look for mistakes in the shell scripts
         run: git ls-files -z '*.sh' ':!internal/project/build.sh' | xargs -0 shellcheck --severity=warning
+      - name: Look for mistakes in the workflows
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -ignore 'SC[0-9]+:(info|style)'
 
-  # The files of a release, twice and from two folders. They have to be the same, or "Release" could not compare them.
+  # The files of a release. Other jobs start them on the computers that they are for.
   files:
     runs-on: ubuntu-26.04
     timeout-minutes: 25
@@ -74,23 +105,9 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
-      - run: cp -R . "$RUNNER_TEMP/other"
       - run: deploy/build.sh 0.0.1 out
-      - name: Build the same in another folder
-        run: |
-          "$RUNNER_TEMP/other/deploy/build.sh" 0.0.1 "$RUNNER_TEMP/again"
-          diff --recursive --brief out "$RUNNER_TEMP/again"
       - name: The npm package starts what was built
         run: VPS_FILES=$PWD/out go test ./internal/release
-      - name: Build it without Agent Pool, which nothing else may need
-        run: |
-          rm -rf "$RUNNER_TEMP/other/agent-pool"
-          "$RUNNER_TEMP/other/deploy/build.sh" 0.0.1 "$RUNNER_TEMP/without" vps-linux-amd64.tar.gz
-          tar -tzf "$RUNNER_TEMP/without/vps-linux-amd64.tar.gz" >without
-          tar -tzf out/vps-linux-amd64.tar.gz >with
-          diff without with || true
-          if grep -q agent-pool.tar without; then exit 1; fi
-          if [ -d agent-pool ]; then grep -q agent-pool.tar with; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: files-for-tests
@@ -98,14 +115,78 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  others:
+  # Once more, on another computer and from another folder. Both have to be the same, or "Release" could not compare them.
+  again:
     needs: files
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - run: cp -R . "$RUNNER_TEMP/other"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files-for-tests
+          path: files
+      - name: Build the same in another folder
+        run: |
+          "$RUNNER_TEMP/other/deploy/build.sh" 0.0.1 "$RUNNER_TEMP/again"
+          diff --recursive --brief files "$RUNNER_TEMP/again"
+      - name: Build it without Agent Pool, which nothing else may need
+        run: |
+          rm -rf "$RUNNER_TEMP/other/agent-pool"
+          "$RUNNER_TEMP/other/deploy/build.sh" 0.0.1 "$RUNNER_TEMP/without" vps-linux-amd64.tar.gz
+          tar -tzf "$RUNNER_TEMP/without/vps-linux-amd64.tar.gz" >without
+          tar -tzf files/vps-linux-amd64.tar.gz >with
+          diff without with || true
+          if grep -q agent-pool.tar without; then exit 1; fi
+          if [ -d agent-pool ]; then grep -q agent-pool.tar with; fi
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Only what runs on such a computer: the dashboard is for Linux.
+      - name: Test the programs for this system
+        run: |
+          go list -e -deps -f '{{if .GoFiles}}{{.ImportPath}}{{end}}' ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect ./cmd/vps-release |
+            tr -d '\r' | grep '^vps-control/' >packages
+          cat packages
+          xargs go vet <packages
+          # The VPS only runs on Linux, and so its end of the tunnel is tested there. On Windows its tests are known to fail.
+          sed -i '/internal\/tunnel$/d' packages
+          xargs go test <packages
+
+  # The real vps-setup.exe updates itself on a real Windows, and removes everything from it. This computer has Hyper-V, and
+  # still cannot test the installation: that needs a restart and somebody at the screen.
+  windows-removal:
+    needs: [files, changes]
+    if: needs.changes.outputs.host == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-26, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+        include:
+          - { traces: together, how: '' }
+          - { traces: one by one, how: -Alone }
+    name: windows-removal (${{ matrix.traces }})
+    runs-on: windows-2025
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -121,22 +202,128 @@ jobs:
         with:
           name: files-for-tests
           path: files
-      # Only what runs on such a computer: the dashboard is for Linux.
+      - name: The npm package starts what was built
+        if: matrix.how == ''
+        run: VPS_FILES="$(cygpath -m "$PWD/files")" go test ./internal/release
+      - name: Update these programs with real services
+        if: matrix.how == ''
+        env:
+          VPS_TEST_REAL_SERVICE: 1
+        run: |
+          go test -v -timeout 20m -run '^TestRealService$' ./cmd/vps-setup | tee said
+          grep -q '^--- PASS: TestRealService' said
+      - run: go build -o bin/ ./cmd/vps-agent
+      - shell: pwsh
+        run: deploy/test-windows.ps1 -Setup files/vps-setup-windows-amd64.exe -Agent bin/vps-agent.exe -Connect files/vps-connect-windows-amd64.exe ${{ matrix.how }}
+
+  # A Mac can wait for a long time until GitHub has one, so a run asks for one only, and it does everything. It has the
+  # newer processor, and also starts what is for Macs with one of Intel. A real one of those only comes before a release.
+  mac:
+    needs: files
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.isRelease && '["macos-26", "macos-15-intel"]' || '["macos-26"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
+          package-manager-cache: false
+      - run: npm test # with Node.js 20
+        working-directory: npm
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: npm test # with Node.js 26
+        working-directory: npm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files-for-tests
+          path: files
       - name: Test the programs for this system
         env:
           VPS_FILES: ${{ github.workspace }}/files # the launcher of the npm package starts one of these
         run: |
           go list -e -deps -f '{{if .GoFiles}}{{.ImportPath}}{{end}}' ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect ./cmd/vps-release |
-            tr -d '\r' | grep '^vps-control/' >packages
+            grep '^vps-control/' >packages
           cat packages
           xargs go vet <packages
-          # The VPS only runs on Linux, and so its end of the tunnel is tested there. On Windows its tests are known to fail.
-          if [ "$RUNNER_OS" = Windows ]; then sed -i '/internal\/tunnel$/d' packages; fi
           xargs go test <packages
-      - name: Start one of them
+      - name: Start what was built
         run: |
-          go build -o bin/ ./cmd/vps-connect
-          bin/vps-connect version
+          kinds=amd64
+          [ "$(uname -m)" != arm64 ] || kinds='arm64 amd64'
+          chmod +x files/*-darwin-*
+          for kind in $kinds; do
+            [ "$("files/vps-connect-darwin-$kind" version)" = 0.0.1 ]
+            [ "$("files/vps-setup-darwin-$kind" version)" = 0.0.1 ]
+            "files/vps-setup-darwin-$kind" uninstall --check
+          done
+      - name: A Mac cannot have a VPS yet, and vps-setup says so
+        run: |
+          code=0
+          "files/vps-setup-darwin-$(go env GOARCH)" add </dev/null >said 2>&1 || code=$?
+          cat said
+          [ "$code" = 1 ]
+          grep -q 'cannot have a VPS of its own yet' said
+
+  # A real VPS in QEMU, made and removed by vps-setup as an owner does it. Without KVM this fails, and is never left out.
+  host:
+    needs: changes
+    if: needs.changes.outputs.host == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - run: deploy/build.sh 0.0.1 "$RUNNER_TEMP/files" vps-setup-linux-amd64 vps-connect-linux-amd64
+      - run: deploy/test-host.sh try "$RUNNER_TEMP/files"
+      - name: What the computer and the VPS say
+        if: failure()
+        run: deploy/test-host.sh logs
+
+  # GitHub's computers with this processor cannot run a virtual machine, so here vps-setup has to say no.
+  host-arm:
+    needs: files
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files-for-tests
+          path: files
+      - name: The npm package starts what was built
+        run: VPS_FILES=$PWD/files go test ./internal/release
+      - run: deploy/test-host.sh refused files
 
   # The runner is a virtual machine with Ubuntu 26.04 and systemd, as the VPS is. So install.sh runs on it directly.
   vps:
@@ -192,31 +379,49 @@ jobs:
             e2e/out/results
           retention-days: 7
 
-  npm:
+  npm: # and on macOS in the job there
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, windows-2025, macos-26]
-        node: [20, 22, 24, 26]
+        os: [ubuntu-26.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 20
           package-manager-cache: false
-      - run: npm test
+      - run: npm test # with Node.js 20
+        working-directory: npm
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm test # with Node.js 22
+        working-directory: npm
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm test # with Node.js 24
+        working-directory: npm
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: npm test # with Node.js 26
         working-directory: npm
 
-  # The tests of Agent Pool take long, so a pull request only runs them when it changes something that they look at.
+  # Some tests take long, so a pull request only runs them when it changes something that they look at.
   changes:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
       pool: ${{ steps.look.outputs.pool }}
+      host: ${{ steps.look.outputs.host }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -227,13 +432,12 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          pool=true
-          if [ ! -d agent-pool ]; then
-            pool=false
-          elif [ "$EVENT" = pull_request ] && git diff --quiet "$BASE...HEAD" -- agent-pool .github/workflows/test.yml; then
-            pool=false
-          fi
-          echo "pool=$pool" | tee -a "$GITHUB_OUTPUT"
+          # touches FOLDER...: without a pull request, everything counts as changed
+          touches() { [ "$EVENT" != pull_request ] || ! git diff --quiet "$BASE...HEAD" -- .github/workflows/test.yml "$@"; }
+          pool=false host=false
+          if [ -d agent-pool ] && touches agent-pool; then pool=true; fi
+          if touches cmd deploy internal go.mod go.sum; then host=true; fi
+          printf '%s\n' "pool=$pool" "host=$host" | tee -a "$GITHUB_OUTPUT"
 
   pool:
     needs: changes
@@ -259,12 +463,15 @@ jobs:
   # The one check that main asks for, whatever jobs there are.
   all:
     if: always()
-    needs: [linux, files, others, vps, browser, npm, changes, pool]
+    needs: [linux, code, files, again, windows, windows-removal, mac, host, host-arm, vps, browser, npm, changes, pool]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
+      # Only what is known to be good passes: a job that never got a computer is "abandoned", which no list of GitHub names.
+      # Those three are skipped when a change does not touch their part.
       - env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo "$RESULTS"
-          case " $RESULTS " in *failure* | *cancelled*) exit 1 ;; esac
+          jq -r 'to_entries[] | "\(.value.result) \(.key)"' <<<"$NEEDS"
+          jq -e 'length > 0 and all(to_entries[]; .value.result == "success"
+            or (.value.result == "skipped" and (.key | IN("windows-removal", "host", "pool"))))' <<<"$NEEDS"

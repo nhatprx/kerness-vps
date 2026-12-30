@@ -119,10 +119,11 @@ func (in installer) settle(p plan, d drive) error {
 	if !validLetter.MatchString(d.Letter) {
 		return fmt.Errorf("The drive %q is not known", d.Letter)
 	}
-	if err := os.WriteFile(in.driveFile(p), []byte(d.Letter), 0o600); err != nil {
+	// The folder is first: a letter without a folder of ours would lead to that of somebody else.
+	if err := in.pc.ownDir(in.homeOn(d)); err != nil {
 		return err
 	}
-	return in.pc.privateDir(in.homeOn(d), "")
+	return replaceFile(in.driveFile(p), []byte(d.Letter))
 }
 
 func (in installer) forgetDrive(p plan) error {

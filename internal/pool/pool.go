@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -63,6 +64,16 @@ const (
 type RefusedError struct{ Reason string }
 
 func (e RefusedError) Error() string { return "Agent Pool said no: " + e.Reason }
+
+// short is for texts that Agent Pool has a say in. They end up in the events, which somebody who has taken it over could
+// fill with them.
+func short(text string) string {
+	const most = 300
+	if len(text) > most {
+		text = text[:most] + "…"
+	}
+	return strings.ToValidUTF8(text, "")
+}
 
 type Condition string
 
@@ -295,14 +306,21 @@ func (p *Pool) AddKey(ctx context.Context, name string, weeklyUSD *float64) (key
 	return made.Key, nil
 }
 
+// Keys are the names of all devices that have one.
+func (p *Pool) Keys(ctx context.Context) (names []string, err error) {
+	var now struct{ Devices []struct{ Name string } }
+	err = p.call(ctx, http.MethodGet, "/api/remote", nil, &now)
+	for _, d := range now.Devices {
+		names = append(names, d.Name)
+	}
+	return names, err
+}
+
 // RemoveKey makes the key of a device worthless at once. It is no error when there is none.
 func (p *Pool) RemoveKey(ctx context.Context, name string) error {
-	var now struct{ Devices []struct{ Name string } }
-	if err := p.call(ctx, http.MethodGet, "/api/remote", nil, &now); err != nil {
+	names, err := p.Keys(ctx)
+	if err != nil || !slices.Contains(names, name) {
 		return err
-	}
-	if !slices.Contains(now.Devices, struct{ Name string }{name}) {
-		return nil
 	}
 	return p.call(ctx, http.MethodPost, "/api/remote/device-remove", map[string]string{"name": name}, nil)
 }
@@ -349,7 +367,7 @@ func (p *Pool) call(ctx context.Context, method, path string, in, out any) error
 			if _ = json.Unmarshal(raw, &refused); refused.Error == "" {
 				refused.Error = fmt.Sprintf("error %d", status)
 			}
-			return RefusedError{refused.Error}
+			return RefusedError{short(refused.Error)}
 		}
 		if out == nil {
 			return nil
@@ -393,7 +411,7 @@ func (p *Pool) do(ctx context.Context, method, path, token string, body []byte) 
 		return nil, 0, ErrOff
 	}
 	if err != nil { // it runs, so "Turn it on first" would be wrong
-		return nil, 0, fmt.Errorf("Agent Pool did not answer. Try again: %w", errors.Unwrap(err))
+		return nil, 0, errors.New("Agent Pool did not answer. Try again: " + short(errors.Unwrap(err).Error()))
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))

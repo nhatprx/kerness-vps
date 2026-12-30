@@ -25,6 +25,9 @@ func TestMain(m *testing.M) {
 		io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
 	}
+	if role == "installs itself" {
+		installItself(os.Args[1])
+	}
 	self, err := os.Executable()
 	for _, installed := range os.Args[1:] {
 		if err == nil {

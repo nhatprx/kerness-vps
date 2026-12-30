@@ -164,8 +164,8 @@ type fakeUpdates struct{ *fakeMachine }
 
 func (f fakeUpdates) IsRunning() bool { return f.isUpdating }
 
-func (fakeUpdates) State() (update.State, error) {
-	return update.State{Current: "1.0.0"}, nil
+func (f fakeUpdates) State() (update.State, error) {
+	return update.State{Current: "1.0.0", Run: f.lastUpdate, IsRunning: f.isUpdating}, nil
 }
 func (fakeUpdates) Check(context.Context) error { return errors.New("no network") }
 func (f fakeUpdates) Start(_ context.Context, version string) error {
@@ -178,17 +178,29 @@ func (fakeUpdates) NewVersion() string { return "1.2.0" }
 
 // fakeMachine records actions instead of running them. Only OpenTerminal is real.
 type fakeMachine struct {
-	real        system.Machine
-	mu          sync.Mutex
-	actions     []string
-	isUpdating  bool
-	isBusy      bool // with a project
-	isBuilding  bool // a site
-	isSaving    bool // a backup
-	isPoolOn    bool
-	poolFails   error // when it is turned on, off or deleted
-	sharedAs    string
-	domainFails error
+	real               system.Machine
+	mu                 sync.Mutex
+	actions            []string
+	isUpdating         bool
+	lastUpdate         *update.Status
+	programs           *host.Programs
+	hostFails          error // when it is asked for an update
+	isBusy             bool  // with a project
+	isBuilding         bool  // a site
+	isSaving           bool  // a backup
+	isPoolOn           bool
+	poolFails          error          // when it is turned on, off or deleted
+	keyFails           error          // when a key is made or taken back
+	poolKeys           map[string]int // how often each name was given to a new key, 0 when it was taken back
+	made               int            // keys of projects
+	noPoolData         bool
+	saveFails          error  // when a snapshot is restored
+	appears            string // the project that is there after that all the same
+	incusFails         error
+	usesPool           map[string]bool // by project
+	moreProjects, gone []string
+	sharedAs           string
+	domainFails        error
 }
 
 func (f *fakeMachine) record(parts ...any) error {
@@ -234,8 +246,31 @@ func (f *fakeMachine) OpenTerminal(cols, rows uint16, command ...string) (*syste
 // fakeProjects records actions on the machine that it belongs to.
 type fakeProjects struct{ *fakeMachine }
 
-func (fakeProjects) List(context.Context) (project.List, error) {
-	return project.List{Projects: []project.Project{{Name: "bank"}, {Name: "blog"}, {Name: "shop"}}, Capacity: project.Capacity{CPU: 77}}, nil
+func (f fakeProjects) List(context.Context) (project.List, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.incusFails != nil {
+		return project.List{}, f.incusFails
+	}
+	list := project.List{Capacity: project.Capacity{CPU: 77}}
+	for _, name := range append([]string{"bank", "blog", "shop"}, f.moreProjects...) {
+		if !slices.Contains(f.gone, name) {
+			list.Projects = append(list.Projects, project.Project{Name: name, Pool: f.usesPool[name]})
+		}
+	}
+	return list, nil
+}
+func (f fakeProjects) SetPool(_ context.Context, name string, on bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.incusFails != nil {
+		return f.incusFails
+	}
+	if f.usesPool == nil {
+		f.usesPool = map[string]bool{}
+	}
+	f.usesPool[name] = on
+	return nil
 }
 func (f fakeProjects) IsBusy() bool { return f.isBusy }
 func (f fakeProjects) Create(_ context.Context, name, image string, l project.Limits) error {
@@ -250,7 +285,10 @@ func (f fakeProjects) Configure(_ context.Context, name string, l project.Limits
 func (f fakeProjects) Start(_ context.Context, name string) error   { return f.record("start", name) }
 func (f fakeProjects) Stop(_ context.Context, name string) error    { return f.record("stop", name) }
 func (f fakeProjects) Restart(_ context.Context, name string) error { return f.record("restart", name) }
-func (f fakeProjects) Delete(_ context.Context, name string) error  { return f.record("delete", name) }
+func (f fakeProjects) Delete(_ context.Context, name string) error {
+	delete(f.usesPool, name)
+	return f.record("delete", name)
+}
 func (f fakeProjects) SetStorage(_ context.Context, name string, on bool) error {
 	return f.record("storage of", name, on)
 }
@@ -272,6 +310,13 @@ func (f fakeWindows) Configure(_ context.Context, c host.Config, restart bool) (
 	}
 	return true, f.record("host", c)
 }
+func (f fakeWindows) Programs() *host.Programs { return f.programs }
+func (f fakeWindows) UpdatePrograms(context.Context) error {
+	if f.hostFails != nil {
+		return f.hostFails
+	}
+	return f.record("update of the host")
+}
 
 type fixture struct {
 	t       *testing.T
@@ -282,8 +327,11 @@ type fixture struct {
 	handler http.Handler
 	sites   Sites
 	pool    fakePool
+	access  *PoolAccess
 	url     string
 	client  *http.Client // trusts the test certificate and keeps cookies
+	key     string       // of the session, as the page would keep it
+	session *http.Cookie // only for do
 }
 
 // newHandler builds the real handler without a listener, for use inside synctest.
@@ -303,13 +351,45 @@ func newHandler(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.access, err = NewPoolAccess(PoolAccessParts{
+		Store: st, Projects: fakeProjects{f.machine}, Pool: f.pool, Accounts: people, HasData: func() bool { return !f.machine.noPoolData },
+		Notice: func(message string, ok bool) { f.server.Monitor.Event(store.Action, message, ok) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.server = build(ctx, Parts{
-		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, Cloudflare: noCloudflare(t), DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
+		PoolAccess: f.access,
+		Network:    f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, Cloudflare: noCloudflare(t), DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, UI: ui,
 	})
 	f.sites = f.server.sites()
 	f.handler = f.sites.Dashboard
 	return f
+}
+
+// do sends a request without a listener, with the session that signIn has begun.
+func (f *fixture) do(h http.Handler, method, address, body string) *httptest.ResponseRecorder {
+	f.t.Helper()
+	r := httptest.NewRequest(method, address, strings.NewReader(body))
+	if f.session != nil {
+		r.AddCookie(f.session)
+		r.Header.Set(keyHeader, f.key)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func (f *fixture) signIn() *httptest.ResponseRecorder {
+	f.t.Helper()
+	f.session = nil
+	w := f.do(f.handler, "POST", "https://vps.test/api/login", loginBody(password))
+	if w.Code != 200 {
+		f.t.Fatalf("sign-in = %d %s", w.Code, w.Body)
+	}
+	f.session, f.key = w.Result().Cookies()[0], keyIn(f.t, w.Body.String())
+	return w
 }
 
 // newServer serves the handler over TLS, so that the test client treats it as any other site.
@@ -340,6 +420,13 @@ func (f *fixture) request(method, path, body string) *http.Request {
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	switch {
+	case f.key == "":
+	case strings.HasPrefix(path, "/ws/"):
+		req.Header.Set("Sec-WebSocket-Protocol", socketProtocol+", "+keyProtocol+f.key)
+	default:
+		req.Header.Set(keyHeader, f.key)
+	}
 	return req
 }
 
@@ -360,10 +447,33 @@ func (f *fixture) send(req *http.Request) (*http.Response, string) {
 func (f *fixture) expect(status int, method, path, body string) string {
 	f.t.Helper()
 	res, got := f.send(f.request(method, path, body))
+	if res.StatusCode == 200 && (path == "/api/login" && method == "POST" || path == "/api/me/password") {
+		f.key = keyIn(f.t, got)
+	}
 	if res.StatusCode != status {
 		f.t.Errorf("%s %s %s = %d %s, want %d", method, path, body, res.StatusCode, got, status)
 	}
 	return got
+}
+
+// keyIn reads the key out of the answer to a sign-in.
+func keyIn(t *testing.T, answer string) string {
+	t.Helper()
+	var got struct{ Key string }
+	if err := json.Unmarshal([]byte(answer), &got); err != nil || len(got.Key) < 20 {
+		t.Fatalf("no key in %q: %v", answer, err)
+	}
+	return got.Key
+}
+
+// cookie is the one of the session.
+func (f *fixture) cookie() *http.Cookie {
+	f.t.Helper()
+	cookies := f.client.Jar.Cookies(f.request("GET", "/", "").URL)
+	if len(cookies) != 1 {
+		f.t.Fatalf("cookies: %v", cookies)
+	}
+	return cookies[0]
 }
 
 func (f *fixture) dial(path, origin string) (*websocket.Conn, *http.Response, error) {
@@ -373,7 +483,11 @@ func (f *fixture) dial(path, origin string) (*websocket.Conn, *http.Response, er
 	if origin != "" {
 		header.Set("Origin", origin)
 	}
-	conn, res, err := websocket.Dial(ctx, f.url+path, &websocket.DialOptions{HTTPClient: f.client, HTTPHeader: header})
+	var protocols []string
+	if f.key != "" {
+		protocols = []string{socketProtocol, keyProtocol + f.key}
+	}
+	conn, res, err := websocket.Dial(ctx, f.url+path, &websocket.DialOptions{HTTPClient: f.client, HTTPHeader: header, Subprotocols: protocols})
 	if err == nil {
 		f.t.Cleanup(func() { conn.CloseNow() })
 	}
@@ -478,18 +592,9 @@ func TestCrashAfterAStopAndAQuickStart(t *testing.T) {
 		go func() { defer close(done); f.server.Monitor.Run(ctx) }()
 		defer func() { cancel(); <-done }()
 		time.Sleep(time.Second) // the monitor has looked once
-		do := func(path, body string, cookies []*http.Cookie) *http.Response {
-			req := httptest.NewRequest("POST", "https://vps.test"+path, strings.NewReader(body))
-			for _, c := range cookies {
-				req.AddCookie(c)
-			}
-			rec := httptest.NewRecorder()
-			f.handler.ServeHTTP(rec, req)
-			return rec.Result()
-		}
-		cookies := do("/api/login", loginBody(password), nil).Cookies()
-		if res := do("/api/containers", `{"name":"web","verb":"stop"}`, cookies); res.StatusCode != 200 {
-			t.Fatalf("stop = %d", res.StatusCode)
+		f.signIn()
+		if w := f.do(f.handler, "POST", "https://vps.test/api/containers", `{"name":"web","verb":"stop"}`); w.Code != 200 {
+			t.Fatalf("stop = %d", w.Code)
 		}
 		time.Sleep(5 * time.Minute)
 		machine.state.Store("exited")
@@ -504,22 +609,11 @@ func TestLoginLockAndSessionLifetime(t *testing.T) {
 	passwordHash() // a sync.Once must not first run inside the bubble
 	synctest.Test(t, func(t *testing.T) {
 		f := newHandler(t)
-		do := func(method, path, body string, cookies ...*http.Cookie) *http.Response {
-			req := httptest.NewRequest(method, "https://vps.test"+path, strings.NewReader(body))
-			for _, c := range cookies {
-				req.AddCookie(c)
-			}
-			rec := httptest.NewRecorder()
-			f.handler.ServeHTTP(rec, req)
-			return rec.Result()
-		}
-		login := func(password string, want int) *http.Response {
+		login := func(password string, want int) {
 			t.Helper()
-			res := do("POST", "/api/login", loginBody(password))
-			if res.StatusCode != want {
-				t.Errorf("login with %q = %d, want %d", password, res.StatusCode, want)
+			if w := f.do(f.handler, "POST", "https://vps.test/api/login", loginBody(password)); w.Code != want {
+				t.Errorf("login with %q = %d, want %d", password, w.Code, want)
 			}
-			return res
 		}
 		for range maxFailures {
 			login("wrong", 401)
@@ -529,21 +623,20 @@ func TestLoginLockAndSessionLifetime(t *testing.T) {
 		login(password, 429)
 		time.Sleep(2 * time.Second)
 
-		cookies := login(password, 200).Cookies()
+		cookies := f.signIn().Result().Cookies()
 		if len(cookies) != 1 {
 			t.Fatalf("cookies = %v, want one", cookies)
 		}
-		c := cookies[0]
-		if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+		if c := cookies[0]; !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || strings.Contains(c.String(), f.key) {
 			t.Errorf("unsafe cookie: %v", c)
 		}
 		time.Sleep(sessionLife - time.Second)
-		if res := do("GET", "/api/snapshot", "", c); res.StatusCode != 200 {
-			t.Errorf("just before the deadline = %d, want 200", res.StatusCode)
+		if w := f.do(f.handler, "GET", "https://vps.test/api/snapshot", ""); w.Code != 200 {
+			t.Errorf("just before the deadline = %d, want 200", w.Code)
 		}
 		time.Sleep(2 * time.Second)
-		if res := do("GET", "/api/snapshot", "", c); res.StatusCode != 401 {
-			t.Errorf("after the deadline = %d, want 401", res.StatusCode)
+		if w := f.do(f.handler, "GET", "https://vps.test/api/snapshot", ""); w.Code != 401 {
+			t.Errorf("after the deadline = %d, want 401", w.Code)
 		}
 	})
 }
@@ -776,9 +869,14 @@ func TestLogoutEndsStuckTerminal(t *testing.T) {
 		}
 		out += string(raw)
 	}
-	for range 4 {
-		write(t, ctx, conn, message{Type: "data", Data: strings.Repeat("x", 100<<10)})
-	}
+	go func() { // with small buffers these get stuck too
+		big, _ := json.Marshal(message{Type: "data", Data: strings.Repeat("x", 100<<10)})
+		for range 4 {
+			if conn.Write(ctx, websocket.MessageText, big) != nil {
+				return
+			}
+		}
+	}()
 	time.Sleep(200 * time.Millisecond) // let the server reach the blocking write
 	f.expect(http.StatusOK, "POST", "/api/logout", "")
 	for {
@@ -849,6 +947,16 @@ func TestEvents(t *testing.T) {
 		t.Errorf("people: %s", got)
 	}
 	f.expect(400, "GET", "/api/events?before=x", "")
+}
+
+// Without it, a page that Agent Pool opens can lead the tab of the dashboard away in Firefox.
+func TestOtherPagesCannotReachTheDashboard(t *testing.T) {
+	f := newServer(t)
+	for _, path := range []string{"/", "/api/snapshot"} {
+		if res, _ := f.send(f.request("GET", path, "")); res.Header.Get("Cross-Origin-Opener-Policy") != "same-origin" {
+			t.Errorf("%s: Cross-Origin-Opener-Policy = %q", path, res.Header.Get("Cross-Origin-Opener-Policy"))
+		}
+	}
 }
 
 func TestLocalhostOfConnectIsAllowed(t *testing.T) {
@@ -928,8 +1036,12 @@ func TestHostAsksBeforeRestart(t *testing.T) {
 	if body := f.expect(200, "PUT", "/api/host", `{"cpu":8,"minGB":2,"maxGB":16,"restart":true}`); !strings.Contains(body, `"restarting":true`) {
 		t.Errorf("reply: %s", body)
 	}
-	if got, want := f.machine.recorded(), []string{"host {8 2 16}\n"}; !reflect.DeepEqual(got, want) {
+	f.expect(200, "PUT", "/api/host", `{"cpu":8,"minGB":4,"maxGB":4,"restart":true}`)
+	if got, want := f.machine.recorded(), []string{"host {8 2 16}\n", "host {8 4 4}\n"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("ran %q, want %q", got, want)
+	}
+	if got := f.expect(200, "GET", "/api/events", ""); !strings.Contains(got, "8 vCPU and 2 to 16 GB RAM") || !strings.Contains(got, "8 vCPU and 4 GB RAM") {
+		t.Errorf("events: %s", got)
 	}
 }
 
@@ -985,6 +1097,68 @@ func TestUpdate(t *testing.T) {
 	f.expect(200, "POST", "/api/update", `{"version":"1.2.0"}`)
 	if got, want := f.machine.recorded(), []string{"update 1.2.0\n"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("ran %q, want %q", got, want)
+	}
+}
+
+func TestUpdateOfTheHostComputer(t *testing.T) {
+	f := newLoggedInServer(t)
+	if got := f.expect(200, "GET", "/api/update", ""); !strings.Contains(got, `"programs":null`) || !strings.Contains(got, `"current":"1.0.0"`) {
+		t.Errorf("without an agent: %s", got)
+	}
+	f.machine.programs = &host.Programs{IsConnected: true, Version: "0.9.0", CanUpdate: true, Run: &host.UpdateStatus{Stage: "installing", Version: "1.0.0", From: "0.9.0", At: 5}}
+	const want = `"programs":{"isConnected":true,"version":"0.9.0","canUpdate":true,"run":{"stage":"installing","version":"1.0.0","from":"0.9.0","at":5}}`
+	for _, r := range [][3]string{{"GET", "", ""}, {"POST", "/check", ""}, {"POST", "", `{"version":"1.2.0"}`}} { // the page shows each answer
+		if got := f.expect(200, r[0], "/api/update"+r[1], r[2]); !strings.Contains(got, want) {
+			t.Errorf("%s: got %s", r[1], got)
+		}
+	}
+	f.machine.actions = nil
+	f.expect(200, "POST", "/api/update/programs", "")
+	for err, want := range map[error]int{host.ErrNoUpdater: 409, host.ErrOffline: 502, errors.New("too soon"): 502} {
+		f.machine.hostFails = err
+		if got := f.expect(want, "POST", "/api/update/programs", ""); !strings.Contains(got, err.Error()) {
+			t.Errorf("got %s", got)
+		}
+	}
+	if got := f.machine.recorded(); !slices.Equal(got, []string{"update of the host\n"}) {
+		t.Errorf("did %q", got)
+	}
+	if got := f.expect(200, "GET", "/api/events", ""); strings.Count(got, "programs on the host computer") != 1 {
+		t.Errorf("events: %s", got)
+	}
+}
+
+// Programs ask without a password. vps-connect does not go back, so it must not hear of a version that the VPS may still
+// leave again.
+func TestVersion(t *testing.T) {
+	f := newServer(t)
+	is := func(when, want string) {
+		t.Helper()
+		if got := f.expect(200, "GET", tunnel.VersionPath, ""); got != `{"version":"`+want+`"}`+"\n" {
+			t.Errorf("%s: %s", when, got)
+		}
+	}
+	is("never updated", "1.0.0")
+	f.machine.isUpdating, f.machine.lastUpdate = true, &update.Status{Stage: update.Checking}
+	is("during an update", "")
+	f.machine.isUpdating = false
+	is("cut off", "")
+	for _, stage := range []update.Stage{update.Done, update.Refused, update.Undone} {
+		f.machine.lastUpdate.Stage = stage
+		is(string(stage), "1.0.0")
+	}
+	f.network.agent = true
+	is("the agent", "1.0.0")
+	f.network.agent = false
+	f.expect(404, "POST", tunnel.VersionPath, "")
+	req := f.request("GET", tunnel.VersionPath, "")
+	req.Host = "evil.example"
+	if res, body := f.send(req); res.StatusCode != 403 || strings.Contains(body, "1.0.0") {
+		t.Errorf("another name = %d %s", res.StatusCode, body)
+	}
+	f.network.refuse = tunnel.ErrNoDevice
+	if body := f.expect(403, "GET", tunnel.VersionPath, ""); strings.Contains(body, "1.0.0") {
+		t.Errorf("a stranger: %s", body)
 	}
 }
 

@@ -8,6 +8,7 @@ import { LogModal } from '../ui/LogModal.tsx'
 import { Loading, Notice } from '../ui/Notice.tsx'
 import { Panel } from '../ui/Panel.tsx'
 import { useAction } from '../ui/useAction.ts'
+import { askAddress, useOpenTab } from './openTab.ts'
 import { AddKey, ShareModal } from './PoolShare.tsx'
 
 const TERMS = 'https://code.claude.com/docs/en/legal-and-compliance'
@@ -19,45 +20,54 @@ export function PoolPage() {
   return (
     <>
       {error && <Notice tone="danger">{error}</Notice>}
-      {data.condition === 'missing' ? <Notice tone="info">This version of VPS Control comes without Agent Pool.</Notice> : <Pool pool={data} onChanged={reload} />}
+      <Pool pool={data} onChanged={reload} />
     </>
   )
 }
 
-/** The page of Agent Pool has an address of its own. The dashboard gives out a new one each time, because it opens only once. */
-const openPool = async () => (await api<{ url: string }>('/pool/open', 'POST')).url
+const PAGE = '/pool/open'
+
+/**
+ * Its page has an address of its own, and may do there what a page needs: also open the sign-in page of a provider, which must
+ * work like any other. It may not lead the tab of the dashboard away, for example to a copy of the sign-in page.
+ *
+ * This alone does not stop it in Firefox: a page that the frame opens leads that tab away through its `opener`. So the server sends
+ * Cross-Origin-Opener-Policy with the dashboard, which leaves such a page no way back. See canFrame for where that does not work.
+ */
+const FRAME_MAY = 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads'
+
+/**
+ * Browsers ignore Cross-Origin-Opener-Policy at an address like http://10.213.77.1, which phones use. Without a frame nothing leads
+ * back to the dashboard, so Agent Pool has only a tab of its own there.
+ */
+const canFrame = () => window.isSecureContext
 
 function Pool({ pool, onChanged }: { pool: PoolState; onChanged: () => Promise<void> }) {
   const { condition, domain } = pool
   const [open, setOpen] = useState<'share' | 'key' | 'erase' | 'log' | null>(null)
   const { isPending, run } = useAction()
+  const { isOpening, openTab } = useOpenTab()
   const turn = (way: 'on' | 'off') => run(async () => { await api(`/pool/${way}`, 'POST'); await onChanged() })
-  const openTab = () => {
-    // Opened before the address is known: a browser blocks a window that does not follow at once on a click.
-    const tab = window.open('', '_blank')
-    void run(async () => {
-      if (!tab) throw new Error('The browser did not open a new tab')
-      tab.opener = null
-      try { tab.location.replace(await openPool()) } catch (e) { tab.close(); throw e }
-    })
-  }
   const close = () => setOpen(null)
   const log = { name: 'View log', onSelect: () => setOpen('log') }
   const turnOff = { name: 'Turn off', onSelect: () => { void turn('off') } }
   const erase = { name: 'Delete everything', onSelect: () => setOpen('erase') }
-  const menu = <ActionMenu label="More for Agent Pool" actions={isPending ? [] : [...(condition === 'off' || condition === 'incomplete' ? [] : [log, turnOff]), erase]} />
+  const isRunnable = !['missing', 'incomplete', 'off'].includes(condition)
+  const menu = <ActionMenu label="More for Agent Pool" actions={isPending ? [] : [...(isRunnable ? [log, turnOff] : []), erase]} />
   return (
     <>
       {condition === 'running' && <>
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
           <p className="min-w-0 text-mini text-text-secondary">{describe(pool)}</p>
           <div className="flex flex-wrap items-center gap-2">
-            <Button disabled={isPending} onClick={openTab}>Open in a new tab</Button>
+            <Button disabled={isOpening} onClick={() => openTab(PAGE)}>Open in a new tab</Button>
             <Button look="primary" onClick={() => setOpen('share')}>Share</Button>
             {menu}
           </div>
         </div>
-        <PoolFrame />
+        {canFrame() ? <PoolFrame /> : (
+          <p className="max-w-180 shrink-0 text-mini text-text-secondary">Click Open in a new tab to see and change your accounts. At this address the browser cannot keep the page of Agent Pool apart from the dashboard, so it is not shown in here.</p>
+        )}
       </>}
       {condition === 'starting' && <div className="flex shrink-0 items-center gap-3"><div className="min-w-0 flex-1"><Notice tone="info">Agent Pool is starting. This takes a few seconds.</Notice></div>{menu}</div>}
       {condition === 'failed' && (
@@ -77,6 +87,11 @@ function Pool({ pool, onChanged }: { pool: PoolState; onChanged: () => Promise<v
             Only for the accounts and devices of one person. The <a href={TERMS} target="_blank" rel="noreferrer" className="underline underline-offset-2">terms of Anthropic</a> and
             those of OpenAI apply to every account. Sharing a personal subscription with other people breaks them, and a provider can end an account because of Agent Pool.
           </Notice>
+        </Panel>
+      )}
+      {condition === 'missing' && (
+        <Panel title="This version comes without Agent Pool" actions={menu} className="max-w-180 shrink-0">
+          <p className="text-mini text-text-secondary">If an earlier version had it, its accounts and device keys are still on this VPS, and work again when a later version brings it back. You can delete them here.</p>
         </Panel>
       )}
       {condition === 'incomplete' && (
@@ -111,17 +126,17 @@ function Pool({ pool, onChanged }: { pool: PoolState; onChanged: () => Promise<v
 }
 
 function describe({ accounts, proxy }: PoolState) {
-  if (accounts === 0) return 'There is no account yet. Click Add account below.'
+  if (accounts === 0) return 'There is no account yet. Click Add account in Agent Pool.'
   const count = `${accounts} account${accounts === 1 ? '' : 's'}`
-  return proxy ? `${count}, ready for your devices. Share says how they connect.` : `${count}, but the proxy is off, so no device can use ${accounts === 1 ? 'it' : 'them'}. Start it below.`
+  return proxy ? `${count}, ready for your devices. Share says how they connect.` : `${count}, but the proxy is off, so no device can use ${accounts === 1 ? 'it' : 'them'}. Start it in Agent Pool.`
 }
 
 function PoolFrame() {
   const [url, setUrl] = useState('')
   const [error, setError] = useState('')
-  const load = () => { setError(''); openPool().then(setUrl, (e: Error) => setError(e.message)) }
+  const load = () => { setError(''); askAddress(PAGE).then(setUrl, (e: Error) => setError(e.message)) }
   useEffect(load, [])
   if (error) return <Notice tone="danger">{error}. <button type="button" className="underline underline-offset-2" onClick={load}>Try again</button></Notice>
   if (!url) return <Loading error={null} />
-  return <iframe title="Agent Pool" src={url} allow="clipboard-write" className="min-h-120 w-full flex-1 rounded-frame border border-line" />
+  return <iframe title="Agent Pool" src={url} sandbox={FRAME_MAY} allow="clipboard-write" className="min-h-120 w-full flex-1 rounded-frame border border-line" />
 }

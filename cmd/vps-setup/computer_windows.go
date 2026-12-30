@@ -64,7 +64,10 @@ func (in installer) hasTraces(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	isOurs := func(e os.DirEntry) bool { return !strings.HasSuffix(e.Name(), newFile) && !isOrigin(e.Name()) } // cut off, right here
+	isOurs := func(e os.DirEntry) bool {
+		// The first is for one that was cut off right here. The questions of the setup make the key, before anything is changed.
+		return !strings.HasSuffix(e.Name(), newFile) && !isOrigin(e.Name()) && !isHostKeyFile(e.Name())
+	}
 	if hasEntry || exists(in.agentDir()) || slices.ContainsFunc(entries, isOurs) {
 		return true, nil
 	}

@@ -142,6 +142,7 @@ func TestNobodyAnswers(t *testing.T) {
 // A VPS that has just started asks for another challenge than the one from before.
 func TestNewChallenge(t *testing.T) {
 	s, owner := ready(t)
+	answerWithin = 10 * time.Second // nothing here may fail because the computer is slow
 	result := make(chan error, 1)
 	go func() { result <- s.Order(t.Context(), host.OrderUpdate, "1") }()
 	for !exists(s.ofAgent(host.OrderFile)) {

@@ -3,12 +3,12 @@
 Your own Linux server with a dashboard, on your own computer. More about it: [nhatprx/kerness-vps](https://github.com/nhatprx/kerness-vps).
 
 ```sh
-npx @nhatprx/vps-controller
+npx kerness
 ```
 
 This installs a VPS on this computer. From then on you type `vps` there, for example `vps start`, and do not need this package any more. `vps help` lists the commands, and [the guide](https://github.com/nhatprx/kerness-vps/blob/main/docs/guide.md#ssh-key-and-password) says which of them need the SSH key of that computer and your password. On another computer it opens the dashboard of that VPS.
 
-It needs [Node.js](https://nodejs.org) 20 or newer. Always type the whole name: `vps-controller` without `@nhatprx/` is a package of somebody else.
+It needs [Node.js](https://nodejs.org) 20 or newer.
 
 If PowerShell on Windows answers *running scripts is disabled on this system*, type `npx.cmd` instead of `npx`, or use the Command Prompt.
 
@@ -16,10 +16,10 @@ If PowerShell on Windows answers *running scripts is disabled on this system*, t
 
 | Command | Does |
 |---|---|
-| `npx @nhatprx/vps-controller` | Installs a VPS. If there is one, it asks what to do |
-| `npx @nhatprx/vps-controller connect KEY_FILE.conf` | Opens the dashboard of a VPS on another computer |
-| `npx @nhatprx/vps-controller disconnect` | Ends that, and deletes its files on this computer |
-| `npx @nhatprx/vps-controller help` | Shows all commands |
+| `npx kerness` | Installs a VPS. If there is one, it asks what to do |
+| `npx kerness connect KEY_FILE.conf` | Opens the dashboard of a VPS on another computer |
+| `npx kerness disconnect` | Ends that, and deletes its files on this computer |
+| `npx kerness help` | Shows all commands |
 
 All commands of `vps` also work here, for example when `vps` is not found.
 

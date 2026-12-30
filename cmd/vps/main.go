@@ -45,7 +45,7 @@ func run(program string, args []string) (code int, err error) {
 	case errors.As(err, &exit):
 		return exit.ExitCode(), nil // it has said why
 	case errors.Is(err, fs.ErrNotExist):
-		return 1, fmt.Errorf("VPS Control is not complete on this computer: %s is missing. To install it again, run: npx.cmd @nhatprx/vps-controller", program)
+		return 1, fmt.Errorf("VPS Control is not complete on this computer: %s is missing. To install it again, run: npx.cmd kerness", program)
 	default:
 		return 1, fmt.Errorf("Could not start %s: %w", program, err)
 	}

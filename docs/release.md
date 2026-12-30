@@ -34,7 +34,7 @@ A release has 14 files and their signed list, `release.json`:
 - **At npm,** the first version comes from a person: `npm login`, then in `npm/` `npm publish --access public`. After that, let the workflow publish:
 
   ```sh
-  npm trust github @nhatprx/vps-controller --repo nhatprx/kerness-vps --file npm.yml --env npm --allow-publish
+  npm trust github kerness --repo nhatprx/kerness-vps --file npm.yml --env npm --allow-publish
   ```
 
   Publish the next version through the workflow within 2 days, or npm forgets this. Then choose *Require two-factor authentication and disallow tokens* under *Settings*, *Publishing access*.

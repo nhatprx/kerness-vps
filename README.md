@@ -27,7 +27,7 @@
 
 Install once, with [Node.js](https://nodejs.org) 20 or newer:
 ```bash
-npx @nhatprx/vps-controller
+npx kerness
 ```
 
 Then open a new terminal, and from now on use:

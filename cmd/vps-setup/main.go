@@ -23,7 +23,7 @@ import (
 
 const (
 	product = "VPS Control"
-	npx     = "npx @nhatprx/vps-controller" // works on every computer with Node.js, also before anything is installed
+	npx     = "npx kerness" // works on every computer with Node.js, also before anything is installed
 	// commandName is what somebody types once this program is installed. See machine.typed.
 	commandName = "vps"
 )

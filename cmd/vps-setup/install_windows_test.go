@@ -84,7 +84,7 @@ func TestCutOff(t *testing.T) {
 	noUbuntu(t)
 	beforeRestart := func(t *testing.T, w *world, _ map[setting]uint32) {
 		code, err, shown := w.run("add", append(newAnswers, exchange{"Press Enter to restart now", "\n"})...)
-		if code != exitFailed || !errors.Is(err, errRestart) || !strings.Contains(shown, "npx.cmd @nhatprx/vps-controller") || !w.saved().Task {
+		if code != exitFailed || !errors.Is(err, errRestart) || !strings.Contains(shown, "npx.cmd kerness") || !w.saved().Task {
 			t.Fatalf("%d, %v\n%s", code, err, shown)
 		}
 	}

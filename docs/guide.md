@@ -39,7 +39,7 @@ These **cannot** be the home of a VPS: Windows Home, Windows on Arm (setup refus
 2. Open a terminal and run:
 
    ```sh
-   npx @nhatprx/vps-controller
+   npx kerness
    ```
 
 3. Agree when it asks for administrator rights, and answer the questions. The first one is how this PC runs the VPS: press Enter for a virtual machine. Then come a name, a password, and where to save the [spare key](#ssh-key-and-password). On Windows, setup first asks for the drive if more than one fits. The password has at least 10 characters. It is for the dashboard, and `root` in the VPS gets the same one. Write it down.
@@ -47,18 +47,17 @@ These **cannot** be the home of a VPS: Windows Home, Windows on Arm (setup refus
 
 Installing the software takes 5 to 15 minutes. Then press Enter, and the dashboard opens at http://localhost:8787. From now on, use the command `vps` in a new terminal, not `npx`. On a Linux server without a desktop, setup puts a key file called `vps-key.conf` into your home folder instead: [connect another computer](#connect-a-device) with it.
 
-- Always type the whole name. `vps-controller` without `@nhatprx/` is a package of somebody else.
 - PowerShell says that *running scripts is disabled*? Type `npx.cmd` instead of `npx`.
 - On Linux, do not put `sudo` in front. Setup asks for your password when it needs it.
 - The programs have no paid code signature. If Windows warns about an unknown program, choose *More info*, *Run anyway*. *Smart App Control*, if it is on, blocks them.
 - Without Node.js: download the file that begins with `vps-setup` for your system from [Releases](https://github.com/nhatprx/kerness-vps/releases/latest) and start it. Nothing checks its signature then.
 - Was setup cut off? Run the same command again. It offers to continue, or to remove everything.
 - Setup says that it did not make a folder called *VPS Control*? Somebody else may have put it there. Look into it, then rename or delete it, and try again. Do not delete it when it has the disk of a VPS that you still need.
-- Does another program on a Linux computer or a Mac use UDP port 51820? Choose another port: `npx @nhatprx/vps-controller add --port 51821`
+- Does another program on a Linux computer or a Mac use UDP port 51820? Choose another port: `npx kerness add --port 51821`
 
 ## The whole PC as the VPS
 
-For a PC that is only a server. Install [Ubuntu](https://ubuntu.com/download) 24.04 or newer on it first, Server or Desktop. Then run `npx @nhatprx/vps-controller` there, and choose **The whole PC is the VPS** in the first question. On Windows, macOS and other systems setup says why it cannot be chosen.
+For a PC that is only a server. Install [Ubuntu](https://ubuntu.com/download) 24.04 or newer on it first, Server or Desktop. Then run `npx kerness` there, and choose **The whole PC is the VPS** in the first question. On Windows, macOS and other systems setup says why it cannot be chosen.
 
 1. Setup looks whether everything fits. Until you press Enter on the last page, it changes nothing in Ubuntu.
 2. Choose the password of the dashboard. The passwords of Ubuntu stay as they are.
@@ -111,7 +110,7 @@ After the installation, open a new terminal and write each one after `vps`, for 
 | `add` | Makes a VPS, when there is none. `add NAME` makes [one more](#more-than-one-vps). `--port N` takes another UDP port, only on Linux and macOS |
 | `help`, `version` | Shows all commands, or the version |
 
-On a computer without a VPS there is no `vps`. Write the command after `npx @nhatprx/vps-controller` there. This also works on the computer of the VPS, when `vps` is not found:
+On a computer without a VPS there is no `vps`. Write the command after `npx kerness` there. This also works on the computer of the VPS, when `vps` is not found:
 
 - On Windows, open a new terminal. If that is not enough, sign out and in again. This can be so after an update that you started in the dashboard.
 - Setup never replaces another program called `vps`. It tells you where that is, and how to start this one.
@@ -159,7 +158,7 @@ Every device needs a key file of its own. In the dashboard, open *Devices*, choo
 **Windows, macOS, Linux:** with Node.js there, run
 
 ```sh
-npx @nhatprx/vps-controller connect MY-LAPTOP.conf
+npx kerness connect MY-LAPTOP.conf
 ```
 
 and open http://localhost:8787. The connection stays in the background and keeps itself up to date. With `--window` at the end, it lasts only until you close the window.

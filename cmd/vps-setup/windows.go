@@ -32,7 +32,7 @@ const (
 	usualMAC = "00155D010401"
 
 	// inTerminal works everywhere. Without .cmd, PowerShell refuses to run it on most PCs.
-	inTerminal = "npx.cmd @nhatprx/vps-controller"
+	inTerminal = "npx.cmd kerness"
 
 	gigabyte    = 1 << 30
 	leastMemory = 8 // GB

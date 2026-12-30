@@ -49,7 +49,7 @@ jobs:
         working-directory: npm
         run: |
           version=$(jq -r .version package.json)
-          status=$(curl -sS --retry 3 -o "$RUNNER_TEMP/package.json" -w '%{http_code}' https://registry.npmjs.org/@nhatprx%2fvps-controller)
+          status=$(curl -sS --retry 3 -o "$RUNNER_TEMP/package.json" -w '%{http_code}' https://registry.npmjs.org/kerness)
           isNew=false
           case $status in
             404) echo "::notice::npm only takes the first version from a person. docs/release.md says how" ;;

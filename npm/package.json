@@ -1,10 +1,10 @@
 {
-  "name": "@nhatprx/vps-controller",
+  "name": "kerness",
   "version": "1.0.0",
   "description": "Your own Linux server with a dashboard, on your own computer.",
   "license": "MIT",
   "type": "module",
-  "bin": { "vps-controller": "bin.js" },
+  "bin": { "kerness": "bin.js" },
   "files": ["bin.js", "launcher.js", "release.pub"],
   "engines": { "node": ">=20" },
   "repository": { "type": "git", "url": "git+https://github.com/nhatprx/kerness-vps.git", "directory": "npm" },

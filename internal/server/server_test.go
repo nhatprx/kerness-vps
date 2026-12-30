@@ -301,6 +301,7 @@ func (fakeWindows) Serve(ctx context.Context, conn *websocket.Conn) {
 	_ = conn.Write(ctx, websocket.MessageText, []byte("hello agent"))
 }
 func (fakeWindows) Machine() *host.Machine                    { return nil }
+func (fakeWindows) SetGuest(host.Guest)                       {}
 func (fakeWindows) State(context.Context) (host.State, error) { return host.State{}, nil }
 func (f fakeWindows) Configure(_ context.Context, c host.Config, restart bool) (bool, error) {
 	if !restart {

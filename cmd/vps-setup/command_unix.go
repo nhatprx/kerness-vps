@@ -119,6 +119,9 @@ func (h host) settleAutostart(ctx context.Context) (hasChanged bool, err error) 
 
 // lastSteps are those that must not make an installation fail, or an update.
 func (h host) lastSteps(ctx context.Context, warn func(string)) {
+	if store, err := h.keys(vps{}); err == nil {
+		_ = store.TellSpare()
+	}
 	if err := h.addCommand(ctx); err != nil {
 		warn(noCommand + err.Error())
 	}
@@ -129,8 +132,11 @@ func (h host) lastSteps(ctx context.Context, warn func(string)) {
 	}
 }
 
+// ordersFolder is next to the trigger, see internal/hostkey.
+const ordersFolder = "orders"
+
 func (g guest) keys(vps) (hostkey.Store, error) { return hostkey.Store{}, errNone }
 
 func (h host) keys(vps) (hostkey.Store, error) {
-	return hostkey.Store{Folder: h.data, Agent: filepath.Dir(h.trigger)}, nil
+	return hostkey.Store{Folder: h.data, Agent: filepath.Join(filepath.Dir(h.trigger), ordersFolder)}, nil
 }

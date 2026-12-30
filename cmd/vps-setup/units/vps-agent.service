@@ -1,5 +1,5 @@
 # Lets the dashboard see how busy this computer is, and change how much of it the VPS has. It talks to the VPS, so it has no
-# rights here but one socket of vps-machine@, the file that asks for an update, and the folder for the orders of the administrator.
+# rights here but one socket of vps-machine@, the file that asks for an update, the one that says how the VPS is, and the folder for the orders of the administrator.
 [Unit]
 Description=VPS Agent
 Wants=network-online.target
@@ -12,7 +12,7 @@ Restart=always
 RestartSec=5
 # It waits for a change of the VPS that is in progress.
 TimeoutStopSec=30
-ReadWritePaths=-/var/lib/vps-host-agent/update -/var/lib/vps-host-agent/orders
+ReadWritePaths=-/var/lib/vps-host-agent/update -/var/lib/vps-host-agent/now.json -/var/lib/vps-host-agent/orders
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict

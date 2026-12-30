@@ -287,3 +287,27 @@ func TestSpares(t *testing.T) {
 		}
 	}
 }
+
+// The spare key is saved during the installation, when there is no agent yet.
+func TestTellSpare(t *testing.T) {
+	s := newStore(t)
+	folder := s.Agent
+	s.Agent = filepath.Join(folder, "agent")
+	public := made(t, s)
+	check(t, s.TellSpare())
+	spareIn(t, s)
+	if exists(s.Agent) {
+		t.Fatal("it made the folder of the agent")
+	}
+	check(t, os.Mkdir(s.Agent, 0o700))
+	check(t, s.TellSpare())
+	if got := read(t, s.ofAgent(host.SpareFile)); got != public {
+		t.Errorf("%q", got)
+	}
+	check(t, os.Remove(s.ofAgent(host.SpareFile)))
+	_, err := s.Find(nil)
+	check(t, err)
+	if !exists(s.ofAgent(host.SpareFile)) {
+		t.Error("the next command does not repair it")
+	}
+}

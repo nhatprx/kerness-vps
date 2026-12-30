@@ -72,6 +72,7 @@ type Monitor struct {
 // Windows is the machine that runs the VPS.
 type Windows interface {
 	Machine() *host.Machine // nil when it is not connected
+	SetGuest(g host.Guest)  // tells it how busy the VPS is
 }
 
 func New(name string, st *store.Store, machine Machine, windows Windows) *Monitor {
@@ -210,6 +211,7 @@ func (m *Monitor) poll(context.Context) {
 	if err != nil {
 		return
 	}
+	m.windows.SetGuest(host.Guest{CPU: metrics.CPU, MemUsed: metrics.MemUsed, MemTotal: metrics.MemTotal, DiskUsed: metrics.DiskUsed, DiskTotal: metrics.DiskTotal, UptimeSec: metrics.UptimeSec})
 	s, err := m.store.Settings()
 	if err != nil {
 		log.Printf("Could not read the settings: %v", err)

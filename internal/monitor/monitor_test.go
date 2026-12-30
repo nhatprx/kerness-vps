@@ -216,3 +216,4 @@ func TestTelegramErrorsHideTheToken(t *testing.T) {
 type noWindows struct{}
 
 func (noWindows) Machine() *host.Machine { return nil }
+func (noWindows) SetGuest(host.Guest)    {}

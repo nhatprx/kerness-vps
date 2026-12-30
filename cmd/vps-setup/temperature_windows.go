@@ -109,6 +109,12 @@ func (in installer) temperature(ctx context.Context, turn string) error {
 	return in.showTemperature()
 }
 
+// measures says whether the temperature is on. It works without administrator rights.
+func (in installer) measures() (isOn, isPossible bool) {
+	state, err := in.pc.service(readerService)
+	return state != "", err == nil && (state != "" || in.cpu().IsSupported())
+}
+
 func (in installer) showTemperature() error {
 	state, err1 := in.pc.service(readerService)
 	version, err2 := in.pawnIO()

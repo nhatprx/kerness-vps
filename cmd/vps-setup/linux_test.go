@@ -419,7 +419,7 @@ func TestLinuxInstallAndRemove(t *testing.T) {
 	}
 	for path, mode := range map[string]fs.FileMode{
 		"etc/vps-host/agent.conf": 0o400, "etc/vps-host/vps.json": 0o640, "etc/vps-host/computer.json": 0o644, "etc/vps-host/agent.json": 0o644,
-		"home/me/vps-key.conf": 0o600, "usr/local/libexec/vps-host/vps-setup": 0o755, "usr/local/libexec/vps-host/vps-agent": 0o755,
+		"home/me/vps-key.conf": 0o600, "var/lib/vps-host-agent/now.json": 0o644, "usr/local/libexec/vps-host/vps-setup": 0o755, "usr/local/libexec/vps-host/vps-agent": 0o755,
 		"var/lib/vps-host/vps": 0o700 | fs.ModeDir, "var/lib/vps-host-update/work": 0o700 | fs.ModeDir, "var/lib/vps-host-update": 0o755 | fs.ModeDir,
 	} {
 		if info, err := os.Stat(filepath.Join(p.root, path)); err != nil || info.Mode() != mode {

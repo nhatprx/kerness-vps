@@ -501,6 +501,19 @@ func TestHome(t *testing.T) {
 	f.isAsBefore(t)
 }
 
+func TestShowVPS(t *testing.T) {
+	s, f := open(t, 80, 24)
+	if !s.ShowVPS([]VPS{{Name: "vps", Light: Off, Address: "localhost:8787"}}) {
+		t.Error("a window shows it")
+	}
+	f.see(t, "○ vps")
+	f.see(t, "localhost:8787")
+	s, out, _ := window("", false)
+	if s.ShowVPS([]VPS{{Name: "vps"}}) || out.String() != "" {
+		t.Errorf("%q", out)
+	}
+}
+
 func TestLend(t *testing.T) {
 	s, f := open(t, 80, 24)
 	_ = s.Full("1.0.1", func() error {

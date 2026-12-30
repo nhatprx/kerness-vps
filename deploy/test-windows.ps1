@@ -312,6 +312,10 @@ if ($Alone) {
   Put "$otherHome\notes.txt"
   Foreign @($otherHome) 3 10 $before
 
+  Say 'One of them with a virtual machine called vps'
+  Machine vps "$otherHome\vps"
+  Foreign @($otherHome) 3 1 $before
+
   Say 'From the list of apps, while another program uses a file'
   & $traces['files of setup']
   & $traces['the entry in Apps']

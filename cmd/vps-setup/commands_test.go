@@ -117,6 +117,8 @@ type computerOf struct {
 	obstacle error
 	version  string
 	isNew    bool
+	isBusy   bool
+	asked    func()            // runs at the questions about settings
 	half     string            // its installation did not get to its end
 	keys     map[string]string // the key file for each VPS
 	current  string            // the VPS that VPS Connect uses
@@ -148,8 +150,18 @@ func (guestless) elsewhere() []terminal.Row {
 func (c *computerOf) isHere() bool                        { return !c.isNew }
 func (c *computerOf) unfinished() string                  { return c.half }
 func (c *computerOf) list(context.Context) ([]vps, error) { return c.vpss, c.listErr }
-func (c *computerOf) resume(context.Context) error        { c.did = append(c.did, "resume"); return nil }
-func (c *computerOf) installed(context.Context) string    { return c.version }
+func (c *computerOf) resume(_ context.Context, o options) error {
+	c.did = append(c.did, strings.TrimSuffix(fmt.Sprintf("resume %d", o.port), " 0"))
+	return nil
+}
+func (c *computerOf) hold() (func(), error) {
+	if c.isBusy {
+		return nil, errBusy
+	}
+	c.isBusy = true
+	return func() { c.isBusy = false }, nil
+}
+func (c *computerOf) installed(context.Context) string { return c.version }
 func (c *computerOf) installPrograms(context.Context) error {
 	c.did = append(c.did, "programs")
 	return nil
@@ -187,6 +199,9 @@ func (c *computerOf) obstacles(_ context.Context, folder string) error {
 func (c *computerOf) questions(_ context.Context, isQuiet bool) ([]trace, []terminal.Row, error) {
 	if isQuiet {
 		return nil, []terminal.Row{{Name: "Sleep", Text: "stays off"}}, nil
+	}
+	if c.asked != nil {
+		c.asked()
 	}
 	return c.work, nil, c.problem
 }
@@ -699,5 +714,30 @@ func TestAnUnfinishedInstallation(t *testing.T) {
 	s, _ := talk(t, exchange{asked, "3\n"})
 	if _, isDone, err := appOn(c, s).offer(t.Context(), options{}); isDone || err != nil {
 		t.Errorf("there is no prompt after \"Nothing\": %v, %v", isDone, err)
+	}
+}
+
+// Somebody reads what goes, and another window makes a VPS meanwhile. Nobody has agreed to lose that one.
+func TestAVPSSinceTheQuestion(t *testing.T) {
+	c := &computerOf{there: []string{"Task", "Apps"}}
+	s, _ := talk(t, exchange{agree, "delete\n"})
+	c.asked = func() { c.vpss = []vps{{Name: "web", ID: "2", Folder: "x"}} }
+	code, err := appOn(c, s).run(t.Context(), []string{"uninstall"})
+	if wantError(t, err, "Another window has made a VPS"); code != exitFailed || len(c.there) != 2 || c.isBusy {
+		t.Errorf("%d, %q", code, c.there)
+	}
+}
+
+// While another window works, none of these asks or changes anything.
+func TestBusy(t *testing.T) {
+	for _, args := range []string{"add", "add web", "delete web", "uninstall --yes"} {
+		for _, half := range []string{"", "web"} {
+			c := &computerOf{isBusy: true, half: half, there: []string{"Task", "web"}, vpss: []vps{{Name: "vps", ID: "1", IsMain: true}, {Name: "web", ID: "2"}}}
+			s, _ := talk(t)
+			code, err := appOn(c, s).run(t.Context(), strings.Fields(args))
+			if wantError(t, err, "Another window"); code != exitFailed || len(c.did) > 0 {
+				t.Errorf("%s: %d, %q", args, code, c.did)
+			}
+		}
 	}
 }

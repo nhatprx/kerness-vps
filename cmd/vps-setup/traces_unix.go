@@ -79,12 +79,25 @@ func (h host) tracesOf(v vps) [][]trace {
 	}
 	// The last part has what the next try needs, after one that failed. The programs of this computer are for the main one, and
 	// it needs them for as long as it is there.
-	h.keepsPorts = h.portsBut(v.Name)
+	h.keepsPorts, _ = h.portsBut(v.Name) // see obstacles
+	h.only = v.Name
 	last := []trace{h.system.firewallTrace(h), h.recordTrace(v.Name)}
+	if h.givesBack(v.Name) {
+		last = append([]trace{{name: "The memory that " + usualName + " can have", remove: func(ctx context.Context, _ *terminal.Step) error { return h.limitMain(ctx) }}}, last...)
+	}
 	if v.IsMain {
 		last = append([]trace{h.system.agentTrace(h)}, last...)
 	}
 	return [][]trace{{itself}, {h.connectTrace(&v)}, last}
+}
+
+// obstacles stops a deletion that could take the port of another VPS.
+func (h host) obstacles(_ context.Context, folder string) error {
+	if folder == "" {
+		return nil
+	}
+	_, err := h.portsBut(filepath.Base(folder))
+	return err
 }
 
 func (h host) recordTrace(name string) trace {

@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"embed"
 	"errors"
@@ -65,6 +66,7 @@ func placesIn(root string) places {
 		data:     filepath.Join(root, "/var/lib/vps-host"),
 		updates:  filepath.Join(root, "/var/lib/vps-host-update"),
 		trigger:  filepath.Join(root, "/var/lib/vps-host-agent/update"),
+		lock:     filepath.Join(root, "/run/vps-setup.lock"),
 	}
 }
 
@@ -778,6 +780,13 @@ func (l linux) accountsTrace() trace {
 
 const ruleComment = "VPS Control"
 
+// partsOf is the other way round of ruleOf.
+func partsOf(rule string) (program, port, name string) {
+	program, rest, _ := strings.Cut(rule, " ")
+	port, name, _ = strings.Cut(rest, " ")
+	return program, port, cmp.Or(name, usualName)
+}
+
 // openPort changes a firewall only when it is on. The rules of the owner stay as they are.
 func (l linux) openPort(ctx context.Context, port uint16, note func(string) error) error {
 	rule := fmt.Sprintf("%d/udp", port)
@@ -812,13 +821,17 @@ func (l linux) openPort(ctx context.Context, port uint16, note func(string) erro
 }
 
 func (l linux) firewallTrace(h host) trace {
-	open := func(ctx context.Context) (rules []string, err error) {
+	// closed are those that are written down, and are not in the firewall any more.
+	open := func(ctx context.Context) (rules, closed []string, err error) {
 		before, _, err := h.computerBefore()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, rule := range before.Firewall {
-			program, port, _ := strings.Cut(rule, " ")
+			program, port, name := partsOf(rule)
+			if h.only != "" && name != h.only {
+				continue
+			}
 			if slices.ContainsFunc(h.keepsPorts, func(keeps uint16) bool { return port == fmt.Sprintf("%d/udp", keeps) }) {
 				continue
 			}
@@ -829,43 +842,58 @@ func (l linux) firewallTrace(h host) trace {
 					err = errors.Join(err, e)
 				} else if strings.Contains(said, " "+port+" comment '"+ruleComment+"'") {
 					rules = append(rules, rule)
+				} else {
+					closed = append(closed, rule)
 				}
 			case "firewalld":
 				if !exists(l.path("/usr/bin/firewall-cmd")) {
+					closed = append(closed, rule)
 					continue
 				}
 				if _, e := l.run(ctx, "firewall-cmd", "--state"); e != nil {
 					err = errors.Join(err, fmt.Errorf("The firewall does not run, so nobody can say whether UDP port %s is open in it: %w", port, e))
 				} else if _, e := l.run(ctx, "firewall-cmd", "--permanent", "--query-port="+port); e == nil {
 					rules = append(rules, rule)
+				} else {
+					closed = append(closed, rule)
 				}
 			}
 		}
-		return rules, err
+		return rules, closed, err
 	}
 	return trace{
 		name: "Firewall",
 		found: func(ctx context.Context) (list []finding, err error) {
-			rules, err := open(ctx)
+			rules, _, err := open(ctx)
 			for _, rule := range rules {
-				list = append(list, finding{text: "the rule " + rule})
+				program, port, _ := partsOf(rule)
+				list = append(list, finding{text: "the rule " + program + " " + port})
 			}
 			return list, err
 		},
 		remove: func(ctx context.Context, _ *terminal.Step) error {
-			rules, err := open(ctx)
+			rules, closed, err := open(ctx)
 			for _, rule := range rules {
-				program, port, _ := strings.Cut(rule, " ")
-				if program == "ufw" {
-					_, e := l.run(ctx, "ufw", "delete", "allow", port)
-					err = errors.Join(err, e)
-					continue
+				var err1, err2 error
+				if program, port, _ := partsOf(rule); program == "ufw" {
+					_, err1 = l.run(ctx, "ufw", "delete", "allow", port)
+				} else {
+					_, err1 = l.run(ctx, "firewall-cmd", "--permanent", "--remove-port="+port)
+					_, err2 = l.run(ctx, "firewall-cmd", "--remove-port="+port)
 				}
-				_, err1 := l.run(ctx, "firewall-cmd", "--permanent", "--remove-port="+port)
-				_, err2 := l.run(ctx, "firewall-cmd", "--remove-port="+port)
-				err = errors.Join(err, err1, err2)
+				if e := errors.Join(err1, err2); e != nil {
+					err = errors.Join(err, e)
+				} else {
+					closed = append(closed, rule)
+				}
 			}
-			return err
+			if len(closed) == 0 {
+				return err
+			}
+			// From now on, such a rule is one that the owner has made for something else.
+			return errors.Join(err, h.note(func(c *computer) {
+				c.Firewall = slices.DeleteFunc(c.Firewall, func(rule string) bool { return slices.Contains(closed, rule) })
+			}))
 		},
 	}
 }

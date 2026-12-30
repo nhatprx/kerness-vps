@@ -221,7 +221,7 @@ func (in installer) finish(ctx context.Context, p plan, steps *terminal.Steps) e
 			terminal.Row{Name: "To remove it", Text: "Use the command delete " + p.Name + "."})
 	}
 	// The key of Windows goes first: without it, nothing is unfinished any more, also when the power goes right now.
-	return errors.Join(removeFile(in.key(p, windowsKey)), os.RemoveAll(in.key(p, "")), in.markFinished())
+	return errors.Join(removeFile(in.key(p, windowsKey)), os.RemoveAll(in.key(p, "")), in.markFinished(p.Name))
 }
 
 // setUpPrograms is for the main VPS: only this one has programs on Windows.

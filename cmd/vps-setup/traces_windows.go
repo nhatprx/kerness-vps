@@ -617,7 +617,7 @@ func (in installer) removeVPS(ctx context.Context, v vps, step *terminal.Step) e
 			return err
 		}
 		if !exists(in.planFile()) {
-			if err := in.markFinished(); err != nil { // there is nothing to go on with any more
+			if err := in.markFinished(name); err != nil { // there is nothing to go on with any more
 				return err
 			}
 		}

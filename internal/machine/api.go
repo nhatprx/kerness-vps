@@ -22,6 +22,7 @@ const (
 	controlSocket = "control.sock"
 	consoleSocket = "console.sock"
 	agentGroup    = "vps-agent"
+	withAgent     = "vps" // the main VPS. No other one has an agent on this computer
 )
 
 const longestRequest = 4 << 10
@@ -37,7 +38,7 @@ func (v *supervisor) answer() (func(), error) {
 		control.Close()
 		return nil, err
 	}
-	if group, err := user.LookupGroup(agentGroup); err == nil {
+	if group, err := user.LookupGroup(agentGroup); err == nil && v.Name == withAgent {
 		id, _ := strconv.Atoi(group.Gid)
 		if err := errors.Join(os.Chown(control.Addr().String(), -1, id), os.Chmod(control.Addr().String(), 0o660)); err != nil {
 			log.Printf("The agent cannot talk to this program: %v", err)
@@ -76,7 +77,7 @@ func (v *supervisor) routes() http.Handler {
 			refuse(w, http.StatusBadRequest, errors.New("The request is not understood"))
 			return
 		}
-		if err := v.allows(want); err != nil {
+		if err := v.latest().allows(want); err != nil {
 			refuse(w, http.StatusConflict, err)
 			return
 		}

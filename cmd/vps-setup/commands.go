@@ -68,7 +68,7 @@ func commands() []command {
 		{name: "help", text: "Shows this list", needsRights: never, run: (*app).help},
 		{name: "version", text: "Shows the version", needsRights: never, run: (*app).version},
 		{name: "exit", text: "Ends this program", needsRights: never, run: func(*app, context.Context, options) (int, error) { return exitDone, nil }},
-		{name: "resume", flags: []string{"--older"}, isHidden: true, needsRights: always, run: (*app).resume},
+		{name: "resume", flags: []string{"--older", "--port"}, isHidden: true, needsRights: always, run: (*app).resume},
 		{name: "programs", isHidden: true, needsRights: always, run: (*app).programs},
 		{name: "service", args: "[now]", isHidden: true, needsRights: always, run: (*app).service},
 	}
@@ -331,6 +331,9 @@ func (a *app) add(ctx context.Context, o options) (int, error) {
 		code, _, err := a.offer(ctx, o)
 		return code, err
 	}
+	if err := a.notBusy(); err != nil {
+		return exitFailed, err
+	}
 	if err := a.mayInstall(ctx, o); err != nil {
 		return exitFailed, err
 	}
@@ -342,11 +345,27 @@ func (a *app) add(ctx context.Context, o options) (int, error) {
 	return failed(a.machine.add(ctx, o))
 }
 
-// mayAddAnother is for a VPS next to the main one, which brings what all of them need on this computer.
-func (a *app) mayAddAnother(ctx context.Context, name string) error {
-	// It uses the programs that are here, and does not touch them.
+// sameVersion is for a VPS next to the main one: it uses the programs that are here, and does not touch them.
+func (a *app) sameVersion(ctx context.Context, name string) error {
 	if has := a.machine.installed(ctx); release.Version != "" && has != "" && has != release.Version {
 		return fmt.Errorf("The programs on this computer are version %s, and this is version %s. Run %supdate first, then add %s", has, release.Version, a.slash, name)
+	}
+	return nil
+}
+
+// notBusy is an early answer, so that nobody types a lot for nothing. What counts is the lock after the last question.
+func (a *app) notBusy() error {
+	unlock, err := a.machine.hold()
+	if err == nil {
+		unlock()
+	}
+	return err
+}
+
+// mayAddAnother is for a VPS next to the main one, which brings what all of them need on this computer.
+func (a *app) mayAddAnother(ctx context.Context, name string) error {
+	if err := a.sameVersion(ctx, name); err != nil {
+		return err
 	}
 	all, err := a.machine.list(ctx)
 	if err != nil {
@@ -380,6 +399,9 @@ func (a *app) mayInstall(ctx context.Context, o options) error {
 
 // offer is for an installation that did not get to its end. isDone is false when everything is to stay as it is.
 func (a *app) offer(ctx context.Context, o options) (code int, isDone bool, err error) {
+	if err := a.notBusy(); err != nil { // it only looks as if it was cut off
+		return exitFailed, true, err
+	}
 	title, removes, words := "The installation "+notDone, "delete everything that it has put on this computer", []string{"uninstall"}
 	if name := a.machine.unfinished(); name != usualName { // the main VPS works, and must not go with this one
 		title, removes, words = "The installation of "+name+" "+notDone, "delete "+name+", and nothing else", []string{"delete", name}
@@ -398,6 +420,9 @@ func (a *app) offer(ctx context.Context, o options) (code int, isDone bool, err 
 		words = []string{"resume"}
 		if o.older {
 			words = append(words, "--older")
+		}
+		if o.port != 0 && o.name == a.machine.unfinished() {
+			words = append(words, "--port", strconv.Itoa(o.port))
 		}
 	}
 	code, err = a.do(ctx, words)
@@ -422,7 +447,12 @@ func (a *app) resume(ctx context.Context, o options) (int, error) {
 	if err := a.mayInstall(ctx, o); err != nil {
 		return exitFailed, err
 	}
-	return failed(a.machine.resume(ctx))
+	if name := a.machine.unfinished(); name != "" && name != usualName {
+		if err := a.sameVersion(ctx, name); err != nil {
+			return exitFailed, err
+		}
+	}
+	return failed(a.machine.resume(ctx, o))
 }
 func (a *app) programs(ctx context.Context, o options) (int, error) {
 	if err := a.mayInstall(ctx, o); err != nil {

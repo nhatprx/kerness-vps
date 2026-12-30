@@ -33,9 +33,11 @@ type machine interface {
 	needsRights() bool
 	status() []terminal.Row // what everybody can see
 	list(context.Context) ([]vps, error)
-	installed(context.Context) string   // the version of the programs here that work, or "". Those of a person compare by themselves
-	add(context.Context, options) error // asks what it needs
-	resume(context.Context) error       // goes on with an installation, and asks nothing that was answered before
+	installed(context.Context) string      // the version of the programs here that work, or "". Those of a person compare by themselves
+	add(context.Context, options) error    // asks what it needs
+	resume(context.Context, options) error // goes on with an installation, and asks nothing that was answered before
+	// hold is for whatever makes or removes a VPS. Only one program at a time can have it, and it ends with that program.
+	hold() (unlock func(), err error)
 	start(context.Context, vps) error
 	stop(context.Context, vps) error
 	console(context.Context, vps) error
@@ -64,6 +66,8 @@ type machine interface {
 	// mayUninstall is an error for somebody who cannot see what to remove.
 	mayUninstall() error
 }
+
+var errBusy = errors.New("Another window makes or removes a VPS at this moment. Wait until it is done, or stop it there with Ctrl+C")
 
 var validName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
 

@@ -7,8 +7,9 @@ After=network-online.target
 
 [Service]
 User=vps-host
-# The group vps-agent is only for the socket that VPS Agent may use.
-SupplementaryGroups=vps-agent @KVM@
+# The group is only for the socket of the main VPS, which VPS Agent may use. With PrivateUsers, no other group can get a file.
+Group=vps-agent
+SupplementaryGroups=@KVM@
 ExecStart=/usr/local/libexec/vps-host/vps-agent machine %i
 Restart=always
 RestartSec=5
@@ -17,7 +18,12 @@ KillMode=mixed
 TimeoutStopSec=200
 LimitNOFILE=65536
 RuntimeDirectory=vps-host/%i
-ReadWritePaths=/var/lib/vps-host/%i
+# All VPSs run as the same user, so each one sees only its own disk and sockets. PrivateUsers and ProtectProc close the way to
+# them through /proc.
+TemporaryFileSystem=/var/lib/vps-host:ro /run/vps-host:ro
+BindPaths=/var/lib/vps-host/%i /run/vps-host/%i
+PrivateUsers=yes
+ProtectProc=invisible
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict

@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/windows"
+
 	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
 )
@@ -384,4 +386,95 @@ func TestReadKeyFile(t *testing.T) {
 	if wantError(t, err, "There is a link"); len(raw) > 0 {
 		t.Errorf("read %q", raw)
 	}
+}
+
+// There is one mark and one plan for all VPSs. While web waits for its last answer, shop is cut off, and stays what add goes on with.
+func TestTwoAtOnce(t *testing.T) {
+	w, mainStays := newWorldWithVPS(t)
+	reader, keyboard, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer keyboard.Close()
+	file := filepath.Join(t.TempDir(), "slow")
+	out, err := os.Create(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	slow := w.installer
+	standard.Lock()
+	stdin, stdout, stderr := os.Stdin, os.Stdout, os.Stderr
+	os.Stdin, os.Stdout, os.Stderr = reader, out, out
+	slow.screen = terminal.Open(product)
+	os.Stdin, os.Stdout, os.Stderr = stdin, stdout, stderr
+	standard.Unlock()
+	ended := make(chan error, 1)
+	go func() {
+		_, err := appOn(slow, slow.screen).run(t.Context(), []string{"add", "shop"})
+		ended <- err
+	}()
+	fmt.Fprint(keyboard, "long enough\nlong enough\n\n")
+	for end := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
+		if raw, _ := os.ReadFile(file); strings.Contains(string(raw), "Press Enter to install") {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("no last question")
+		}
+	}
+	follow := w.pc.follow
+	w.pc.follow = func(string, time.Duration, *terminal.Step) (netip.Addr, error) {
+		return netip.Addr{}, errors.New("the power is gone")
+	}
+	if code, _, _ := w.run("add web", webAnswers...); code != exitFailed {
+		t.Fatal(code)
+	}
+	fmt.Fprint(keyboard, "\n")
+	wantError(t, <-ended, "The installation of web did not get to its end")
+	if w.unfinished() != "web" || len(w.saved().Machines) != 2 {
+		t.Errorf("%q, %+v", w.unfinished(), w.saved().Machines)
+	}
+	if err := w.markFinished("shop"); err != nil || w.unfinished() != "web" {
+		t.Error("another VPS took the mark of web", err)
+	}
+	w.pc.follow = follow
+	if code, err, shown := w.run("add", exchange{"The installation of web", "1\n"}); code != exitDone || err != nil || w.unfinished() != "" {
+		t.Errorf("%d, %v\n%s", code, err, shown)
+	}
+	mainStays("at the end")
+}
+
+// Only one program at a time makes or removes a VPS, and nothing of that stays.
+func TestHold(t *testing.T) {
+	w, mainStays := newWorldWithVPS(t)
+	file := filepath.Join(w.pc.programFiles, lockFile)
+	unlock, err := w.hold()
+	if err != nil || !exists(file) {
+		t.Fatal(err)
+	}
+	if raw, err := os.Open(file); err == nil { // whoever could, would be in the way after a power cut
+		raw.Close()
+		t.Error("somebody else can open it")
+	}
+	rights, err := windows.GetNamedSecurityInfo(file, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err == nil && rights.String() != "D:P(A;;FA;;;BA)(A;;FA;;;SY)" {
+		t.Error(rights)
+	}
+	for _, args := range []string{"add web", "resume", "delete vps", "uninstall --yes"} {
+		code, err, shown := w.run(args)
+		if wantError(t, err, "Another window"); code != exitFailed {
+			t.Errorf("%s: %d\n%s", args, code, shown)
+		}
+	}
+	unlock()
+	unlock()
+	if exists(file) {
+		t.Error("it is still there")
+	}
+	if unlock, err = w.hold(); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	mainStays("at the end")
 }

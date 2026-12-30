@@ -87,7 +87,11 @@ func (a *app) uninstall(ctx context.Context, o options) (int, error) {
 		a.screen.Success("There is nothing of VPS Control on this computer", before.stays...)
 		return exitGone, nil
 	}
-	if err := a.machine.obstacles(ctx, ""); err != nil {
+	if err := a.mayRemove(ctx, ""); err != nil {
+		return exitFailed, fmt.Errorf("Nothing was deleted. %w", err)
+	}
+	vpss, err := a.machine.list(ctx)
+	if err != nil {
 		return exitFailed, fmt.Errorf("Nothing was deleted. %w", err)
 	}
 	a.screen.Card("This goes", "", append(before.there, before.unseen...)...)
@@ -96,10 +100,6 @@ func (a *app) uninstall(ctx context.Context, o options) (int, error) {
 		if err := a.agree(); err != nil {
 			return failed(err)
 		}
-	}
-	vpss, err := a.machine.list(ctx)
-	if err != nil {
-		return exitFailed, fmt.Errorf("Nothing was deleted. %w", err)
 	}
 	// All questions come first. Whoever stops at one of them still has his domains, and the connection to the VPS.
 	work, settings, err := a.machine.questions(ctx, o.yes)
@@ -113,7 +113,15 @@ func (a *app) uninstall(ctx context.Context, o options) (int, error) {
 	if len(rows) > 0 && !o.yes {
 		before = a.lookWithSign(ctx, stepLook, traces) // the connection can have left a rule of the firewall
 	}
-	return a.removeAll(ctx, traces, before, work, append(rows, settings...))
+	return a.removeAll(ctx, vpss, traces, before, work, append(rows, settings...))
+}
+
+// mayRemove is asked before the questions.
+func (a *app) mayRemove(ctx context.Context, folder string) error {
+	if err := a.notBusy(); err != nil {
+		return err
+	}
+	return a.machine.obstacles(ctx, folder)
 }
 
 var errNothingDeleted = errors.New("Nothing was deleted")
@@ -154,8 +162,22 @@ func (a *app) check(ctx context.Context, r report) int {
 	return exitDone
 }
 
-// removeAll asks nothing. work and rows come from the questions before.
-func (a *app) removeAll(ctx context.Context, traces []trace, before report, work []trace, rows []terminal.Row) (int, error) {
+// removeAll asks nothing. work and rows come from the questions before, and vpss are those that somebody has agreed to lose.
+func (a *app) removeAll(ctx context.Context, vpss []vps, traces []trace, before report, work []trace, rows []terminal.Row) (int, error) {
+	unlock, err := a.machine.hold()
+	if err != nil {
+		return failed(err)
+	}
+	defer unlock()
+	now, err := a.machine.list(ctx)
+	if err != nil {
+		return failed(err)
+	}
+	if slices.ContainsFunc(now, func(v vps) bool {
+		return !slices.ContainsFunc(vpss, func(one vps) bool { return one.ID == v.ID && one.Folder == v.Folder })
+	}) {
+		return exitFailed, errors.New("Another window has made a VPS since you were asked, so this one removes nothing more. Run it again to see everything that goes")
+	}
 	a.undo.forget()
 	var here, all, last []trace
 	for _, t := range traces {
@@ -288,7 +310,7 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 	if err != nil {
 		return exitFailed, err
 	}
-	if err := a.machine.obstacles(ctx, v.Folder); err != nil {
+	if err := a.mayRemove(ctx, v.Folder); err != nil {
 		return exitFailed, fmt.Errorf("Nothing was deleted. %w", err)
 	}
 	text := "The VPS and ALL data in it will be gone for good: projects, files, settings, and the backups that are on this computer."
@@ -307,6 +329,11 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 	if err != nil {
 		return failed(err)
 	}
+	unlock, err := a.machine.hold()
+	if err != nil {
+		return failed(err)
+	}
+	defer unlock()
 	a.undo.forget()
 	a.switchAway(ctx, v)
 	for _, part := range a.machine.tracesOf(v) {
@@ -320,6 +347,7 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 	if left, err := a.machine.list(ctx); err != nil || len(left) > 0 {
 		return failed(err)
 	}
+	unlock() // for the time of the questions
 	a.screen.Say("That was the last VPS here", "Do you want to remove the programs and settings as well? "+allKeysGo)
 	// No comes first: a second Enter that somebody sent together with the answer above must not remove anything.
 	chosen, err := a.screen.Choose([]terminal.Option{{Name: "No", Detail: "I will make another VPS"}, {Name: "Yes", Detail: "remove VPS Control from this computer"}})
@@ -334,7 +362,7 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 		return failed(err)
 	}
 	traces := a.machine.traces()
-	return a.removeAll(ctx, traces, a.lookWithSign(ctx, stepLook, traces), work, rows)
+	return a.removeAll(ctx, nil, traces, a.lookWithSign(ctx, stepLook, traces), work, rows)
 }
 
 // findAll is found for files and folders.

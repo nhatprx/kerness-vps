@@ -18,7 +18,11 @@ case $command:$# in
   *) echo "Usage: deploy/test-host.sh try|refused FOLDER, or deploy/test-host.sh logs" >&2; exit 2 ;;
 esac
 say() { printf '\n=== %s\n' "$*"; }
-fail() { echo "FAILED: $*" >&2; exit 1; }
+fail() {
+  echo "FAILED: $*" >&2
+  tail -n 30 "${work:-}/connect.log" 2>/dev/null >&2 || true
+  exit 1
+}
 [ "${CI:-}" = true ] || fail "This changes the whole system. It is only for a computer that is thrown away (then set CI=true)"
 
 run=/run/vps-host/vps
@@ -191,6 +195,7 @@ say "Before"
 sudo apt-get update -qq
 command -v ufw >/dev/null || sudo apt-get install -y -qq ufw >/dev/null
 sudo ufw --force enable # a firewall that is on needs a rule for the VPS, and has to lose it again
+sudo systemctl daemon-reload # GitHub adds a swap file to /etc/fstab after the start, and systemd makes its unit when it next reads its files
 computer | sort >"$work/before"
 setup 0 uninstall --check </dev/null
 setup 0 uninstall --check </dev/null
@@ -258,7 +263,7 @@ for address in 127.0.0.1 "$own"; do
 done
 "$work/vps-connect" connect "$key" --window >"$work/connect.log" 2>&1 &
 connect=$!
-within 60 answers_page || { cat "$work/connect.log"; exit 1; }
+within 60 answers_page
 within 60 isBack
 inside 'touch /root/still-here && sync'
 

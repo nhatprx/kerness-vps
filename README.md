@@ -151,7 +151,7 @@ sudo systemctl start vps-control
 
 There are automatic tests, but nobody has tried these things for real. Look here first when something fails.
 
-- **Windows:** setup of this version on a real PC. Only early versions were installed on one. Removing an early version worked on one PC, except for the last step, which comes when Windows starts again.
+- **Windows:** setup of this version on a real PC. Only early versions were installed on one. Removing an early version from it worked completely.
 - **Linux:** setup on a real computer, Fedora and other systems with SELinux, and Linux on Arm.
 - **macOS:** `connect` on a real Mac. It was only tested on computers of GitHub.
 - **Updates** from a real release, of the VPS and of the programs around it.

@@ -4,6 +4,9 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -101,12 +104,19 @@ func (h host) recordedKey(name string) (client tunnel.Client, isThere bool) {
 }
 
 // portsBut are the UDP ports of all VPSs here but one. One that is off does not hold its port, and still needs it.
-func (h host) portsBut(except string) (ports []uint16) {
-	names, _ := h.names()
+// Without the settings of one, nobody knows which port to leave alone.
+func (h host) portsBut(except string) (ports []uint16, err error) {
+	names, err := h.names()
 	for _, name := range names {
-		if s, err := vm.Load(h.settingsOf(name)); err == nil && name != except {
+		if name == except {
+			continue
+		}
+		switch s, e := vm.Load(h.settingsOf(name)); {
+		case e == nil:
 			ports = append(ports, s.Port)
+		case !errors.Is(e, fs.ErrNotExist):
+			err = errors.Join(err, fmt.Errorf("The settings of %s cannot be used, see %s: %w", name, h.settingsOf(name), e))
 		}
 	}
-	return ports
+	return ports, err
 }

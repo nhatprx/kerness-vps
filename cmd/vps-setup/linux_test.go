@@ -27,6 +27,7 @@ import (
 	"vps-control/internal/agent"
 	vm "vps-control/internal/machine"
 	"vps-control/internal/setup"
+	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
 )
 
@@ -938,5 +939,106 @@ func TestParsePeople(t *testing.T) {
 	want := []person{{name: "root", home: "/root"}, {name: "me", home: "/home/me", uid: 1000, gid: 1001}}
 	if got := parsePeople(passwd); !slices.Equal(got, want) {
 		t.Errorf("%+v", got)
+	}
+}
+
+// waits runs a command in another window until its last question. enter answers that one.
+func (p *pretend) waits(typed string, args ...string) (enter func() error) {
+	p.Helper()
+	reader, keyboard, err := os.Pipe()
+	if err != nil {
+		p.Fatal(err)
+	}
+	file := filepath.Join(p.TempDir(), "slow")
+	out, err := os.Create(file)
+	if err != nil {
+		p.Fatal(err)
+	}
+	slow := p.host
+	standard.Lock()
+	in, stdout, stderr := os.Stdin, os.Stdout, os.Stderr
+	os.Stdin, os.Stdout, os.Stderr = reader, out, out
+	slow.screen = terminal.Open(product)
+	os.Stdin, os.Stdout, os.Stderr = in, stdout, stderr
+	standard.Unlock()
+	ended := make(chan error, 1)
+	go func() {
+		_, err := appOn(slow, slow.screen).run(p.Context(), args)
+		ended <- err
+	}()
+	fmt.Fprint(keyboard, strings.TrimSuffix(typed, "\n"))
+	for end := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
+		if raw, _ := os.ReadFile(file); strings.Contains(string(raw), "Press Enter to install") {
+			break
+		}
+		if time.Now().After(end) {
+			p.Fatal("no last question")
+		}
+	}
+	return func() error {
+		fmt.Fprint(keyboard, "\n")
+		return <-ended
+	}
+}
+
+// Two windows can run the same command. The first one waits at its last question while the second one makes the VPS.
+func TestLinuxTwoWindows(t *testing.T) {
+	p, _ := newPretend(t, exchange{"", answers + answersForWeb})
+	for _, tc := range []struct{ name, typed, want string }{{usualName, answers, "has a VPS already"}, {"web", answersForWeb, "a VPS called web already"}} {
+		enter := p.waits(tc.typed, "add", tc.name)
+		if err := p.do(exitDone, "add", tc.name); err != nil {
+			t.Fatal(err)
+		}
+		used := filepath.Join(p.folder(tc.name), "used")
+		write(t, used, "x")
+		wantError(t, enter(), tc.want)
+		if !exists(used) || p.unfinished() != "" {
+			t.Errorf("the finished VPS %s was changed", tc.name)
+		}
+	}
+}
+
+// While one window installs, no other one goes on with the installation, makes another VPS or deletes one. After its end, all
+// of that is possible.
+func TestLinuxInstallsAlready(t *testing.T) {
+	p, _ := newPretend(t)
+	unlock, err := p.hold()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(p.lock); err != nil || info.Mode().Perm() != 0o600 { // others could lock what they can open
+		t.Error(info, err)
+	}
+	if err := p.begin(plan{vps: usualName}); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range []string{"add", "add web", "resume", "delete vps", "uninstall --yes"} {
+		wantError(t, p.do(exitFailed, strings.Fields(args)...), "Another window")
+	}
+	if p.unfinished() == "" {
+		t.Error("the installation is gone")
+	}
+	unlock()
+	if exists(p.lock) {
+		t.Error("the lock is still there")
+	}
+	write(t, p.lock, "") // of a program that was killed
+	p.do(exitGone, "uninstall", "--yes")
+	if p.unfinished() != "" || exists(p.lock) {
+		t.Error("the installation or its lock is still there")
+	}
+}
+
+// Without settings, nobody knows what a folder with a disk is. It can be all that is left of a VPS.
+func TestLinuxKeepsADisk(t *testing.T) {
+	p, _ := newPretend(t, exchange{"", answers})
+	disk := filepath.Join(p.folder(usualName), diskFile)
+	if err := os.MkdirAll(filepath.Dir(disk), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, disk, "x")
+	wantError(t, p.do(exitFailed, "add"), "Move away what you still need")
+	if !exists(disk) || p.unfinished() != "" {
+		t.Error("something was changed")
 	}
 }

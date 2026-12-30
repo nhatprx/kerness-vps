@@ -218,7 +218,7 @@ func (a *app) askAutostart() ([]string, error) {
 }
 
 func (a *app) askKeyFile() ([]string, error) {
-	values, err := a.screen.Fill(terminal.Page{Title: "Which key file?", Text: "You get one in the dashboard of the VPS, on the page Network. You can drag it into this window."},
+	values, err := a.screen.Fill(terminal.Page{Title: "Which key file?", Text: "You get one in the dashboard of the VPS, on the page Devices. You can drag it into this window."},
 		[]terminal.Field{{Name: "Key file"}}, func(values []string, _ int) string {
 			if !exists(fileIn(values[0])) {
 				return "There is no such file. Type where it is, with the folder."

@@ -47,7 +47,7 @@ sites() {
   if systemctl is-active -q $unit; then
     install -d -m 755 /run/systemd/system
     # It ends by itself when this script is cut off.
-    sed "s|^ExecStart=.*|ExecStart=$program.new|; s|^Restart=.*|Restart=no\nRuntimeMaxSec=10min|" "$here/$unit" >/run/systemd/system/$next
+    sed "s|^ExecStart=.*|ExecStart=$program.new|; s|^Restart=.*|Restart=no|; /^\[Service\]/a RuntimeMaxSec=10min" "$here/$unit" >/run/systemd/system/$next
     systemctl daemon-reload || exit 1
     if systemctl start $next && [ "$(systemctl show -P Type $unit)" != notify ]; then
       # The server from before version 1.0.1 would delete the new sockets at its end. Like this it cannot. It cuts off who it

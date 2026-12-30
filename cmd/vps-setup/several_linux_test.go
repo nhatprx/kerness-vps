@@ -637,3 +637,23 @@ func TestLinuxVPSsAreApart(t *testing.T) {
 		}
 	}
 }
+
+// The rule of a VPS stayed when its deletion failed, and by now another one has that port. A second try leaves the rule alone.
+func TestLinuxRuleOfAnotherVPS(t *testing.T) {
+	p, _ := newPretendWithVPS(t, exchange{"", answersForWeb})
+	if err := p.do(exitDone, "add", "web"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.note(func(c *computer) { c.Firewall = append(c.Firewall, "ufw 51821/udp old") }); err != nil {
+		t.Fatal(err)
+	}
+	parts := p.tracesOf(p.former("old"))
+	for _, last := range parts[len(parts)-1] {
+		if err := last.remove(t.Context(), nil); err != nil {
+			t.Error(err)
+		}
+	}
+	if !strings.Contains(p.read("etc/ufw"), "51821/udp") {
+		t.Error("web lost its rule")
+	}
+}

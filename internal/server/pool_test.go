@@ -334,6 +334,7 @@ func TestPoolPageEndsWithTheSessionOfTheDashboard(t *testing.T) {
 		f.sites.PoolUI.ServeHTTP(w, r)
 		return w
 	}
+	f.expect(200, "POST", "/api/login", loginBody(password)) // the page had lost its key, and the first session goes on
 	w := send(func(*http.Request) {})
 	if w.Code != 200 || w.Body.String() != "the page of the pool" {
 		t.Errorf("signed in = %d %s", w.Code, w.Body)

@@ -15,8 +15,10 @@ interface Fixtures {
   openWith: (keyFile: string, expected?: RegExp) => Promise<Page>
 }
 
-export const test = base.extend<Fixtures, { vps: Vps }>({
-  vps: [async ({}, use) => {
+export const test = base.extend<Fixtures, { vps: Vps; ownVps: string }>({
+  /** A file that sets this gets a VPS that no other file has used. */
+  ownVps: ['', { option: true, scope: 'worker' }],
+  vps: [async ({ ownVps: _ }, use) => {
     const vps = new Vps()
     try {
       await vps.start()
@@ -67,7 +69,7 @@ export const test = base.extend<Fixtures, { vps: Vps }>({
   owner: async ({ page }, use) => {
     await page.goto('/')
     await signInAgain(page)
-    await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
+    await leaveFirstRun(page)
     await use(page)
   },
 
@@ -116,6 +118,14 @@ export async function lookLike(page: Page, name: string, topic: string) {
     await shot(page, `${topic}-${what}-${name}`)
     expect.soft(await sticksOut(page), what).toEqual([])
   }
+}
+
+/** A new VPS first offers its owner an address, until one of the tests has said "later". */
+export async function leaveFirstRun(page: Page) {
+  const overview = page.getByRole('heading', { name: 'Overview' }), later = page.getByRole('button', { name: 'Do this later' })
+  await expect(overview.or(later)).toBeVisible()
+  if (await later.isVisible()) await later.click()
+  await expect(overview).toBeVisible()
 }
 
 /** On a device of the owner. */

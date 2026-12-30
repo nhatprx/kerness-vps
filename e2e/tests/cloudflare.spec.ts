@@ -1,6 +1,5 @@
 import type { Page } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { installTunnel } from './cloudflare.ts'
 import { act, expect, lookLike, LOOKS, open, shot, sticksOut, test } from './fixtures.ts'
 
 const LOGIN = 'https://dash.cloudflare.com/oauth2/auth'
@@ -43,21 +42,6 @@ test('signing in leads to Cloudflare and back into the same session', async ({ o
   await setClient(owner, 'Change OAuth client', '')
   await expect(owner.getByLabel('API token')).toBeVisible()
 })
-
-/** What install.sh would have put on a VPS: the group of the tunnel program, the program, and the right to start it. */
-function installTunnel() {
-  const run = (command: string) => execFileSync('sh', ['-ec', command])
-  run(`
-    grep -q '^vps-control-web:' /etc/group || groupadd vps-control-web
-    mkdir -p /usr/local/lib/vps-control
-    touch /usr/local/lib/vps-control/cloudflared
-    printf '#!/bin/sh\\necho "$*" >>/tmp/sudo\\n' >/usr/local/bin/sudo
-    chmod +x /usr/local/bin/sudo`)
-  return {
-    actions: () => readFileSync('/tmp/sudo', 'utf8').trim().split('\n').map(line => line.replace(/^.*systemctl /, '')),
-    remove: () => run('rm -rf /usr/local/lib/vps-control /usr/local/bin/sudo /tmp/sudo'),
-  }
-}
 
 test('the dashboard and the page agree about everything that Cloudflare is for', async ({ owner, vps }) => {
   const { cloudflare } = vps

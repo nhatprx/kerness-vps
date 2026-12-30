@@ -30,26 +30,24 @@ type Cloudflared struct {
 	Program string
 	Act     func(ctx context.Context, service string, verb system.Verb) error
 	// HasDoors tells whether the process that runs has the group for the sockets of the doors.
-	HasDoors func(ctx context.Context) (bool, error)
+	HasDoors func(ctx context.Context) bool
 }
 
 const doorGroup = "vps-control-door" // from deploy/install.sh
 
-// RunsWithDoors is for HasDoors. The unit does not tell: it may have changed since cloudflared started.
-func RunsWithDoors(ctx context.Context) (bool, error) {
+// RunsWithDoors is for HasDoors. The unit does not tell: it may have changed since cloudflared started. When this cannot be
+// found out, the answer is no, because one restart too many is better than an address that does not work.
+func RunsWithDoors(ctx context.Context) bool {
 	group, err := user.LookupGroup(doorGroup)
 	if err != nil {
-		return false, err
+		return false
 	}
 	pid, err := exec.CommandContext(ctx, "systemctl", "show", "-P", "MainPID", unit).Output()
 	if err != nil {
-		return false, err
+		return false
 	}
 	status, err := os.ReadFile("/proc/" + strings.TrimSpace(string(pid)) + "/status")
-	if errors.Is(err, fs.ErrNotExist) { // it is just starting again
-		return false, nil
-	}
-	return hasGroup(string(status), group.Gid), err
+	return err == nil && hasGroup(string(status), group.Gid)
 }
 
 func hasGroup(status, group string) bool {
@@ -65,8 +63,8 @@ func hasGroup(status, group string) bool {
 // because visitors of websites feel a restart.
 func (c Cloudflared) OpenDoors(ctx context.Context) error {
 	for range 10 { // one that has just started gets its groups in a moment
-		if has, err := c.HasDoors(ctx); has || err != nil {
-			return err
+		if c.HasDoors(ctx) {
+			return nil
 		}
 		select {
 		case <-ctx.Done():

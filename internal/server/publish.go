@@ -213,6 +213,10 @@ func (s *server) moveAddresses(ctx context.Context) error {
 	if s.Domains.Base() == "" { // taking them off the internet has to work also while Incus does not answer
 		return s.Domains.MoveAutomatic(ctx, "", nil)
 	}
+	// Without any, a new VPS gets its address also while Incus is not ready yet.
+	if !slices.ContainsFunc(s.Domains.State().Domains, func(d domains.Domain) bool { return d.Automatic != "" }) {
+		return nil
+	}
 	list, err := s.Projects.List(ctx)
 	if err != nil {
 		return err

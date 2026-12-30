@@ -384,20 +384,33 @@ func (a *PoolAccess) Erased(ctx context.Context) {
 
 // Restore runs work, which brings the files of Agent Pool back from a backup, and calls begins right before the first one
 // changes. With them come keys that had ended, and people may have read those in the meantime. So no key is trusted, and
-// the owner turns Agent Pool on again in the projects that need it.
-func (a *PoolAccess) Restore(ctx context.Context, work func(begins func()) error) error {
-	err := work(func() {
+// the owner turns Agent Pool on again in the projects that need it. Only when work is sure that all files are still the old
+// ones, it calls undo. What was turned off or deleted meanwhile, Check finds afterwards.
+func (a *PoolAccess) Restore(ctx context.Context, work func(begins func() (undo func())) error) error {
+	err := work(func() func() {
 		list, _ := a.parts.Projects.List(ctx) // on a new VPS, the names of the keys may not be known
 		a.mu.Lock()
 		defer a.mu.Unlock()
+		before, cameBack := maps.Clone(a.keys.Of), a.keys.CameBack
 		for _, p := range list.Projects {
-			a.keys.Of[p.Name] = keyEnding
+			before[p.Name] = a.keys.Of[p.Name]
 		}
-		for name := range a.keys.Of {
+		for name := range before {
 			a.keys.Of[name] = keyEnding
 		}
 		a.keys.CameBack, a.isRestoring, a.isUnsure = true, true, true
 		a.note()
+		return func() {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			for name, state := range before {
+				if a.keys.Of[name] = state; state == "" {
+					delete(a.keys.Of, name)
+				}
+			}
+			a.keys.CameBack = cameBack
+			a.note()
+		}
 	})
 	a.mu.Lock()
 	a.isRestoring = false
@@ -460,6 +473,9 @@ func (a *PoolAccess) canEnd() bool {
 func (a *PoolAccess) Check(ctx context.Context) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.isRestoring { // Agent Pool is off, and Restore looks at everything when it is done
+		return
+	}
 	err := a.check(ctx)
 	if err == nil {
 		a.told = ""

@@ -301,12 +301,12 @@ func TestARestoredPoolBringsNoOldKeys(t *testing.T) {
 	f.newMember("lan", `{"blog":"view"}`)
 
 	refused := errors.New("Agent Pool has accounts")
-	if err := f.access.Restore(t.Context(), func(func()) error { return refused }); err != refused {
+	if err := f.access.Restore(t.Context(), func(func() func()) error { return refused }); err != refused {
 		t.Error(err)
 	}
 	f.isLive("shop") // nothing has changed
 
-	err := f.access.Restore(t.Context(), func(begins func()) error {
+	err := f.access.Restore(t.Context(), func(begins func() func()) error {
 		f.machine.isPoolOn = false
 		begins()
 		f.access.Check(t.Context()) // the clock goes on
@@ -328,12 +328,43 @@ func TestARestoredPoolBringsNoOldKeys(t *testing.T) {
 	f.saysOnce("Turned off Agent Pool in the project shop, because its key has ended")
 }
 
+// Agent Pool has accounts, so nothing was replaced and shop goes on. Only what was asked for in the meantime is done.
+func TestARefusedRestoreChangesNothing(t *testing.T) {
+	f := newPoolServer(t)
+	_, id := f.newMember("lan", `{}`)
+	rights := "/api/people/" + id + "/rights"
+	f.expect(200, "PUT", "/api/projects/shop/pool", on)
+	f.expect(200, "PUT", "/api/projects/bank/pool", on)
+	f.machine.isPoolOn = false
+	refused := errors.New("Agent Pool has accounts")
+	err := f.access.Restore(t.Context(), func(begins func() func()) error {
+		undo := begins()
+		f.access.Check(t.Context()) // the clock goes on
+		f.refuses("still works", "PUT", rights, `{"blog":"view"}`)
+		f.expect(200, "PUT", "/api/projects/bank/pool", off)
+		undo()
+		return refused
+	})
+	if err != refused {
+		t.Error(err)
+	}
+	f.expect(200, "PUT", rights, `{"blog":"view"}`)
+	f.refuses("shop uses Agent Pool", "PUT", rights, `{"shop":"view"}`)
+	f.refuses("still works", "PUT", rights, `{"bank":"view"}`)
+	f.machine.isPoolOn = true
+	f.access.Check(t.Context())
+	f.isLive("shop")
+	if !f.machine.usesPool["shop"] {
+		t.Error("the switch of shop is off")
+	}
+}
+
 // On the old VPS, wiki2 was made from wiki and has its key. The new one gets Agent Pool and wiki2, and never hears of wiki.
 func TestKeysOfUnknownProjectsEndToo(t *testing.T) {
 	f := newPoolServer(t)
 	_, id := f.newMember("lan", `{}`)
 	rights := "/api/people/" + id + "/rights"
-	err := f.access.Restore(t.Context(), func(begins func()) error {
+	err := f.access.Restore(t.Context(), func(begins func() func()) error {
 		begins()
 		f.machine.poolKeys, f.machine.keyFails = map[string]int{"project wiki": 1}, errors.New("Agent Pool did not answer")
 		return nil
@@ -375,7 +406,7 @@ func TestKeysEndWhenARestoredPoolStarts(t *testing.T) {
 		done := make(chan struct{})
 		go func() { defer close(done); f.access.Run(ctx) }()
 		defer func() { cancel(); <-done }()
-		if err := errors.Join(f.access.Import(ctx, old), f.access.Restore(ctx, func(begins func()) error { begins(); return nil })); err != nil {
+		if err := errors.Join(f.access.Import(ctx, old), f.access.Restore(ctx, func(begins func() func()) error { begins(); return nil })); err != nil {
 			t.Fatal(err)
 		}
 		f.machine.mu.Lock()

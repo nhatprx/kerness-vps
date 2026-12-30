@@ -25,6 +25,7 @@ The host is the computer that runs the VPS, with Hyper-V on Windows and QEMU on 
 | `cmd/` | The programs. In `vps-setup`: `commands.go` has the commands, `remove.go` the removal, `traces_*.go` the list of what may be there, `command_*.go` the command `vps` and the PATH, `units/` the services of a Linux host. In `vps-connect`: `update.go` gets new versions of itself and tries them |
 | `internal/server` | The API. Every route names who may use it, see `access.go` |
 | `internal/accounts` | People, passwords and access per project |
+| `internal/secondstep`, `internal/allowed` | Codes of authenticator apps, and the addresses from which the owner may come through the internet |
 | `internal/tunnel` | WireGuard and the list of devices |
 | `internal/project` | Projects and snapshots, through the API of Incus |
 | `internal/cloudflare` | The connection to the Cloudflare account. `cloudflaretest` in it is a small Cloudflare for tests |
@@ -85,6 +86,10 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 
 **Security**
 
+- The dashboard has two doors to the internet, `internal/server/doors.go`. The socket tells which door a request came through, never a header or the name. Only there `CF-Connecting-IP` is believed, so nothing but `cloudflared` may get the group `vps-control-door`, and no kind of domain may lead to `/run/vps-control-door` but `Door`. Not even the web server for static sites has that group.
+- A handler that asks `s.caller` works only for devices. One for both asks `s.cameFrom`. What decides about a session has to be in `enter` or `mayUseDoor`: they run for every request, and again while one is answered. After a change of what they look at, call `checkAgain`.
+- Everything at a door says that Cloudflare must not cache it. Otherwise scripts would reach people who are not allowed.
+- `domains.Domain` without a known goal is dropped at the start. That is what a door is after an older version has saved the settings.
 - An order of the host counts by its signature, never because the agent brought it. The agent only sees the password as a hash, and can hold orders back, but not make them or use them twice.
 - On a Linux host, `/var/lib/vps-host-agent/orders` belongs to the agent. What writes there with all rights follows no link, as `internal/hostkey`.
 - `internal/release` and `cmd/vps-release` use only the standard library, so that no code of others runs next to the key. In the workflows, only the job `sign` of `release.yml` sees it.

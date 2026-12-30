@@ -77,7 +77,7 @@ func newInstaller(t *testing.T) installer {
 		}
 	}
 	for _, name := range strings.Fields(`cp mv chmod rm sed install sync id curl tar bunzip2 sha256sum systemctl systemd-run flock apt-get
-		incus zpool git ssh modprobe getent useradd usermod runuser visudo ufw`) {
+		incus zpool git ssh modprobe getent groupadd useradd usermod runuser visudo ufw`) {
 		in.write("bin/"+name, standIn)
 	}
 	here := in.top + "/"

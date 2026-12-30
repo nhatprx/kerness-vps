@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha1"
 	"encoding/base32"
@@ -372,9 +373,14 @@ func TestSessionsDoNotCross(t *testing.T) {
 	if _, ok := f.server.sessions.newestOn(""); ok {
 		t.Error("a session of a door counts as one of a device")
 	}
+	r := httptest.NewRequest("GET", "/", nil)
+	r = r.WithContext(context.WithValue(r.Context(), visitKey{}, visit{domains.OwnerDoor, netip.MustParseAddr(homeAddress)}))
+	if _, err := f.server.caller(r); err == nil {
+		t.Error("a visitor counts as a device")
+	}
 	dev.expect(403, "GET", "/api/people", "")
 	// A page of a project is on the same site, but another origin.
-	r := dev.request("POST", "/api/logout", "")
+	r = dev.request("POST", "/api/logout", "")
 	r.Header.Set("Origin", "https://shop.example.com")
 	w := httptest.NewRecorder()
 	if dev.door.ServeHTTP(w, r); w.Code != 403 {

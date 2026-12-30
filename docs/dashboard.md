@@ -3,6 +3,7 @@
 - [Overview](#overview)
 - [Host](#host)
 - [Cloudflare](#cloudflare)
+- [The dashboard on the internet](#the-dashboard-on-the-internet)
 - [Projects](#projects)
 - [Sites](#sites)
 - [Storage](#storage)
@@ -39,6 +40,36 @@ Domain names and *Auto-update IP* use your own Cloudflare account. You connect i
 *Disconnect* deletes the tunnel and the records, and names what it could not delete. For *Auto-update IP* you choose whether its record stays.
 
 If Cloudflare ends the connection, websites keep working. New domains and *Auto-update IP* wait until you connect again.
+
+## The dashboard on the internet
+
+On the page *Cloudflare*, you can give the VPS a main domain, for example `example.com`. It has to be in the account that you have connected. The VPS then makes two names:
+
+| Name | For | From where |
+|---|---|---|
+| `vps.example.com` | The owner | Only from addresses that you allow |
+| `dev.example.com` | Members, such as developers | Everywhere |
+
+When one of these names is in use for something else, choose another first part. Nothing at Cloudflare is overwritten.
+
+**For the owner,** on a device that is connected with WireGuard:
+
+1. Set up an authenticator app. Keep the ten recovery codes somewhere else than on the phone. Each works once.
+2. Allow the network of the VPS, or type an address. Look at `https://www.cloudflare.com/cdn-cgi/trace` on the device that you want to use: the line `ip=` is its address. It can be IPv4 or IPv6, and many networks have both. Then allow both.
+
+At any other address, the page stays an empty *403*. When your provider changes your address, allow the new one on a connected device.
+
+**Members** open `dev.example.com`, enter name and password, and set up their own app the first time. They need no WireGuard. When somebody has lost the app and the recovery codes, reset it on the page *People*.
+
+- `http://localhost:8787` and WireGuard work as before, and are your way back in after every lockout.
+- After 10 wrong codes, somebody has to wait an hour at that name. Wrong passwords make them wait a minute.
+- Agent Pool and previews of sites open only on connected devices.
+- Do not make a rule at Cloudflare that caches everything for these names. The dashboard forbids it, but such a rule is stronger.
+- *Disconnect* and removing the main domain take both names off the internet at once.
+- After `vps reset-password`, and after a restore on a new VPS, set up the app of the owner again. A new VPS also has an empty list of addresses.
+- **Cloudflare can read what goes through these names,** also passwords. See [SECURITY.md](../SECURITY.md#known-limits).
+
+If you go back to version 1.0.x, the two names stay at Cloudflare and lead to an error page. When you update again, the VPS removes them, and you set the main domain once more.
 
 ## Projects
 

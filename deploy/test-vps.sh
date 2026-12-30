@@ -137,6 +137,29 @@ done
 sudo rm /run/systemd/system/vps-control-trial.service
 sudo systemctl daemon-reload
 
+say "Only cloudflared gets to the doors of the dashboard"
+# Whoever reaches these sockets can say from which address a visitor comes.
+doors=/run/vps-control-door
+is "The rights of the folder" "$(stat -c '%a %U %G' $doors)" "2710 $user vps-control-door"
+is "Who has the group" "$(getent group vps-control-door | cut -d: -f4)" ""
+is "The groups of cloudflared" "$(systemctl show --value -p User -p SupplementaryGroups vps-control-web | sort | xargs)" "vps-control-door vps-control-web"
+# asks SOCKET, then options of systemd-run: the status that a program with these users and groups gets
+asks() {
+  local socket=$1
+  shift
+  sudo systemd-run --quiet --pipe --wait --collect "$@" \
+    /usr/bin/curl -s -m 5 -o /dev/null -w '%{http_code}' --unix-socket "$doors/$socket.sock" -H "CF-Connecting-IP: 203.0.113.7" http://localhost/ || true
+}
+for door in owner dev; do
+  is "The rights of $door.sock" "$(sudo stat -c '%a %U %G' $doors/$door.sock)" "660 $user vps-control-door"
+  is "What cloudflared gets from $door.sock" "$(asks $door -p User=vps-control-web -p SupplementaryGroups=vps-control-door)" 403 # there is no main domain
+  for other in "-p User=nobody" "-p User=vps-control-web" "-p User=vps-control-sites -p Group=vps-control-web" "-p User=vps-control-storage" "-p User=vps-control-pool"; do
+    [ "$other" != "-p User=vps-control-pool" ] || getent passwd vps-control-pool >/dev/null || continue
+    # shellcheck disable=SC2086
+    is "What a program with $other gets from $door.sock" "$(asks $door $other)" 000
+  done
+done
+
 say "Every file that install.sh makes can be put back"
 # These are systemFiles in internal/update/apply.go.
 back='^(/etc/systemd/system/vps-control[^/]*|/usr/local/bin/vps-control|/usr/local/lib/vps-control/[^/]+|/etc/sudoers\.d/vps-control|/etc/modprobe\.d/vps-control\.conf|/etc/ssh/sshd_config\.d/vps-control\.conf)$'

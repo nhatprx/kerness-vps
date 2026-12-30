@@ -9,6 +9,8 @@ StartLimitIntervalSec=0
 
 [Service]
 User=vps-control-web
+# Nothing else has this group. It opens the sockets where the dashboard waits for visitors from the internet.
+SupplementaryGroups=vps-control-door
 LoadCredential=token:/var/lib/vps-control/cloudflared.token
 ExecStart=/usr/local/lib/vps-control/cloudflared tunnel --no-autoupdate --grace-period 5s run --token-file %d/token
 Restart=always

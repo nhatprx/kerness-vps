@@ -99,8 +99,18 @@ func TestLoad(t *testing.T) {
 	if err := write(file, good); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := Load(file); err != nil || got != good {
+	good.file = file
+	got, err := Load(file)
+	if err != nil || got != good {
 		t.Error(got, err)
+	}
+	lower := good
+	lower.LimitMemoryGB = 6
+	if err := write(file, lower); err != nil {
+		t.Fatal(err)
+	}
+	if got.allows(Share{2, 7}) != nil || got.latest().allows(Share{2, 7}) == nil || got.latest().allows(Share{2, 6}) != nil {
+		t.Error("the limit of this moment does not count")
 	}
 	for what, change := range map[string]func(*Settings){
 		"name":     func(s *Settings) { s.Name = "../vps" },

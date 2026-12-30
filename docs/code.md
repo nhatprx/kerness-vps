@@ -68,7 +68,9 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - `add NAME` changes no program: the installed ones have the same version as `vps-setup`, or it refuses.
 - A new file or folder of setup next to those of the VPSs needs its name in `ownNames` or `ownStarts` in `cmd/vps-setup/machine.go`.
 - The host writes down the public key of each VPS (Windows: `Key of NAME` in the registry, Linux: `/etc/vps-host/NAME.pub`). By it, `open` and `delete` find the right key file of VPS Connect.
-- On Linux, all VPSs run as the user `vps-host`.
+- Whatever makes or removes a VPS takes the lock of `hold` after its last question, and then looks again at everything that the questions can have outlived.
+- On Linux, all VPSs run as the user `vps-host`. `vps-machine@.service` hides the disks, sockets and processes of the others, also from somebody who broke out of QEMU. That is not a full wall: a user can still send signals to its own processes, so he could end the other VPSs. Only one user for each VPS would close that. `PrivateUsers` looks needless there and is not: without it, `/proc/PID/root` leads to the disk of another VPS.
+- On Linux and macOS, `limits_unix.go` lowers what the dashboard can give the main VPS when others come, so that the computer keeps some memory for itself.
 
 **Between versions**
 

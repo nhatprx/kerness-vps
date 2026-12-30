@@ -12,6 +12,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	vm "vps-control/internal/machine"
 	"vps-control/internal/tunnel"
 )
 
@@ -33,21 +34,28 @@ func (p *pretendMac) delete(name string, want int, more ...exchange) string {
 	return shown()
 }
 
+// quietTree is without what the agent writes at each of its starts.
+func (p *pretendMac) quietTree() string {
+	write(p.T, p.m.log("agent"), "")
+	return p.tree()
+}
+
 func (p *pretendMac) isInFirewall() bool { return p.m.isAllowed(p.Context()) }
 
 func TestMacSecondVPS(t *testing.T) {
 	p, _ := newPretendMac(t, exchange{"", macAnswers + answersForWeb})
 	p.mustDo("add")
-	withMain := p.tree()
+	withMain := p.quietTree()
 	p.did = nil
 	p.mustDo("add", "web")
 	const service = systemDomain + machineLabel + ".web"
 	did := strings.Join(p.did, "\n")
-	if !p.loaded[service] || len(p.servers) != 2 || strings.Contains(did, "vfkit") || strings.Contains(did, agentLabel) || strings.Contains(did, labelOf(usualName)) {
+	if !p.loaded[service] || len(p.servers) != 2 || strings.Contains(did, "vfkit") || strings.Contains(did, labelOf(usualName)) {
 		t.Errorf("%v, it did:\n%s", p.loaded, did)
 	}
 	list, err := p.list(t.Context())
-	if err != nil || len(list) != 2 || list[1].Name != "web" || list[1].Folder != p.folder("web") || !slices.Equal(p.portsBut(usualName), []uint16{tunnel.Port + 1}) {
+	ports, err2 := p.portsBut(usualName)
+	if err != nil || err2 != nil || len(list) != 2 || list[1].Name != "web" || list[1].Folder != p.folder("web") || !slices.Equal(ports, []uint16{tunnel.Port + 1}) {
 		t.Errorf("%+v, %v", list, err)
 	}
 	if awake, err := p.m.awakeVPSs(t.Context()); err != nil || !slices.Equal(awake, []string{usualName, "web"}) {
@@ -57,6 +65,16 @@ func TestMacSecondVPS(t *testing.T) {
 		if _, isThere := p.recordedKey(name); !isThere {
 			t.Errorf("open does not know the key of %s", name)
 		}
+	}
+	limit := func() int {
+		s, err := vm.Load(p.settingsOf(usualName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.LimitMemoryGB
+	}
+	if limit() != limitNextTo(1, 16) || !p.loaded[systemDomain+agentLabel] {
+		t.Errorf("the dashboard can give the first one %d GB, and the agent runs: %t", limit(), p.loaded[systemDomain+agentLabel])
 	}
 	// The supervisor of the other one also has a virtual machine in our folder.
 	p.vms[7] = "vfkit --device virtio-blk,path=" + p.folder(usualName) + "/disk.raw"
@@ -69,9 +87,29 @@ func TestMacSecondVPS(t *testing.T) {
 	if !p.isInFirewall() {
 		t.Error("the firewall keeps other devices away from the VPS that stays")
 	}
-	if other := differences(withMain, p.tree()); other != "" {
+	if other := differences(withMain, p.quietTree()); other != "" {
 		t.Error(other)
 	}
+}
+
+// While one window makes or removes a VPS, no other one does, and the lock goes with the rest.
+func TestMacOneAtATime(t *testing.T) {
+	p, _ := newPretendMac(t)
+	before := p.tree()
+	unlock, err := p.hold()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.begin(plan{vps: usualName}); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range []string{"add", "add web", "resume", "delete vps", "uninstall --yes"} {
+		wantError(t, p.do(exitFailed, strings.Fields(args)...), "Another window")
+	}
+	unlock()
+	write(t, p.lock, "") // of a program that was killed
+	_ = p.do(exitGone, "uninstall", "--yes")
+	p.isClean(before)
 }
 
 func TestMacUninstallSeveral(t *testing.T) {
@@ -154,9 +192,7 @@ func TestMacSecondVPSCutOff(t *testing.T) {
 				p, _ := newPretendMac(t, exchange{"", macAnswers + answersForWeb})
 				before := p.tree()
 				p.mustDo("add")
-				// The agent writes a line at each start of the Mac.
-				tree := func() string { write(t, p.m.log("agent"), ""); return p.tree() }
-				withMain := tree()
+				withMain := p.quietTree()
 				p.calls, p.cutAt = 0, at
 				if _, err := appOn(p.host, p.host.screen).run(t.Context(), []string{"add", "web"}); err == nil {
 					if at < 3 {
@@ -175,7 +211,7 @@ func TestMacSecondVPSCutOff(t *testing.T) {
 					}
 				case "delete":
 					p.delete("web", exitDone)
-					if other := differences(withMain, tree()); other != "" {
+					if other := differences(withMain, p.quietTree()); other != "" {
 						t.Fatalf("%d: %s", at, other)
 					}
 				}

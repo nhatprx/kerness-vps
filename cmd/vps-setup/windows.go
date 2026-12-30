@@ -143,16 +143,28 @@ func (in installer) prepareHome(p plan) error {
 	return nil
 }
 
+var errNoPort = errors.New("--port is for Linux and macOS. On Windows the VPS has an address of its own in your network")
+
 func (in installer) add(ctx context.Context, o options) error {
 	if o.port != 0 {
-		return errors.New("--port is for Linux and macOS. On Windows the VPS has an address of its own in your network")
+		return errNoPort
 	}
 	return in.run(ctx, o.name, false)
 }
 
-func (in installer) resume(ctx context.Context) error { return in.run(ctx, in.unfinished(), true) }
+func (in installer) resume(ctx context.Context, o options) error {
+	if o.port != 0 {
+		return errNoPort
+	}
+	return in.run(ctx, in.unfinished(), true)
+}
 
 func (in installer) run(ctx context.Context, name string, resume bool) error {
+	unlock, err := in.hold()
+	if err != nil {
+		return err
+	}
+	defer func() { unlock() }()
 	if exists(in.dir) { // nobody shall answer all questions before he hears that the folder is not ours
 		if err := in.prepare(); err != nil {
 			return err
@@ -162,7 +174,6 @@ func (in installer) run(ctx context.Context, name string, resume bool) error {
 	screen.Card(product, release.Version, terminal.Row{Text: "Your own server, on this PC."})
 	p, hasPlan := plan{Name: cmp.Or(name, usualName)}, false
 	if resume {
-		var err error
 		if p, hasPlan, err = in.savedPlan(); err != nil {
 			return err
 		}
@@ -181,7 +192,9 @@ func (in installer) run(ctx context.Context, name string, resume bool) error {
 		}
 	}
 	if isMade {
-		_ = os.Remove(in.planFile())
+		if other := in.unfinished(); other == "" || other == p.Name {
+			_ = os.Remove(in.planFile())
+		}
 		return in.goOn(ctx, p)
 	}
 	if resume && !hasPlan && exists(in.key(p, windowsKey)) && !facts.HyperV { // so nobody knows whether the machine is there
@@ -191,8 +204,9 @@ func (in installer) run(ctx context.Context, name string, resume bool) error {
 	if resume && !hasPlan && exists(in.key(p, windowsKey)) { // the machine was deleted by hand, or a removal was cut off
 		screen.Say("The virtual machine of the last try is gone", "So the installation begins again. If you gave the machine another name in Hyper-V Manager, close this window and give it its old name back.")
 	} else if resume && !hasPlan { // somebody has removed it, and the task was still there
-		return cmp.Or(errors.Join(in.forget(ctx), in.markFinished()), errors.New("There is no installation to go on with. The command add makes a VPS"))
+		return cmp.Or(errors.Join(in.forget(ctx), in.markFinished(p.Name)), errors.New("There is no installation to go on with. The command add makes a VPS"))
 	}
+	unlock() // for the time of the questions
 	if err := errors.Join(facts.fits(), in.fitsNext(ctx, p, facts)); err != nil {
 		return err
 	}
@@ -218,6 +232,13 @@ func (in installer) run(ctx context.Context, name string, resume bool) error {
 			terminal.Row{Name: "Passwords", Text: passwords})
 		screen.Wait("Press Enter to install, or close this window to stop.")
 	}
+	if unlock, err = in.hold(); err != nil {
+		unlock = func() {}
+		return err
+	}
+	if err := in.mayStillMake(ctx, p, facts); err != nil {
+		return err
+	}
 	if p.isMain() { // another one does not touch the programs
 		done, err := in.takeOver()
 		if err != nil {
@@ -232,6 +253,20 @@ func (in installer) run(ctx context.Context, name string, resume bool) error {
 		return in.enableHyperV(ctx)
 	}
 	return in.install(ctx, p, facts, drive)
+}
+
+// mayStillMake looks again after the questions, which can have waited for hours. There is one mark and one plan for all VPSs.
+func (in installer) mayStillMake(ctx context.Context, p plan, f facts) error {
+	if other := in.unfinished(); other != "" && other != p.Name {
+		return fmt.Errorf("The installation of %s %s. Use the command add first: it goes on with that one, or removes it", other, notDone)
+	}
+	if !f.HyperV {
+		return nil
+	}
+	if isMade, err := in.exists(ctx, p.Name); err != nil || isMade {
+		return cmp.Or(err, hasAlready(p))
+	}
+	return in.fitsNext(ctx, p, f)
 }
 
 // fitsNext is about the memory for a VPS next to others.
@@ -425,14 +460,18 @@ func (in installer) markUnfinished(name string) error {
 	return key.SetDWordValue(unfinishedValue, 1)
 }
 
-func (in installer) markFinished() error {
+// markFinished leaves the mark of another VPS alone.
+func (in installer) markFinished(name string) error {
+	if other := in.unfinished(); other != "" && other != name {
+		return nil
+	}
 	return in.pc.machine.deleteValue(appsKey, unfinishedValue)
 }
 
 // goOn is for a computer that has the VPS already.
 func (in installer) goOn(ctx context.Context, p plan) error {
 	if !exists(in.key(p, windowsKey)) {
-		return cmp.Or(in.markFinished(), hasAlready(p))
+		return cmp.Or(in.markFinished(p.Name), hasAlready(p))
 	}
 	if err := in.prepareHome(p); err != nil {
 		return err

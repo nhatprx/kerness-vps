@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -81,9 +82,18 @@ func TestRealLaunchd(t *testing.T) {
 	agentProgram, err := os.ReadFile(filepath.Join(programs, "vps-agent"))
 	must(err)
 	h.payload, h.self = fstest.MapFS{"payload/vps-agent": {Data: agentProgram}}, filepath.Join(programs, "vps-setup")
-	held, err := h.begin(plan{vps: usualName})
+	unlock, err := h.hold()
 	must(err)
-	held.Close()
+	for path, most := range map[string]os.FileMode{filepath.Dir(h.lock): 0o755, h.lock: 0o600} { // or others could stop every setup
+		info, err := os.Stat(path)
+		must(err)
+		if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Uid != 0 || info.Mode().Perm()&^most != 0 {
+			t.Errorf("%s is not only for root: %v", path, info.Mode())
+		}
+	}
+	must(h.begin(plan{vps: usualName}))
+	command(exitFailed, "uninstall", "--yes")
+	unlock()
 	must(m.install(ctx, func(string) {}, computer{}, h.note))
 	must(h.makeFolders())
 	must(errors.Join(m.prepare(ctx), h.placeProgram("vps-agent"), h.placeProgram("vps-setup")))
@@ -191,6 +201,9 @@ func TestRealLaunchd(t *testing.T) {
 	command(exitSomethingThere, "uninstall", "--check")
 	command(exitGone, "uninstall", "--yes")
 	command(exitDone, "uninstall", "--check")
+	if exists(h.lock) {
+		t.Error("the lock is still there")
+	}
 	if left, err := m.machines(); len(left) > 0 || err != nil || supervisor() != "" {
 		t.Errorf("still there: %v, %q", left, supervisor())
 	}

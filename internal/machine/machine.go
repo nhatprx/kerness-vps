@@ -22,6 +22,16 @@ type Settings struct {
 	Firmware      string `json:"firmware,omitempty"` // of QEMU on arm64, which has none of its own
 	LimitCPU      int    `json:"limitCPU"`
 	LimitMemoryGB int    `json:"limitMemoryGB"`
+
+	file string // where Load has found them
+}
+
+// latest are the settings with the limits of this moment. Setup lowers those of a VPS that runs when it makes one more.
+func (s Settings) latest() Settings {
+	if fresh, err := Load(s.file); err == nil {
+		s.LimitCPU, s.LimitMemoryGB = fresh.LimitCPU, fresh.LimitMemoryGB
+	}
+	return s
 }
 
 // Share is what the VPS has of this computer.
@@ -64,6 +74,7 @@ func Load(file string) (Settings, error) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return s, fmt.Errorf("Could not read %s: %w", file, err)
 	}
+	s.file = file
 	return s, s.check()
 }
 

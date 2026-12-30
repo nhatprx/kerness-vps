@@ -64,6 +64,7 @@ func macPlaces(root string) places {
 		data:     filepath.Join(settings, "machines"),
 		updates:  filepath.Join(settings, "updates"),
 		trigger:  filepath.Join(settings, "agent", "update"),
+		lock:     filepath.Join(root, "/var/db/vps-setup.lock"), // not in /var/run, where the group daemon can write too
 	}
 }
 

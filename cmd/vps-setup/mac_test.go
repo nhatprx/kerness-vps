@@ -79,7 +79,7 @@ func newPretendMac(t *testing.T, exchanges ...exchange) (p *pretendMac, shown fu
 			"fdesetup status": "FileVault is On.\n", "socketfilterfw --getglobalstate": "Firewall is enabled. (State = 1)\n",
 			"dscacheutil -q user": fmt.Sprintf("name: me\npassword: ********\nuid: %d\ngid: %d\ndir: %s\nshell: /bin/zsh\ngecos: Me\n\n", os.Getuid(), os.Getgid(), home),
 		}}
-	for _, folder := range []string{daemons, "/Library/Application Support", "/var/run", filepath.Dir(firewall), "/Users/me/Library/LaunchAgents", "/Users/me/Library/Application Support", "/Users/me/Library/Caches"} {
+	for _, folder := range []string{daemons, "/Library/Application Support", "/var/run", "/var/db", filepath.Dir(firewall), "/Users/me/Library/LaunchAgents", "/Users/me/Library/Application Support", "/Users/me/Library/Caches"} {
 		if err := os.MkdirAll(filepath.Join(root, folder), 0o755); err != nil {
 			t.Fatal(err)
 		}

@@ -947,8 +947,8 @@ func TestAViewerThatDoesNotRead(t *testing.T) {
 	t.Cleanup(func() { r.end(); <-r.done; viewerWithin = was })
 	r.untilRunning()
 	slow := r.look(true)
-	fmt.Fprintln(slow, "flood") // 6 MB
-	for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	fmt.Fprintln(slow, "flood")                                                        // 6 MB
+	for end := time.Now().Add(2 * time.Minute); ; time.Sleep(100 * time.Millisecond) { // with -race it can take half a minute
 		if text, _, _ := r.console.all.since(0); strings.HasSuffix(string(text), "flood over\r\n") {
 			break
 		} else if time.Now().After(end) {

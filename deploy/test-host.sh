@@ -538,9 +538,10 @@ delete_web() {
   within 120 grep -F 'Type delete to agree' "$log"
   sleep 2
   echo delete
-  within 120 grep -F 'Domains at Cloudflare' "$log"
+  # A password can only be typed in a real terminal, and there is nothing at Cloudflare.
+  within 120 grep -F 'did not take back what it has at Cloudflare' "$log"
   sleep 2
-  echo # no password: there is nothing at Cloudflare
+  echo Go on
 }
 : >"$log"
 delete_web | setup 0 delete web

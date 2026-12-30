@@ -34,7 +34,8 @@ func TestFoldersOfTheAgent(t *testing.T) {
 	before := settingsFolder
 	defer func() { settingsFolder = before }()
 	settingsFolder = "/etc/vps-host"
-	for dir, want := range map[string]string{settingsFolder: "/var/lib/vps-host-agent", settingsFolder + "/others/web": "/var/lib/vps-host-agent/others/web"} {
+	state := filepath.Dir(triggerFile) // another one on macOS
+	for dir, want := range map[string]string{settingsFolder: state, settingsFolder + "/others/web": state + "/others/web"} {
 		if got := nowFile(dir); got != want+"/now.json" || string(ordersFolder(dir)) != want+"/orders" {
 			t.Errorf("%s: %s, %s", dir, got, ordersFolder(dir))
 		}

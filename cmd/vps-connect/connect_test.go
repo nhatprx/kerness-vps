@@ -438,7 +438,7 @@ func TestInstallChangesNothingWhenItCannotWork(t *testing.T) {
 	defer busy.Close()
 	localHost = busy.Listener.Addr().String()
 	for _, key := range []string{filepath.Join(folder, "missing.conf"), bad, good} {
-		_, err := install(key, filepath.Base(key))
+		_, err := install(key, filepath.Base(key), false)
 		if err == nil {
 			t.Errorf("%s: no error", key)
 		} else if key == good && !strings.Contains(err.Error(), "Another program") {

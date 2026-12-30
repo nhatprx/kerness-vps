@@ -29,6 +29,7 @@ const usage = `This is how to use it:
   vps-connect connect KEY_FILE.conf            run in the background, always
   vps-connect connect KEY_FILE.conf --window   run until this window is closed
   vps-connect connect                          put this program in the place of the installed copy
+  vps-connect connect ... --older              the same, also when the installed copy is newer
   vps-connect update                           get the newest version now. The installed copy also does this by itself
   vps-connect disconnect                       remove it from this computer
   vps-connect version                          show the version`
@@ -93,10 +94,14 @@ func run(ctx context.Context, screen *terminal.Screen, args []string) (code int,
 	if isCommand(args) {
 		word, args = args[0], args[1:]
 	}
-	inWindow := word == "" && len(args) == 1
+	inWindow, newer := word == "" && len(args) == 1, whenNewer{}
 	if word == "connect" || word == "install" { // install and uninstall are the names from before
-		inWindow = slices.Contains(args, "--window")
-		args = slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg == "--window" })
+		has := func(flag string) bool {
+			before := len(args)
+			args = slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return arg == flag })
+			return len(args) < before
+		}
+		inWindow, newer = has("--window"), whenNewer{goes: has("--older"), stays: has("--keep-newer")}
 	}
 	isRemoval := word == "disconnect" || word == "uninstall"
 	if word == "try" || len(args) > 1 || len(args) == 1 && (isRemoval || word == "update" || strings.HasPrefix(args[0], "-")) || word == "" && len(args) == 0 && runtime.GOOS != "windows" {
@@ -112,9 +117,9 @@ func run(ctx context.Context, screen *terminal.Screen, args []string) (code int,
 	case word == "" && len(args) == 0:
 		err = doubleClick(ctx, screen)
 	case len(args) == 0:
-		err = reinstall(ctx, screen)
+		err = reinstall(ctx, screen, newer)
 	default:
-		err = installAndOpen(ctx, screen, args[0], filepath.Base(args[0]))
+		err = installAndOpen(ctx, screen, args[0], filepath.Base(args[0]), newer)
 	}
 	switch {
 	case err == nil && word == "disconnect": // but not after uninstall: setup and scripts take it for a failure
@@ -127,17 +132,53 @@ func run(ctx context.Context, screen *terminal.Screen, args []string) (code int,
 	return exitDone, nil
 }
 
+// staysFile is empty, and next to this program, when setup has started it. Then an installed version that is newer stays and
+// takes the key, and this file gets its number. The name is also in cmd/vps-setup.
+const staysFile = "newer-version-stays"
+
 // doubleClick is also how setup starts this program, with the key of this computer next to it.
 func doubleClick(ctx context.Context, screen *terminal.Screen) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
+	var newer whenNewer
+	if file := filepath.Join(filepath.Dir(self), staysFile); exists(file) {
+		newer = whenNewer{stays: true, tell: file}
+	}
 	key := filepath.Join(filepath.Dir(self), "windows.conf")
 	if _, err := os.Stat(key); errors.Is(err, os.ErrNotExist) {
-		return reinstall(ctx, screen)
+		return reinstall(ctx, screen, newer)
 	}
-	return installAndOpen(ctx, screen, key, firstKey)
+	return installAndOpen(ctx, screen, key, firstKey, newer)
+}
+
+func exists(path string) bool { _, err := os.Stat(path); return err == nil }
+
+// whenNewer says what becomes of an installed version that is newer than this one. Without anything set, that is an error:
+// this program can be an old download, and nobody shall get the holes back that were closed since, without knowing it.
+type whenNewer struct {
+	goes  bool   // because a person typed that
+	stays bool   // and only takes the key
+	tell  string // a file that then gets the version that stays
+}
+
+// check returns the installed version if it stays, and changes nothing. A version that does not answer is broken, and this one
+// repairs it.
+func (w whenNewer) check(ctx context.Context) (stays string, err error) {
+	dir, err := programFiles()
+	if err != nil || w.goes {
+		return "", err
+	}
+	has := installedVersion(ctx, programIn(dir))
+	if !release.IsNewer(has, release.Version) {
+		return "", nil
+	}
+	if !w.stays {
+		return "", fmt.Errorf("Version %s of VPS Connect is on this computer, and this is version %s, which is older. So nothing was changed. "+
+			"An older version can have a hole that is closed by now. If you still want it, add --older: vps-connect connect --older", has, release.Version)
+	}
+	return has, nil
 }
 
 func connectInWindow(ctx context.Context, screen *terminal.Screen, args []string) error {
@@ -196,23 +237,32 @@ func installedKey() (string, error) {
 }
 
 // reinstall puts this program in the place of the installed one, and keeps the key.
-func reinstall(ctx context.Context, screen *terminal.Screen) error {
+func reinstall(ctx context.Context, screen *terminal.Screen, newer whenNewer) error {
 	key, err := installedKey()
 	if err != nil {
 		return err
 	}
-	return installAndOpen(ctx, screen, key, filepath.Base(key))
+	return installAndOpen(ctx, screen, key, filepath.Base(key), newer)
 }
 
 // installAndOpen keeps the key under this name, if it can.
-func installAndOpen(ctx context.Context, screen *terminal.Screen, keyFile, name string) error {
+func installAndOpen(ctx context.Context, screen *terminal.Screen, keyFile, name string, newer whenNewer) error {
 	const installing, connecting = "Install VPS Connect", "Connect to your VPS"
 	screen.Card("VPS Connect", release.Version, terminal.Row{Text: "Opens the dashboard of your VPS on this computer."})
 	steps := screen.Steps(installing, connecting)
 	defer steps.End()
-	var installed string
-	err := steps.Run(installing, func(*terminal.Step) (err error) {
-		installed, err = install(keyFile, name)
+	var installed, stays string
+	err := steps.Run(installing, func(step *terminal.Step) (err error) {
+		if stays, err = newer.check(ctx); err != nil {
+			return err
+		}
+		if installed, err = install(keyFile, name, stays != ""); err != nil || stays == "" {
+			return err
+		}
+		step.Result("version " + stays + " stays, which is newer")
+		if newer.tell != "" {
+			err = os.WriteFile(newer.tell, []byte(stays), 0o600)
+		}
 		return err
 	})
 	if err != nil {
@@ -246,8 +296,9 @@ func errTaken() error {
 	return fmt.Errorf("Another program uses %s. Close the window in which vps-connect runs, then try again", localHost)
 }
 
-// install puts this program and the key in place, and starts it in the background. It returns where the key is now.
-func install(keyFile, name string) (installed string, err error) {
+// install puts this program and the key in place, and starts it in the background. It returns where the key is now. With
+// programStays, it leaves the installed program as it is. See whenNewer, which comes first.
+func install(keyFile, name string, programStays bool) (installed string, err error) {
 	if err := system.check(); err != nil { // before there is a second copy of the key
 		return "", err
 	}
@@ -274,6 +325,9 @@ func install(keyFile, name string) (installed string, err error) {
 	self, err := os.Executable()
 	if err != nil {
 		return "", err
+	}
+	if programStays {
+		self = programIn(dir)
 	}
 	program, key, err := place(dir, self, name, raw)
 	if err != nil {

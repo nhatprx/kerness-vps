@@ -3,7 +3,7 @@ import { download, expect, lookLike, LOOKS, open, test } from './fixtures.ts'
 for (const name of Object.keys(LOOKS)) {
   test(`a host computer with Linux connects, shares its resources, and updates its programs, ${name}`, async ({ owner, vps }) => {
     const check = await lookLike(owner, name, 'host')
-    const main = owner.getByRole('main'), ask = owner.getByRole('dialog')
+    const main = owner.getByRole('main'), ask = owner.getByRole('dialog'), ram = main.getByRole('spinbutton', { name: 'RAM', exact: true })
     await open(owner, 'host')
     const isFirst = await main.getByText('Connect the host computer').isVisible()
     await check(isFirst ? 'guide' : 'offline')
@@ -19,12 +19,12 @@ for (const name of Object.keys(LOOKS)) {
     await open(owner, 'overview')
     await open(owner, 'host')
     await expect(main.getByText('Connected', { exact: true })).toBeVisible()
-    await expect(main.getByLabel('RAM', { exact: true })).toHaveValue('4')
+    await expect(ram).toHaveValue('4')
     await expect(main.getByLabel(/Minimum RAM|Maximum RAM/)).toHaveCount(0)
     await expect(main).not.toContainText(/Windows|Click Save once/)
     await expect(main).toContainText('The VPS always holds exactly 4 GB and gives nothing back.')
     await expect(main).toContainText('Host computer that runs the VPS')
-    await main.getByLabel('RAM', { exact: true }).fill('6')
+    await ram.fill('6')
     await check('fixed-memory')
     await main.getByRole('button', { name: 'Save' }).click()
     await expect(ask).toContainText('must shut down and start again')

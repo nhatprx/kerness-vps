@@ -29,8 +29,9 @@ case $verb in
   start) is_running || start ;;
   stop)
     is_running || exit 0
-    kill -TERM -- "-$(cat "$state.pid")" # as systemd does: all programs of the unit
-    while is_running; do sleep 0.1; done
+    group=-$(cat "$state.pid") # as systemd does: all programs of the unit
+    kill -TERM "$group"
+    while kill -0 "$group" 2>/dev/null; do sleep 0.1; done
     rm "$state.pid"
     ;;
   show)

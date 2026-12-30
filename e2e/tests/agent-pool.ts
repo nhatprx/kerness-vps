@@ -1,6 +1,6 @@
 // The real Agent Pool on the VPS of the tests, and a stand-in for what it asks on the internet.
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 
 const run = (command: string) => execFileSync('sh', ['-ec', command], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
@@ -34,8 +34,8 @@ export class AgentPool {
       printf '#!/bin/sh\\ncat /run/stand-in/$2.log\\n' >/usr/local/bin/journalctl
       chmod 755 /usr/local/bin/sudo /usr/local/bin/journalctl
       install -d -m 700 -o vps-control-pool -g vps-control-pool ${HOME} ${HOME}/data`)
-    execFileSync('install', ['-m', '600', '-o', 'vps-control-pool', '-g', 'vps-control-pool', '/dev/stdin', `${HOME}/data/agent-pool.json`],
-      { input: JSON.stringify({ autoUpdate: false, upstream: 'http://127.0.0.1:9700', accounts: [] }) })
+    writeFileSync(`${HOME}/data/agent-pool.json`, JSON.stringify({ autoUpdate: false, upstream: 'http://127.0.0.1:9700', accounts: [] }), { mode: 0o600 })
+    run(`chown -R vps-control-pool:vps-control-pool ${HOME}`)
     this.bringCode()
     this.bringEngine()
   }

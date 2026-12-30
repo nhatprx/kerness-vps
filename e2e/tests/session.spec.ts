@@ -1,8 +1,8 @@
-import { createServer } from 'node:http'
+import { createServer, request } from 'node:http'
 import { expect, keyOf, open, opensSocket, PASSWORD, signInAgain, statusOf, test } from './fixtures.ts'
 
 // What a browser says when something is refused, or when a session ends.
-test.use({ expected: /WebSocket connection to .* failed|blocked by CORS policy/ })
+test.use({ expected: /WebSocket connection to .* failed|blocked by CORS policy|^Console: Framing/ })
 
 test('a reload and a second tab need no password, and one that is signed out ends in both', async ({ owner }) => {
   await owner.reload()
@@ -83,8 +83,11 @@ test('a program on another port of localhost gets the cookie, and can do nothing
     expect(cookie, 'this is what the key is for').toContain('vps_session=')
 
     // The program itself, from the same computer.
-    const ask = (port: number, path: string, more: Record<string, string> = {}, method = 'GET') =>
-      fetch(`http://localhost:${port}${path}`, { method, headers: { cookie, ...more } }).then(async res => ({ status: res.status, text: await res.text() }))
+    const ask = (port: number, path: string, more: Record<string, string> = {}, method = 'GET') => new Promise<{ status: number; text: string }>((done, fail) => {
+      const sent = request({ port, path, method, headers: { cookie, ...more } }, async res => done({ status: res.statusCode!, text: (await res.toArray()).join('') }))
+      sent.on('upgrade', (res, socket) => { socket.destroy(); done({ status: res.statusCode!, text: '' }) })
+      sent.on('error', fail).end()
+    })
     for (const path of ['me', 'snapshot', 'devices', 'people', 'storage', 'settings']) expect((await ask(8787, `/api/${path}`)).status, path).toBe(401)
     expect((await ask(8787, '/api/devices', { 'x-vps-key': 'GUESSED' }, 'POST')).status).toBe(401)
     expect((await ask(8787, '/api/pool/open', {}, 'POST')).status).toBe(401)

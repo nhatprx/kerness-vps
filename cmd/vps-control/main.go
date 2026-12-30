@@ -409,7 +409,7 @@ func missingCloudflare(cloud cloudflare.State, address dyndns.State, webs domain
 
 // serveHTTP answers until ctx ends. What is being answered then gets a moment to finish.
 func serveHTTP(ctx context.Context, listener net.Listener, handler http.Handler) error {
-	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+	srv := &http.Server{Handler: inTime(handler, bodyWithin), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: mostHeaders}
 	finished := make(chan struct{})
 	keep := context.AfterFunc(ctx, func() {
 		defer close(finished)

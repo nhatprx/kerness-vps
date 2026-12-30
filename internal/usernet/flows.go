@@ -128,7 +128,8 @@ func (n *network) udp(r *udp.ForwarderRequest) bool {
 	if to == "" {
 		return false
 	}
-	out, err := net.Dial("udp", to)
+	dialer := net.Dialer{Control: noBroadcast}
+	out, err := dialer.Dial("udp", to)
 	if err != nil {
 		return false
 	}

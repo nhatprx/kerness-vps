@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
@@ -136,5 +137,45 @@ func TestAllowedAddress(t *testing.T) {
 				t.Error("without a word about it, the VPS reaches this computer at", ip)
 			}
 		}
+	}
+}
+
+// A network of this computer can change after Allowed was asked. The system then refuses what goes to everybody there.
+func TestNothingGoesToEverybody(t *testing.T) {
+	own := source(internet)
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all netip.Addr
+	for _, a := range addresses {
+		if n := a.(*net.IPNet); own.IsValid() && n.IP.Equal(own.AsSlice()) {
+			last := own.As4()
+			for i, mask := range n.Mask[len(n.Mask)-4:] {
+				last[i] |= ^mask
+			}
+			all = netip.AddrFrom4(last)
+		}
+	}
+	if !all.IsValid() || all == own {
+		t.Skip("needs a network with others in it")
+	}
+	service, err := net.ListenPacket("udp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	to := netip.AddrPortFrom(all, uint16(service.LocalAddr().(*net.UDPAddr).Port)).String()
+	r := begin(t, Config{Allowed: func(netip.Addr) bool { return true }}, usual)
+	c, err := gonet.DialUDP(r.Stack, nil, at(to), ipv4.ProtocolNumber)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_, _ = c.Write([]byte("from the VPS"))
+	b := make([]byte, 99)
+	_ = service.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	if n, _, err := service.ReadFrom(b); err == nil {
+		t.Errorf("a service of this computer got %q at %s", b[:n], to)
 	}
 }

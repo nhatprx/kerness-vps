@@ -24,7 +24,8 @@ type sensors struct {
 func newSensors() *sensors { return &sensors{root: "/", statfs: unix.Statfs} }
 
 func (s *sensors) Read() (host.Machine, error) {
-	m := host.Machine{Temperature: s.temperature(), Disks: s.disks()}
+	m := host.Machine{Disks: s.disks()}
+	m.SetTemperature(s.temperature(), host.NotReported)
 	var err1, err2 error
 	m.CPU, err1 = s.cpu()
 	m.MemTotal, m.MemUsed, err2 = s.memory()
@@ -76,22 +77,61 @@ func (s *sensors) memory() (total, used uint64, err error) {
 	return total, total - free, nil
 }
 
-// temperature is the hottest sensor, or nil.
+// onCPUs are the drivers of Linux for sensors in a CPU: Intel, two for AMD, and boards with an ARM processor.
+var onCPUs = []string{"coretemp", "k10temp", "zenpower", "cpu_thermal"}
+
+// temperature is the one of the CPU, or nil. With several CPUs it is the hottest.
 func (s *sensors) temperature() *float64 {
-	var tenthsOfKelvin []float64
-	for _, pattern := range []string{"sys/class/thermal/thermal_zone*/temp", "sys/class/hwmon/hwmon*/temp*_input"} {
-		files, _ := filepath.Glob(filepath.Join(s.root, pattern))
-		for _, file := range files {
-			raw, err := os.ReadFile(file) // some only answer while their device is awake
-			if err != nil {
-				continue
-			}
-			if n, err := strconv.ParseFloat(strings.TrimSpace(string(raw)), 64); err == nil { // thousandths of a degree Celsius
-				tenthsOfKelvin = append(tenthsOfKelvin, n/100+2731.5)
-			}
+	var celsius []float64
+	chips, _ := filepath.Glob(filepath.Join(s.root, "sys/class/hwmon/hwmon*"))
+	for _, chip := range chips {
+		if slices.Contains(onCPUs, word(filepath.Join(chip, "name"))) {
+			celsius = append(celsius, wholeCPU(chip)...)
 		}
 	}
-	return host.Hottest(tenthsOfKelvin)
+	if warmest := host.Hottest(celsius); warmest != nil {
+		return warmest
+	}
+	zones, _ := filepath.Glob(filepath.Join(s.root, "sys/class/thermal/thermal_zone*"))
+	for _, zone := range zones {
+		if kind := word(filepath.Join(zone, "type")); kind == "x86_pkg_temp" || strings.ReplaceAll(kind, "-", "_") == "cpu_thermal" {
+			celsius = append(celsius, degrees(filepath.Join(zone, "temp"))...)
+		}
+	}
+	return host.Hottest(celsius)
+}
+
+// wholeCPU prefers the sensor for the whole CPU to those of its cores. Tctl can be a number that only the fan is for, and then
+// there is also Tdie, which is the real one.
+func wholeCPU(chip string) []float64 {
+	inputs, _ := filepath.Glob(filepath.Join(chip, "temp*_input"))
+	for _, best := range []string{"Package id", "Tdie", "Tctl", ""} {
+		var celsius []float64
+		for _, input := range inputs {
+			if strings.HasPrefix(word(strings.TrimSuffix(input, "_input")+"_label"), best) {
+				celsius = append(celsius, degrees(input)...)
+			}
+		}
+		if host.Hottest(celsius) != nil {
+			return celsius
+		}
+	}
+	return nil
+}
+
+// word is the text in a small file, or "".
+func word(path string) string {
+	raw, _ := os.ReadFile(path)
+	return strings.TrimSpace(string(raw))
+}
+
+// degrees is empty for a sensor that does not answer. Some only do while their device is awake.
+func degrees(path string) []float64 {
+	n, err := strconv.ParseFloat(word(path), 64) // thousandths of a degree Celsius
+	if err != nil {
+		return nil
+	}
+	return []float64{n / 1000}
 }
 
 // onDisks are the file systems of Linux that keep files on a disk. All others are in memory, or only a view of something.

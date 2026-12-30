@@ -264,9 +264,11 @@ func replaceService(manager *mgr.Mgr, dir string, program *os.File, key []byte, 
 	if err != nil {
 		return fail(fmt.Errorf("Could not find the account of the service: %w", err))
 	}
-	if err := changeGroups(procNetLocalGroupAddMembers, sid, windows.ERROR_MEMBER_IN_ALIAS); err != nil {
+	if err := changeGroup(procNetLocalGroupAddMembers, windows.WinBuiltinHyperVAdminsSid, sid, windows.ERROR_MEMBER_IN_ALIAS); err != nil {
 		return fail(fmt.Errorf("Could not give the service its rights: %w", err))
 	}
+	// Older versions needed it for a sensor of the mainboard, which is not shown any more.
+	_ = changeGroup(procNetLocalGroupDelMembers, windows.WinBuiltinPerfMonitoringUsersSid, sid)
 	learned := learnedAddresses(filepath.Join(dir, keyFile), key)
 	// The service may read its key file, and note new addresses of the VPS in a file of their own. Nobody else but administrators can open them.
 	if err := writePrivate(filepath.Join(dir, keyFile), key, sid, "FR"); err != nil {
@@ -447,7 +449,7 @@ func removeService(manager *mgr.Mgr, program string) error {
 	if err != nil {
 		return err
 	}
-	if err := changeGroups(procNetLocalGroupDelMembers, sid, windows.ERROR_MEMBER_NOT_IN_ALIAS, windows.ERROR_NO_SUCH_MEMBER); err != nil {
+	if err := leaveGroups(sid, windows.ERROR_MEMBER_NOT_IN_ALIAS, windows.ERROR_NO_SUCH_MEMBER); err != nil {
 		return err
 	}
 	service, err := manager.OpenService(serviceName)
@@ -602,14 +604,15 @@ var (
 	procDeleteProfile           = windows.NewLazySystemDLL("userenv.dll").NewProc("DeleteProfileW")
 )
 
-// changeGroups calls a Windows function that adds a member to, or removes one from, the groups that the service needs. fine are the
-// answers that mean that there was nothing to do.
-func changeGroups(call *windows.LazyProc, member *windows.SID, fine ...windows.Errno) error {
+// leaveGroups is about all groups that any version has put the service into. fine are the answers that mean that there was nothing to do.
+func leaveGroups(member *windows.SID, fine ...windows.Errno) error {
 	return errors.Join(
-		changeGroup(call, windows.WinBuiltinHyperVAdminsSid, member, fine...),
-		changeGroup(call, windows.WinBuiltinPerfMonitoringUsersSid, member, fine...), // to read the temperature
+		changeGroup(procNetLocalGroupDelMembers, windows.WinBuiltinHyperVAdminsSid, member, fine...),
+		changeGroup(procNetLocalGroupDelMembers, windows.WinBuiltinPerfMonitoringUsersSid, member, fine...),
 	)
 }
+
+// changeGroup calls a Windows function that adds a member to a group, or removes one from it.
 
 func changeGroup(call *windows.LazyProc, id windows.WELL_KNOWN_SID_TYPE, member *windows.SID, fine ...windows.Errno) error {
 	group, err := windows.CreateWellKnownSid(id)

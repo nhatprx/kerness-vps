@@ -57,6 +57,7 @@ Write each one after `npx @nhatprx/vps-controller`. Without a command, the progr
 | `connect KEY_FILE.conf` | Opens the dashboard of a VPS on another computer |
 | `disconnect` | Undoes `connect`, and deletes the keys on this computer |
 | `update` | Puts the newest programs on this computer |
+| `temperature on`, `temperature off` | Only on Windows: shows the [temperature of the CPU](#temperature-of-the-cpu) in the dashboard, or stops that |
 | `uninstall --check` | Shows what is on this computer, and changes nothing |
 | `delete` | Deletes the VPS **with all of its data**, and keeps the programs |
 | `uninstall` | Removes everything, **with all data of the VPS** |
@@ -65,6 +66,12 @@ Write each one after `npx @nhatprx/vps-controller`. Without a command, the progr
 You have to type `delete` before anything is deleted. Then you are asked for the password of the dashboard, so that the VPS can take back its domains and its tunnel at Cloudflare. Press Enter to leave them there.
 
 At the end, `uninstall` says what you have to look at yourself, such as the port in your router and copies outside the VPS. On Windows, *Settings*, *Apps*, *VPS Control* does the same. Windows can still have something of VPS Control open, and then deletes it when it starts again: choose *Restart*, not *Shut down*. For the profile of its service account, one small task stays for that, and removes itself.
+
+### Temperature of the CPU
+
+Linux tells it by itself. Windows shows it only to a kernel driver, which can do everything on a PC, so it is off until you type `temperature on`. After you agree, this downloads and installs [PawnIO](https://pawnio.eu), a driver made by others. `temperature off` and `uninstall` remove it again, unless it was on the PC before. Once VPS Control has installed it, other programs for sensors may use it too, and would then miss it.
+
+It works with processors of Intel, and of AMD since Ryzen. Without a word behind it, `temperature` shows how it is.
 
 ## Connect a device
 
@@ -145,13 +152,14 @@ sudo systemctl start vps-control
 
 [SECURITY.md](SECURITY.md) has the details, the known limits, and how to **report a security problem in private**.
 
-**Outside services:** npm and GitHub for the programs and their updates, and the makers of Ubuntu, Incus and the other parts for downloads. Cloudflare, Telegram, a bucket for backups, Anthropic and OpenAI only when you set them up.
+**Outside services:** npm and GitHub for the programs and their updates, and the makers of Ubuntu, Incus and the other parts for downloads. PawnIO comes from GitHub, only when you turn the temperature on. Cloudflare, Telegram, a bucket for backups, Anthropic and OpenAI only when you set them up.
 
 ## Not tried yet
 
 There are automatic tests, but nobody has tried these things for real. Look here first when something fails.
 
 - **Windows:** setup of this version on a real PC. Only early versions were installed on one. Removing an early version from it worked completely.
+- **The temperature of the CPU** on Windows, with the real driver.
 - **Linux:** setup on a real computer, Fedora and other systems with SELinux, and Linux on Arm.
 - **macOS:** `connect` on a real Mac. It was only tested on computers of GitHub.
 - **Updates** from a real release, of the VPS and of the programs around it.

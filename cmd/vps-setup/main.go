@@ -80,9 +80,9 @@ func main() {
 	os.Exit(code)
 }
 
-// isForSystem is true for what Windows or systemd starts to update the programs. Nobody sees that.
+// isForSystem is true for what Windows or systemd starts, or the updater. Nobody sees that.
 func isForSystem(args []string) bool {
-	return len(args) > 0 && (args[0] == "service" || args[0] == "programs")
+	return len(args) > 0 && (args[0] == "service" || args[0] == "programs" || args[0] == "thermometer")
 }
 
 // untilInterrupted lets an update that the system stops put the old programs back. With os.Exit, half of the new ones would

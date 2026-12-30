@@ -36,7 +36,8 @@ type options struct {
 	port               int
 	check, yes, window bool
 	now                bool
-	older              bool // somebody has typed that he wants this version, see mayInstall
+	turn               string // on or off
+	older              bool   // somebody has typed that he wants this version, see mayInstall
 }
 
 type command struct {
@@ -65,11 +66,14 @@ func commands() []command {
 		{name: "update", args: "[--older]", text: "Puts the programs of this version on this computer. --older also replaces newer ones", flags: []string{"--older"}, needsRights: always, run: (*app).update},
 		{name: "connect", args: "[KEY_FILE] [--window] [--older]", text: "Connects this computer to a VPS", flags: []string{"--window", "--older"}, needsRights: never, run: (*app).connect},
 		{name: "disconnect", text: "Undoes connect", needsRights: never, run: (*app).disconnect},
+		{name: "temperature", args: "[on|off]", text: "Shows the temperature of the CPU in the dashboard, or stops that",
+			needsRights: func(o options) bool { return o.turn != "" && runtime.GOOS == "windows" }, run: (*app).temperature},
 		{name: "help", text: "Shows this list", needsRights: never, run: (*app).help},
 		{name: "version", text: "Shows the version", needsRights: never, run: (*app).version},
 		{name: "exit", text: "Ends this program", needsRights: never, run: func(*app, context.Context, options) (int, error) { return exitDone, nil }},
 		{name: "resume", flags: []string{"--older"}, isHidden: true, needsRights: always, run: (*app).resume},
 		{name: "programs", isHidden: true, needsRights: always, run: (*app).programs},
+		{name: "thermometer", isHidden: true, needsRights: never, run: (*app).thermometer}, // Windows starts it with the rights that it needs
 		{name: "service", args: "[now]", isHidden: true, needsRights: always, run: (*app).service},
 	}
 }
@@ -154,6 +158,9 @@ func parse(args []string, slash string) (command, options, error) {
 			}
 		case c.args == "[now]" && rest[0] == "now":
 			o.now = true
+			continue
+		case c.args == "[on|off]" && o.turn == "" && (rest[0] == "on" || rest[0] == "off"):
+			o.turn = rest[0]
 			continue
 		case !strings.HasPrefix(strings.TrimLeft(c.args, "["), "NAME") && !strings.Contains(c.args, "KEY_FILE") || o.name+o.keyFile != "":
 			return c, o, usage // for example uninstall vps-test, which is not to remove everything
@@ -393,6 +400,25 @@ func (a *app) programs(ctx context.Context, o options) (int, error) {
 }
 func (a *app) service(ctx context.Context, o options) (int, error) {
 	return failed(a.machine.runService(ctx, o.now))
+}
+func (a *app) temperature(ctx context.Context, o options) (int, error) {
+	if m, ok := a.machine.(interface {
+		temperature(ctx context.Context, turn string) error
+	}); ok {
+		return failed(m.temperature(ctx, o.turn))
+	}
+	text := "This command is only for Windows. Linux tells the temperature of the CPU by itself, so there is nothing to turn on."
+	if runtime.GOOS == "darwin" {
+		text = "This command is only for Windows. macOS does not tell the temperature of the CPU, so the dashboard does not show it."
+	}
+	a.screen.Say("Temperature of the CPU", text)
+	return exitDone, nil
+}
+func (a *app) thermometer(context.Context, options) (int, error) {
+	if m, ok := a.machine.(interface{ runThermometer() error }); ok {
+		return failed(m.runThermometer())
+	}
+	return exitFailed, errors.New("This is only for Windows")
 }
 func (a *app) update(ctx context.Context, o options) (int, error) {
 	if err := a.mayInstall(ctx, o); err != nil {

@@ -14,7 +14,7 @@ Do not paste real keys, tokens, passwords, key files or addresses of your own se
 
 **Which versions get fixes:** only the newest release. A fix comes as a new version, and older ones are not patched.
 
-**In scope** is all code in this repository: the programs, the dashboard, Agent Pool, the npm package and the scripts. A flaw in a program that VPS Control uses, such as Incus, Garage, restic, `cloudflared`, WireGuard or [teamclaude](https://github.com/KarpelesLab/teamclaude), belongs to that project. Report it here too when the way VPS Control installs, changes or connects it makes the flaw matter.
+**In scope** is all code in this repository: the programs, the dashboard, Agent Pool, the npm package and the scripts. A flaw in a program that VPS Control uses, such as Incus, Garage, restic, `cloudflared`, WireGuard, PawnIO or [teamclaude](https://github.com/KarpelesLab/teamclaude), belongs to that project. Report it here too when the way VPS Control installs, changes or connects it makes the flaw matter.
 
 ## What protects the VPS
 
@@ -22,6 +22,7 @@ Do not paste real keys, tokens, passwords, key files or addresses of your own se
 - **The dashboard listens on no port of the VPS,** only inside the WireGuard tunnel. Apps and containers there cannot reach it. SSH comes through the tunnel too, and takes keys only.
 - **Other programs at `localhost`** get the cookie of the dashboard, because browsers send it to every port. It is worth nothing alone: every request also needs a key that only the page of the dashboard has.
 - **The computer that runs the VPS** opens no port for its agent. The key of the agent does not open the dashboard. The agent changes one virtual machine, within limits that are set on that computer, even if the VPS is taken over. The VPS can ask for an update of the programs there, but not say which version, or from where.
+- **The temperature of the CPU on Windows** needs a kernel driver, [PawnIO](https://pawnio.eu), which is off until somebody turns it on. It takes commands from administrators and Windows only, and runs only modules that its makers have signed. The agent gets no rights for it: a service of its own, `vps-temperature`, runs as LocalSystem without its special privileges, reads that one number and takes nothing from anybody. It leaves the number where only administrators can write. The installer of the driver is fixed by version and SHA-256, and Windows checks its signature.
 - **On a Linux host** the VPS reaches the internet and the home network, but not the computer that it runs on.
 - **Projects** cannot reach each other, the VPS or the home network. Sites are built in containers that are deleted afterwards.
 - **Public names** go through a Cloudflare Tunnel. `cloudflared` runs as a user without rights, and cannot reach the VPS or the home network.
@@ -50,4 +51,5 @@ These are known, so they are not vulnerabilities by themselves.
 - **Your Cloudflare account** decides what visitors of your public names see. So does somebody who takes it over.
 - **Agent Pool** can reach the internet and your home network. It keeps the sign-ins of your accounts, and so do the encrypted copies outside the VPS. It is for one person: that others must not use it is by design.
 - **Somebody who takes over the VPS** also has the key of the bucket with the copies. The page *Backups* shows how to protect them from deletion.
+- **With `temperature on`, a driver of others runs in the kernel of Windows.** A hole in it would be one in the whole PC, and an administrator can use it to change settings of the CPU. VPS Control does not look for new versions of it by itself: a new version of VPS Control brings one, for whoever types `temperature off` and `temperature on`.
 - **Files are deleted, not overwritten,** when you delete a VPS.

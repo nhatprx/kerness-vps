@@ -7,10 +7,10 @@ func TestHottest(t *testing.T) {
 		in   []float64
 		want float64 // 0 means unknown
 	}{
-		{nil, 0}, {[]float64{0}, 0}, {[]float64{2731.5}, 0}, {[]float64{9999}, 0}, {[]float64{3031.5, 3231.5, 0, 9999}, 50},
+		{nil, 0}, {[]float64{0}, 0}, {[]float64{-128}, 0}, {[]float64{727}, 0}, {[]float64{30, 50, 0, 727}, 50},
 	} {
 		got := Hottest(tc.in)
-		if (got == nil) != (tc.want == 0) || (got != nil && (*got < tc.want-0.01 || *got > tc.want+0.01)) {
+		if (got == nil) != (tc.want == 0) || (got != nil && (*got != tc.want)) {
 			t.Errorf("Hottest(%v) = %v, want %v", tc.in, got, tc.want)
 		}
 	}

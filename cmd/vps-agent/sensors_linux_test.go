@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"vps-control/internal/host"
 )
 
 func fake(t *testing.T, files map[string]string) *sensors {
@@ -36,12 +38,11 @@ func fakeDisk(path string, disk *unix.Statfs_t) error {
 
 func TestSensors(t *testing.T) {
 	s := fake(t, map[string]string{
-		"proc/stat":                            "cpu  100 0 100 700 100 0 0 0 50 0\ncpu0 1 1 1 1\nintr 5\n",
-		"proc/meminfo":                         "MemTotal:       16000000 kB\nMemFree:          100000 kB\nMemAvailable:   12000000 kB\n",
-		"sys/class/thermal/thermal_zone0/temp": "41000\n",
-		"sys/class/hwmon/hwmon1/temp1_input":   "63500\n",
-		"sys/class/hwmon/hwmon1/temp2_input":   "-128000\n", // boards say this of sensors that they do not have
-		"sys/class/hwmon/hwmon1/temp3_input":   "x\n",
+		"proc/stat":                          "cpu  100 0 100 700 100 0 0 0 50 0\ncpu0 1 1 1 1\nintr 5\n",
+		"proc/meminfo":                       "MemTotal:       16000000 kB\nMemFree:          100000 kB\nMemAvailable:   12000000 kB\n",
+		"sys/class/hwmon/hwmon1/name":        "coretemp\n",
+		"sys/class/hwmon/hwmon1/temp1_label": "Package id 0\n",
+		"sys/class/hwmon/hwmon1/temp1_input": "63500\n",
 		"proc/self/mountinfo": `22 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw
 23 22 0:20 / /proc rw - proc proc rw
 24 22 259:1 / /boot/efi rw - vfat /dev/nvme0n1p1 rw
@@ -98,5 +99,59 @@ func TestSensorsThatAreNotThere(t *testing.T) {
 	}
 	if m, err := newSensors().Read(); err != nil || m.MemTotal == 0 {
 		t.Errorf("this computer: %+v, %v", m, err)
+	}
+}
+
+func TestTemperatureOfTheCPU(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files map[string]string // below sys/class
+		want  float64           // 0 means that nobody knows
+	}{
+		"Intel, next to a hotter disk": {map[string]string{
+			"hwmon/hwmon0/name": "nvme", "hwmon/hwmon0/temp1_input": "81000",
+			"hwmon/hwmon1/name": "acpitz", "hwmon/hwmon1/temp1_input": "27800",
+			"hwmon/hwmon2/name": "coretemp", "hwmon/hwmon2/temp1_label": "Package id 0", "hwmon/hwmon2/temp1_input": "47000",
+			"hwmon/hwmon2/temp2_label": "Core 0", "hwmon/hwmon2/temp2_input": "49000",
+		}, 47},
+		"two CPUs": {map[string]string{
+			"hwmon/hwmon1/name": "coretemp", "hwmon/hwmon1/temp1_label": "Package id 0", "hwmon/hwmon1/temp1_input": "47000",
+			"hwmon/hwmon2/name": "coretemp", "hwmon/hwmon2/temp1_label": "Package id 1", "hwmon/hwmon2/temp1_input": "52000",
+		}, 52},
+		"only cores": {map[string]string{
+			"hwmon/hwmon1/name": "coretemp", "hwmon/hwmon1/temp2_label": "Core 0", "hwmon/hwmon1/temp2_input": "47000",
+			"hwmon/hwmon1/temp3_label": "Core 1", "hwmon/hwmon1/temp3_input": "48000",
+		}, 48},
+		"AMD with a number for the fan": {map[string]string{
+			"hwmon/hwmon1/name": "k10temp", "hwmon/hwmon1/temp1_label": "Tctl", "hwmon/hwmon1/temp1_input": "70000",
+			"hwmon/hwmon1/temp2_label": "Tdie", "hwmon/hwmon1/temp2_input": "50000",
+		}, 50},
+		"AMD": {map[string]string{
+			"hwmon/hwmon1/name": "k10temp", "hwmon/hwmon1/temp1_label": "Tctl", "hwmon/hwmon1/temp1_input": "50125",
+			"hwmon/hwmon1/temp3_label": "Tccd1", "hwmon/hwmon1/temp3_input": "60000",
+		}, 50.125},
+		"zenpower": {map[string]string{"hwmon/hwmon1/name": "zenpower", "hwmon/hwmon1/temp1_label": "Tdie", "hwmon/hwmon1/temp1_input": "50000"}, 50},
+		"ARM":      {map[string]string{"hwmon/hwmon1/name": "cpu_thermal", "hwmon/hwmon1/temp1_input": "50000"}, 50},
+		"only a zone": {map[string]string{
+			"thermal/thermal_zone0/type": "acpitz", "thermal/thermal_zone0/temp": "80000",
+			"thermal/thermal_zone1/type": "x86_pkg_temp", "thermal/thermal_zone1/temp": "50000",
+		}, 50},
+		"a zone on ARM": {map[string]string{"thermal/thermal_zone0/type": "cpu-thermal", "thermal/thermal_zone0/temp": "50000"}, 50},
+		"no sensor of a CPU": {map[string]string{
+			"thermal/thermal_zone0/type": "acpitz", "thermal/thermal_zone0/temp": "27800", "hwmon/hwmon0/name": "nvme", "hwmon/hwmon0/temp1_input": "41000",
+		}, 0},
+		"a broken one": {map[string]string{"hwmon/hwmon1/name": "coretemp", "hwmon/hwmon1/temp1_input": "x", "hwmon/hwmon1/temp2_input": "-128000"}, 0},
+	} {
+		files := map[string]string{}
+		for path, text := range tc.files {
+			files["sys/class/"+path] = text + "\n"
+		}
+		m, _ := fake(t, files).Read()
+		if tc.want == 0 {
+			if m.Temperature != nil || m.TemperatureOf != "" || m.NoTemperature != host.NotReported {
+				t.Errorf("%s: %+v", name, m)
+			}
+		} else if m.Temperature == nil || *m.Temperature != tc.want || m.TemperatureOf != host.OfCPU || m.NoTemperature != "" {
+			t.Errorf("%s: %+v", name, m)
+		}
 	}
 }

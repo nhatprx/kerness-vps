@@ -26,9 +26,10 @@ type app struct {
 	withRights   func(args ...string) (int, error) // this program again
 	runConnect   func(args ...string) (int, error)
 	askPassword  func() (string, error)
-	slash        string // commands begin with it in the prompt
-	wasElsewhere bool   // another window has shown the end
-	undo         undo   // for when a removal stops before it begins
+	slash        string                                         // commands begin with it in the prompt
+	latest       func(context.Context) (release.Release, error) // release.Latest when it is nil
+	wasElsewhere bool                                           // another window has shown the end
+	undo         undo                                           // for when a removal stops before it begins
 }
 
 type options struct {
@@ -67,7 +68,7 @@ func commands() []command {
 		{name: "autostart", args: "[on|off]", text: "Shows or changes whether a VPS starts with this computer", needsRights: always, run: (*app).autostart},
 		{name: "console", args: "[NAME]", text: "Opens the screen of a VPS, for when the dashboard is broken", needsRights: always, run: (*app).console},
 		{name: "open", args: "[NAME]", text: "Opens the dashboard", needsRights: never, run: (*app).open},
-		{name: "update", args: "[--older]", text: "Puts the programs of this version on this computer. --older also replaces newer ones", flags: []string{"--older"}, needsRights: always, run: (*app).update},
+		{name: "update", args: "[--older]", text: "Updates the VPS and the programs on this computer. --older installs the programs of exactly this version", flags: []string{"--older"}, needsRights: always, run: (*app).update},
 		{name: "connect", args: "[KEY_FILE] [--window] [--older]", text: "Connects this computer to a VPS", flags: []string{"--window", "--older"}, needsRights: never, run: (*app).connect},
 		{name: "disconnect", text: "Undoes connect", needsRights: never, run: (*app).disconnect},
 		{name: "temperature", args: "[on|off]", text: "Shows the temperature of the CPU in the dashboard, or stops that",
@@ -423,12 +424,6 @@ func (a *app) thermometer(context.Context, options) (int, error) {
 		return failed(m.runThermometer())
 	}
 	return exitFailed, errors.New("This is only for Windows")
-}
-func (a *app) update(ctx context.Context, o options) (int, error) {
-	if err := a.mayInstall(ctx, o); err != nil {
-		return exitFailed, err
-	}
-	return failed(a.machine.update(ctx))
 }
 
 // pick finds a VPS by its name, or the only one.

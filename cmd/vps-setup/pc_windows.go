@@ -55,7 +55,8 @@ type pc struct {
 	restartAgent    func(context.Context) error
 	registerUpdater func(program string) error // see service_windows.go
 	removeUpdater   func() error
-	reader          readerParts // see temperature_windows.go
+	startUpdater    func() error // see update_windows.go
+	reader          readerParts  // see temperature_windows.go
 
 	ownFile      func(name string) ([]byte, error) // one of those that deploy/build.sh puts into this program
 	tellPrograms func()                            // that the PATH is another one
@@ -175,7 +176,7 @@ func newPC() (pc, error) {
 	p.ownFile, p.tellPrograms = ownFile, tellPrograms
 	p.profileGoes = func() (bool, error) { return elevate.GoesAtRestart(agentService) }
 	p.agentProgram = func(folder string) (string, error) { return unpack("vps-agent.exe", folder) }
-	p.restartAgent, p.registerUpdater, p.removeUpdater = restartAgent, registerUpdater, removeUpdater
+	p.restartAgent, p.registerUpdater, p.removeUpdater, p.startUpdater = restartAgent, registerUpdater, removeUpdater, startUpdater
 	p.reader = realReader()
 	// With administrator rights it copies itself to Program Files, also after a long download. Until then others must not change
 	// it. In Program Files they cannot do that anyway, and there the updater has to replace it.

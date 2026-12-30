@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"vps-control/internal/hostkey"
+	"vps-control/internal/hostupdate"
 	"vps-control/internal/terminal"
 )
 
@@ -42,7 +43,9 @@ type machine interface {
 	autostart(context.Context, vps) (isOn bool, err error) // whether it starts with the computer
 	setAutostart(ctx context.Context, v vps, isOn bool) error
 	console(context.Context, vps) error
-	update(context.Context) error
+	update(context.Context) error                   // installs the programs of this very version
+	updateStatus() (*hostupdate.Status, error)      // how far the last update of the programs by themselves came. nil without one
+	startUpdater(context.Context) error             // of the programs on this computer. No error when it runs already
 	installPrograms(context.Context) error          // the part of update that is for the computer, and not for a person
 	runService(ctx context.Context, now bool) error // started by the system. With now, it looks for a new version of the programs
 	open(address string) error                      // in the browser, without administrator rights

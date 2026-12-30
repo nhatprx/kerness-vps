@@ -3,11 +3,13 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,6 +20,13 @@ import (
 const (
 	cookieName  = "vps_session"
 	sessionLife = 7 * 24 * time.Hour
+
+	// A browser sends the cookie to every port of localhost, so each program there gets to see it. The key it gives to nobody
+	// else than the page: it is kept with the origin, and the page itself has to send it along.
+	keyHeader = "X-Vps-Key"
+	// A page cannot set a header for a socket. It names protocols instead, and the server chooses the one without the key.
+	socketProtocol = "vps"
+	keyProtocol    = "vps-key."
 
 	lockTime    = time.Minute
 	maxFailures = 5
@@ -33,6 +42,7 @@ const (
 type session struct {
 	ctx    context.Context
 	end    context.CancelFunc
+	key    string          // what a request needs besides the cookie
 	person accounts.Person // as they were when they signed in
 	device string          // the only one that can use it
 	began  time.Time
@@ -144,19 +154,20 @@ func (s *sessions) begin(caller tunnel.Caller) error {
 	return nil
 }
 
-func (s *sessions) create(p accounts.Person, device string) (token string) {
-	token = rand.Text()
+// create returns the token for the cookie, and the key for the page.
+func (s *sessions) create(p accounts.Person, device string) (token, key string) {
+	token, key = rand.Text(), rand.Text()
 	ctx, end := context.WithTimeout(s.base, sessionLife)
 	s.mu.Lock()
 	s.makeRoom(p.ID)
-	s.live[token] = session{ctx, end, p, device, time.Now()}
+	s.live[token] = session{ctx, end, key, p, device, time.Now()}
 	s.mu.Unlock()
 	context.AfterFunc(ctx, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		delete(s.live, token)
 	})
-	return token
+	return token, key
 }
 
 // makeRoom ends the oldest sessions of a person who has the most.
@@ -173,6 +184,7 @@ func (s *sessions) makeRoom(person string) {
 	}
 }
 
+// find needs the cookie and the key of the same session.
 func (s *sessions) find(r *http.Request) (session, bool) {
 	cookie, err := r.Cookie(cookieName)
 	if err != nil {
@@ -181,7 +193,33 @@ func (s *sessions) find(r *http.Request) (session, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	found, ok := s.live[cookie.Value]
-	return found, ok && found.ctx.Err() == nil
+	isKey := subtle.ConstantTimeCompare([]byte(keyOf(r)), []byte(found.key)) == 1
+	return found, ok && isKey && found.ctx.Err() == nil
+}
+
+func keyOf(r *http.Request) string {
+	if !strings.HasPrefix(r.URL.Path, "/ws/") {
+		return r.Header.Get(keyHeader)
+	}
+	for _, line := range r.Header.Values("Sec-WebSocket-Protocol") {
+		for name := range strings.SplitSeq(line, ",") {
+			if key, ok := strings.CutPrefix(strings.TrimSpace(name), keyProtocol); ok {
+				return key
+			}
+		}
+	}
+	return ""
+}
+
+func (s *sessions) newestOn(device string) (newest session, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, one := range s.live {
+		if one.device == device && one.ctx.Err() == nil && (!ok || one.began.After(newest.began)) {
+			newest, ok = one, true
+		}
+	}
+	return newest, ok
 }
 
 // endWhere ends sessions for good.

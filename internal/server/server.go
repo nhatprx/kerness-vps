@@ -184,7 +184,7 @@ func (s *server) routes() *router {
 	private.handle("POST /api/sites/{name}/deploy", ownerOnly, api(s.deploySite))
 	private.handle("POST /api/sites/{name}/live", ownerOnly, api(s.goToDeployment))
 	private.handle("GET /api/sites/{name}/log", ownerOnly, api(s.siteLog))
-	private.handle("GET /api/sites/{name}/open", ownerOnly, http.HandlerFunc(s.openSite))
+	private.handle("POST /api/sites/{name}/open", ownerOnly, api(s.openSite))
 	private.handle("PUT /api/sites/{name}/domains/{domain}", ownerOnly, api(s.setSiteDomain))
 	private.handle("DELETE /api/sites/{name}/domains/{domain}", ownerOnly, api(s.removeSiteDomain))
 	private.handle("GET /api/storage", ownerOnly, api(s.storage))
@@ -221,6 +221,7 @@ func (s *server) routes() *router {
 	private.handle("GET /api/update", ownerOnly, api(s.updateState))
 	private.handle("POST /api/update", ownerOnly, api(s.startUpdate))
 	private.handle("POST /api/update/check", ownerOnly, api(s.checkUpdate))
+	private.handle("POST /api/update/programs", ownerOnly, api(s.updatePrograms))
 	private.handle("GET /ws/live", ownerOnly, http.HandlerFunc(s.live))
 	private.handle("GET /ws/terminal", ownerOnly, http.HandlerFunc(s.machineTerminal))
 	private.handle("GET /ws/projects/{project}/terminal", onProject(accounts.Manage), http.HandlerFunc(s.projectTerminal))
@@ -247,9 +248,15 @@ func (s *server) guard(next http.Handler) http.Handler {
 			fail(w, errBadDevice)
 			return
 		}
-		if r.URL.Path == tunnel.AddressesPath && r.Method == http.MethodGet { // for programs, which have no session
-			reply(w, http.StatusOK, s.Network.Addresses())
-			return
+		if r.Method == http.MethodGet { // for programs, which have no session
+			switch r.URL.Path {
+			case tunnel.AddressesPath:
+				reply(w, http.StatusOK, s.Network.Addresses())
+				return
+			case tunnel.VersionPath:
+				reply(w, http.StatusOK, map[string]string{"version": s.version()})
+				return
+			}
 		}
 		if caller.Agent {
 			s.agentOnly(w, r)
@@ -295,6 +302,8 @@ func fail(w http.ResponseWriter, err error) {
 	var cloud cloudflare.InputError
 	var other cloudflare.OtherVPSError
 	switch {
+	case errors.Is(err, host.ErrNoUpdater):
+		status = http.StatusConflict
 	case errors.As(err, &other):
 		status = http.StatusConflict
 		body["otherVPS"] = true

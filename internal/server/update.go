@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"net/http"
+	"slices"
 
+	"vps-control/internal/host"
 	"vps-control/internal/store"
 	"vps-control/internal/update"
 )
@@ -17,17 +19,47 @@ type Updates interface {
 	NewVersion() string
 }
 
+// updateView is the state of the VPS, and of the programs on the computer that runs it: null if there never was an agent.
+type updateView struct {
+	update.State
+	Programs *host.Programs `json:"programs"`
+}
+
 func (s *server) updateState(http.ResponseWriter, *http.Request) (any, error) {
-	return s.Updates.State()
+	state, err := s.Updates.State()
+	return updateView{state, s.Windows.Programs()}, err
+}
+
+// version is what the devices should have too. It is "" while an update may still go back, because a program on a device
+// does not.
+func (s *server) version() string {
+	state, err := s.Updates.State()
+	if err != nil || state.IsRunning {
+		return ""
+	}
+	if state.Run != nil && !slices.Contains([]update.Stage{update.Done, update.Refused, update.Undone}, state.Run.Stage) {
+		return "" // cut off, and not taken back yet
+	}
+	return state.Current
+}
+
+// updatePrograms has the computer that runs the VPS look for a new version of its programs. It finds and checks that
+// itself. How it went comes with updateState, and as an event.
+func (s *server) updatePrograms(_ http.ResponseWriter, r *http.Request) (any, error) {
+	err := s.Windows.UpdatePrograms(context.WithoutCancel(r.Context()))
+	if err == nil {
+		s.event(r, store.Action, "Started the update of the programs on the host computer", true)
+	}
+	return nil, err
 }
 
 // checkUpdate answers with the state even when the check failed, because that says why.
-func (s *server) checkUpdate(_ http.ResponseWriter, r *http.Request) (any, error) {
+func (s *server) checkUpdate(w http.ResponseWriter, r *http.Request) (any, error) {
 	_ = s.Updates.Check(r.Context())
-	return s.Updates.State()
+	return s.updateState(w, r)
 }
 
-func (s *server) startUpdate(_ http.ResponseWriter, r *http.Request) (any, error) {
+func (s *server) startUpdate(w http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
 		Version string `json:"version"`
 	}
@@ -48,7 +80,7 @@ func (s *server) startUpdate(_ http.ResponseWriter, r *http.Request) (any, error
 		return nil, err
 	}
 	s.event(r, store.Action, "Started the update to version "+in.Version, true)
-	return s.Updates.State()
+	return s.updateState(w, r)
 }
 
 // unlessUpdating holds changes back until the update has ended, see Updater.IsRunning.

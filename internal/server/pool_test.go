@@ -59,10 +59,10 @@ func (f fakePool) SetAddress(_ context.Context, name string) error {
 }
 func (fakePool) API() http.Handler { return text("the API") }
 
-// UI never ends for /stream, until the request is cancelled.
+// UI never ends for /api/proxy/stream, until the request is cancelled.
 func (p fakePool) UI() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/stream" {
+		if r.URL.Path == "/api/proxy/stream" {
 			close(p.streaming)
 			<-r.Context().Done()
 			return
@@ -150,39 +150,24 @@ func TestPoolOpensWithAPass(t *testing.T) {
 	passwordHash() // a sync.Once must not first run inside the bubble
 	synctest.Test(t, func(t *testing.T) {
 		f := newHandler(t)
-		do := func(h http.Handler, method, address, body string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
-			t.Helper()
-			at, err := url.Parse(address)
-			if err != nil {
-				t.Fatal(err)
-			}
-			r := httptest.NewRequest(method, at.RequestURI(), strings.NewReader(body))
-			r.Host = at.Host
-			for _, c := range cookies {
-				r.AddCookie(c)
-			}
-			w := httptest.NewRecorder()
-			h.ServeHTTP(w, r)
-			return w
-		}
-		cookies := do(f.sites.Dashboard, "POST", "http://vps.test/api/login", loginBody(password)).Result().Cookies()
+		f.signIn()
 		open := func(from string) string {
 			t.Helper()
-			w := do(f.sites.Dashboard, "POST", "http://"+from+"/api/pool/open", "", cookies...)
+			w := f.do(f.handler, "POST", "http://"+from+"/api/pool/open", "")
 			var got struct{ URL string }
 			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != 200 {
 				t.Fatalf("%d %s", w.Code, w.Body)
 			}
 			return got.URL
 		}
-		look := func(address string) int { t.Helper(); return do(f.sites.PoolUI, "GET", address, "").Code }
+		look := func(address string) int { t.Helper(); return f.do(f.sites.PoolUI, "GET", address, "").Code }
 
 		for from, want := range map[string]string{tunnel.LocalHost: "http://" + tunnel.LocalPool + "/?pass=", "vps.test": "http://vps.test:8788/?pass="} {
 			address := open(from)
 			if !strings.HasPrefix(address, want) || len(address) < len(want)+20 {
 				t.Errorf("from %s: %s", from, address)
 			}
-			if got := do(f.sites.PoolUI, "GET", address, ""); got.Code != 200 || got.Body.String() != "the page of the pool" { // and no pass in its address
+			if got := f.do(f.sites.PoolUI, "GET", address, ""); got.Code != 200 || got.Body.String() != "the page of the pool" { // and no pass in its address
 				t.Errorf("%s = %d %s", address, got.Code, got.Body)
 			}
 			if got := look(address); got != 401 {
@@ -192,12 +177,13 @@ func TestPoolOpensWithAPass(t *testing.T) {
 		for name, change := range map[string]func(address string) string{
 			"no pass":      func(a string) string { a, _, _ = strings.Cut(a, "?"); return a },
 			"another pass": func(a string) string { return a + "x" },
-			"another file": func(a string) string { return strings.Replace(a, "/?", "/api/run?", 1) },
+			"another file": func(a string) string { return strings.Replace(a, "/?", "/index.html?", 1) },
+			"in disguise":  func(a string) string { return strings.Replace(a, "/?", "//x/?", 1) },
 			"too late":     func(a string) string { time.Sleep(linkWithin + time.Second); return a },
 			"signed out": func(a string) string {
-				do(f.sites.Dashboard, "POST", "http://vps.test/api/logout", "", cookies...)
+				f.do(f.handler, "POST", "http://vps.test/api/logout", "")
 				synctest.Wait()
-				cookies = do(f.sites.Dashboard, "POST", "http://vps.test/api/login", loginBody(password)).Result().Cookies()
+				f.signIn()
 				return a
 			},
 			"another device": func(a string) string {
@@ -217,13 +203,49 @@ func text(s string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, s) })
 }
 
-func TestPoolPageNeedsTheSessionOfTheDashboard(t *testing.T) {
+// Whatever could be the page has its token in it, so it needs a pass. The cookie is no help: every port of localhost gets it.
+func TestOnlyThePoolPageNeedsAPass(t *testing.T) {
 	f := newLoggedInServer(t)
-	cookie := f.client.Jar.Cookies(f.request("GET", "/", "").URL)[0]
-	send := func(change func(*http.Request)) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("POST", "/api/run", nil)
-		r.Host = tunnel.LocalPool
+	cookie := f.cookie()
+	send := func(method, target string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Method, r.Host = method, tunnel.LocalPool
+		at, err := url.ParseRequestURI(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.URL = at
 		r.AddCookie(cookie)
+		r.Header.Set(keyHeader, f.key)
+		w := httptest.NewRecorder()
+		f.sites.PoolUI.ServeHTTP(w, r)
+		return w
+	}
+	for _, path := range []string{
+		"/", "/?pass=", "/?pass=x", "/index.html", "//", "//x/", "//x/index.html", "/./index.html", "/js/../index.html", "/js/%2e%2e/index.html", "/%69ndex.html",
+		"/js/..", "/js//index.html", "/api/..", "/api/../index.html", "/api/%2e%2e/", "/js/..%5cindex.html", "/js/.%2e/", "/unknown", "/js", "/css/", "http://localhost:8788//x/",
+	} {
+		if w := send("GET", path); w.Code != 401 || strings.TrimSpace(w.Body.String()) != "Open Agent Pool from the dashboard" {
+			t.Errorf("%s = %d %s", path, w.Code, w.Body)
+		}
+	}
+	for _, path := range []string{"/css/hosted.css", "/js/base/server-api.mjs", "/fonts/questrial-latin-ext.woff2", "/logo.svg", "/favicon.svg", "/favicon.ico", "/api/overview", "/api/jobs/3/stream"} {
+		if w := send("GET", path); w.Code != 200 {
+			t.Errorf("%s = %d %s", path, w.Code, w.Body)
+		}
+	}
+	for _, path := range []string{"/", "/js/base/server-api.mjs"} {
+		if w := send("POST", path); w.Code != 401 {
+			t.Errorf("POST %s = %d", path, w.Code)
+		}
+	}
+}
+
+func TestPoolPageEndsWithTheSessionOfTheDashboard(t *testing.T) {
+	f := newLoggedInServer(t)
+	send := func(change func(*http.Request)) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/api/run", nil) // without a cookie: Agent Pool asks for the token of its page
+		r.Host = tunnel.LocalPool
 		change(r)
 		w := httptest.NewRecorder()
 		f.sites.PoolUI.ServeHTTP(w, r)
@@ -240,7 +262,6 @@ func TestPoolPageNeedsTheSessionOfTheDashboard(t *testing.T) {
 		want   int
 		change func(*http.Request)
 	}{
-		"no session":    {401, func(r *http.Request) { r.Header.Del("Cookie") }},
 		"other host":    {403, func(r *http.Request) { r.Host = "evil.example" }},
 		"the dashboard": {403, func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "same-site") }},
 		"other site":    {403, func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") }},
@@ -253,7 +274,7 @@ func TestPoolPageNeedsTheSessionOfTheDashboard(t *testing.T) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		send(func(r *http.Request) { r.Method, r.URL.Path = "GET", "/stream" })
+		send(func(r *http.Request) { r.Method, r.URL.Path = "GET", "/api/proxy/stream" })
 	}()
 	<-f.pool.streaming
 	f.expect(200, "POST", "/api/logout", "")
@@ -261,6 +282,9 @@ func TestPoolPageNeedsTheSessionOfTheDashboard(t *testing.T) {
 	case <-ended:
 	case <-time.After(10 * time.Second):
 		t.Error("a live output is still open after logout")
+	}
+	if w := send(func(*http.Request) {}); w.Code != 401 {
+		t.Errorf("signed out = %d", w.Code)
 	}
 }
 

@@ -257,7 +257,7 @@ func (s *Store) SaveSettings(v Settings) error {
 func (s *Store) TelegramToken() (string, error)  { return s.get(keyTelegramToken) }
 func (s *Store) SetTelegramToken(t string) error { return s.set(keyTelegramToken, t) }
 
-// Host reads the last known state of the Windows machine into value, which stays as it is when there is none.
+// Host reads the last known state of the computer that runs the VPS into value, which stays as it is when there is none.
 func (s *Store) Host(value any) error    { return s.load(keyHost, value) }
 func (s *Store) SetHost(value any) error { return s.save(keyHost, value) }
 

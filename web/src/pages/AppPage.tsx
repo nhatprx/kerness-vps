@@ -157,7 +157,7 @@ function Databases({ list, variables, isOff, onAdd, onDelete }: DatabasesProps) 
             <li key={kind} className="flex items-center gap-3">
               <div className="min-w-0 flex-1">
                 <p>{DATABASES[kind].name} <Status tone={DATABASE_STATES[state].tone}>{DATABASE_STATES[state].text}</Status></p>
-                <p className="text-micro wrap-anywhere text-text-muted">{state === 'failed' ? error : variables.includes(DATABASES[kind].variable) ? `In the variable ${DATABASES[kind].variable}` : ' '}</p>
+                <p className="text-micro wrap-anywhere whitespace-pre-line text-text-muted">{state === 'failed' ? error : variables.includes(DATABASES[kind].variable) ? `In the variable ${DATABASES[kind].variable}` : ' '}</p>
               </div>
               <ActionMenu label={`Actions for ${DATABASES[kind].name}`} actions={[
                 ...(state === 'failed' ? [{ name: 'Try again', onSelect: () => onAdd(kind) }] : []),

@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
+	"vps-control/internal/buildlog"
 	"vps-control/internal/project"
 )
 
@@ -147,11 +149,32 @@ func (a *app) database(kind string) int {
 	return slices.IndexFunc(a.Databases, func(d database) bool { return d.Kind == kind })
 }
 
+// lastWords keeps the end of what a step says. A database has no log of its own, so its page shows this when it fails.
+type lastWords struct{ lines []string }
+
+func (l *lastWords) Write(p []byte) (int, error) {
+	for line := range strings.Lines(string(p)) {
+		if line = strings.TrimSpace(line); line != "" {
+			l.lines = append(l.lines, line[:min(len(line), 300)])
+		}
+	}
+	l.lines = l.lines[max(0, len(l.lines)-12):]
+	return len(p), nil
+}
+
+func (l *lastWords) after(err error) string {
+	text := strings.TrimSuffix(err.Error(), " See the log")
+	if len(l.lines) == 0 {
+		return text
+	}
+	return strings.TrimSuffix(text, ".") + ". The last output:\n" + strings.ToValidUTF8(strings.Join(l.lines, "\n"), "")
+}
+
 // workOn makes or deletes a database. The app then starts again, because its variables are others.
 func (m *Manager) workOn(ctx context.Context, a app, d database) {
-	log := m.discard(a)
+	var said lastWords
+	log := buildlog.New(&said, a.secrets())
 	s := steps{m.machine, a.Project, log}
-	defer log.Close()
 	var err error
 	if d.State == Making {
 		if err = s.setUp(ctx); err == nil {
@@ -163,6 +186,7 @@ func (m *Manager) workOn(ctx context.Context, a app, d database) {
 	if ctx.Err() != nil {
 		return
 	}
+	_ = log.Close()
 	label := engines[d.Kind].label
 	saved := m.change(a.Project, func(a *app) error {
 		i := a.database(d.Kind)
@@ -170,7 +194,7 @@ func (m *Manager) workOn(ctx context.Context, a app, d database) {
 		case i < 0:
 			return nil
 		case err != nil:
-			a.Databases[i].State, a.Databases[i].Error = Broken, err.Error()
+			a.Databases[i].State, a.Databases[i].Error = Broken, said.after(err)
 			return nil
 		case d.State == Making:
 			a.Databases[i].State = Running

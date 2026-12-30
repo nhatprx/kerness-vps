@@ -85,7 +85,11 @@ fi
 if [ "$step" = all ]; then
   install -d -m 755 /var/lib/vps-control-update
   exec 9>/var/lib/vps-control-update/lock
-  flock -n 9 || { echo "The dashboard is being updated. Try again in a few minutes" >&2; exit 1; }
+  flock -n 9 || {
+    # It can also be this script: it goes on for a moment when the window is closed that has started it.
+    echo "Waiting for an update or another installation that still runs…"
+    flock -w 600 9 || { echo "The dashboard is being updated. Try again in a few minutes" >&2; exit 1; }
+  }
   rm -rf /var/lib/vps-control-update/previous # of an update that was cut off, and must not be put back over this
 fi
 copy_unit vps-control-update@.service

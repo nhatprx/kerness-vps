@@ -418,10 +418,14 @@ func TestDatabases(t *testing.T) {
 	if f.AddDatabase(t.Context(), "shop", "redis") == nil || f.AddDatabase(t.Context(), "shop", "oracle") == nil {
 		t.Error("accepted a second one, or one that nobody knows")
 	}
-	f.machine.fails = map[string]exit{"database": 1}
+	a, _ := f.get("shop")
+	f.machine.fails, f.machine.says = map[string]exit{"database": 98}, "no room\nfor "+a.Databases[0].Password
 	f.must(f.AddDatabase(t.Context(), "shop", "mysql"))
 	f.settle()
 	v := f.Get("shop")
+	if got := v.Databases[1].Error; got != "It did not start. The last output:\nno room\nfor ***" {
+		t.Errorf("the reason is %q", got)
+	}
 	if v.Databases[0].State != Running || v.Databases[1].State != Broken || !slices.Equal(v.Added, []string{"REDIS_URL"}) {
 		t.Errorf("%+v", v)
 	}

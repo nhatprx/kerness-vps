@@ -48,6 +48,7 @@ var exits = map[int]string{
 	95:  "There is no Dockerfile or compose.yaml in the folder",
 	96:  "Another program in the project uses this port already",
 	97:  "Another change of this app is still running in the project",
+	98:  "It did not start",
 	124: "This took too long",
 	137: "This took too long, or the project ran out of memory",
 }

@@ -720,6 +720,7 @@ func TestSSHSettings(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v: %s", err, out)
 		}
+		out = bytes.ReplaceAll(out, []byte("\r"), nil) // that of macOS 26 has them
 		for _, want := range []string{"clientaliveinterval " + interval, "clientalivecountmax 3", "printmotd no"} {
 			if !strings.Contains(string(out), want+"\n") {
 				t.Errorf("from %s: no %q", from, want)

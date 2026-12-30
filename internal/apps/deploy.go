@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -193,9 +192,6 @@ func (m *Manager) pause(ctx context.Context, name string, err error) {
 	case <-time.After(checkEvery):
 	}
 }
-
-// discard is a log that nobody reads.
-func (m *Manager) discard(a app) *buildlog.Log { return buildlog.New(io.Discard, a.secrets()) }
 
 func (m *Manager) deploy(ctx context.Context, a app, d Deployment, fetches chan struct{}) {
 	set := func(edit func(*app, *Deployment)) error {

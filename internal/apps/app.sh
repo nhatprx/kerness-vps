@@ -292,7 +292,10 @@ output) # LINES: what the app writes
   ;;
 
 database) # KIND SECONDS: reads a model
-  compose -p "vps-db-$1" -f - up -d --wait --wait-timeout "$2" >&2
+  compose -p "vps-db-$1" -f - up -d --wait --wait-timeout "$2" >&2 || {
+    compose -p "vps-db-$1" logs --no-color --no-log-prefix --tail 30 >&2 || true
+    exit 98
+  }
   ;;
 
 drop) # KIND: with all its data

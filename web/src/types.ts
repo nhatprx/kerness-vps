@@ -60,8 +60,8 @@ export interface Project {
   usage: ProjectUsage | null
   /** Whether it can reach Storage. */
   storage: boolean
-  /** Whether it can use Agent Pool. Not there when the server cannot change it. */
-  pool?: boolean
+  /** Whether it can use Agent Pool. */
+  pool: boolean
 }
 export interface ProjectLimits { cpu: number; memoryGB: number; diskGB: number }
 /** cpu is a percentage of the project's own limit. memory and disk are bytes. disk is null until it is known. */

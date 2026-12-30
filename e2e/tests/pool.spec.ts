@@ -23,6 +23,8 @@ const askModel = async (key: string) => {
 async function start(owner: Page, vps: Vps) {
   test.skip(!vps.pool.isPossible, 'this copy of the repository has no Agent Pool')
   await vps.pool.install()
+  // The dashboard is the same for all tests, and the one before this may have left it on.
+  expect(await statusOf(owner, 'POST', 'pool/off')).toBe(200)
   await owner.reload()
   await expect(owner.getByRole('link', { name: 'Agent Pool' }).or(owner.getByRole('button', { name: 'Open menu' })).first()).toBeVisible()
   await open(owner, 'pool')

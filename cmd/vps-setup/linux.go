@@ -801,6 +801,8 @@ func (l linux) openPort(ctx context.Context, port uint16, note func(string) erro
 	return nil
 }
 
+func (l linux) allowAgain(context.Context) {} // the rules are about ports
+
 func (l linux) firewallTrace(h host) trace {
 	open := func(ctx context.Context) (rules []string, err error) {
 		before, _, err := h.computerBefore()

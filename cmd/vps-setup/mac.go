@@ -211,7 +211,12 @@ func (m mac) prepare(ctx context.Context) error {
 			return err
 		}
 	}
-	for _, file := range m.serviceFiles() {
+	files := m.machineFiles()
+	// Without the main VPS there is no agent, and macOS would start each service that has a file here.
+	if exists(m.places().settingsOf(usualName)) || exists(m.places().key(usualName, "")) {
+		files = m.serviceFiles()
+	}
+	for _, file := range files {
 		label := strings.TrimSuffix(filepath.Base(file), ".plist")
 		if err := m.placeService(label); err != nil {
 			return err
@@ -312,7 +317,7 @@ func (m mac) startVPS(ctx context.Context, name string) error {
 	return m.load(ctx, systemDomain, label, m.path(plistOf(label)))
 }
 
-// killVPS deletes the file first, so that the service does not come back with the computer.
+// killVPS deletes the file first, so that the service does not come back with the computer. What the service has made goes last.
 func (m mac) killVPS(ctx context.Context, name string) error {
 	label := labelOf(name)
 	if err := removeFile(m.path(plistOf(label))); err != nil {
@@ -328,7 +333,7 @@ func (m mac) killVPS(ctx context.Context, name string) error {
 			return err
 		}
 		if len(vms[name]) == 0 {
-			return nil
+			return errors.Join(os.RemoveAll(m.path(filepath.Join(macSockets, name))), removeFile(m.log(name)), removeFile(m.log(name)+".old"))
 		}
 		if ctx.Err() != nil || time.Now().After(end) {
 			return errors.Join(fmt.Errorf("The virtual machine of %s does not end", name), ctx.Err())
@@ -376,9 +381,7 @@ func (m mac) lastWords(_ context.Context, name string) string { return lastLines
 func (m mac) agentSaid(context.Context) string                { return m.said("agent") }
 
 func (m mac) restartAgent(ctx context.Context) error {
-	if m.isAllowed(ctx) { // the firewall can know the program by its content, which may be another one now
-		_ = m.allow(ctx)
-	}
+	m.allowAgain(ctx)
 	err := m.unload(ctx, systemDomain+agentLabel, func() {})
 	if err == nil {
 		err = m.mark("agent")
@@ -465,6 +468,13 @@ func (m mac) allow(ctx context.Context) error {
 	return errors.Join(err1, err2)
 }
 
+// allowAgain is for a program that was replaced: the firewall can know it by its content.
+func (m mac) allowAgain(ctx context.Context) {
+	if m.isAllowed(ctx) {
+		_ = m.allow(ctx)
+	}
+}
+
 func (m mac) openPort(ctx context.Context, _ uint16, _ func(string) error) error {
 	if !exists(m.path(firewall)) {
 		return nil
@@ -476,10 +486,15 @@ func (m mac) openPort(ctx context.Context, _ uint16, _ func(string) error) error
 	return m.allow(ctx)
 }
 
+// firewallTrace leaves the rule for as long as another VPS is here, because it is for all of them.
 func (m mac) firewallTrace(h host) trace {
+	isShared := len(h.keepsPorts) > 0
 	return trace{
 		name: "Firewall",
 		found: func(ctx context.Context) ([]finding, error) {
+			if isShared {
+				return nil, nil
+			}
 			is, err := m.isInFirewall(ctx)
 			if !is {
 				if !h.isRoot { // it may not say anything to others
@@ -490,6 +505,9 @@ func (m mac) firewallTrace(h host) trace {
 			return []finding{{text: "the rule for vps-agent"}}, nil
 		},
 		remove: func(ctx context.Context, _ *terminal.Step) error {
+			if isShared {
+				return nil
+			}
 			if is, err := m.isInFirewall(ctx); !is {
 				return err
 			}

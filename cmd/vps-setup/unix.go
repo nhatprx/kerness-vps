@@ -273,6 +273,7 @@ type system interface {
 	restartAgent(ctx context.Context) error // also starts it with the computer from now on
 	agentSaid(ctx context.Context) string   // since its last start
 	openPort(ctx context.Context, port uint16, note func(rule string) error) error
+	allowAgain(ctx context.Context) // after vps-agent was replaced. restartAgent does it too
 
 	owner(ctx context.Context) (*person, error) // who started sudo, or nil when root did it
 	people(ctx context.Context) ([]person, error)
@@ -1189,7 +1190,9 @@ func (h host) update(ctx context.Context) error {
 	defer steps.End()
 	err = steps.Run(updating, func(step *terminal.Step) error {
 		if !exists(h.settingsOf(usualName)) { // only others are left, and those run with these programs too
-			return errors.Join(h.system.prepare(ctx), h.placeProgram("vps-agent"), h.placeProgram("vps-setup"))
+			err := errors.Join(h.system.prepare(ctx), h.placeProgram("vps-agent"), h.placeProgram("vps-setup"))
+			h.system.allowAgain(ctx)
+			return err
 		}
 		now, err := h.supervisor(usualName).Now(ctx)
 		isOn := err == nil && now.State == vm.Running // nobody can connect to one that is off

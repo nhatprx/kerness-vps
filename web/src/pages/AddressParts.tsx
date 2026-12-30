@@ -55,7 +55,7 @@ export function useBaseForm({ base, doors, zones }: Addresses, onSaved: () => un
         {error && <p role="alert" className="text-danger wrap-anywhere">{error}</p>}
         {zones.length > 0 && <div className="flex flex-wrap items-center gap-2">
           <span className="text-text-muted">In your account:</span>
-          {zones.map(zone => <Button key={zone} aria-pressed={zone === host} onClick={() => { setDomain(zone); setError('') }}>{zone}</Button>)}
+          {zones.map(zone => <Button key={zone} className="max-w-full" aria-pressed={zone === host} onClick={() => { setDomain(zone); setError('') }}><span className="truncate">{zone}</span></Button>)}
         </div>}
       </div>}
       <ul className="flex flex-col gap-3">

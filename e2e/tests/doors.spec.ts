@@ -42,6 +42,8 @@ for (const look of Object.keys(LOOKS)) {
     await owner.keyboard.press('Enter')
     await step('Your domain')
     await owner.getByRole('textbox', { name: 'Your domain' }).fill('example.com')
+    const [frame, zone] = await Promise.all([owner.getByRole('region', { name: 'Your domain' }), owner.getByRole('button', { name: NEW.zones[1]! })].map(one => one.boundingBox()))
+    expect(zone!.x + zone!.width).toBeLessThan(frame!.x + frame!.width)
     await check('2-domain')
     await owner.keyboard.press('Enter')
     await step('Authenticator app')

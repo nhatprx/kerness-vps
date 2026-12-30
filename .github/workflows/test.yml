@@ -50,6 +50,11 @@ jobs:
       # These leave themselves out above: they need root, and a program that is built without C, as the real ones are.
       - name: Go tests of what limits a backup to its folder, and a VPS to its user
         run: CGO_ENABLED=0 go test -exec sudo ./internal/backups ./internal/machine
+      # With -race a program needs so much memory that the test above allows more.
+      - name: Go test of what one device can take from the dashboard
+        run: |
+          CGO_ENABLED=0 go test -v -run '^TestOneDeviceCannotUseUpTheDashboard$' ./cmd/vps-control | tee said
+          grep -q '^--- PASS: TestOneDeviceCannotUseUpTheDashboard' said
       - name: VPS Connect as a real service of this user
         run: |
           sudo systemctl start "user@$(id -u)" # nobody has signed in here

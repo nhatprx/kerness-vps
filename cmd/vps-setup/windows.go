@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -44,6 +43,8 @@ type plan struct {
 	setup.Server
 	Drive string `json:"drive"` // the letter
 }
+
+func (p plan) isMain() bool { return p.Name == usualName }
 
 type installer struct {
 	screen     *terminal.Screen
@@ -79,9 +80,7 @@ func (in installer) status() []terminal.Row {
 	if err != nil || installed == "" {
 		installed = "not known"
 	}
-	if in.isUnfinished() {
-		installed += ", but the installation did not get to its end"
-	}
+
 	service, err := in.pc.service(agentService)
 	if err != nil {
 		service = err.Error()
@@ -91,7 +90,7 @@ func (in installer) status() []terminal.Row {
 		connect = "installed"
 	}
 	return []terminal.Row{
-		{Name: "Installed", Text: "version " + installed},
+		{Name: "Installed", Text: "version " + installed + unfinishedText(in)},
 		{Name: "VPS Agent", Text: cmp.Or(service, "not installed")},
 		{Name: "VPS Connect", Text: connect},
 	}
@@ -124,11 +123,13 @@ func (in installer) connect(ctx context.Context, keyFile string) (isDone bool, e
 	const connecting = "Connect this PC to the VPS"
 	steps := in.screen.Steps(connecting)
 	defer steps.End()
-	return true, steps.Run(connecting, func(step *terminal.Step) error { return openConnect(ctx, string(key), step) })
+	return true, steps.Run(connecting, func(step *terminal.Step) error { return in.pc.openConnect(ctx, string(key), firstKey, step) })
 }
 
 // removeCommand is what to type into PowerShell to start over.
-func (in installer) removeCommand() string { return fmt.Sprintf(`  & "%s" delete`, in.pc.self) }
+func (in installer) removeCommand(name string) string {
+	return fmt.Sprintf(`  & "%s" delete %s`, in.pc.self, name)
+}
 
 // prepare makes the folder of setup. Only what installs something calls this, and only when nothing speaks against it any
 // more: by this folder, isHere knows that an installation has begun.
@@ -146,12 +147,12 @@ func (in installer) add(ctx context.Context, o options) error {
 	if o.port != 0 {
 		return errors.New("--port is for Linux and macOS. On Windows the VPS has an address of its own in your network")
 	}
-	return in.run(ctx, false)
+	return in.run(ctx, o.name, false)
 }
 
-func (in installer) resume(ctx context.Context) error { return in.run(ctx, true) }
+func (in installer) resume(ctx context.Context) error { return in.run(ctx, in.unfinished(), true) }
 
-func (in installer) run(ctx context.Context, resume bool) error {
+func (in installer) run(ctx context.Context, name string, resume bool) error {
 	if exists(in.dir) { // nobody shall answer all questions before he hears that the folder is not ours
 		if err := in.prepare(); err != nil {
 			return err
@@ -159,7 +160,7 @@ func (in installer) run(ctx context.Context, resume bool) error {
 	}
 	screen := in.screen
 	screen.Card(product, release.Version, terminal.Row{Text: "Your own server, on this PC."})
-	p, hasPlan := plan{Name: usualName}, false
+	p, hasPlan := plan{Name: cmp.Or(name, usualName)}, false
 	if resume {
 		var err error
 		if p, hasPlan, err = in.savedPlan(); err != nil {
@@ -192,8 +193,11 @@ func (in installer) run(ctx context.Context, resume bool) error {
 	} else if resume && !hasPlan { // somebody has removed it, and the task was still there
 		return cmp.Or(errors.Join(in.forget(ctx), in.markFinished()), errors.New("There is no installation to go on with. The command add makes a VPS"))
 	}
-	if err := facts.fits(); err != nil {
+	if err := errors.Join(facts.fits(), in.fitsNext(ctx, p, facts)); err != nil {
 		return err
+	}
+	if !p.isMain() {
+		p.Server.Name = p.Name
 	}
 	if p.Server.Name == "" {
 		if p.Server.Name, err = in.askName(); err != nil {
@@ -214,11 +218,13 @@ func (in installer) run(ctx context.Context, resume bool) error {
 			terminal.Row{Name: "Passwords", Text: passwords})
 		screen.Wait("Press Enter to install, or close this window to stop.")
 	}
-	done, err := in.takeOver()
-	if err != nil {
-		return err
+	if p.isMain() { // another one does not touch the programs
+		done, err := in.takeOver()
+		if err != nil {
+			return err
+		}
+		defer done()
 	}
-	defer done()
 	if err := in.begin(ctx, p, facts); err != nil {
 		return err
 	}
@@ -228,11 +234,35 @@ func (in installer) run(ctx context.Context, resume bool) error {
 	return in.install(ctx, p, facts, drive)
 }
 
+// fitsNext is about the memory for a VPS next to others.
+func (in installer) fitsNext(ctx context.Context, p plan, f facts) error {
+	if p.isMain() {
+		return nil
+	}
+	all, err := in.list(ctx)
+	if err != nil {
+		return err
+	}
+	others := 0
+	for _, v := range all {
+		if v.ID != "" {
+			others++
+		}
+	}
+	return fitsAnother(f.memoryGB(), others)
+}
+
 // begin comes before the first change of Windows. Whatever stops the installation after this, it can go on, and Windows
 // has it in the list of installed apps, so that it can be removed too.
 func (in installer) begin(ctx context.Context, p plan, f facts) error {
 	if err := in.prepare(); err != nil {
 		return err
+	}
+	if !p.isMain() { // the entry is there already. The mark is first: without it, the plan would look like one of the main VPS
+		if err := in.markUnfinished(p.Name); err != nil {
+			return err
+		}
+		return in.savePlan(p)
 	}
 	if err := in.recordComputer(ctx, f); err != nil {
 		return err
@@ -243,7 +273,7 @@ func (in installer) begin(ctx context.Context, p plan, f facts) error {
 	if err := in.register(); err != nil {
 		return fmt.Errorf("Could not put VPS Control into the list of installed apps: %w", err)
 	}
-	return in.markUnfinished()
+	return in.markUnfinished(p.Name)
 }
 
 // The plan stays until there is a virtual machine. From then on, its keys say that something is still to do.
@@ -260,14 +290,15 @@ func (in installer) savePlan(p plan) error {
 // savedPlan leaves everything open that is not in the file, and then somebody is asked again.
 func (in installer) savedPlan() (p plan, isThere bool, err error) {
 	raw, err := os.ReadFile(in.planFile())
+	name := cmp.Or(in.unfinished(), usualName)
 	if errors.Is(err, fs.ErrNotExist) {
-		return plan{Name: usualName}, false, nil
+		return plan{Name: name}, false, nil
 	}
 	if err != nil {
 		return p, false, err
 	}
-	if json.Unmarshal(raw, &p) != nil || p.Name != usualName { // damaged
-		p = plan{Name: usualName}
+	if json.Unmarshal(raw, &p) != nil || p.Name != name { // damaged
+		p = plan{Name: name}
 	}
 	return p, true, nil
 }
@@ -361,47 +392,71 @@ func (in installer) look(ctx context.Context, p plan) (f facts, drives []drive, 
 	return f, drives, exists, err
 }
 
-// unfinished is a value next to our entry in the list of apps, because everybody can read it there.
-const unfinished = "Unfinished"
+// unfinishedValue is next to our entry in the list of apps, because everybody can read it there. It is 1 for the main VPS,
+// which is all that 1.0.0 knows, and the name of any other one.
+const unfinishedValue = "Unfinished"
 
-func (in installer) isUnfinished() bool {
-	isMarked, _ := in.pc.machine.hasValue(appsKey, unfinished)
-	return isMarked || slices.ContainsFunc([]string{in.planFile(), in.key(plan{Name: usualName}, windowsKey)}, func(path string) bool {
+func (in installer) unfinished() string {
+	if isMarked, _ := in.pc.machine.hasValue(appsKey, unfinishedValue); isMarked {
+		if name, err := in.pc.machine.value(appsKey, unfinishedValue); err == nil && checkName(name) == nil {
+			return name
+		}
+		return usualName
+	}
+	isThere := func(path string) bool {
 		_, err := os.Lstat(path) // versions before 1.0.0 left only these, and without administrator rights nobody can see them
 		return err == nil
-	})
+	}
+	if isThere(in.planFile()) || isThere(in.key(plan{Name: usualName}, windowsKey)) {
+		return usualName
+	}
+	return ""
 }
 
-func (in installer) markUnfinished() error {
+func (in installer) markUnfinished(name string) error {
 	key, err := in.pc.machine.open(appsKey, registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
 	defer key.Close()
-	return key.SetDWordValue(unfinished, 1)
+	if name != usualName {
+		return key.SetStringValue(unfinishedValue, name)
+	}
+	return key.SetDWordValue(unfinishedValue, 1)
 }
 
-func (in installer) markFinished() error { return in.pc.machine.deleteValue(appsKey, unfinished) }
+func (in installer) markFinished() error {
+	return in.pc.machine.deleteValue(appsKey, unfinishedValue)
+}
 
 // goOn is for a computer that has the VPS already.
 func (in installer) goOn(ctx context.Context, p plan) error {
 	if !exists(in.key(p, windowsKey)) {
-		return cmp.Or(in.markFinished(), errors.New("This PC has a VPS already, and cannot have several yet. To bring its programs up to date, use the command update"))
+		return cmp.Or(in.markFinished(), hasAlready(p))
 	}
 	if err := in.prepareHome(p); err != nil {
 		return err
 	}
-	done, err := in.takeOver()
-	if err != nil {
-		return err
+	if p.isMain() {
+		done, err := in.takeOver()
+		if err != nil {
+			return err
+		}
+		defer done()
 	}
-	defer done()
 	if err := in.do(ctx, request{Action: "start", Name: p.Name}, nil); err != nil {
 		return err
 	}
 	steps := in.screen.Steps(stepInside, stepWindows)
 	defer steps.End()
 	return in.finish(ctx, p, steps)
+}
+
+func hasAlready(p plan) error {
+	if !p.isMain() {
+		return fmt.Errorf("Hyper-V has a virtual machine called %s already. Choose another name", p.Name)
+	}
+	return errors.New("This PC has a VPS already. To bring its programs up to date, use the command update. To make one more VPS, use add with a name for it, such as add web")
 }
 
 func newInstaller(screen *terminal.Screen) (installer, error) {

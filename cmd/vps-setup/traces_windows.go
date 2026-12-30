@@ -78,16 +78,23 @@ func (in installer) tracesOf(v vps) [][]trace {
 			}
 			name := filepath.Base(v.Folder)
 			files, e := findAll(filepath.Join(in.dir, keysFolder+name), in.driveFile(plan{Name: name}))
+			if !v.IsMain && in.unfinished() == name {
+				files = append(files, finding{text: "the plan of its installation, " + in.planFile()})
+			}
 			return append(list, files...), errors.Join(err, e)
 		},
 		remove: func(ctx context.Context, step *terminal.Step) error { return in.removeVPS(ctx, v, step) },
 	}
-	if !v.IsMain {
+	record := in.recordTrace(filepath.Base(v.Folder))
+	switch {
+	case v.IsMain:
+		// The programs on Windows are for this one, and it needs them for as long as it is there. The agent goes after VPS
+		// Connect, because its key says which VPS this was.
+		return [][]trace{{itself}, {in.connectTrace(in.keysFor(v))}, {in.updaterTrace(), in.agentTrace(), in.firewallTrace(true), in.switchTrace([]string{v.Folder}), record}}
+	case v.hasTwin: // what has its name on Windows is for the other one
 		return [][]trace{{itself}}
 	}
-	// The programs on Windows are for this one, and it needs them for as long as it is there. The agent goes after VPS
-	// Connect, because its key says which VPS this was.
-	return [][]trace{{itself}, {in.connectTrace(in.keysFor(v))}, {in.updaterTrace(), in.agentTrace(), in.firewallTrace(true), in.switchTrace([]string{v.Folder})}}
+	return [][]trace{{itself}, {in.connectTrace(in.keysFor(v))}, {record}}
 }
 
 func (in installer) former(name string) vps {
@@ -552,9 +559,18 @@ func (in installer) removeVPS(ctx context.Context, v vps, step *terminal.Step) e
 	if v.hasTwin {
 		return nil
 	}
-	if strings.EqualFold(name, usualName) && !exists(in.planFile()) {
-		if err := in.markFinished(); err != nil { // there is nothing to go on with any more
+	if strings.EqualFold(in.unfinished(), name) {
+		seeds, _ := filepath.Glob(filepath.Join(literal(in.dir), setup.SeedFolder+"*")) // they have its keys
+		if name != usualName {                                                          // or its plan would look like one of the main VPS
+			seeds = append(seeds, in.planFile())
+		}
+		if err := in.deleteOurs(seeds...); err != nil {
 			return err
+		}
+		if !exists(in.planFile()) {
+			if err := in.markFinished(); err != nil { // there is nothing to go on with any more
+				return err
+			}
 		}
 	}
 	return in.deleteOurs(in.driveFile(plan{Name: name}))

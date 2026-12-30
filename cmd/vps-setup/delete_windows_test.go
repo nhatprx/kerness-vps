@@ -268,7 +268,10 @@ func TestDeleteOneOfTwins(t *testing.T) {
 			write(t, filepath.Join(w.agentDir(), agentKey), keyOf("old"))
 			write(t, filepath.Join(w.person(mySID).roaming, "device.conf"), keyOf("old"))
 			write(t, key, keyOf("new"))
-			setValue(t, w.pc.machine, appsKey, unfinished, "1")
+			setValue(t, w.pc.machine, appsKey, "DisplayName", product)
+			if err := w.markUnfinished(usualName); err != nil {
+				t.Fatal(err)
+			}
 		}
 		w.save()
 		asked := 0
@@ -292,7 +295,7 @@ func TestDeleteOneOfTwins(t *testing.T) {
 		}
 		s := w.saved()
 		if len(s.Machines) != 1 || s.Machines[0].Name != usualName || !s.HasSwitch || w.service == "" || !exists(w.drive("V", usualName, "disk.vhdx")) || !exists(filepath.Join(w.dir, driveFile+usualName)) ||
-			!exists(filepath.Join(w.person(mySID).roaming, "device.conf")) || exists(key) == isReady || w.isUnfinished() == isReady {
+			!exists(filepath.Join(w.person(mySID).roaming, "device.conf")) || exists(key) == isReady || (w.unfinished() != "") == isReady {
 			t.Error("a part of the new one is gone")
 		}
 		if code, err, shown = w.uninstall("--yes"); code != exitGone || err != nil || exists(key) {

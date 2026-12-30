@@ -55,7 +55,7 @@ var (
 )
 
 func (g guest) isHere() bool                            { return exists(g.config) || exists(g.unit) }
-func (g guest) isUnfinished() bool                      { return false }
+func (g guest) unfinished() string                      { return "" }
 func (g guest) needsRights() bool                       { return false }
 func (g guest) list(context.Context) ([]vps, error)     { return nil, nil }
 func (g guest) installed(context.Context) string        { return "" } // VPS Connect compares by itself
@@ -159,6 +159,8 @@ type host struct {
 	download   func(ctx context.Context, path string, progress func(done, total int64)) error
 	isRoot     bool
 	isSmall    bool // for the test on a small computer
+	// keepsPorts are those of the VPSs that stay when one goes, so their rules of the firewall stay too.
+	keepsPorts []uint16
 }
 
 // places are the folders of the computer. Only root can write there.
@@ -258,8 +260,33 @@ func (h host) hasHost() bool {
 	return exists(h.programs) || exists(h.settings) || exists(h.data) || slices.ContainsFunc(h.system.serviceFiles(), exists)
 }
 
-func (h host) isHere() bool       { return h.hasHost() || h.guest.isHere() }
-func (h host) isUnfinished() bool { return exists(h.key(usualName, "")) }
+func (h host) isHere() bool { return h.hasHost() || h.guest.isHere() }
+
+func (h host) unfinished() string {
+	if exists(h.key(usualName, "")) {
+		return usualName
+	}
+	entries, _ := os.ReadDir(h.data)
+	for _, entry := range entries {
+		if name, isKeys := strings.CutPrefix(entry.Name(), keysFolder); isKeys && checkName(name) == nil {
+			return name
+		}
+	}
+	return ""
+}
+
+// installed is the version of what only root can change here. Each part can be newer than the other, when an installation
+// failed in the middle.
+func (h host) installed(ctx context.Context) string {
+	if version := hostupdate.Proven(h.workFolder()); version != "" {
+		return version // of what works. The programs are those of an update that is not finished, or can be
+	}
+	setup, agent := hostupdate.VersionOf(ctx, h.program("vps-setup")), hostupdate.VersionOf(ctx, h.program("vps-agent"))
+	if setup == "" || release.IsNewer(agent, setup) {
+		return agent
+	}
+	return setup
+}
 
 // needsRights is false on a computer that is only connected to a VPS, which can also be that of somebody without sudo.
 func (h host) needsRights() bool { return h.hasHost() || !h.guest.isHere() }
@@ -275,17 +302,14 @@ func (h host) status() []terminal.Row {
 	if out, err := exec.Command(h.program("vps-setup"), "version").Output(); err == nil {
 		installed = strings.TrimSpace(string(out))
 	}
-	if h.isUnfinished() {
-		installed += ", but the installation did not get to its end"
-	}
-	rows := []terminal.Row{{Name: "Installed", Text: "version " + installed}}
+	rows := []terminal.Row{{Name: "Installed", Text: "version " + installed + unfinishedText(h)}}
 	return append(rows, h.guest.status()...)
 }
 
 func (h host) add(ctx context.Context, o options) error {
 	if !h.isRoot { // see needsRights
 		h.screen.Say("Administrator rights", "This needs the rights of root.")
-		args := []string{"add"}
+		args := []string{"add", o.name}
 		if o.port != 0 {
 			args = append(args, "--port", fmt.Sprint(o.port))
 		}
@@ -298,21 +322,27 @@ func (h host) add(ctx context.Context, o options) error {
 		}
 		return errors.New("The installation did not get to its end")
 	}
-	if exists(h.settingsOf(usualName)) {
-		return errors.New("This computer has a VPS already, and cannot have several yet. To bring its programs up to date, use the command update")
+	if exists(h.settingsOf(o.name)) {
+		return errors.New("This computer has a VPS already. To bring its programs up to date, use the command update. To make one more VPS, use add with a name for it, such as add web")
 	}
-	return h.run(ctx, plan{Server: setup.Server{Port: uint16(o.port)}})
+	return h.run(ctx, plan{Server: setup.Server{Port: uint16(o.port)}, vps: o.name})
 }
 
 // plan is what the owner decided.
-type plan struct{ setup.Server }
+type plan struct {
+	setup.Server
+	vps string // the name of the VPS on this computer. Its folder says it too, so it is not in the file
+}
+
+func (p plan) isMain() bool { return p.vps == usualName }
 
 // resume goes on with an installation, and asks only what nobody has answered yet.
 func (h host) resume(ctx context.Context) error {
-	if !h.isUnfinished() {
+	name := h.unfinished()
+	if name == "" {
 		return errors.New("There is no installation to go on with. The command add makes a VPS")
 	}
-	if s, err := vm.Load(h.settingsOf(usualName)); err == nil { // the VPS is made
+	if s, err := vm.Load(h.settingsOf(name)); err == nil { // the VPS is made
 		steps := h.screen.Steps(stepInside, stepComputer)
 		defer steps.End()
 		return h.finish(ctx, s, steps)
@@ -320,13 +350,14 @@ func (h host) resume(ctx context.Context) error {
 		return err
 	}
 	var p plan
-	raw, err := os.ReadFile(h.key(usualName, planFile))
+	raw, err := os.ReadFile(h.key(name, planFile))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if json.Unmarshal(raw, &p) != nil { // damaged, so somebody is asked again
 		p = plan{}
 	}
+	p.vps = name
 	return h.run(ctx, p)
 }
 
@@ -341,10 +372,13 @@ type facts struct {
 func (h host) run(ctx context.Context, p plan) error {
 	h.screen.Card(product, release.Version, terminal.Row{Text: "Your own server, on this computer."})
 	const checking = "Check this computer"
+	if p.Port == 0 {
+		p.Port = h.freePort(p)
+	}
 	var f facts
 	steps := h.screen.Steps(checking)
 	err := steps.Run(checking, func(step *terminal.Step) (err error) {
-		if f, err = h.look(ctx, cmp.Or(p.Port, tunnel.Port)); err == nil {
+		if f, err = h.look(ctx, p); err == nil {
 			step.Result(fmt.Sprintf("%d threads, %d GB memory", f.threads, f.memoryGB))
 		}
 		return err
@@ -352,6 +386,9 @@ func (h host) run(ctx context.Context, p plan) error {
 	steps.End()
 	if err != nil {
 		return err
+	}
+	if !p.isMain() {
+		p.Name = p.vps
 	}
 	if p.Name == "" {
 		if p.Name, err = askName(h.screen); err != nil {
@@ -364,7 +401,7 @@ func (h host) run(ctx context.Context, p plan) error {
 			return err
 		}
 		rows := []terminal.Row{{Name: "Name", Text: p.Name}, {Name: "Passwords", Text: passwords},
-			{Name: "Folder", Text: fmt.Sprintf("%s, up to %d GB", h.folder(usualName), h.diskGB(f))}}
+			{Name: "Folder", Text: fmt.Sprintf("%s, up to %d GB", h.folder(p.vps), h.diskGB(p, f))}}
 		if !f.hasHypervisor {
 			rows = append(rows, terminal.Row{Name: "Also", Text: h.system.missing()})
 		}
@@ -378,8 +415,32 @@ func (h host) run(ctx context.Context, p plan) error {
 	return h.install(ctx, p, f)
 }
 
+// freePort is the next one that no other VPS here has and no program holds. The main VPS has the usual one, or asks.
+func (h host) freePort(p plan) uint16 {
+	port, others := uint16(tunnel.Port), h.portsBut(p.vps)
+	if p.isMain() {
+		return port
+	}
+	for port++; port < tunnel.Port+1000 && (slices.Contains(others, port) || canListen(port) != nil); port++ {
+	}
+	return port
+}
+
+func canListen(port uint16) error {
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{Port: int(port)})
+	if err != nil {
+		return err
+	}
+	return conn.Close()
+}
+
 // look finds out whether a VPS can run here. It changes nothing.
-func (h host) look(ctx context.Context, port uint16) (f facts, err error) {
+func (h host) look(ctx context.Context, p plan) (f facts, err error) {
+	port, others := p.Port, h.portsBut(p.vps)
+	least := leastDisk
+	if !p.isMain() {
+		least = anotherDisk * 5 / 4 // it gets up to 80% of the free space
+	}
 	if err := h.system.check(ctx); err != nil {
 		return f, err
 	}
@@ -400,30 +461,58 @@ func (h host) look(ctx context.Context, port uint16) (f facts, err error) {
 	case h.isSmall:
 	case f.memoryGB < leastMemory:
 		return f, fmt.Errorf("This computer needs at least %d GB of memory, and has %d GB", leastMemory, f.memoryGB)
-	case f.freeGB < leastDisk:
-		return f, fmt.Errorf("The VPS needs at least %d GB of free disk space in %s, and there are %d GB", leastDisk, parent, f.freeGB)
+	case f.freeGB < least:
+		return f, fmt.Errorf("The VPS needs at least %d GB of free disk space in %s, and there are %d GB", least, parent, f.freeGB)
+	case !p.isMain():
+		if err := fitsAnother(f.memoryGB, len(others)); err != nil {
+			return f, err
+		}
 	}
 	address, err := netip.ParseAddrPort(tunnel.OwnAddress(port))
 	if err != nil {
 		return f, errors.New("This computer has no network. Connect it, then try again")
 	}
 	f.address = address.Addr()
-	conn, err := net.ListenUDP("udp", &net.UDPAddr{Port: int(port)})
-	if err != nil {
-		return f, fmt.Errorf("Another program uses UDP port %d of this computer, perhaps WireGuard. Stop that program, or choose another port: %s add --port %d (%w)", port, npx, port+1, err)
+	add := npx + " add"
+	if !p.isMain() {
+		add += " " + p.vps
 	}
-	conn.Close()
+	if slices.Contains(others, port) {
+		return f, fmt.Errorf("Another VPS on this computer has UDP port %d. Choose another port: %s --port %d", port, add, port+1)
+	}
+	if err := canListen(port); err != nil {
+		return f, fmt.Errorf("Another program uses UDP port %d of this computer, perhaps WireGuard. Stop that program, or choose another port: %s --port %d (%w)", port, add, port+1, err)
+	}
 	program, _, err1 := h.system.hypervisor(ctx)
 	before, _, err2 := h.computerBefore()
 	f.hasHypervisor = program != "" && before.AccountsBefore == nil // QEMU can answer when its packages are only half there
 	return f, errors.Join(err1, err2)
 }
 
-func (h host) diskGB(f facts) int {
-	if h.isSmall {
+func (h host) diskGB(p plan, f facts) int {
+	switch {
+	case h.isSmall:
 		return 15
+	case !p.isMain():
+		return min(anotherDisk, f.freeGB*4/5)
 	}
 	return f.freeGB * 4 / 5
+}
+
+// share is what the VPS begins with, and the most that the dashboard can give it.
+func (h host) share(p plan, f facts) (share vm.Share, limitCPU, limitGB int) {
+	limitCPU, limitGB = agent.Share(f.threads, f.memoryGB)
+	switch {
+	case !p.isMain(): // nothing changes this later, because it has no agent
+		limitCPU, limitGB = anotherCPU, anotherMemory
+		share = vm.Share{CPU: anotherCPU, MemoryGB: anotherMemory}
+	default:
+		share = vm.Share{CPU: limitCPU, MemoryGB: min(max(agent.LeastMemoryGB, f.memoryGB/2), limitGB)}
+	}
+	if h.isSmall {
+		share = vm.Share{CPU: 1, MemoryGB: agent.LeastMemoryGB}
+	}
+	return share, limitCPU, limitGB
 }
 
 // begin comes before the first change. Whatever stops the installation after this, it can go on, or be removed.
@@ -431,19 +520,19 @@ func (h host) begin(p plan) error {
 	if err := errors.Join(os.MkdirAll(h.settings, 0o755), os.MkdirAll(h.data, 0o755)); err != nil {
 		return err
 	}
-	if !exists(h.computerFile()) && !exists(h.settingsOf(usualName)) {
+	if !exists(h.computerFile()) && !exists(h.settingsOf(usualName)) && p.isMain() {
 		if err := h.writeComputer(computer{Packages: []string{}, Firewall: []string{}}); err != nil {
 			return err
 		}
 	}
-	if err := os.MkdirAll(h.key(usualName, ""), 0o700); err != nil {
+	if err := os.MkdirAll(h.key(p.vps, ""), 0o700); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return err
 	}
-	return h.place(h.key(usualName, planFile), raw, 0o600, "")
+	return h.place(h.key(p.vps, planFile), raw, 0o600, "")
 }
 
 // computer is what setup has added to the computer. Only that goes in a removal.
@@ -591,24 +680,26 @@ func (h host) create(ctx context.Context, p plan, f facts, image string, step *t
 	if err != nil {
 		return s, err
 	}
-	step.Detail("Making accounts and services")
-	if err := h.makeFolders(); err != nil {
-		return s, err
-	}
-	if err := errors.Join(h.system.prepare(ctx), h.placeProgram("vps-agent"), h.placeProgram("vps-setup")); err != nil {
-		return s, err
+	if p.isMain() { // the others use what this one has brought, in the same version, see mayAddAnother
+		step.Detail("Making accounts and services")
+		if err := h.makeFolders(); err != nil {
+			return s, err
+		}
+		if err := errors.Join(h.system.prepare(ctx), h.placeProgram("vps-agent"), h.placeProgram("vps-setup")); err != nil {
+			return s, err
+		}
 	}
 	uid, gid, err := h.system.ids(machineAccount)
 	if err != nil {
 		return s, err
 	}
-	folder := h.folder(usualName)
+	folder := h.folder(p.vps)
 	// The settings are the last file, so what is here comes from a try that was cut off, and nobody has used it.
 	if err := errors.Join(os.RemoveAll(folder), os.Mkdir(folder, 0o700), os.Chown(folder, uid, gid)); err != nil {
 		return s, err
 	}
 	disk := filepath.Join(folder, diskFile)
-	if err := writeDisk(image, disk, int64(h.diskGB(f))*gigabyte, step.Progress); err != nil {
+	if err := writeDisk(image, disk, int64(h.diskGB(p, f))*gigabyte, step.Progress); err != nil {
 		return s, err
 	}
 	step.Detail("Making the virtual machine")
@@ -620,14 +711,10 @@ func (h host) create(ctx context.Context, p plan, f facts, image string, step *t
 	if err != nil {
 		return s, err
 	}
-	cpu, limitGB := agent.Share(f.threads, f.memoryGB)
-	share := vm.Share{CPU: cpu, MemoryGB: min(max(agent.LeastMemoryGB, f.memoryGB/2), limitGB)}
-	if h.isSmall {
-		share = vm.Share{CPU: 1, MemoryGB: agent.LeastMemoryGB}
-	}
+	share, limitCPU, limitGB := h.share(p, f)
 	s = vm.Settings{
-		Name: usualName, Port: cmp.Or(p.Port, tunnel.Port), Folder: folder, Hypervisor: program, Firmware: firmware,
-		LimitCPU: cpu, LimitMemoryGB: limitGB,
+		Name: p.vps, Port: p.Port, Folder: folder, Hypervisor: program, Firmware: firmware,
+		LimitCPU: limitCPU, LimitMemoryGB: limitGB,
 	}
 	rawShare, err1 := json.Marshal(share)
 	rawSettings, err2 := json.Marshal(s)
@@ -635,20 +722,23 @@ func (h host) create(ctx context.Context, p plan, f facts, image string, step *t
 		os.Chown(disk, uid, gid),
 		h.place(filepath.Join(folder, "share.json"), rawShare, 0o600, machineAccount),
 		h.place(filepath.Join(folder, seedFile), seed.CD, 0o600, machineAccount),
-		h.place(h.key(usualName, agentKey), []byte(seed.Agent.String()), 0o600, ""),
-		h.place(h.key(usualName, deviceKey), []byte(seed.Windows.String()), 0o600, ""))
+		h.place(h.key(p.vps, deviceKey), []byte(seed.Windows.String()), 0o600, ""),
+		h.recordKeyOfAgent(), h.recordKey(p.vps, seed.Windows))
+	if err == nil && p.isMain() { // no other one has an agent here, so it can change nothing on this computer
+		err = h.place(h.key(p.vps, agentKey), []byte(seed.Agent.String()), 0o600, "")
+	}
 	if err == nil {
-		err = h.place(h.settingsOf(usualName), rawSettings, 0o640, machineAccount)
+		err = h.place(h.settingsOf(p.vps), rawSettings, 0o640, machineAccount)
 	}
 	if err != nil {
 		return s, err
 	}
-	for _, file := range []string{h.key(usualName, planFile), image} { // from here on, the keys say what is still to do
+	for _, file := range []string{h.key(p.vps, planFile), image} { // from here on, the keys say what is still to do
 		if err := os.Remove(file); err != nil {
 			step.Warn("Could not delete a file that is not needed any more: " + err.Error())
 		}
 	}
-	step.Result(fmt.Sprintf("in %s, up to %d GB", folder, h.diskGB(f)))
+	step.Result(fmt.Sprintf("in %s, up to %d GB", folder, h.diskGB(p, f)))
 	return s, nil
 }
 
@@ -740,8 +830,10 @@ func (h host) finish(ctx context.Context, s vm.Settings, steps *terminal.Steps) 
 		}); err != nil {
 			step.Warn("The firewall may keep other devices away from the VPS: " + err.Error())
 		}
-		if err := h.setUpAgent(ctx, s, step); err != nil {
-			return err
+		if s.Name == usualName {
+			if err := h.setUpAgent(ctx, s, step); err != nil {
+				return err
+			}
 		}
 		rows, err = h.setUpConnect(ctx, s, step)
 		return err
@@ -751,10 +843,14 @@ func (h host) finish(ctx context.Context, s vm.Settings, steps *terminal.Steps) 
 	}
 	steps.End()
 	address := cmp.Or(tunnel.OwnAddress(s.Port), fmt.Sprintf("port %d", s.Port))
-	h.screen.Success("Your VPS is ready", append(rows,
+	title, remove := "Your VPS is ready", "uninstall"
+	if s.Name != usualName {
+		title, remove = "The VPS "+s.Name+" is ready", "delete "+s.Name
+	}
+	h.screen.Success(title, append(rows,
 		terminal.Row{Name: "Mac or phone", Text: "On the page Devices, press Add device."},
 		terminal.Row{Name: "From outside", Text: fmt.Sprintf("In your router, reserve the address of this computer and forward UDP port %d to it: %s", s.Port, address)},
-		terminal.Row{Name: "To remove it", Text: "Run: " + npx + " uninstall"})...)
+		terminal.Row{Name: "To remove it", Text: "Run: " + npx + " " + remove})...)
 	return os.RemoveAll(h.key(s.Name, "")) // the end: nothing is unfinished any more
 }
 
@@ -873,17 +969,33 @@ func (h host) setUpConnect(ctx context.Context, s vm.Settings, step *terminal.St
 	}
 	if _, hasDesktop := h.system.as(ctx, owner, "true"); hasDesktop && owner.uid != 0 {
 		step.Detail("Installing VPS Connect, which opens the dashboard")
-		said, code, err := h.connectAs(ctx, owner, []byte(here(client, s.Port).String()), "connect")
+		said, code, err := h.connectAs(ctx, owner, []byte(here(client, s.Port).String()), nameFor(s.Name, deviceKey), "connect", "--keep-newer")
 		if err == nil && code == exitDone {
-			return []terminal.Row{{Name: "Dashboard", Text: "http://" + tunnel.LocalHost}}, nil
+			text := "http://" + tunnel.LocalHost
+			if s.Name != usualName {
+				text += " shows this VPS now. The command open vps goes back to the first one, and open " + s.Name + " comes here."
+			}
+			return []terminal.Row{{Name: "Dashboard", Text: text}}, nil
 		}
 		step.Warn("This computer is not connected to the VPS: " + cmp.Or(errorText(err), lastLines(said, 5)))
 	}
-	file, err := giveKey(owner, []byte(client.String()))
+	file, err := giveKey(owner, []byte(client.String()), nameFor(s.Name, keyCopy+".conf"))
 	if err != nil {
 		return nil, fmt.Errorf("Could not write the key file: %w", err)
 	}
 	return []terminal.Row{{Name: "Dashboard", Text: "Copy the file " + file + " to your own computer, and run there: " + npx + " connect FILE. Then delete both copies"}}, nil
+}
+
+// nameFor is the name of a key file. That of another VPS than the main one has its name in it, so that people can tell them
+// apart. All copies still begin like the usual one, see connectOf.
+func nameFor(name, usual string) string {
+	switch {
+	case name == usualName:
+		return usual
+	case usual == deviceKey:
+		return name + ".conf"
+	}
+	return strings.TrimSuffix(usual, ".conf") + "-" + name + ".conf"
 }
 
 func errorText(err error) string {
@@ -909,16 +1021,16 @@ func (h host) ownerOrRoot(ctx context.Context) (person, error) {
 
 // giveKey writes the key into the home folder. Its owner could have put a link there, and an os.Root does not leave the
 // folder. A file that is there may be the only key of another VPS.
-func giveKey(p person, key []byte) (path string, err error) {
+func giveKey(p person, key []byte, wanted string) (path string, err error) {
 	root, err := os.OpenRoot(p.home)
 	if err != nil {
 		return "", err
 	}
 	defer root.Close()
 	for n := 1; ; n++ {
-		name := keyCopy + ".conf"
+		name := wanted
 		if n > 1 {
-			name = fmt.Sprintf("%s-%d.conf", keyCopy, n)
+			name = fmt.Sprintf("%s-%d.conf", strings.TrimSuffix(wanted, ".conf"), n)
 		}
 		file, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if errors.Is(err, fs.ErrExist) {
@@ -948,8 +1060,9 @@ func readPlain(root *os.Root, name string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(file, 64<<10))
 }
 
-// connectAs runs VPS Connect with the rights of a person and not those of root. With a key, that is its last argument.
-func (h host) connectAs(ctx context.Context, p person, key []byte, args ...string) (said string, code int, err error) {
+// connectAs runs VPS Connect with the rights of a person and not those of root. With a key, that is its last argument, in a
+// file with this name.
+func (h host) connectAs(ctx context.Context, p person, key []byte, name string, args ...string) (said string, code int, err error) {
 	raw, err := h.ownFile("vps-connect")
 	if err != nil {
 		return "", exitFailed, err
@@ -962,7 +1075,7 @@ func (h host) connectAs(ctx context.Context, p person, key []byte, args ...strin
 	program := filepath.Join(dir, "vps-connect")
 	err = errors.Join(os.WriteFile(program, raw, 0o755), os.Chmod(program, 0o755))
 	if key != nil {
-		file := filepath.Join(dir, deviceKey)
+		file := filepath.Join(dir, name)
 		err = errors.Join(err, os.WriteFile(file, key, 0o600), os.Chown(file, p.uid, p.gid))
 		args = append(args, file)
 	}
@@ -998,7 +1111,7 @@ func (h host) connect(ctx context.Context, keyFile string) (isDone bool, err err
 	steps := h.screen.Steps(connecting)
 	defer steps.End()
 	return true, steps.Run(connecting, func(*terminal.Step) error {
-		said, code, err := h.connectAs(ctx, *owner, key, "connect")
+		said, code, err := h.connectAs(ctx, *owner, key, deviceKey, "connect", "--keep-newer")
 		if err == nil && code != exitDone {
 			err = errors.New(lastLines(said, 5))
 		}
@@ -1034,6 +1147,9 @@ func (h host) update(ctx context.Context) error {
 	steps := h.screen.Steps(updating)
 	defer steps.End()
 	err = steps.Run(updating, func(step *terminal.Step) error {
+		if !exists(h.settingsOf(usualName)) { // only others are left, and those run with these programs too
+			return errors.Join(h.system.prepare(ctx), h.placeProgram("vps-agent"), h.placeProgram("vps-setup"))
+		}
 		now, err := h.supervisor(usualName).Now(ctx)
 		isOn := err == nil && now.State == vm.Running // nobody can connect to one that is off
 		if err := h.replacePrograms(ctx, step.Detail, isOn); err != nil {
@@ -1044,7 +1160,7 @@ func (h host) update(ctx context.Context) error {
 			return err
 		}
 		step.Detail("Updating VPS Connect")
-		if said, code, err := h.connectAs(ctx, *owner, nil, "connect"); err != nil || code != exitDone {
+		if said, code, err := h.connectAs(ctx, *owner, nil, "", "connect"); err != nil || code != exitDone {
 			step.Warn("Could not update VPS Connect: " + cmp.Or(errorText(err), lastLines(said, 5)))
 		}
 		return nil

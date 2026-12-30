@@ -77,11 +77,22 @@ func (h host) tracesOf(v vps) [][]trace {
 		},
 		remove: func(ctx context.Context, _ *terminal.Step) error { return h.removeVPS(ctx, v.Name) },
 	}
-	if !v.IsMain {
-		return [][]trace{{itself}}
+	// The last part has what the next try needs, after one that failed. The programs of this computer are for the main one, and
+	// it needs them for as long as it is there.
+	h.keepsPorts = h.portsBut(v.Name)
+	last := []trace{h.system.firewallTrace(h), h.recordTrace(v.Name)}
+	if v.IsMain {
+		last = append([]trace{h.system.agentTrace(h)}, last...)
 	}
-	// The programs of this computer are for this one, and it needs them for as long as it is there.
-	return [][]trace{{itself}, {h.connectTrace(&v)}, {h.system.agentTrace(h), h.system.firewallTrace(h)}}
+	return [][]trace{{itself}, {h.connectTrace(&v)}, last}
+}
+
+func (h host) recordTrace(name string) trace {
+	return trace{
+		name:   "Its public key",
+		found:  func(context.Context) ([]finding, error) { return findAll(h.record(name)) },
+		remove: func(context.Context, *terminal.Step) error { return removeFile(h.record(name)) },
+	}
 }
 
 func (h host) questions(ctx context.Context, isQuiet bool) ([]trace, []terminal.Row, error) {
@@ -137,6 +148,14 @@ func (h host) removeVPSs(ctx context.Context, step *terminal.Step) error {
 func (h host) removeVPS(ctx context.Context, name string) error {
 	if err := h.system.killVPS(ctx, name); err != nil {
 		return err
+	}
+	if h.unfinished() == name { // what create would have deleted. The seed has keys of this VPS
+		left, _ := filepath.Glob(filepath.Join(h.data, "seed-*"))
+		for _, path := range append(left, filepath.Join(h.data, imageFile)) {
+			if err := os.RemoveAll(path); err != nil {
+				return err
+			}
+		}
 	}
 	return cmp.Or(removeFolder(h.folder(name)), os.RemoveAll(h.key(name, "")), removeFile(h.settingsOf(name)))
 }
@@ -269,9 +288,11 @@ type connectPart struct {
 // connectTrace is about everybody who uses this computer. With a VPS, it is only about the keys for that one: a person can
 // also have keys for others, and such a file may be the only copy.
 func (h host) connectTrace(only *vps) trace {
-	ofVPS := h.clientsOf(usualName)
+	var ofVPS []tunnel.Client
 	if only != nil {
 		ofVPS = h.clientsOf(only.Name)
+	} else {
+		ofVPS = h.allClients()
 	}
 	parts := func(ctx context.Context) (list []connectPart, err error) {
 		people, err := h.system.people(ctx)
@@ -304,7 +325,7 @@ func (h host) connectTrace(only *vps) trace {
 				}
 				step.Detail("Removing it for " + c.person.name)
 				// Only with the rights of that person: every folder on the way is theirs, and could be a link.
-				if said, code, e := h.connectAs(ctx, c.person, nil, "disconnect"); e != nil || code != exitGone {
+				if said, code, e := h.connectAs(ctx, c.person, nil, "", "disconnect"); e != nil || code != exitGone {
 					err = errors.Join(err, fmt.Errorf("Could not remove it for %s: %s", c.person.name, cmp.Or(errorText(e), lastLines(said, 5))))
 				}
 			}
@@ -345,6 +366,12 @@ func (h host) connectOf(p person, ofVPS []tunnel.Client, isAll bool) (c connectP
 			c.files = append(c.files, file.text)
 		}
 	case len(others) < len(keys):
+		current := currentIn(root, rel)
+		for _, k := range keys {
+			if k.isFor(ofVPS) && k.name != current { // without that one, VPS Connect would not start any more
+				c.copies = append(c.copies, filepath.Join(folder, k.name))
+			}
+		}
 		c.stays = append(c.stays, finding{text: folder, stays: "It has keys of other VPSs too, so it stays. To remove it: " + npx + " disconnect"})
 	case len(ofVPS) == 0:
 		c.stays = append(c.stays, finding{text: folder, stays: "Nothing says for which VPS its keys are, so it stays. To remove it: " + npx + " disconnect"})
@@ -377,9 +404,25 @@ func keysIn(root *os.Root, folder, begin string) (keys []keyFile) {
 	return keys
 }
 
+// allClients are those of every VPS that is here, or of which only the record is left.
+func (h host) allClients() (all []tunnel.Client) {
+	names, _ := h.names()
+	records, _ := filepath.Glob(h.record("*"))
+	for _, file := range records {
+		names = append(names, strings.TrimSuffix(filepath.Base(file), ".pub"))
+	}
+	for _, name := range append(names, usualName) {
+		all = append(all, h.clientsOf(name)...)
+	}
+	return all
+}
+
 // clientsOf are the keys that this computer has for a VPS. Each VPS has another public key.
 func (h host) clientsOf(name string) (ofVPS []tunnel.Client) {
-	files := []string{h.key(name, agentKey)}
+	if client, isThere := h.recordedKey(name); isThere {
+		ofVPS = append(ofVPS, client)
+	}
+	files := []string{h.key(name, agentKey), h.key(name, deviceKey)}
 	if name == usualName { // the agent is only for this one
 		files = append(files, filepath.Join(h.settings, agentKey))
 	}

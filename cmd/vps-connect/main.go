@@ -136,6 +136,10 @@ func run(ctx context.Context, screen *terminal.Screen, args []string) (code int,
 // takes the key, and this file gets its number. The name is also in cmd/vps-setup.
 const staysFile = "newer-version-stays"
 
+// nameFile is next to this program when setup has started it with a key. It says how to call that, so that the keys of several
+// VPSs do not have the same name. The name is also in cmd/vps-setup.
+const nameFile = "key-name"
+
 // doubleClick is also how setup starts this program, with the key of this computer next to it.
 func doubleClick(ctx context.Context, screen *terminal.Screen) error {
 	self, err := os.Executable()
@@ -150,7 +154,8 @@ func doubleClick(ctx context.Context, screen *terminal.Screen) error {
 	if _, err := os.Stat(key); errors.Is(err, os.ErrNotExist) {
 		return reinstall(ctx, screen, newer)
 	}
-	return installAndOpen(ctx, screen, key, firstKey, newer)
+	name, _ := os.ReadFile(filepath.Join(filepath.Dir(self), nameFile))
+	return installAndOpen(ctx, screen, key, cmp.Or(string(name), firstKey), newer)
 }
 
 func exists(path string) bool { _, err := os.Stat(path); return err == nil }

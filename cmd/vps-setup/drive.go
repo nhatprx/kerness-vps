@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	leastDisk = 60 // GB, for the VPS
+	leastDisk        = 60                  // GB of free space, for the main VPS
+	leastDiskAnother = anotherDisk * 5 / 4 // the same for any other: it gets up to 80% of it, see machine
 	// leastSystemDisk is what Windows' own drive needs for downloads, also when the VPS is on another one.
 	leastSystemDisk = 5
 )
@@ -47,17 +48,21 @@ func (in installer) chooseDrive(all []drive, p plan) (drive, error) {
 			return drive{}, fmt.Errorf("The drive %s: needs at least %d GB of free space for the downloads", d.Letter, leastSystemDisk)
 		}
 	}
+	least, gets := leastDisk, "up to 80% of the free space"
+	if !p.isMain() {
+		least, gets = leastDiskAnother, fmt.Sprintf("up to %d GB", anotherDisk)
+	}
 	var fit []drive
 	for _, d := range all {
-		if d.Free >= leastDisk*gigabyte {
-			fit = append(fit, d)
+		if d.Free < int64(least)*gigabyte {
+			continue
 		}
-		if d.Letter == p.Drive && d.Free >= leastDisk*gigabyte {
+		if fit = append(fit, d); d.Letter == p.Drive {
 			return d, nil
 		}
 	}
 	if len(fit) == 0 {
-		return drive{}, fmt.Errorf("No drive in this PC has %d GB of free space. USB drives do not count, because the VPS would stop without them", leastDisk)
+		return drive{}, fmt.Errorf("No drive in this PC has %d GB of free space. USB drives do not count, because the VPS would stop without them", least)
 	}
 	// Databases are slow on a hard disk. Otherwise the one with the most room is best.
 	slices.SortStableFunc(fit, func(a, b drive) int {
@@ -67,7 +72,7 @@ func (in installer) chooseDrive(all []drive, p plan) (drive, error) {
 		in.screen.Say("Drive for the VPS", fmt.Sprintf("%s:  %s. It is the only one with enough space.", fit[0].Letter, fit[0]))
 		return fit[0], nil
 	}
-	in.screen.Say("Where should the VPS live?", "It gets up to 80% of the free space, and only takes what it uses. An SSD is much faster. Use the arrows, then Enter.")
+	in.screen.Say("Where should the VPS live?", "It gets "+gets+", and only takes what it uses. An SSD is much faster. Use the arrows, then Enter.")
 	var options []terminal.Option
 	for _, d := range fit {
 		options = append(options, terminal.Option{Name: strings.TrimSpace(d.Letter + ":  " + d.Label), Detail: d.String()})

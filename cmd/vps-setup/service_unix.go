@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -59,15 +60,22 @@ func (h host) installPrograms(ctx context.Context) error {
 	if err := h.isComplete(); err != nil {
 		return err
 	}
+	if !exists(h.settingsOf(usualName)) {
+		return errNone // without the agent nobody asks for this
+	}
 	return h.replacePrograms(ctx, func(string) {}, true)
 }
 
-// isComplete is an error when there is no installation that got to its end.
+// isComplete is an error when there is no installation that got to its end. Another VPS that is only half there does not
+// count: the programs are complete without it.
 func (h host) isComplete() error {
+	names, err := h.names()
 	switch {
-	case h.isUnfinished():
+	case err != nil:
+		return err
+	case h.unfinished() == usualName:
 		return errors.New("The installation did not get to its end. The command add goes on with it")
-	case !exists(h.settingsOf(usualName)):
+	case !slices.ContainsFunc(names, func(name string) bool { return exists(h.settingsOf(name)) }):
 		return errors.New("There is no VPS on this computer, so there is nothing to update. The command add makes one")
 	}
 	return nil
@@ -79,6 +87,9 @@ func (h host) replacePrograms(ctx context.Context, detail func(string), mustConn
 		return err
 	}
 	if err := h.placeProgram("vps-agent"); err != nil {
+		return err
+	}
+	if err := h.recordKeyOfAgent(); err != nil {
 		return err
 	}
 	detail("Restarting VPS Agent")

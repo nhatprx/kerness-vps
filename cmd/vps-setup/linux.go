@@ -819,6 +819,9 @@ func (l linux) firewallTrace(h host) trace {
 		}
 		for _, rule := range before.Firewall {
 			program, port, _ := strings.Cut(rule, " ")
+			if slices.ContainsFunc(h.keepsPorts, func(keeps uint16) bool { return port == fmt.Sprintf("%d/udp", keeps) }) {
+				continue
+			}
 			switch program {
 			case "ufw":
 				said, e := l.run(ctx, "ufw", "show", "added")

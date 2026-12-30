@@ -152,7 +152,8 @@ func installerIn(t *testing.T, dir string) installer {
 		profileGoes: func() (bool, error) { return false, nil },
 		connectTo:   func(context.Context, string) (connection, error) { return connection{noDashboard{}, func() {}}, nil },
 		openProgram: func(string) error { return errors.New("not expected") },
-		restart:     func() error { return errors.New("not expected") },
+		openConnect: openConnect, follow: follow,
+		restart: func() error { return errors.New("not expected") },
 
 		agentProgram:    func(string) (string, error) { return "", errors.New("not expected") },
 		restartAgent:    func(context.Context) error { return errors.New("not expected") },

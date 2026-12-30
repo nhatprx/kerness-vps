@@ -208,7 +208,7 @@ func TestThePlanOutlivesTheRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, in.pc.self, "this program")
-	wantError(t, in.run(t.Context(), false), "broken")
+	wantError(t, in.run(t.Context(), usualName, false), "broken")
 	if got := actions(requests()); got != "facts drives machines enable resume" {
 		t.Errorf("did %s", got)
 	}
@@ -234,7 +234,7 @@ func TestThePlanOutlivesTheRestart(t *testing.T) {
 	in, requests = onPC(t, "", answers)
 	write(t, in.pc.self, "this program")
 	in.dir = dir
-	wantError(t, in.run(t.Context(), true), "broken")
+	wantError(t, in.run(t.Context(), usualName, true), "broken")
 	if got := actions(requests()); got != "facts drives enable resume" {
 		t.Errorf("did %s", got)
 	}
@@ -242,7 +242,7 @@ func TestThePlanOutlivesTheRestart(t *testing.T) {
 	// The VPS is there: somebody opened setup twice.
 	in, requests = onPC(t, "", map[string]string{"facts": goodPC, "exists": `{"result":true}`})
 	in.dir = dir
-	wantError(t, in.run(t.Context(), true), "has a VPS already")
+	wantError(t, in.run(t.Context(), usualName, true), "has a VPS already")
 	if got := actions(requests()); got != "facts ready forget exists" {
 		t.Errorf("did %s", got)
 	}
@@ -253,7 +253,7 @@ func TestThePlanOutlivesTheRestart(t *testing.T) {
 
 func TestNothingBeginsOnTheWrongPC(t *testing.T) {
 	in, requests := onPC(t, "", map[string]string{"facts": strings.Replace(goodPC, `"cables":1`, `"cables":0`, 1), "drives": `{"result":[]}`, "exists": `{"result":false}`})
-	wantError(t, in.run(t.Context(), false), "network cable")
+	wantError(t, in.run(t.Context(), usualName, false), "network cable")
 	if got := actions(requests()); strings.Contains(got, "create") || strings.Contains(got, "enable") {
 		t.Errorf("did %s", got)
 	}
@@ -271,7 +271,7 @@ func TestNothingBeginsOnTheWrongPC(t *testing.T) {
 	}
 	// The task at sign-in goes even when Hyper-V does not work, or it would come back every time.
 	in, requests = onPC(t, "", map[string]string{"facts": goodPC, "ready": broken})
-	wantError(t, in.run(t.Context(), false), "broken")
+	wantError(t, in.run(t.Context(), usualName, false), "broken")
 	if got := actions(requests()); got != "facts ready forget" {
 		t.Errorf("did %s", got)
 	}

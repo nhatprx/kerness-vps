@@ -28,7 +28,7 @@ func TestAddressIsTheOneThatTheVPSHasNow(t *testing.T) {
 		{"it says nothing", "192.0.2.7", "", "192.0.2.7"},
 	} {
 		p := plan{Name: fmt.Sprintf("address-%d-%d", os.Getpid(), i)}
-		in := installer{screen: screen(t, ""), dir: t.TempDir()}
+		in := installer{screen: screen(t, ""), dir: t.TempDir(), pc: pc{follow: follow}}
 		file := in.key(p, addressFile)
 		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 			t.Fatal(err)

@@ -73,8 +73,8 @@ func everything(p person) (connect, error) { return connect{goes: []string{p.roa
 // keysFor finds what VPS Connect has for this VPS. A person can also have keys for VPSs on other computers, and such a file
 // may be the only copy. Each VPS has another public key, and the agent and an unfinished installation know the one of v.
 func (in installer) keysFor(v vps) func(person) (connect, error) {
-	ofVPS := in.clientsOf(v)
-	return func(p person) (connect, error) { return p.connectFor(ofVPS) }
+	ofVPS, ofOthers := in.clientsOf(v), in.recordedKeys(filepath.Base(v.Folder))
+	return func(p person) (connect, error) { return p.connectFor(ofVPS, ofOthers) }
 }
 
 // clientsOf returns nothing when it is not certain that a key is for v: with the wrong one, another VPS would be asked to
@@ -97,6 +97,9 @@ func (in installer) clientsOf(v vps) (ofVPS []tunnel.Client) {
 	} else if v.IsMain { // the agent is only for this one
 		read(filepath.Join(in.agentDir(), agentKey))
 	}
+	if client, isThere := in.recordedKey(filepath.Base(v.Folder)); isThere && len(ofVPS) == 0 {
+		ofVPS = append(ofVPS, client)
+	}
 	return ofVPS
 }
 
@@ -115,7 +118,8 @@ func currentIn(root *os.Root, folder string) string {
 	return filepath.Base(strings.TrimSpace(string(raw)))
 }
 
-func (p person) connectFor(ofVPS []tunnel.Client) (c connect, err error) {
+// connectFor says nothing about the keys of the other VPSs on this PC, which of course stay.
+func (p person) connectFor(ofVPS, ofOthers []tunnel.Client) (c connect, err error) {
 	info, err := os.Lstat(p.roaming)
 	if errors.Is(err, fs.ErrNotExist) {
 		return c, nil
@@ -136,17 +140,23 @@ func (p person) connectFor(ofVPS []tunnel.Client) (c connect, err error) {
 	if err != nil {
 		return c, inRoot(err, p.roaming)
 	}
-	var ours, stays []string
+	isFor := func(key tunnel.Client, these []tunnel.Client) bool {
+		return slices.ContainsFunc(these, func(one tunnel.Client) bool { return one.ServerKey == key.ServerKey })
+	}
+	var ours, stays, others []string
 	for _, entry := range entries {
 		if !strings.EqualFold(filepath.Ext(entry.Name()), ".conf") {
 			continue
 		}
 		raw, _ := root.ReadFile(filepath.Join(rel, entry.Name()))
 		key, err := tunnel.ParseClient(string(raw))
-		if err == nil && slices.ContainsFunc(ofVPS, func(one tunnel.Client) bool { return one.ServerKey == key.ServerKey }) {
+		if err == nil && isFor(key, ofVPS) {
 			ours = append(ours, entry.Name())
-		} else {
-			stays = append(stays, entry.Name())
+			continue
+		}
+		stays = append(stays, entry.Name())
+		if err == nil && isFor(key, ofOthers) {
+			others = append(others, entry.Name())
 		}
 	}
 	if len(stays) == 0 {
@@ -165,6 +175,7 @@ func (p person) connectFor(ofVPS []tunnel.Client) (c connect, err error) {
 		key := strings.TrimSuffix(entry.Name(), tunnel.AddressesFile("")) // or something else
 		path := filepath.Join(p.roaming, entry.Name())
 		switch {
+		case contains(others, entry.Name()):
 		case contains(stays, entry.Name()):
 			c.stays = append(c.stays, finding{text: path, stays: why})
 		case contains(ours, key), !c.isInUse && !contains(stays, key): // without a key, the program goes too

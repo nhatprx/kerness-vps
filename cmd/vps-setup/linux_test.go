@@ -25,6 +25,7 @@ import (
 
 	"vps-control/internal/agent"
 	vm "vps-control/internal/machine"
+	"vps-control/internal/setup"
 	"vps-control/internal/tunnel"
 )
 
@@ -44,7 +45,7 @@ type pretend struct {
 	needed  bool     // another program needs QEMU by now
 	console string
 	status  vm.Status
-	server  *http.Server
+	servers map[string]*http.Server // one for each VPS
 }
 
 var errCut = errors.New("the power is gone")
@@ -79,7 +80,7 @@ func newPretend(t *testing.T, exchanges ...exchange) (p *pretend, shown func() s
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
 	s, shown := talk(t, exchanges...)
-	p = &pretend{T: t, root: root, home: "/home/me", console: "@@vps step Downloading Docker\n@@vps ready 10.213.76.2\n", status: vm.Status{State: vm.Running, CPU: 1, MemoryGB: 4}}
+	p = &pretend{T: t, root: root, home: "/home/me", console: "@@vps step Downloading Docker\n@@vps ready 10.213.76.2\n", status: vm.Status{State: vm.Running, CPU: 1, MemoryGB: 4}, servers: map[string]*http.Server{}}
 	home := filepath.Join(root, p.home)
 	for _, folder := range []string{"proc/sys/kernel", "run/systemd/system", "dev", "usr/bin", "usr/sbin", "usr/local", "var/lib/dpkg/info", "etc/systemd/system/multi-user.target.wants", "var/lib", home[len(root):]} {
 		if err := os.MkdirAll(filepath.Join(root, folder), 0o700); err != nil {
@@ -217,9 +218,9 @@ func (p *pretend) run(_ context.Context, program string, args ...string) (string
 	case words == "ufw show added":
 		return p.read("etc/ufw"), nil
 	case strings.HasPrefix(words, "ufw allow"):
-		p.change("etc/ufw", func(s string) string { return s + "ufw allow 51820/udp comment 'VPS Control'\n" })
+		p.change("etc/ufw", func(s string) string { return s + "ufw allow " + args[1] + " comment 'VPS Control'\n" })
 	case strings.HasPrefix(words, "ufw delete"):
-		p.change("etc/ufw", without("ufw allow 51820/udp"))
+		p.change("etc/ufw", without("ufw allow "+last))
 	case strings.HasPrefix(words, "systemctl show --property=InvocationID"):
 		return "abc\n", nil
 	case strings.HasPrefix(words, "systemctl show --property=LoadState"):
@@ -229,8 +230,8 @@ func (p *pretend) run(_ context.Context, program string, args ...string) (string
 		return "not-found\n", nil
 	case strings.HasPrefix(words, "systemctl list-units"):
 		awake := slices.Clone(p.awake)
-		if p.server != nil {
-			awake = append(awake, machineService(usualName))
+		for name := range p.servers {
+			awake = append(awake, machineService(name))
 		}
 		if p.has("var/run-agent") {
 			awake = append(awake, agentService)
@@ -253,8 +254,8 @@ func (p *pretend) run(_ context.Context, program string, args ...string) (string
 				write(p.T, filepath.Join(p.root, wants, unit), "")
 			}
 		}
-		if last == machineService(usualName) {
-			return "", p.turnOn()
+		if name, isMachine := machineOf(last); isMachine {
+			return "", p.turnOn(name)
 		}
 	case strings.HasPrefix(words, "systemctl disable"):
 		_ = os.Remove(filepath.Join(p.root, wants, last))
@@ -264,10 +265,17 @@ func (p *pretend) run(_ context.Context, program string, args ...string) (string
 		}
 	case strings.HasPrefix(words, "systemctl stop") && last == agentService:
 		_ = os.Remove(filepath.Join(p.root, "var/run-agent"))
-	case strings.HasPrefix(words, "systemctl stop") && last == machineService(usualName):
-		p.turnOff()
+	case strings.HasPrefix(words, "systemctl stop"):
+		if name, isMachine := machineOf(last); isMachine {
+			p.turnOffOne(name)
+		}
 	}
 	return "", nil
+}
+
+func machineOf(service string) (name string, isMachine bool) {
+	name, isMachine = strings.CutPrefix(strings.TrimSuffix(service, ".service"), "vps-machine@")
+	return name, isMachine
 }
 
 // How the power can go while the packages change.
@@ -291,11 +299,11 @@ func (p *pretend) changePackages(words string) {
 const qemuHere = "usr/bin/qemu-system-x86_64"
 
 // turnOn is the supervisor with a VPS that is ready at once.
-func (p *pretend) turnOn() error {
-	if p.server != nil {
+func (p *pretend) turnOn(name string) error {
+	if p.servers[name] != nil {
 		return nil
 	}
-	folder := filepath.Join(p.root, socketFolder, usualName)
+	folder := filepath.Join(p.root, socketFolder, name)
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return err
 	}
@@ -304,14 +312,15 @@ func (p *pretend) turnOn() error {
 	if err := errors.Join(err1, err2); err != nil {
 		return err
 	}
-	p.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			p.did = append(p.did, r.URL.Path)
 		}
 		_ = json.NewEncoder(w).Encode(p.status)
 	})}
-	go p.server.Serve(control)
-	p.server.RegisterOnShutdown(func() { console.Close() })
+	p.servers[name] = server
+	go server.Serve(control)
+	server.RegisterOnShutdown(func() { console.Close() })
 	go func() {
 		for {
 			conn, err := console.Accept()
@@ -330,10 +339,16 @@ func (p *pretend) turnOn() error {
 }
 
 func (p *pretend) turnOff() {
-	if p.server != nil {
-		_ = p.server.Shutdown(context.Background())
-		p.server = nil
-		_ = os.RemoveAll(filepath.Join(p.root, socketFolder, usualName)) // systemd leaves the folder above
+	for name := range p.servers {
+		p.turnOffOne(name)
+	}
+}
+
+func (p *pretend) turnOffOne(name string) {
+	if server := p.servers[name]; server != nil {
+		_ = server.Shutdown(context.Background())
+		delete(p.servers, name)
+		_ = os.RemoveAll(filepath.Join(p.root, socketFolder, name)) // systemd leaves the folder above
 	}
 }
 
@@ -349,7 +364,7 @@ func (p *pretend) tree() string {
 			return err
 		}
 		fmt.Fprintf(&all, "%s %s", strings.TrimPrefix(path, p.root), info.Mode())
-		if info.Mode().IsRegular() {
+		if info.Mode().IsRegular() && info.Size() < 1<<20 { // a disk has gigabytes of nothing
 			raw, _ := os.ReadFile(path)
 			fmt.Fprintf(&all, " %q", raw)
 		}
@@ -499,7 +514,7 @@ func testCutOff(t *testing.T, how string, isResumed bool) {
 			if err := p.do(exitDone, "resume"); err != nil {
 				t.Fatalf("%d: %v\n%s", at, err, shown())
 			}
-			if p.isUnfinished() {
+			if p.unfinished() != "" {
 				t.Errorf("%d: it is still not done", at)
 			}
 			if p.isHalf {
@@ -582,7 +597,7 @@ func TestLinuxTraces(t *testing.T) {
 		"group":   func(p *pretend) { p.change("etc/group", func(s string) string { return s + "vps-agent:x:9:\n" }) },
 		"firewall": func(p *pretend) {
 			write(t, p.computerFile(), `{"packages":[],"firewall":["ufw 51820/udp"]}`)
-			_, _ = p.run(t.Context(), "ufw", "allow")
+			_, _ = p.run(t.Context(), "ufw", "allow", "51820/udp")
 		},
 		"VPS that runs":    func(p *pretend) { p.awake = []string{"vps-machine@web.service"} },
 		"agent that runs":  func(p *pretend) { p.awake = []string{agentService, "vps-awake.service"} },
@@ -672,7 +687,7 @@ func TestLinuxDelete(t *testing.T) {
 	if p.has("home/me/vps-key.conf") || p.has("home/me/vps-key.conf.addresses") || !exists(other) || exists(p.folder(usualName)) || exists(p.settingsOf(usualName)) || p.has("var/run-agent") || p.read("etc/ufw") != "" {
 		t.Error(p.tree())
 	}
-	if p.isUnfinished() || !p.has(qemuHere) {
+	if p.unfinished() != "" || !p.has(qemuHere) {
 		t.Error("the programs were to stay")
 	}
 	wantError(t, p.do(exitFailed, "delete"), "no VPS on this computer")
@@ -701,7 +716,7 @@ func TestLinuxChecks(t *testing.T) {
 		p, _ := newPretend(t)
 		tc.how(p)
 		if name == "no room" {
-			if f, _ := p.look(t.Context(), tunnel.Port); f.memoryGB >= leastMemory && f.freeGB >= leastDisk {
+			if f, _ := p.look(t.Context(), plan{Server: setup.Server{Port: tunnel.Port}, vps: usualName}); f.memoryGB >= leastMemory && f.freeGB >= leastDisk {
 				continue
 			}
 		}
@@ -726,7 +741,7 @@ func TestLinuxInstallFails(t *testing.T) {
 	p, _ := newPretend(t, exchange{"", answers})
 	p.console = "@@vps step Downloading\n@@vps log no network\n@@vps failed\n"
 	wantError(t, p.do(exitFailed, "add"), "no network")
-	if !p.isUnfinished() || !p.has("var/lib/vps-host/vps/seed.iso") {
+	if p.unfinished() == "" || !p.has("var/lib/vps-host/vps/seed.iso") {
 		t.Error("it cannot go on")
 	}
 	wantError(t, p.do(exitFailed, "update"), "did not get to its end")
@@ -739,7 +754,7 @@ func TestLinuxInstallFails(t *testing.T) {
 	// QEMU does not start, so the console stays silent.
 	p, _ = newPretend(t, exchange{"", answers})
 	p.status = vm.Status{State: vm.Starting, Error: "no KVM"}
-	if err := p.turnOn(); err != nil {
+	if err := p.turnOn(usualName); err != nil {
 		t.Fatal(err)
 	}
 	listener := filepath.Join(p.root, socketFolder, usualName, "console.sock")
@@ -862,11 +877,11 @@ func TestLinuxKeyCopy(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(home, "vps-key.conf")); err != nil {
 		t.Fatal(err)
 	}
-	path, err := giveKey(me, []byte("key"))
+	path, err := giveKey(me, []byte("key"), "vps-key.conf")
 	if err != nil || filepath.Base(path) != "vps-key-2.conf" {
 		t.Fatal(path, err)
 	}
-	if again, err := giveKey(me, []byte("key")); err != nil || again != path {
+	if again, err := giveKey(me, []byte("key"), "vps-key.conf"); err != nil || again != path {
 		t.Error("a second try makes a second file", again, err)
 	}
 	if raw, _ := os.ReadFile(outside); string(raw) != "x" {

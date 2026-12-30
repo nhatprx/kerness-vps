@@ -48,7 +48,7 @@ func TestAnOlderVersionDoesNotReplaceANewerOne(t *testing.T) {
 	// What somebody typed for add also counts for going on with it.
 	for args, did := range map[string]string{"add": "", "add --older": "resume"} {
 		thisIs(t, "1.9.0")
-		c := &computerOf{version: "1.10.0", isHalf: true}
+		c := &computerOf{version: "1.10.0", half: usualName}
 		s, _ := talk(t, exchange{unfinished, "1\n"})
 		_, err := appOn(c, s).run(t.Context(), strings.Fields(args))
 		if got := strings.Join(c.did, "|"); got != did || (err == nil) != (did != "") {

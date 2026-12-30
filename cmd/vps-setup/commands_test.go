@@ -74,7 +74,9 @@ func TestParse(t *testing.T) {
 
 func TestNames(t *testing.T) {
 	for name, isFine := range map[string]bool{"vps": true, "web-1": true, "2": true, strings.Repeat("a", 32): true, "": false, "VPS": false, "..": false, `a\b`: false, "-a": false, "a-": false,
-		strings.Repeat("a", 33): false, "keys-vps": false, "drive-vps": false, "agent-pool": false, "seed-1": false, "agent": true} {
+		strings.Repeat("a", 33): false, "keys-vps": false, "drive-vps": false, "agent-pool": false, "seed-1": false,
+		"update": false, "origin": false, "agent": false, "computer": false, "device": false, "windows": false, "localhost": false, "con": false, "nul": false, "prn": false, "aux": false, "com1": false, "lpt9": false,
+		"console": true, "com10": true, "updates": true, "keys": true, "windows-2": true} {
 		if err := checkName(name); (err == nil) != isFine {
 			t.Errorf("%q: %v", name, err)
 		}
@@ -115,7 +117,9 @@ type computerOf struct {
 	obstacle error
 	version  string
 	isNew    bool
-	isHalf   bool // an installation did not get to its end
+	half     string            // its installation did not get to its end
+	keys     map[string]string // the key file for each VPS
+	current  string            // the VPS that VPS Connect uses
 	work     []trace
 	problem  error // of the questions about settings
 }
@@ -142,7 +146,7 @@ func (guestless) elsewhere() []terminal.Row {
 }
 
 func (c *computerOf) isHere() bool                        { return !c.isNew }
-func (c *computerOf) isUnfinished() bool                  { return c.isHalf }
+func (c *computerOf) unfinished() string                  { return c.half }
 func (c *computerOf) list(context.Context) ([]vps, error) { return c.vpss, c.listErr }
 func (c *computerOf) resume(context.Context) error        { c.did = append(c.did, "resume"); return nil }
 func (c *computerOf) installed(context.Context) string    { return c.version }
@@ -154,8 +158,18 @@ func (c *computerOf) runService(_ context.Context, now bool) error {
 	c.did = append(c.did, fmt.Sprintf("service %v", now))
 	return nil
 }
-func (c *computerOf) add(context.Context, options) error { c.did = append(c.did, "add"); return nil }
-func (c *computerOf) update(context.Context) error       { return errors.New("no network") }
+func (c *computerOf) add(_ context.Context, o options) error {
+	c.did = append(c.did, strings.TrimSuffix("add "+o.name, " "+usualName))
+	return nil
+}
+func (c *computerOf) keyOf(_ context.Context, name string) (string, bool, error) {
+	file, isThere := c.keys[name]
+	if !isThere {
+		return "", false, notKnown(name)
+	}
+	return file, c.current == name, nil
+}
+func (c *computerOf) update(context.Context) error { return errors.New("no network") }
 func (c *computerOf) start(_ context.Context, v vps) error {
 	c.did = append(c.did, "start "+v.ID)
 	return nil
@@ -499,17 +513,148 @@ func TestConnect(t *testing.T) {
 	}
 }
 
-func TestAddOnlyMakesTheFirstOneYet(t *testing.T) {
-	c := &computerOf{}
-	s, _ := talk(t)
-	a := appOn(c, s)
-	for args, want := range map[string]int{"add": exitDone, "add vps": exitDone, "add web": exitFailed, "add keys-a": exitWrongUse} {
-		if code, _ := a.run(t.Context(), strings.Fields(args)); code != want {
-			t.Errorf("%s: %d", args, code)
+func TestAdd(t *testing.T) {
+	const v1, v2 = "1.9.0", "1.10.0"
+	main := vps{Name: usualName, ID: "1", Folder: filepath.Join("x", usualName), IsMain: true}
+	web := vps{Name: "web", ID: "2", Folder: filepath.Join("x", "web")}
+	renamed := vps{Name: "my shop", ID: "3", Folder: filepath.Join("x", "shop")}
+	left := vps{Name: "web", Folder: filepath.Join("x", "web")} // of a removal that was cut off
+	noMachine := main
+	noMachine.ID = ""
+	for _, tc := range []struct {
+		args      string
+		vpss      []vps
+		this, has string
+		listErr   error
+		err       string
+		did       string
+	}{
+		{args: "add", did: "add"},
+		{args: "add vps", did: "add"},
+		{args: "add web", err: "Make it with add alone"},
+		{args: "add web", vpss: []vps{noMachine}, err: "Make it with add alone"},
+		{args: "add web", vpss: []vps{main}, did: "add web"},
+		{args: "add web", vpss: []vps{main, left}, did: "add web"},
+		{args: "add web", vpss: []vps{main, web}, err: "There is a VPS called web already"},
+		{args: "add shop", vpss: []vps{main, renamed}, err: "There is a VPS called shop already"},
+		{args: "add web", vpss: []vps{main}, listErr: errors.New("no Hyper-V"), err: "no Hyper-V"},
+		{args: "add update", vpss: []vps{main}, err: "already in use for something else"},
+		// It gets the programs that are there, so it cannot bring others.
+		{args: "add web", vpss: []vps{main}, this: v2, has: v1, err: "Run update first, then add web"},
+		{args: "add web", vpss: []vps{main}, this: v1, has: v2, err: "which is older"},
+		{args: "add web --older", vpss: []vps{main}, this: v1, has: v2, err: "Run update first"},
+		{args: "add web", vpss: []vps{main}, this: v2, has: v2, did: "add web"},
+	} {
+		thisIs(t, tc.this)
+		c := &computerOf{vpss: tc.vpss, listErr: tc.listErr, version: tc.has}
+		s, _ := talk(t)
+		code, err := appOn(c, s).run(t.Context(), strings.Fields(tc.args))
+		if got := strings.Join(c.did, "|"); got != tc.did || (code == exitDone) != (tc.err == "") {
+			t.Errorf("%+v: %d, did %q", tc, code, got)
+		}
+		if tc.err != "" {
+			wantError(t, err, tc.err)
 		}
 	}
-	if strings.Join(c.did, " ") != "add add" {
-		t.Errorf("did %q", c.did)
+}
+
+func TestFitsAnother(t *testing.T) {
+	for _, tc := range []struct {
+		memoryGB, others int
+		fits             bool
+	}{{15, 1, false}, {16, 1, true}, {23, 2, false}, {24, 2, true}} {
+		if err := fitsAnother(tc.memoryGB, tc.others); (err == nil) != tc.fits {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}
+
+// open with a name changes the key of VPS Connect, and only when it has another one.
+func TestOpenAnotherVPS(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer server.Close()
+	both := map[string]string{usualName: "device.conf", "web": "web.conf"}
+	for _, tc := range []struct {
+		name    string
+		answers bool
+		did     string
+		err     string
+	}{
+		{name: "web", answers: true, did: "connect web.conf --keep-newer"},
+		{name: "WEB", answers: true, did: "connect web.conf --keep-newer"},
+		{name: "vps", answers: true},
+		{name: "vps", did: "connect device.conf --keep-newer"}, // it may only have to start again
+		{name: "shop", answers: true, err: "There is no VPS called shop"},
+	} {
+		c := &computerOf{keys: both, current: usualName}
+		s, _ := talk(t)
+		a := appOn(c, s)
+		if tc.answers {
+			a.dashboard = server.URL
+		}
+		var did []string
+		a.runConnect = func(args ...string) (int, error) { did = append(did, strings.Join(args, " ")); return exitDone, nil }
+		code, err := a.run(t.Context(), []string{"open", tc.name})
+		if strings.Join(did, "|") != tc.did || (code == exitDone) != (tc.err == "") {
+			t.Errorf("%+v: %d, %v, did %q", tc, code, err, did)
+		}
+		if tc.err != "" {
+			wantError(t, err, tc.err)
+		}
+	}
+}
+
+// Without this, whoever deletes the VPS that he has open would lose the connection to the main one too.
+func TestDeleteGoesBackToAnotherVPS(t *testing.T) {
+	main := vps{Name: usualName, ID: "1", Folder: filepath.Join("x", usualName), IsMain: true}
+	web, shop := vps{Name: "web", ID: "2", Folder: filepath.Join("x", "web")}, vps{Name: "shop", ID: "3", Folder: filepath.Join("x", "shop")}
+	keys := map[string]string{usualName: "device.conf", "web": "web.conf", "shop": "shop.conf"}
+	for _, tc := range []struct {
+		name, deletes, current string
+		vpss                   []vps
+		code                   int
+		did                    string
+	}{
+		{name: "the one that is open", deletes: "web", current: "web", vpss: []vps{shop, web, main}, did: "connect device.conf --keep-newer"},
+		{name: "it does not answer", deletes: "web", current: "web", vpss: []vps{main, web}, code: exitFailed, did: "connect device.conf --keep-newer"},
+		{name: "another one is open", deletes: "web", current: usualName, vpss: []vps{main, web}},
+		{name: "the main one", deletes: usualName, current: usualName, vpss: []vps{main, web}, did: "connect web.conf --keep-newer"},
+		{name: "the last one", deletes: "web", current: "web", vpss: []vps{web}},
+	} {
+		c := &computerOf{vpss: tc.vpss, keys: keys, current: tc.current}
+		s, shown := talk(t, exchange{agree, "delete\n"}, exchange{"last VPS", "1\n"})
+		a := appOn(c, s)
+		var did []string
+		a.runConnect = func(args ...string) (int, error) {
+			did = append(did, strings.Join(args, " "))
+			if len(c.did) > 1 {
+				t.Errorf("%s: too late, after %q", tc.name, c.did)
+			}
+			return tc.code, nil
+		}
+		if code, err := a.run(t.Context(), []string{"delete", tc.deletes}); code != exitDone || err != nil || strings.Join(did, "|") != tc.did {
+			t.Errorf("%s: %d, %v, did %q\n%s", tc.name, code, err, did, shown())
+		}
+	}
+}
+
+// What is left of a second VPS can go without the main one.
+func TestAnUnfinishedSecondVPS(t *testing.T) {
+	main := vps{Name: usualName, ID: "1", Folder: filepath.Join("x", usualName), IsMain: true}
+	web := vps{Name: "web", Folder: filepath.Join("x", "web")}
+	for _, tc := range []struct{ answer, more, did string }{
+		{"1\n", "", "resume"}, {"2\n", "delete\n", "obstacles " + web.Folder + "|web"}, {"3\n", "", ""},
+	} {
+		c := &computerOf{half: "web", vpss: []vps{main, web}, there: []string{"web", "Task", "Apps"}}
+		s, shown := talk(t, exchange{"The installation of web did not get to its end", tc.answer}, exchange{agree, tc.more})
+		if code, err := appOn(c, s).run(t.Context(), []string{"add", "shop"}); code != exitDone || err != nil || strings.Join(c.did, "|") != tc.did {
+			t.Errorf("%+v: %d, %v, did %q\n%s", tc, code, err, c.did, shown())
+		}
+	}
+	for half, want := range map[string]string{"": "", usualName: ", but the installation did not", "web": ", but the installation of web did not"} {
+		if got := unfinishedText(&computerOf{half: half}); !strings.HasPrefix(got, want) || (got == "") != (want == "") {
+			t.Errorf("%s: %q", half, got)
+		}
 	}
 }
 
@@ -532,7 +677,7 @@ func TestAnUnfinishedInstallation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			c := &computerOf{there: []string{"Task", "Apps"}, isHalf: true}
+			c := &computerOf{there: []string{"Task", "Apps"}, half: usualName}
 			if tc.args == "stop" {
 				c.vpss = []vps{{Name: "vps", ID: "1"}}
 			}
@@ -550,7 +695,7 @@ func TestAnUnfinishedInstallation(t *testing.T) {
 			}
 		})
 	}
-	c := &computerOf{isHalf: true}
+	c := &computerOf{half: usualName}
 	s, _ := talk(t, exchange{asked, "3\n"})
 	if _, isDone, err := appOn(c, s).offer(t.Context(), options{}); isDone || err != nil {
 		t.Errorf("there is no prompt after \"Nothing\": %v, %v", isDone, err)

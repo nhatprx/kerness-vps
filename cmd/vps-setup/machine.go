@@ -3,13 +3,15 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
-	"strings"
 
+	"vps-control/internal/agent"
 	"vps-control/internal/terminal"
 )
 
-// usualName is the main VPS. Its folder keeps this name, whatever somebody calls it in Hyper-V.
+// usualName is the main VPS. Its folder keeps this name, whatever somebody calls it in Hyper-V. The programs on this computer
+// are for this one: the others have no agent, and can change nothing here.
 const usualName = "vps"
 
 type vps struct {
@@ -27,7 +29,7 @@ type vps struct {
 // machine is what one operating system knows about its VPSs. The commands and their texts are the same everywhere.
 type machine interface {
 	isHere() bool       // whether add has begun its work on this computer. Works without administrator rights
-	isUnfinished() bool // it did not get to its end. Works without them too
+	unfinished() string // the VPS whose installation did not get to its end, or "". Works without them too
 	needsRights() bool
 	status() []terminal.Row // what everybody can see
 	list(context.Context) ([]vps, error)
@@ -43,6 +45,8 @@ type machine interface {
 	open(address string) error                      // in the browser, without administrator rights
 	// connect installs VPS Connect without the rights that this program has. When it does not need to, isDone is false.
 	connect(ctx context.Context, keyFile string) (isDone bool, err error)
+	// keyOf finds the key that VPS Connect of this person has for a VPS here. file is "" when nothing says which one it is.
+	keyOf(ctx context.Context, name string) (file string, isInUse bool, err error)
 
 	// reach connects to the dashboard of a VPS, or returns errNoKey. It tells atStop how to put back what it changes for
 	// that, before it does.
@@ -63,15 +67,50 @@ type machine interface {
 
 var validName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
 
+// ownNames are folders and files that setup has next to those of the VPSs: update and origin on Windows, agent and computer on
+// Linux and macOS. device is the key of the main VPS at VPS Connect, and windows the one that it takes over from setup. The
+// rest means something else to the system itself. The rule is the same everywhere, so that nobody has to know the system.
+var (
+	ownNames  = regexp.MustCompile(`^(update|origin|agent|computer|device|windows|localhost|con|prn|aux|nul|com[0-9]|lpt[0-9])$`)
+	ownStarts = regexp.MustCompile(`^(keys|drive|agent|seed)-`)
+)
+
 func checkName(name string) error {
 	if !validName.MatchString(name) {
-		return errors.New("The name can only have small letters, digits and hyphens")
+		return errors.New("The name can have up to 32 small letters, digits and hyphens, with no hyphen at either end")
 	}
-	// Setup has folders of its own next to those of the VPSs.
-	for _, own := range []string{"keys-", "drive-", "agent-", "seed-"} {
-		if strings.HasPrefix(name, own) {
-			return errors.New("The name cannot begin with " + own)
-		}
+	if start := ownStarts.FindString(name); start != "" {
+		return errors.New("The name cannot begin with " + start)
+	}
+	if ownNames.MatchString(name) {
+		return errors.New("The name " + name + " is already in use for something else. Choose another one")
+	}
+	return nil
+}
+
+// notKnown is for keyOf. The main VPS can be from a version that did not write down its key, and then the dashboard is its.
+func notKnown(name string) error {
+	if name == usualName {
+		return nil
+	}
+	return fmt.Errorf("There is no VPS called %s on this computer. The command status shows which ones there are", name)
+}
+
+func noKeyFor(name string) error {
+	return fmt.Errorf("You have no key for %s on this computer. Its dashboard makes one, on the page Devices, and the command connect takes it", name)
+}
+
+// What a VPS next to the main one gets. It is little, because the main one keeps what it has.
+const (
+	anotherCPU    = agent.LeastCPU
+	anotherMemory = agent.LeastMemoryGB
+	anotherDisk   = 40 // GB
+)
+
+// fitsAnother is about one more VPS, when there are others already. Each needs as much as the first one with its computer.
+func fitsAnother(memoryGB, others int) error {
+	if least := 8 * (others + 1); memoryGB < least {
+		return fmt.Errorf("For one more VPS, this computer needs at least %d GB of memory, and it has %d GB", least, memoryGB)
 	}
 	return nil
 }

@@ -323,3 +323,27 @@ func TestDeleteValue(t *testing.T) {
 		t.Errorf("%q, %v", names, err)
 	}
 }
+
+// Windows holds on to a program for a moment after its end, and so does a virus scanner that looks at it.
+func TestReplaceWaitsUntilWindowsLetsGo(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "program.exe")
+	if err := os.WriteFile(path, []byte("old"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	letGo := time.AfterFunc(400*time.Millisecond, func() { windows.CloseHandle(held) })
+	defer letGo.Stop()
+	if err := replace(path, []byte("new"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(path); string(raw) != "new" {
+		t.Errorf("%q, %v", raw, err)
+	}
+}

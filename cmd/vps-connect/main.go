@@ -434,7 +434,7 @@ func replace(path string, content []byte, mode os.FileMode) error {
 	if err := os.WriteFile(path+".new", content, mode); err != nil {
 		return err
 	}
-	return os.Rename(path+".new", path)
+	return move(path+".new", path)
 }
 
 func isSameFile(a, b string) bool {

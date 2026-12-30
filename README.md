@@ -2,16 +2,11 @@
 
 Turns your own PC into the home of a Linux server (a VPS), with a dashboard that you open through an encrypted tunnel.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
-  <img alt="The dashboard, with made-up data" src="docs/images/overview-light.png">
-</picture>
-
 ## How it works
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
-  <img alt="Devices reach vps-control in the VPS through WireGuard. The VPS is a virtual machine on your PC, with projects, sites, Storage and Agent Pool. Visitors come through Cloudflare." src="docs/images/architecture.svg">
+  <img alt="You reach the dashboard in the VPS through WireGuard, visitors reach your websites through Cloudflare, and new versions from GitHub are installed only with the right signature. The VPS is a virtual machine on your PC, where the command vps signs its orders with an SSH key." src="docs/images/architecture.svg">
 </picture>
 
 - **The VPS** is a virtual machine with Ubuntu on your PC. It runs your projects, websites and files.

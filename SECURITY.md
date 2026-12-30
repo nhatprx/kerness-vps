@@ -32,7 +32,7 @@ Do not paste real keys, tokens, passwords, key files or addresses of your own se
 - **Orders from the computer to the VPS** (a new password, an update) are signed with an SSH key of that computer. Each VPS has one of its own, also when several are on one computer. The private key is readable by administrators (on Linux by root) only, and on Windows is also sealed with DPAPI for this PC. The VPS has the public key, and every order works once. No SSH port is opened for this, and the agent only passes orders on.
 - **The password while the VPS is off.** The agent keeps the hash of the password of the dashboard in its folder, as new as the last time both ran, so that `vps start` and `vps stop` can check it. Five wrong passwords make somebody wait a minute, and up to 15 minutes.
 - **The temperature of the CPU on Windows** needs a kernel driver, [PawnIO](https://pawnio.eu), which is off until somebody turns it on. It takes commands from administrators and Windows only, and runs only modules that its makers have signed. The agent gets no rights for it: a service of its own, `vps-temperature`, runs as LocalSystem without its special privileges, reads that one number and takes nothing from anybody. It leaves the number where only administrators can write. The installer of the driver is fixed by version and SHA-256, and Windows checks its signature.
-- **On a host with Linux or macOS** the VPS reaches the internet and the home network, but not the computer that it runs on.
+- **On a host with Linux or macOS** a VPS in a virtual machine reaches the internet and the home network, but not the computer that it runs on.
 - **Projects** cannot reach each other, the VPS or the home network. Sites are built in containers that are deleted afterwards.
 - **Developers** can make projects within limits that the owner sets, and reach only their own ones and those that the owner has shared with them. Every request is checked on the VPS again. They can publish only at addresses under the main domain that begin with the name of the project. Names that look like a part of the VPS, such as `login`, are never given.
 - **Apps from GitHub** are built and run inside their project, never on the VPS itself, and within its limits. On the VPS, only Git reads the repository, and nothing of it is started or read as a Compose file there. A Compose file can ask for every right, but gets it only inside the project. Every change needs *Manage* for that project, which is checked again for each request.
@@ -55,6 +55,12 @@ Every version has one list of its files, signed with the release key. The npm pa
 
 These are known, so they are not vulnerabilities by themselves.
 
+- **When the whole PC is the VPS, the dashboard has all rights on that PC.** The account that runs it has `sudo` without a password, as in a virtual machine, but here there is no wall around it. So:
+  - Whoever takes over the dashboard or its owner's account can read and change everything on the PC, also files and containers that have nothing to do with VPS Control.
+  - The SSH key is readable by root only, so other users of the PC and the projects cannot use it. It does not protect against somebody who has taken over the dashboard: they are root, and can read the key. In a virtual machine they cannot, because the key is outside of it.
+  - The password for `start` and `stop` stops others at the terminal, not somebody with `sudo`.
+  - Projects stay as separated as in a virtual machine, by Incus. Somebody who breaks out of one is on the PC itself.
+  - The copy of the key on the USB stick is a private key without a password. Setup asks for the stick once, and does not lock the file. Unplug it, and put it away.
 - **The owner's account is as strong as root.** The user `vps` has `sudo` without a password.
 - **An administrator of the computer that runs the VPS controls it.** They can turn it off with Hyper-V Manager or the tools of Linux without a password, read the SSH key, set a new dashboard password with it, and reach the disk of the VPS. The password that `start` and `stop` ask for stops others at that computer, not them.
 - **The spare key, `vps-spare-key.txt`, is a private key without a password.** Whoever has it, and is administrator of that computer, can put it back and set a new password. Keep it away from the computer.

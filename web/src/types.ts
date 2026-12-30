@@ -288,6 +288,8 @@ export interface HostStatus {
   os?: HostSystem
   /** The VPS always has all its memory, as on Linux and macOS, so minGB is maxGB. */
   fixedMemory?: boolean
+  /** The computer is the VPS itself, without a virtual machine. */
+  whole?: boolean
 }
 export type HostSystem = 'windows' | 'linux' | 'macos'
 export interface HostConfig { cpu: number; minGB: number; maxGB: number }

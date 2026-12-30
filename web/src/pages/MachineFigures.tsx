@@ -13,12 +13,12 @@ const reasons: Record<string, string> = {
 }
 
 /** How busy the host computer itself is right now. */
-export function MachineFigures({ machine: { cpu, memTotal, memUsed, temperature, temperatureOf, noTemperature, disks } }: { machine: Machine }) {
+export function MachineFigures({ machine: { cpu, memTotal, memUsed, temperature, temperatureOf, noTemperature, disks }, isVPS = false }: { machine: Machine; isVPS?: boolean }) {
   return (
     <section className="flex shrink-0 flex-col gap-2">
-      <h2 className="text-mini text-text-muted">Host computer that runs the VPS</h2>
+      <h2 className="text-mini text-text-muted">{isVPS ? 'This PC' : 'Host computer that runs the VPS'}</h2>
       <Figures label="In use on the host computer" figures={[
-        usage('CPU', cpu, 'Including the VPS'),
+        usage('CPU', cpu, isVPS ? 'Of the whole PC' : 'Including the VPS'),
         usage('RAM', (memUsed / memTotal) * 100, `${bytes(memUsed)} / ${bytes(memTotal)}`),
         temperature === null || temperatureOf !== 'cpu'
           ? { name: 'CPU temperature', value: '–', detail: reasons[noTemperature ?? ''] ?? reasons.unknown }

@@ -166,7 +166,8 @@ type host struct {
 	supervisor func(name string) vm.Client
 	download   func(ctx context.Context, path string, progress func(done, total int64)) error
 	isRoot     bool
-	isSmall    bool // for the test on a small computer
+	isSmall    bool                       // for the test on a small computer
+	isOn       func(context.Context) bool // on a PC that is the VPS itself, which has no supervisor
 	// keepsPorts are those of the VPSs that stay when one goes, so their rules of the firewall stay too.
 	keepsPorts []uint16
 	// only is the VPS that goes, or "" when all of them do. Its rule of the firewall has its name.
@@ -332,6 +333,12 @@ func (h host) isCutOff(name string) bool {
 }
 
 func (h host) unfinished() string {
+	if h.isWhole() {
+		if n, err := h.readWhole(); err == nil && !n.IsReady {
+			return usualName
+		}
+		return ""
+	}
 	if h.isCutOff(usualName) {
 		return usualName
 	}
@@ -1371,6 +1378,9 @@ func (h host) update(ctx context.Context) error {
 			now, err := h.supervisor(name).Now(ctx)
 			return err == nil && now.State == vm.Running
 		})
+		if h.isOn != nil {
+			isOn = h.isOn(ctx)
+		}
 		if err := h.replacePrograms(ctx, step.Detail, isOn); err != nil {
 			return err
 		}
@@ -1389,7 +1399,11 @@ func (h host) update(ctx context.Context) error {
 		return err
 	}
 	steps.End()
-	h.screen.Success("Everything is up to date", terminal.Row{Name: "The VPS", Text: "It has an Update button of its own, on the page Settings. The program that runs it takes effect when it restarts."})
+	about := "It has an Update button of its own, on the page Settings."
+	if h.isOn == nil {
+		about += " The program that runs it takes effect when it restarts."
+	}
+	h.screen.Success("Everything is up to date", terminal.Row{Name: "The VPS", Text: about})
 	return nil
 }
 

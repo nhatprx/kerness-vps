@@ -48,6 +48,8 @@ type Status struct {
 	Version   string        `json:"version"`          // of the agent; "" when it was built for development
 	CanUpdate bool          `json:"canUpdate"`        // the computer can update its programs when it is asked to
 	Update    *UpdateStatus `json:"update,omitempty"` // the last time that it did
+	// Whole says that this computer is the VPS itself, so nobody can give it another share. Since version 1.2.0.
+	Whole bool `json:"whole,omitempty"`
 }
 
 // UpdateStatus is how far the last update of the programs on the computer came. The stages are those of update.Status.

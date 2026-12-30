@@ -136,19 +136,46 @@ func NewSeed(parent string, server Server, programs map[string][]byte) (Seed, er
 	if !validHash.MatchString(server.RootHash) {
 		return s, errors.New("The password of root is not valid")
 	}
+	files, windows, agent, err := NewState(parent, server)
+	if err != nil {
+		return s, err
+	}
+	s.Windows, s.Agent = windows, agent
+	for name, content := range map[string][]byte{
+		"user-data": []byte(strings.NewReplacer("@NAME@", server.Name, "@ROOT@", server.RootHash).Replace(userData)), "meta-data": []byte("instance-id: vps-" + strings.ToLower(rand.Text()) + "\n"), "first-boot.sh": firstBoot,
+		"vps-setup.service": setupUnit,
+	} {
+		files[name] = content
+	}
+	if server.Computer.IsValid() {
+		files["network-config"] = []byte(networkConfig)
+	}
+	for name, content := range programs {
+		files[name] = content
+	}
+	s.CD = iso("CIDATA", files)
+	return s, nil
+}
+
+// NewState makes the keys of a VPS and of the computer that runs it: the first files of the dashboard by their names, and the
+// two keys that Seed explains. It uses a directory below parent for a moment, which has to be private.
+func NewState(parent string, server Server) (files map[string][]byte, computer, agent tunnel.Client, err error) {
+	fail := func(err error) (map[string][]byte, tunnel.Client, tunnel.Client, error) {
+		return nil, tunnel.Client{}, tunnel.Client{}, err
+	}
 	if server.HostKey != "" {
 		if _, err := host.ParseKey(server.HostKey); err != nil {
-			return s, err
+			return fail(err)
 		}
 	}
 	dir, err := os.MkdirTemp(parent, SeedFolder)
 	if err != nil {
-		return s, err
+		return fail(err)
 	}
 	defer os.RemoveAll(dir)
 	state, err := tunnel.LoadState(dir)
 	if err != nil {
-		return s, err
+		return fail(err)
 	}
 	state.Port = server.Port
 	passedOn := server.Computer.IsValid()
@@ -157,44 +184,37 @@ func NewSeed(parent string, server Server, programs map[string][]byte) (Seed, er
 		address = server.Computer.Unmap().String()
 	}
 	if err := state.SetEndpoint(address); err != nil {
-		return s, err
+		return fail(err)
 	}
-	windows, err1 := state.AddDevice(deviceName(runtime.GOOS))
-	agent, err2 := state.AddAgent()
+	computerText, err1 := state.AddDevice(deviceName(runtime.GOOS))
+	agentText, err2 := state.AddAgent()
 	if err := errors.Join(err1, err2); err != nil {
-		return s, err
+		return fail(err)
 	}
 	if !passedOn {
 		state.Endpoint = ""
 	}
 	if err := errors.Join(state.Save(), config.Save(dir, config.Config{PasswordHash: server.PasswordHash, HostKey: server.HostKey})); err != nil {
-		return s, err
+		return fail(err)
 	}
-	files := map[string][]byte{
-		"user-data": []byte(strings.NewReplacer("@NAME@", server.Name, "@ROOT@", server.RootHash).Replace(userData)), "meta-data": []byte("instance-id: vps-" + strings.ToLower(rand.Text()) + "\n"), "first-boot.sh": firstBoot,
-		"vps-setup.service": setupUnit,
-	}
-	if passedOn {
-		files["network-config"] = []byte(networkConfig)
-	}
-	for name, content := range programs {
-		files[name] = content
-	}
-	for _, name := range []string{"config.json", "tunnel.json"} {
+	files = map[string][]byte{}
+	for _, name := range StateFiles {
 		if files[name], err = os.ReadFile(filepath.Join(dir, name)); err != nil {
-			return s, err
+			return fail(err)
 		}
 	}
-	s.CD = iso("CIDATA", files)
-	s.Windows, err1 = tunnel.ParseClient(windows)
-	s.Agent, err2 = tunnel.ParseClient(agent)
+	computer, err1 = tunnel.ParseClient(computerText)
+	agent, err2 = tunnel.ParseClient(agentText)
 	if passedOn {
 		// The addresses above also have the one of this computer with the port inside the VPS, where nobody listens.
 		to := netip.AddrPortFrom(server.Computer.Unmap(), cmp.Or(server.Port, tunnel.Port))
-		s.Windows, s.Agent = s.Windows.AtPort(to), s.Agent.AtPort(to)
+		computer, agent = computer.AtPort(to), agent.AtPort(to)
 	}
-	return s, errors.Join(err1, err2)
+	return files, computer, agent, errors.Join(err1, err2)
 }
+
+// StateFiles are what the dashboard has at its first start.
+var StateFiles = []string{"config.json", "tunnel.json"}
 
 // deviceName is what the page Devices calls the computer that runs the VPS.
 func deviceName(system string) string {

@@ -69,6 +69,9 @@ func newPretend(t *testing.T, exchanges ...exchange) (p *pretend, shown func() s
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
+	if len(exchanges) == 0 { // a virtual machine, and nothing more
+		exchanges = []exchange{{"", "1\n"}}
+	}
 	s, shown := talk(t, exchanges...)
 	p = &pretend{T: t, root: root, home: "/home/me", console: "@@vps step Downloading Docker\n@@vps ready 10.213.76.2\n", status: vm.Status{State: vm.Running, CPU: 1, MemoryGB: 4}, servers: map[string]running{}}
 	home := filepath.Join(root, p.home)
@@ -237,7 +240,10 @@ func (p *pretend) run(_ context.Context, program string, args ...string) (string
 		if p.has("var/run-agent") {
 			said := "starts\n"
 			for _, name := range placesIn(p.root).withAgent() {
-				said += agent.ConnectedTo(name) + "\n"
+				var its agent.Settings
+				raw, _ := os.ReadFile(filepath.Join(placesIn(p.root).agentConfig(name), agentSettings))
+				_ = json.Unmarshal(raw, &its)
+				said += agent.ConnectedTo(its.VMName) + "\n"
 			}
 			return said, nil
 		}
@@ -364,8 +370,8 @@ func (p *pretend) do(want int, args ...string) error {
 	return err
 }
 
-// answers are for the name, the password twice, the drive for the spare key, and the last question.
-const answers = "server\nlong password\nlong password\n2\n\n"
+// answers are for the virtual machine, the name, the password twice, the drive for the spare key, and the last question.
+const answers = "1\nserver\nlong password\nlong password\n2\n\n"
 
 // isKnown is the VPS after its first connection. The key is there since the last steps of the installation.
 func (p *pretend) isKnown() {

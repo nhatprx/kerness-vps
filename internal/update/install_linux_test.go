@@ -493,3 +493,33 @@ func TestAgentPoolRunsOnlyWhenItIsOn(t *testing.T) {
 		}
 	}
 }
+
+// On a PC that is the VPS itself, ZFS can also be for disks of its owner.
+func TestCacheOfOtherDisks(t *testing.T) {
+	const ours, limit = "/etc/modprobe.d/vps-control.conf", "sys/module/zfs/parameters/zfs_arc_max"
+	for name, tc := range map[string]struct {
+		pools, own string
+		isOurs     bool
+	}{
+		"none":              {pools: "", isOurs: true},
+		"only ours":         {pools: "projects\\n", isOurs: true},
+		"one of the owner":  {pools: "tank\\nprojects\\n"},
+		"a file of his own": {own: "options zfs zfs_arc_max=5\n"},
+	} {
+		in := newInstaller(t)
+		in.write("bin/zpool", "#!/bin/sh\nprintf '"+tc.pools+"'\n")
+		in.write(limit, "7\n")
+		if tc.own != "" {
+			in.write("etc/modprobe.d/zfs.conf", tc.own)
+		}
+		for range 2 {
+			if _, err := in.run("all"); err != nil {
+				t.Fatal(err)
+			}
+			now, _ := os.ReadFile(filepath.Join(in.top, limit))
+			if hasFile := in.state()[ours] != ""; hasFile != tc.isOurs || (string(now) == "7\n") == tc.isOurs {
+				t.Errorf("%s: our file %v, the limit is %s", name, hasFile, now)
+			}
+		}
+	}
+}

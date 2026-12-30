@@ -29,6 +29,8 @@ type Settings struct {
 	LimitMemoryGB int    `json:"limitMemoryGB"`
 	// Port is the UDP port of this computer that leads to the VPS. It is 0 when the VPS is in the home network itself.
 	Port uint16 `json:"port,omitempty"`
+	// Whole says that this computer is the VPS itself, without a virtual machine. Then there is nothing to share out.
+	Whole bool `json:"whole,omitempty"`
 }
 
 // VM is the one virtual machine that the agent looks after.
@@ -359,6 +361,9 @@ func (a *Agent) answer(ctx context.Context, r host.Request) host.Reply {
 	}
 	if r.Config == nil {
 		return a.status(ctx)
+	}
+	if a.settings.Whole {
+		return host.Reply{Error: "This computer is the VPS itself, so all of its CPU and memory belong to it"}
 	}
 	c := *r.Config
 	if c.CPU < 1 || c.CPU > a.settings.LimitCPU {

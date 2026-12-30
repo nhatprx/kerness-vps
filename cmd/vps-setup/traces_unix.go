@@ -509,9 +509,15 @@ const mostKeys = 4
 // reach connects to the dashboard with a key that somebody here has for this VPS. A key can be revoked, or not be what it
 // looks like, so it tries one after the other. That of the agent does not open the dashboard.
 func (h host) reach(ctx context.Context, v vps, atStop func(putBack func())) (conn connection, err error) {
-	ofVPS := h.clientsOf(v.Name)
 	s, err := vm.Load(h.settingsOf(v.Name))
-	if err != nil || len(ofVPS) == 0 {
+	if err != nil {
+		return conn, errNoKey
+	}
+	return h.reachAt(ctx, h.clientsOf(v.Name), s.Port, atStop)
+}
+
+func (h host) reachAt(ctx context.Context, ofVPS []tunnel.Client, port uint16, atStop func(putBack func())) (conn connection, err error) {
+	if len(ofVPS) == 0 {
 		return conn, errNoKey
 	}
 	people, err := h.system.people(ctx)
@@ -554,7 +560,7 @@ func (h host) reach(ctx context.Context, v vps, atStop func(putBack func())) (co
 	atStop(func() { _ = os.RemoveAll(dir) })
 	for i, k := range keys {
 		file := filepath.Join(dir, fmt.Sprint(i, ".conf"))
-		if err := os.WriteFile(file, []byte(here(k.client, s.Port).String()), 0o600); err != nil {
+		if err := os.WriteFile(file, []byte(here(k.client, port).String()), 0o600); err != nil {
 			return conn, err
 		}
 		conn, e := connectTo(ctx, file)

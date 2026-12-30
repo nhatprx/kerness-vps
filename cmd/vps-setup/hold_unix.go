@@ -46,6 +46,9 @@ func (h host) hold() (unlock func(), err error) {
 
 // mayMake says whether there is room for a VPS with this name.
 func (h host) mayMake(p plan) error {
+	if h.isWhole() { // another window has made it one since this program has begun
+		return errIsWhole
+	}
 	if exists(h.settingsOf(p.vps)) {
 		if p.isMain() {
 			return errors.New("This computer has a VPS already. To bring its programs up to date, use the command update. To make one more VPS, use add with a name for it, such as add web")

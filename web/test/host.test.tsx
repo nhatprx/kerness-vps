@@ -172,3 +172,11 @@ test('the temperature is only shown when it is the one of the CPU', () => {
   expect(shown({ noTemperature: 'unsupported' })).toContain('not supported')
   expect(shown({ noTemperature: 'something new' })).toContain('does not report it')
 })
+
+test('a PC that is the VPS itself shows its own figures, and nothing to share out', async () => {
+  await host({ 'GET /host': { connected: true, status: { ...sample.status!, whole: true, os: 'linux', dynamicMemory: false, fixedMemory: true } } }, 'This PC is the VPS')
+  expect(screen.queryByText('Resources for the VPS')).toBeNull()
+  expect(screen.queryByText('Virtual machine')).toBeNull()
+  expect(screen.queryByText('Most vCPU you can give')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+})

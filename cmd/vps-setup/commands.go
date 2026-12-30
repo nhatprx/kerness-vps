@@ -301,7 +301,7 @@ func (a *app) add(ctx context.Context, o options) (int, error) {
 			return exitFailed, err
 		}
 	}
-	return failed(a.machine.add(ctx, o, a.undo.add))
+	return failed(a.addHere(ctx, o))
 }
 
 // sameVersion is for a VPS next to the main one: it uses the programs that are here, and does not touch them.

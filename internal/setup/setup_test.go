@@ -260,3 +260,18 @@ func TestFollowForgetsAnOldFailure(t *testing.T) {
 		console.Close()
 	}
 }
+
+// Without a CD, the same files and keys go to a computer that is the VPS itself. It is in the home network, so no address is
+// in its settings, and both keys are for the same server.
+func TestNewState(t *testing.T) {
+	files, computer, agent, err := NewState(t.TempDir(), Server{PasswordHash: "a hash"})
+	if err != nil || len(files) != 2 || computer.ServerKey != agent.ServerKey || computer.PrivateKey == agent.PrivateKey {
+		t.Fatalf("%v, %v", files, err)
+	}
+	if !bytes.Contains(files["config.json"], []byte("a hash")) || bytes.Contains(files["tunnel.json"], []byte("vps.invalid")) {
+		t.Errorf("%s", files)
+	}
+	if _, _, _, err := NewState(t.TempDir(), Server{HostKey: "no key"}); err == nil {
+		t.Error("it takes anything for the key of this computer")
+	}
+}

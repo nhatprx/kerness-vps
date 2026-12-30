@@ -2,6 +2,7 @@
 # Makes a real VPS on this computer with vps-setup, uses it, breaks it, and removes it again, as an owner would.
 #
 #   deploy/test-host.sh try FOLDER       FOLDER has vps-setup and vps-connect from deploy/build.sh, for this computer
+#   deploy/test-host.sh whole FOLDER     the same without a virtual machine: this computer becomes the VPS. It needs no KVM
 #   deploy/test-host.sh refused FOLDER   for a computer that cannot run one: vps-setup has to say no, and to leave nothing
 #   deploy/test-host.sh logs             after a failure: what the services and the VPS say
 #
@@ -14,8 +15,8 @@ set -euo pipefail
 export LC_ALL=C
 command=${1:-}
 case $command:$# in
-  try:2 | refused:2 | logs:1) ;;
-  *) echo "Usage: deploy/test-host.sh try|refused FOLDER, or deploy/test-host.sh logs" >&2; exit 2 ;;
+  try:2 | whole:2 | refused:2 | logs:1) ;;
+  *) echo "Usage: deploy/test-host.sh try|whole|refused FOLDER, or deploy/test-host.sh logs" >&2; exit 2 ;;
 esac
 say() { printf '\n=== %s\n' "$*"; }
 fail() {
@@ -87,10 +88,12 @@ setup() {
 }
 # hears TEXT: whether vps-setup has said this, in however many lines
 hears() { tr -s '[:space:]' ' ' <"$log" | grep -F "$1" >/dev/null || fail "Nobody hears this: $1"; }
-# type_answers: the usual name, the password twice, a folder of its own for the spare key, and Enter to install
-type_answers() { printf '\n%s\n%s\nAnother folder\n%s\n\n' "$password" "$password" "$work/spare"; }
-# type_more is for a VPS after the first one, whose name is known.
-type_more() { type_answers | tail -n +2; }
+# whole_answers: the whole PC, the password twice, Enter for the page with the key, a folder on another drive, and Enter to install
+whole_answers() { printf '2\n%s\n%s\n\nAnother folder\n%s\n\n' "$password" "$password" "$work/stick"; }
+# type_answers: a virtual machine, the usual name, the password twice, a folder of its own for the spare key, and Enter to install
+type_answers() { printf '1\n\n%s\n%s\nAnother folder\n%s\n\n' "$password" "$password" "$work/spare"; }
+# type_more is for a VPS after the first one: how this computer runs them and the name are known.
+type_more() { type_answers | tail -n +3; }
 # with_password ARGUMENTS...: setup 0, for a command that asks for the password of the dashboard
 with_password() { echo "$password" | setup 0 "$@"; }
 
@@ -148,7 +151,7 @@ if [ "$command" = refused ]; then
   exit
 fi
 
-hasVirtualization || fail "This computer has no virtualization, so nothing of a VPS can be tested here"
+[ "$command" = whole ] || hasVirtualization || fail "This computer has no virtualization, so nothing of a VPS can be tested here"
 
 # --- What asks the VPS
 
@@ -293,6 +296,87 @@ killAt() {
   cat "$log"
   is "The end of vps-setup" "$code" 137
 }
+
+# --- This computer as the VPS itself
+
+if [ "$command" = whole ]; then
+  say "The spare key has to go to another drive"
+  truncate -s 64M "$work/stick.img"
+  mkfs.ext4 -q "$work/stick.img"
+  mkdir "$work/stick"
+  sudo mount -o loop "$work/stick.img" "$work/stick"
+  whole_answers | sed "s|^$work/stick\$|$work/spare|" | setup 1 add
+  hears "is on the drive of Ubuntu"
+  setup 0 uninstall --check </dev/null
+  same
+
+  whole_answers | killAt "Install Incus and ZFS" whileRuns 600 unpacks
+  isQuiet() { ! pgrep -x apt-get; }
+  within 600 isQuiet
+  echo | killAt "Make accounts and folders" sleep 1
+  echo | killAt "Install the software" sleep 20
+  within 600 isQuiet
+  say "And now to the end"
+  echo | setup 0 add
+  hears "After a restart"
+  sudo test -f /var/lib/vps-host/host-key || fail "This computer has no SSH key"
+  sudo cmp /var/lib/vps-host/host-key "$work/stick/vps-spare-key.txt" || sudo grep -q "OPENSSH PRIVATE KEY" "$work/stick/vps-spare-key.txt" || fail "There is no spare key"
+  ! grep -q "PRIVATE KEY" "$log" || fail "The private key was on the screen"
+  is "Who may read the key" "$(sudo stat -c '%a %U' /var/lib/vps-host/host-key)" "600 root"
+  ! pgrep qemu- || fail "There is a virtual machine"
+
+  say "The dashboard answers, and knows this computer"
+  sudo cat "$HOME/vps-key.conf" >"$work/device.conf"
+  "$work/vps-connect" connect "$work/device.conf" --window >"$work/connect.log" 2>&1 &
+  connect=$!
+  within 120 isBack
+  host '.status.whole' || fail "The dashboard takes this for a virtual machine"
+  if api PUT /api/host '{"cpu":2,"minGB":4,"maxGB":4,"restart":true}'; then fail "The dashboard may change the CPU of a real computer"; fi
+  sudo incus storage show projects >/dev/null || fail "There is no disk for the projects"
+  setup 1 add shop </dev/null
+  hears "no other VPS can be on it"
+
+  say "Something of the owner in the same Incus"
+  sudo incus storage create mine dir
+  sudo incus create --empty mine -s mine
+
+  say "Off and on"
+  echo not-the-password | setup 1 stop
+  answers_page || fail "A wrong password has turned the VPS off"
+  with_password stop
+  ! answers_page || fail "The VPS is still on"
+  is "vps-control" "$(systemctl is-enabled vps-control)" disabled
+  with_password start
+  within 120 isBack
+  is "vps-control" "$(systemctl is-enabled vps-control)" enabled
+  with_password restart
+  within 120 isBack
+  setup 0 update --older </dev/null
+  within 120 isBack
+  setup 0 status </dev/null
+  grep -qi running "$log"
+  setup 3 uninstall --check </dev/null
+
+  say "Everything goes, but not what the owner has in Incus"
+  kill $connect
+  wait $connect || true
+  setup 10 uninstall --yes </dev/null
+  hears "These programs stay"
+  setup 0 uninstall --check </dev/null
+  sudo incus list -f csv -c n | grep -x mine >/dev/null || fail "The machine of the owner is gone"
+  ! sudo incus storage show projects >/dev/null 2>&1 || fail "The disk for the projects is still there"
+  ! systemctl cat vps-control >/dev/null 2>&1 || fail "The dashboard is still there"
+  rm -f "$HOME/vps-key.conf"
+
+  say "The programs and the folders that were there before are the same"
+  computer | sort >"$work/after"
+  if comm -23 "$work/before" "$work/after" | sed 's/^/< /' | grep -vE "$ubuntu"; then fail "This is gone"; fi
+  if comm -13 "$work/before" "$work/after" | grep -E 'vps' | grep -v "$work"; then fail "This is left"; fi
+  sudo umount "$work/stick"
+  say "All of it works"
+  exit
+fi
+
 if $isMac; then
   type_answers | killAt "Install the virtual machine program" true
 else

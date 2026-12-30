@@ -37,7 +37,7 @@ vps update           # get the newest version
 vps reset-password   # when you forgot it
 ```
 
-Needs Windows 10/11 Pro or Linux, 8 GB of memory and 60 GB of free disk space. A Mac works as a [preview](docs/guide.md#what-you-need).
+Needs Windows 10/11 Pro or Linux, 8 GB of memory and 60 GB of free disk space. A Mac works as a [preview](docs/guide.md#what-you-need). A PC with Ubuntu can also [be the VPS itself](docs/guide.md#the-whole-pc-as-the-vps), without a virtual machine.
 
 ## How It Works
 

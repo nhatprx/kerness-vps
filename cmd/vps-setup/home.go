@@ -218,8 +218,10 @@ func (a *app) rows(v terminal.VPS, g glance, newest string, isDone bool) (list [
 		update.detail = "the newest version is not known now"
 	}
 	list = append(list, update,
-		row{name: "New password", detail: "with the SSH key", done: "The new password works.", command: command("reset-password")},
-		row{name: "Start with the computer", detail: "on or off", done: "The start with the computer was changed.", ask: a.askAutostart})
+		row{name: "New password", detail: "with the SSH key", done: "The new password works.", command: command("reset-password")})
+	if !a.isWhole() { // that one comes back when it ran before
+		list = append(list, row{name: "Start with the computer", detail: "on or off", done: "The start with the computer was changed.", ask: a.askAutostart})
+	}
 	if m, ok := a.machine.(interface {
 		measures() (isOn, isPossible bool)
 	}); ok {
@@ -229,7 +231,9 @@ func (a *app) rows(v terminal.VPS, g glance, newest string, isDone bool) (list [
 			list = append(list, row{name: "Temperature of the CPU", detail: "off", done: "The dashboard shows the temperature of the CPU.", command: []string{"temperature", "on"}})
 		}
 	}
-	list = append(list, row{name: "Make another VPS", detail: "next to this one, with a name of its own", done: "The installation has ended.", ask: a.askNewVPS})
+	if !a.isWhole() { // no other one can be next to that
+		list = append(list, row{name: "Make another VPS", detail: "next to this one, with a name of its own", done: "The installation has ended.", ask: a.askNewVPS})
+	}
 	if several {
 		list = append(list, row{name: "Delete " + v.Name, detail: "asks before anything is deleted", done: v.Name + " is gone.", command: command("delete")})
 	}

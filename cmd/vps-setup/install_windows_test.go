@@ -73,7 +73,7 @@ type roundTrip func(*http.Request) (*http.Response, error)
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // The answers for a new installation. The VPS can only be on one drive, so nobody asks for it.
-var newAnswers = []exchange{{"Name", "home\n"}, {"New password", "long enough\nlong enough\n"}, {"spare key be saved", "2\n"}, {"Press Enter to install", "\n"}}
+var newAnswers = []exchange{{"How should this PC run the VPS?", "1\n"}, {"Name", "home\n"}, {"New password", "long enough\nlong enough\n"}, {"spare key be saved", "2\n"}, {"Press Enter to install", "\n"}}
 
 const askedToGoOn = "did not get to its end"
 
@@ -206,7 +206,7 @@ func TestContinueWithoutTheMachine(t *testing.T) {
 		if wasReady {
 			write(t, w.key(plan{Name: usualName}, addressFile), "192.0.2.7")
 		}
-		code, err, shown := w.run("add", append([]exchange{{askedToGoOn, "1\n"}, {"Press Enter to begin again", "\n"}}, newAnswers...)...)
+		code, err, shown := w.run("add", append([]exchange{{askedToGoOn, "1\n"}, {"Press Enter to begin again", "\n"}}, newAnswers[1:]...)...) // how the PC runs the VPS is decided
 		wantError(t, err, "download is damaged")
 		if code != exitFailed || exists(w.key(plan{Name: usualName}, windowsKey)) || !exists(w.planFile()) {
 			t.Errorf("ready %v: %d\n%s", wasReady, code, shown)
@@ -244,7 +244,7 @@ func TestADamagedPlanAsksAgain(t *testing.T) {
 	w, _ := newWorldToInstall(t)
 	w.own(w.dir)
 	write(t, w.planFile(), `{"name":"vps","server"`)
-	code, err, shown := w.run("add", append([]exchange{{askedToGoOn, "1\n"}}, append(newAnswers, exchange{"Press Enter to restart now", "\n"})...)...)
+	code, err, shown := w.run("add", append([]exchange{{askedToGoOn, "1\n"}}, append(newAnswers[1:], exchange{"Press Enter to restart now", "\n"})...)...)
 	if code != exitFailed || !errors.Is(err, errRestart) {
 		t.Errorf("%d, %v\n%s", code, err, shown)
 	}

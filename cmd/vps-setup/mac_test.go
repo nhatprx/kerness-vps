@@ -67,6 +67,9 @@ func newPretendMac(t *testing.T, exchanges ...exchange) (p *pretendMac, shown fu
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
+	if len(exchanges) == 0 { // a virtual machine, and nothing more
+		exchanges = []exchange{{"", "1\n"}}
+	}
 	before := isMac
 	isMac = true
 	t.Cleanup(func() { isMac = before })
@@ -298,8 +301,8 @@ func (p *pretendMac) do(want int, args ...string) error {
 	return err
 }
 
-// macAnswers are for the name, the password twice, the place of the spare key, and the last question.
-const macAnswers = "server\nlong password\nlong password\n2\n\n"
+// macAnswers are for the virtual machine, the name, the password twice, the place of the spare key, and the last question.
+const macAnswers = "1\nserver\nlong password\nlong password\n2\n\n"
 
 func (p *pretendMac) isClean(before string) {
 	p.Helper()

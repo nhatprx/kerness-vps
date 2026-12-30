@@ -323,6 +323,31 @@ jobs:
         if: failure()
         run: deploy/test-host.sh logs
 
+  # The runner becomes the VPS itself, and is a usual computer again afterwards.
+  host-whole:
+    needs: changes
+    if: needs.changes.outputs.level != 'quick'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - run: deploy/build.sh 0.0.1 "$RUNNER_TEMP/files" vps-setup-linux-amd64 vps-connect-linux-amd64
+      - run: deploy/test-host.sh whole "$RUNNER_TEMP/files"
+      - name: What the computer and the VPS say
+        if: failure()
+        run: deploy/test-host.sh logs
+
   # GitHub's computers with this processor cannot run a virtual machine, so here vps-setup has to say no.
   host-arm:
     needs: [files, changes]
@@ -479,7 +504,7 @@ jobs:
   # The one check that main asks for, whatever jobs there are.
   all:
     if: always()
-    needs: [linux, code, files, again, windows, windows-removal, mac, host, host-arm, vps, browser, npm, changes, pool]
+    needs: [linux, code, files, again, windows, windows-removal, mac, host, host-whole, host-arm, vps, browser, npm, changes, pool]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -491,7 +516,7 @@ jobs:
         run: |
           jq -r 'to_entries[] | "\(.value.result) \(.key)"' <<<"$NEEDS"
           jq -e '({
-              quick: ["pool", "again", "mac", "windows-removal", "host", "host-arm", "vps"],
+              quick: ["pool", "again", "mac", "windows-removal", "host", "host-whole", "host-arm", "vps"],
               full: ["pool", "again", "mac"],
               all: []
             }[env.LEVEL] // []) as $may

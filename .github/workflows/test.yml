@@ -2,7 +2,7 @@
 #
 #   quick  every pull request: the tests of the code, the page in a browser, and whether everything can be built
 #   full   "Release", which releases nothing unless it passes, and a pull request with the label "full": also real VPSs
-#   all    once a week: also Macs, for which GitHub can let a run wait for hours, and slow repetitions
+#   all    once a week, and a pull request with the label "all": also Macs, for which GitHub can let a run wait for hours, and slow repetitions
 #
 # main is not tested again after a merge: the pull request had the same files, and a release tests them anyway. There are no
 # secrets here, so a pull request from a stranger can do no harm.
@@ -444,6 +444,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           IS_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full') }}
+          IS_ALL: ${{ contains(github.event.pull_request.labels.*.name, 'all') }}
           IS_RELEASE: ${{ inputs.isRelease }}
         run: |
           # touches FOLDER...: without a pull request, everything counts as changed
@@ -451,7 +452,7 @@ jobs:
           pool=false level=quick
           if [ -d agent-pool ] && touches agent-pool; then pool=true; fi
           if [ "$IS_FULL" = true ] || [ "$IS_RELEASE" = true ]; then level=full; fi
-          if [ "$EVENT" = schedule ]; then level=all; fi
+          if [ "$EVENT" = schedule ] || [ "$IS_ALL" = true ]; then level=all; fi
           printf '%s\n' "pool=$pool" "level=$level" | tee -a "$GITHUB_OUTPUT"
 
   pool:

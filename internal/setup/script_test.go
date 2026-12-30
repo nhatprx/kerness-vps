@@ -132,6 +132,23 @@ func TestScriptCreateFails(t *testing.T) {
 	}
 }
 
+// Hyper-V names what it does with a machine when Windows starts.
+func TestScriptAutostart(t *testing.T) {
+	s := newScripted(t)
+	t.Setenv("FAKE_AUTOSTART", "StartIfRunning")
+	s.machines("web 1 Off /x\nrenamed 2 Running /x\n")
+	var action string
+	if calls, err := s.do(request{"action": "autostart", "id": "id-2"}, &action); err != nil || action != "StartIfRunning" || calls != "" {
+		t.Errorf("%s, %v, did %q", action, err, calls)
+	}
+	if calls, err := s.do(request{"action": "autostart", "id": "id-2", "autoStart": "Nothing"}, nil); err != nil || calls != "set Nothing  \n" {
+		t.Errorf("%v, did %q", err, calls)
+	}
+	if calls, err := s.do(request{"action": "autostart", "id": "id-3", "autoStart": "Start"}, nil); err == nil || calls != "" {
+		t.Errorf("there is no such machine: %v, did %q", err, calls)
+	}
+}
+
 func TestScriptRemove(t *testing.T) {
 	s := newScripted(t)
 	remove := request{"action": "remove", "name": "vps", "folders": []string{`D:\VPS [1]\vps`}}

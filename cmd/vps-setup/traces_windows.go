@@ -55,6 +55,7 @@ func (in installer) traces() []trace {
 		in.firewallTrace(false),
 		{name: "Virtual machines", found: in.foundVPSs, remove: in.removeVPSs},
 		in.switchTrace(in.homes()),
+		in.commandTrace(), // after what can fail, so that somebody can type it again. Before the files, where a part of it can go
 		{name: "Files", found: in.foundFiles, remove: in.removeFiles},
 		{name: "Entry in Apps", isLast: true, found: in.foundPrograms, remove: in.removePrograms},
 	}
@@ -719,7 +720,7 @@ func (in installer) removeFiles(context.Context, *terminal.Step) error {
 // time. Under its old name it would also delete the one of a new installation.
 func (in installer) removeRunning(program string) error {
 	folder := filepath.Dir(program)
-	if strings.EqualFold(folder, in.programDir()) || strings.EqualFold(folder, in.dir) { // these have to go now
+	if strings.EqualFold(folder, in.programDir()) || strings.EqualFold(folder, in.dir) || strings.EqualFold(folder, in.commandDir()) { // these have to go now
 		folder = in.pc.programFiles
 	}
 	if strings.EqualFold(program, in.pc.self) {

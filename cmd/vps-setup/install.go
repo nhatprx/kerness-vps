@@ -156,7 +156,7 @@ func (in installer) machine(p plan, f facts, d drive, disk string) request {
 	memory := f.memoryGB()
 	cpu, maxGB := agent.Share(f.Threads, memory)
 	return request{
-		Action: "create", Name: p.Name, Folder: in.folder(p), Image: disk, CD: in.cd(p), Pipe: pipeOf(p), MAC: usualMAC, AutoStart: "Start",
+		Action: "create", Name: p.Name, Folder: in.folder(p), Image: disk, CD: in.cd(p), Pipe: pipeOf(p), MAC: usualMAC, AutoStart: staysOff,
 		CPU: cpu, MinGB: 2, StartupGB: min(4, memory/2), MaxGB: maxGB,
 		DiskGB: int(d.Free / gigabyte * 4 / 5),
 	}
@@ -205,6 +205,7 @@ func (in installer) finish(ctx context.Context, p plan, steps *terminal.Steps) e
 				step.Warn("The dashboard cannot update the programs on this PC. To do it here, use the command update: " + e.Error())
 			}
 		}
+		in.lastSteps(ctx, step.Warn)
 		// One failing is no reason to leave out the other.
 		return errors.Join(err, openConnect(ctx, windowsClient.String(), step))
 	})
@@ -216,7 +217,8 @@ func (in installer) finish(ctx context.Context, p plan, steps *terminal.Steps) e
 		terminal.Row{Name: "Dashboard", Text: "http://" + tunnel.LocalHost},
 		terminal.Row{Name: "Mac or phone", Text: "On the page Devices, press Add device."},
 		terminal.Row{Name: "From outside", Text: fmt.Sprintf("In your router, reserve %s for the VPS and forward UDP port %d to it.", address, tunnel.Port)},
-		terminal.Row{Name: "To remove it", Text: "In Windows, open Settings, Apps, VPS Control. Or run: " + npx + " uninstall"})
+		terminal.Row{Name: "With Windows", Text: "It stays off until you run: " + in.typed() + " start"},
+		terminal.Row{Name: "To remove it", Text: "In Windows, open Settings, Apps, VPS Control. Or run: " + in.typed() + " uninstall"})
 	// The key of Windows goes first: without it, nothing is unfinished any more, also when the power goes right now.
 	return errors.Join(removeFile(in.key(p, windowsKey)), os.RemoveAll(in.key(p, "")), in.markFinished())
 }
@@ -547,7 +549,9 @@ func (in installer) update(ctx context.Context) error {
 	defer done()
 	err = in.replacePrograms(func(step *terminal.Step) error {
 		// One failing is no reason to leave out the others. The agent for example fails while the VPS is off.
-		return errors.Join(in.runAgent(p, "", step), in.register(), in.addUpdater(), openConnect(ctx, "", step))
+		err := errors.Join(in.runAgent(p, "", step), in.register(), in.addUpdater())
+		in.lastSteps(ctx, step.Warn)
+		return errors.Join(err, openConnect(ctx, "", step))
 	})
 	if err != nil {
 		return err
@@ -559,7 +563,7 @@ func (in installer) update(ctx context.Context) error {
 
 // installPrograms is what the updater runs, out of the version that it has downloaded. It leaves VPS Connect out, which is in
 // the folder of a person and updates itself. When it fails, the updater puts everything back, so it stops at once then.
-func (in installer) installPrograms(context.Context) error {
+func (in installer) installPrograms(ctx context.Context) error {
 	p := plan{Name: usualName}
 	if err := in.canReplace(p); err != nil {
 		return err
@@ -572,7 +576,14 @@ func (in installer) installPrograms(context.Context) error {
 		if err := in.register(); err != nil {
 			return err
 		}
-		return in.addUpdater()
+		if err := in.addUpdater(); err != nil {
+			return err
+		}
+		if state, err := in.pc.service(agentService); err != nil || state != "running" { // the updater looks too, and goes back then
+			return errors.Join(errAgentIsOff, err)
+		}
+		in.lastSteps(ctx, step.Warn)
+		return nil
 	})
 }
 

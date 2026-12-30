@@ -471,7 +471,7 @@ type request struct {
 	MinGB     int      `json:"minGB,omitempty"`
 	MaxGB     int      `json:"maxGB,omitempty"`
 	DiskGB    int      `json:"diskGB,omitempty"`
-	AutoStart string   `json:"autoStart,omitempty"` // Start or Nothing
+	AutoStart string   `json:"autoStart,omitempty"` // staysOff or startsWithWindows
 }
 
 // do runs the script from a new folder each time. So nothing stays behind, and with administrator rights it never runs a

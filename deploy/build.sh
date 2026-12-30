@@ -48,8 +48,8 @@ build() {
 pack() {
   (cd "$2" && "$tar" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=755 -cf - -- *) >"$1"
 }
-# vps ARCH: everything that a VPS gets, in $work/ARCH
-vps() {
+# files_of_vps ARCH: everything that a VPS gets, in $work/ARCH
+files_of_vps() {
   [ ! -d "$work/$1" ] || return 0
   mkdir "$work/$1"
   build vps-control linux "$1" "$work/$1/vps-control"
@@ -67,7 +67,7 @@ fi
 for arch in amd64 arm64; do
   file=vps-linux-$arch.tar.gz
   wanted "$file" || continue
-  vps "$arch"
+  files_of_vps "$arch"
   pack "$work/packed" "$work/$arch"
   gzip -9n <"$work/packed" >"$out/$file"
 done
@@ -81,10 +81,11 @@ for system in windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 d
   [ $system != windows/arm64 ] || continue # nobody could try Hyper-V there
   wanted "$file" || continue
   # The installer has the VPS and the programs for this computer in it.
-  vps "$arch"
+  files_of_vps "$arch"
   clean
   cp "$work/$arch"/* $payload/
   build vps-agent "$os" "$arch" $payload/vps-agent$end
+  [ "$os" != windows ] || build vps "$os" "$arch" $payload/vps.exe # what somebody types there. On Linux a link does it
   build vps-connect "$os" "$arch" $payload/vps-connect$end
   build vps-setup "$os" "$arch" "$out/$file"
 done

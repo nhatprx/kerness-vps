@@ -14,7 +14,7 @@ function Get-VM {
   Use-Fake 'Get-VM'
   [IO.File]::ReadAllLines($env:FAKE_VMS, $text) | Where-Object { $_ } | ForEach-Object {
     $n, $m, $s, $p = $_ -split ' ', 4
-    [pscustomobject]@{ Id = "id-$m"; Name = $n; MacAddress = $m; State = $s; Path = $p; ProcessorCount = 4; MemoryAssigned = [int64]2GB }
+    [pscustomobject]@{ Id = "id-$m"; Name = $n; MacAddress = $m; State = $s; Path = $p; ProcessorCount = 4; MemoryAssigned = [int64]2GB; AutomaticStartAction = "$env:FAKE_AUTOSTART" }
   }
 }
 function Save-Vms($machines) { [IO.File]::WriteAllLines($env:FAKE_VMS, [string[]]@($machines | ForEach-Object { "$($_.Name) $($_.MacAddress) $($_.State) $($_.Path)" }), $text) }

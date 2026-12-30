@@ -28,6 +28,7 @@ func TestParse(t *testing.T) {
 		"connect": {"connect", options{}}, "--help": {"help", options{}}, "resume": {"resume", options{}},
 		"update --older": {"update", options{older: true}}, "add --older": {"add", options{older: true}}, "connect --older": {"connect", options{older: true}},
 		"service": {"service", options{}}, "service now": {"service", options{now: true}}, "programs": {"programs", options{}},
+		"restart web": {"restart", options{name: "web"}}, "autostart": {"autostart", options{}}, "autostart on": {"autostart", options{autostart: "on"}}, "/autostart off": {"autostart", options{autostart: "off"}},
 	} {
 		c, o, err := parse(strings.Fields(line), "")
 		if err != nil || c.name != want.name || o != want.o {
@@ -56,13 +57,15 @@ func TestParse(t *testing.T) {
 		"programs --older":        "does not know --older", // nobody types these two
 		"service now --older":     "does not know --older",
 		"uninstall --older":       "does not know --older",
+		"autostart vps":           "how to use it: autostart [on|off]", // it is for all of them
+		"autostart on off":        "how to use it: autostart [on|off]",
 	} {
 		_, _, err := parse(strings.Fields(line), "")
 		wantError(t, err, want)
 	}
 	// The rights are asked before anything else happens.
 	for _, c := range commands() {
-		want := slices.Contains([]string{"add", "delete", "uninstall", "start", "stop", "console", "update", "resume", "programs", "service"}, c.name)
+		want := slices.Contains([]string{"add", "delete", "uninstall", "start", "stop", "restart", "autostart", "console", "update", "resume", "programs", "service"}, c.name)
 		if c.needsRights(options{}) != want {
 			t.Errorf("%s needs rights: %v", c.name, !want)
 		}
@@ -107,17 +110,19 @@ func TestSplit(t *testing.T) {
 // computerOf is a computer on which each trace is the name of something that is there.
 type computerOf struct {
 	guestless
-	there    []string
-	locked   map[string]error // what cannot be removed, and why
-	did      []string
-	vpss     []vps
-	listErr  error
-	obstacle error
-	version  string
-	isNew    bool
-	isHalf   bool // an installation did not get to its end
-	work     []trace
-	problem  error // of the questions about settings
+	there      []string
+	locked     map[string]error // what cannot be removed, and why
+	did        []string
+	vpss       []vps
+	listErr    error
+	obstacle   error
+	version    string
+	isNew      bool
+	isHalf     bool // an installation did not get to its end
+	work       []trace
+	problem    error // of the questions about settings
+	cannotStop error
+	starts     map[string]bool // with the computer, by ID
 }
 
 var errLies = errors.New("a removal that says it worked")
@@ -128,6 +133,8 @@ type guestless struct{}
 func (guestless) needsRights() bool                     { return true }
 func (guestless) status() []terminal.Row                { return []terminal.Row{{Name: "Service", Text: "running"}} }
 func (guestless) installPrograms(context.Context) error { return nil }
+
+func (guestless) typed() string { return "vps" }
 
 func (guestless) console(context.Context, vps) error            { return nil }
 func (guestless) open(string) error                             { return nil }
@@ -161,8 +168,23 @@ func (c *computerOf) start(_ context.Context, v vps) error {
 	return nil
 }
 func (c *computerOf) stop(_ context.Context, v vps) error {
+	if c.cannotStop != nil {
+		return c.cannotStop
+	}
 	c.did = append(c.did, "stop "+v.ID)
 	return nil
+}
+
+func (c *computerOf) autostart(_ context.Context, v vps) (bool, error) {
+	return c.starts[v.ID], c.problem
+}
+func (c *computerOf) setAutostart(_ context.Context, v vps, isOn bool) error {
+	c.did = append(c.did, fmt.Sprintf("autostart %s %v", v.ID, isOn))
+	if c.starts == nil {
+		c.starts = map[string]bool{}
+	}
+	c.starts[v.ID] = isOn
+	return c.problem
 }
 
 func (c *computerOf) obstacles(_ context.Context, folder string) error {
@@ -418,6 +440,47 @@ func TestRights(t *testing.T) {
 	if code, err := a.run(t.Context(), []string{"stop"}); code != exitDone || err != nil || strings.Join(c.did, " ") != "stop 1" {
 		t.Errorf("%d, %v, did %q", code, err, c.did)
 	}
+}
+
+func TestRestart(t *testing.T) {
+	c := &computerOf{vpss: []vps{{Name: "vps", ID: "1"}, {Name: "web", ID: "2"}}}
+	s, shown := talk(t)
+	if code, err := appOn(c, s).run(t.Context(), []string{"restart", "web"}); code != exitDone || err != nil || strings.Join(c.did, "|") != "stop 2|start 2" || !strings.Contains(shown(), "web is on again") {
+		t.Errorf("%d, %v, did %q\n%s", code, err, c.did, shown())
+	}
+	c.did, c.cannotStop = nil, errors.New("the guest does not answer")
+	code, err := appOn(c, s).run(t.Context(), []string{"restart", "web"})
+	if wantError(t, err, "does not answer"); code != exitFailed || len(c.did) > 0 {
+		t.Errorf("%d, did %q", code, c.did)
+	}
+}
+
+func TestAutostart(t *testing.T) {
+	c := &computerOf{vpss: []vps{{Name: "vps", ID: "1"}, {Name: "web", ID: "2"}, {Name: "left", State: "without a virtual machine"}}}
+	for _, tc := range []struct{ args, did, says string }{
+		{"autostart", "", "vps off web off"},
+		{"autostart on", "autostart 1 true|autostart 2 true", "Every VPS starts with this computer"},
+		{"autostart", "", "vps on web on"},
+		{"autostart off", "autostart 1 false|autostart 2 false", "until you run vps start"},
+	} {
+		c.did = nil
+		s, shown := talk(t)
+		code, err := appOn(c, s).run(t.Context(), strings.Fields(tc.args))
+		if code != exitDone || err != nil || strings.Join(c.did, "|") != tc.did || !strings.Contains(strings.Join(strings.Fields(shown()), " "), tc.says) || strings.Contains(shown(), "left") {
+			t.Errorf("%s: %d, %v, did %q\n%s", tc.args, code, err, c.did, shown())
+		}
+	}
+	s, _ := talk(t)
+	c.problem = errors.New("no Hyper-V")
+	for _, args := range []string{"autostart", "autostart on"} {
+		code, err := appOn(c, s).run(t.Context(), strings.Fields(args))
+		if wantError(t, err, "no Hyper-V"); code != exitFailed {
+			t.Errorf("%s: %d", args, code)
+		}
+	}
+	c.vpss, c.problem = nil, nil
+	_, err := appOn(c, s).run(t.Context(), []string{"autostart", "on"})
+	wantError(t, err, "There is no VPS")
 }
 
 func TestPrompt(t *testing.T) {

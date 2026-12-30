@@ -36,7 +36,7 @@ type windowsState struct {
 	Fails     string // an action
 }
 
-type fakeMachine struct{ ID, Name, State, Path, Disk string }
+type fakeMachine struct{ ID, Name, State, Path, Disk, Auto string }
 
 func answerFrom(file string, r request) string {
 	var s windowsState
@@ -64,6 +64,16 @@ func answerFrom(file string, r request) string {
 	case "resume":
 		s.Task = true
 	case "ready", "start":
+	case "autostart":
+		i := slices.IndexFunc(s.Machines, func(m fakeMachine) bool { return m.ID == r.ID })
+		if i < 0 {
+			return `{"error":"no such machine"}`
+		}
+		if r.AutoStart == "" {
+			result = s.Machines[i].Auto
+		} else {
+			s.Machines[i].Auto = r.AutoStart
+		}
 	case "shared":
 		result = false
 	case "exists":
@@ -159,6 +169,9 @@ func installerIn(t *testing.T, dir string) installer {
 		restartAgent:    func(context.Context) error { return errors.New("not expected") },
 		registerUpdater: func(string) error { return errors.New("not expected") },
 		removeUpdater:   func() error { return nil },
+
+		ownFile:      func(name string) ([]byte, error) { return []byte(name), nil },
+		tellPrograms: func() {},
 	}
 	p.isPresent = func(letter string) bool { return exists(p.root(letter)) }
 	p.people = func() ([]person, error) { return peopleIn(p.machine) }
@@ -178,6 +191,7 @@ func installerIn(t *testing.T, dir string) installer {
 		setValue(t, p.machine, profileList+`\`+sid, "ProfileImagePath", folder)
 	}
 	setValue(t, p.users, mySID, "signed in", "yes")
+	setPath(t, p.machine, usualPath, registry.EXPAND_SZ)
 	if err := os.MkdirAll(p.programFiles, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -389,6 +403,14 @@ var plants = []struct {
 		w.put(filepath.Join(w.programDir(), "vps-setup.exe-0a1b2c3d.old"), filepath.Join(w.programDir(), "vps-setup.exe.new"))
 	}},
 	{"the entry in Apps", "Entry in Apps", func(w *world) { setValue(w.t, w.pc.machine, appsKey, "DisplayName", product) }},
+	{"the command vps", "The command vps", func(w *world) { w.addsCommand() }},
+	{"its program", "The command vps", func(w *world) { w.put(w.commandPath()) }},
+	{"its folder in the PATH", "The command vps", func(w *world) {
+		setPath(w.t, w.pc.machine, w.commandDir()+";"+pathNow(w.t, w.pc.machine), registry.EXPAND_SZ)
+	}},
+	{"what an update has left of it", "The command vps", func(w *world) {
+		w.put(filepath.Join(w.commandDir(), "vps.exe-0a1b2c3d.old"), filepath.Join(w.commandDir(), "vps.exe.new"))
+	}},
 	{"the service", "VPS Agent", func(w *world) { w.service = "running" }},
 	{"the files of the agent", "VPS Agent", func(w *world) { w.put(filepath.Join(w.agentDir(), "agent.conf")) }},
 	{"the groups", "VPS Agent", func(w *world) { w.groups = true }},
@@ -425,6 +447,8 @@ func (w *world) foreign() (stays func()) {
 	rule := filepath.Join(filepath.Dir(me.roaming), "VPS Control 2", "vps-connect.exe")
 	w.state.Machines, w.state.Rules = append(machines, w.state.Machines...), append(w.state.Rules, rule)
 	setValue(w.t, w.pc.users, mySID+`\`+runKey, "Other", "x")
+	path := usualPath + `;` + filepath.Join(w.pc.programFiles, "VPS Controller", "bin") + `;"C:\100% mine;`
+	setPath(w.t, w.pc.machine, path, registry.SZ)
 	return func() {
 		w.t.Helper()
 		for _, file := range files {
@@ -435,6 +459,9 @@ func (w *world) foreign() (stays func()) {
 		s := w.saved()
 		if len(s.Machines) != 2 || !slices.Equal(s.Machines, machines) || !slices.Equal(s.Rules, []string{rule}) {
 			w.t.Errorf("machines %+v, rules %q", s.Machines, s.Rules)
+		}
+		if now := pathNow(w.t, w.pc.machine); now != path {
+			w.t.Errorf("the PATH was\n%s\nand is\n%s", path, now)
 		}
 		if has, err := w.pc.users.hasValue(mySID+`\`+runKey, "Other"); !has || err != nil {
 			w.t.Errorf("another program does not start any more: %v", err)

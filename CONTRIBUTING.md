@@ -26,7 +26,7 @@ npm run check     # TypeScript, also of the tests
 npm test          # the dashboard, against a stand-in for the server
 gofmt -l cmd e2e internal web     # must print nothing
 go vet ./...
-GOOS=windows go vet ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect
+GOOS=windows go vet ./cmd/vps ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect
 go test ./...
 (cd npm && npm test)     # the npm package
 ```

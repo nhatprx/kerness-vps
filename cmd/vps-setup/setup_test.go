@@ -184,10 +184,10 @@ func TestMachine(t *testing.T) {
 		cpu, startupGB, minGB, maxGB, disk int
 		autoStart                          string
 	}{
-		{32, 20, 500, 16, 4, 2, 24, 400, "Start"},
-		{128, 32, 1000, 28, 4, 2, 96, 800, "Start"},
-		{8, 4, 60, 2, 4, 2, 4, 48, "Start"}, // the least that setup accepts
-		{8, 1, 60, 2, 4, 2, 4, 48, "Start"},
+		{32, 20, 500, 16, 4, 2, 24, 400, "Nothing"},
+		{128, 32, 1000, 28, 4, 2, 96, 800, "Nothing"},
+		{8, 4, 60, 2, 4, 2, 4, 48, "Nothing"}, // the least that setup accepts
+		{8, 1, 60, 2, 4, 2, 4, 48, "Nothing"},
 	} {
 		p := plan{Name: usualName}
 		r := in.machine(p, facts{Memory: tc.memoryGB * gigabyte, Threads: int(tc.threads)}, drive{Free: tc.freeGB * gigabyte}, "ubuntu.vhd")

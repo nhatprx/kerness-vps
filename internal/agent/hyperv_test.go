@@ -50,7 +50,7 @@ func TestHyperVRestart(t *testing.T) {
 	if err := vm.Configure(ctx, host.Config{CPU: 8, MinGB: 1, MaxGB: 24}, false); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := calls(), []string{"stop", "cpu 8 nested False", "memory 2 4 16", "autostart Start", "start", "memory 1 0 24"}; !reflect.DeepEqual(got, want) {
+	if got, want := calls(), []string{"stop", "cpu 8 nested False", "memory 2 4 16", "start", "memory 1 0 24"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("calls %q, want %q", got, want)
 	}
 	if got, _, err := vm.Status(ctx); err != nil || got.CPU != 8 || !got.DynamicMemory || got.MinGB != 1 || got.MaxGB != 24 {
@@ -71,9 +71,9 @@ func TestHyperVFailures(t *testing.T) {
 		{"processors", nil, host.Config{CPU: 21, MinGB: 2, MaxGB: 16}, "too many processors",
 			[]string{"stop", "cpu 4 nested ", "memory 0 16 0", "start"}},
 		{"too much memory to start", nil, host.Config{CPU: 8, MinGB: 20, MaxGB: 24}, "not enough memory",
-			[]string{"stop", "cpu 8 nested False", "memory 20 20 24", "autostart Start", "cpu 4 nested ", "memory 0 16 0", "start"}},
+			[]string{"stop", "cpu 8 nested False", "memory 20 20 24", "cpu 4 nested ", "memory 0 16 0", "start"}},
 		{"too much memory, from a range", []string{`"DynamicMemoryEnabled":false`, `"DynamicMemoryEnabled":true`}, host.Config{CPU: 8, MinGB: 20, MaxGB: 24}, "not enough memory",
-			[]string{"stop", "cpu 8 nested False", "memory 20 20 24", "autostart Start", "cpu 4 nested ", "memory 0.5 16 1024", "start"}},
+			[]string{"stop", "cpu 8 nested False", "memory 20 20 24", "cpu 4 nested ", "memory 0.5 16 1024", "start"}},
 		{"stops with an error", []string{`"StopFails":""`, `"StopFails":"off"`}, host.Config{CPU: 8, MinGB: 2, MaxGB: 16}, "lost the connection",
 			[]string{"stop", "cpu 4 nested ", "memory 0 16 0", "start"}},
 		{"does not stop", []string{`"StopFails":""`, `"StopFails":"on"`}, host.Config{CPU: 8, MinGB: 2, MaxGB: 16}, "does not answer", []string{""}},

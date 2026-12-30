@@ -59,7 +59,11 @@ func (h host) installPrograms(ctx context.Context) error {
 	if err := h.isComplete(); err != nil {
 		return err
 	}
-	return h.replacePrograms(ctx, func(string) {}, true)
+	if err := h.replacePrograms(ctx, func(string) {}, true); err != nil {
+		return err
+	}
+	h.lastSteps(ctx, h.screen.Warn)
+	return nil
 }
 
 // isComplete is an error when there is no installation that got to its end.

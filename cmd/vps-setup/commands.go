@@ -36,7 +36,8 @@ type options struct {
 	port               int
 	check, yes, window bool
 	now                bool
-	older              bool // somebody has typed that he wants this version, see mayInstall
+	older              bool   // somebody has typed that he wants this version, see mayInstall
+	autostart          string // on, off, or "" to see how it is
 }
 
 type command struct {
@@ -60,6 +61,8 @@ func commands() []command {
 		{name: "status", text: "Shows how the VPS and its programs are", needsRights: never, run: (*app).status},
 		{name: "start", args: "[NAME]", text: "Turns a VPS on", needsRights: always, run: (*app).start},
 		{name: "stop", args: "[NAME]", text: "Shuts a VPS down", needsRights: always, run: (*app).stop},
+		{name: "restart", args: "[NAME]", text: "Shuts a VPS down and turns it on again", needsRights: always, run: (*app).restart},
+		{name: "autostart", args: "[on|off]", text: "Shows or changes whether a VPS starts with this computer", needsRights: always, run: (*app).autostart},
 		{name: "console", args: "[NAME]", text: "Opens the screen of a VPS, for when the dashboard is broken", needsRights: always, run: (*app).console},
 		{name: "open", args: "[NAME]", text: "Opens the dashboard", needsRights: never, run: (*app).open},
 		{name: "update", args: "[--older]", text: "Puts the programs of this version on this computer. --older also replaces newer ones", flags: []string{"--older"}, needsRights: always, run: (*app).update},
@@ -154,6 +157,9 @@ func parse(args []string, slash string) (command, options, error) {
 			}
 		case c.args == "[now]" && rest[0] == "now":
 			o.now = true
+			continue
+		case c.args == "[on|off]" && o.autostart == "" && (rest[0] == "on" || rest[0] == "off"):
+			o.autostart = rest[0]
 			continue
 		case !strings.HasPrefix(strings.TrimLeft(c.args, "["), "NAME") && !strings.Contains(c.args, "KEY_FILE") || o.name+o.keyFile != "":
 			return c, o, usage // for example uninstall vps-test, which is not to remove everything
@@ -312,7 +318,7 @@ func (a *app) help(context.Context, options) (int, error) {
 	}
 	a.screen.Card(product, release.Version, rows...)
 	if a.slash == "" {
-		a.screen.Say("How to use it", "Put a command after the name of the program. Without one, it asks what you want to do.\n  "+npx+" status")
+		a.screen.Say("How to use it", "Put a command after the name of the program. Without one, it asks what you want to do.\n  "+a.machine.typed()+" status")
 	}
 	return exitDone, nil
 }
@@ -452,6 +458,58 @@ func (a *app) start(ctx context.Context, o options) (int, error) {
 
 func (a *app) stop(ctx context.Context, o options) (int, error) {
 	return a.work(ctx, o.name, "Shut down %s", "%s is off", a.machine.stop)
+}
+
+func (a *app) restart(ctx context.Context, o options) (int, error) {
+	return a.work(ctx, o.name, "Restart %s", "%s is on again. Its dashboard answers in about a minute", func(ctx context.Context, v vps) error {
+		if err := a.machine.stop(ctx, v); err != nil {
+			return err
+		}
+		return a.machine.start(ctx, v)
+	})
+}
+
+// autostart is about every VPS here.
+func (a *app) autostart(ctx context.Context, o options) (int, error) {
+	list, err := a.machine.list(ctx)
+	if err != nil {
+		return exitFailed, err
+	}
+	list = slices.DeleteFunc(slices.Clone(list), func(v vps) bool { return v.ID == "" })
+	if len(list) == 0 {
+		return exitFailed, notHere("There is no VPS on this computer")
+	}
+	if o.autostart == "" {
+		var rows []terminal.Row
+		for _, v := range list {
+			isOn, err := a.machine.autostart(ctx, v)
+			if err != nil {
+				return exitFailed, err
+			}
+			rows = append(rows, terminal.Row{Name: v.Name, Text: map[bool]string{true: "on", false: "off"}[isOn]})
+		}
+		a.screen.Card("Start with the computer", "", rows...)
+		return exitDone, nil
+	}
+	isOn := o.autostart == "on"
+	const changing = "Start with the computer"
+	steps := a.screen.Steps(changing)
+	err = steps.Run(changing, func(*terminal.Step) (err error) {
+		for _, v := range list {
+			err = errors.Join(err, a.machine.setAutostart(ctx, v, isOn))
+		}
+		return err
+	})
+	steps.End()
+	if err != nil {
+		return failed(err)
+	}
+	if isOn {
+		a.screen.Success("Every VPS starts with this computer")
+	} else {
+		a.screen.Success("No VPS starts by itself", terminal.Row{Name: "Good to know", Text: "After a power cut, websites stay away until you run " + a.machine.typed() + " start."})
+	}
+	return exitDone, nil
 }
 
 func (a *app) console(ctx context.Context, o options) (int, error) {

@@ -24,7 +24,16 @@ import (
 
 const (
 	product = "VPS Control"
-	npx     = "npx @nhatprx/vps-controller"
+	npx     = "npx @nhatprx/vps-controller" // works on every computer with Node.js, also before anything is installed
+	// commandName is what somebody types once this program is installed. See machine.typed.
+	commandName = "vps"
+)
+
+// What the last steps of an installation or an update say.
+const (
+	noCommand      = "The command vps does not work in every terminal of this computer yet. "
+	noAutostart    = "The VPS may still start by itself with the computer. To turn that off, use the command autostart off: "
+	autostartIsOff = "The VPS does not start by itself with the computer any more. To change that, type: vps autostart on"
 )
 
 // The exit codes. The launcher of the npm package deletes its cache after exitGone.
@@ -144,10 +153,18 @@ func isUnpackable(name string) bool {
 	return err == nil
 }
 
-func unpack(name, dir string) (string, error) {
+func ownFile(name string) ([]byte, error) {
 	raw, err := payload.ReadFile("payload/" + name)
 	if err != nil {
-		return "", errors.New("This is a build for development, without " + name + " in it")
+		return nil, errors.New("This is a build for development, without " + name + " in it")
+	}
+	return raw, nil
+}
+
+func unpack(name, dir string) (string, error) {
+	raw, err := ownFile(name)
+	if err != nil {
+		return "", err
 	}
 	path := filepath.Join(dir, name)
 	return path, os.WriteFile(path, raw, 0o700)

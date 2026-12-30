@@ -59,6 +59,7 @@ func (h host) traces() []trace {
 		h.system.firewallTrace(h),
 		h.system.servicesTrace(),
 		h.system.accountsTrace(),
+		h.commandTrace(),
 		{name: "Files", found: h.foundFiles, remove: h.removeFiles},
 		downloads,
 		// It has computer.json, which everything above may still need in the next try.

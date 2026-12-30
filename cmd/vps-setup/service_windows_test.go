@@ -696,8 +696,14 @@ func TestRealService(t *testing.T) {
 	}
 	u.waitFor("the update", func() bool {
 		s, _ := hostupdate.ReadStatus(u.programDir())
-		if status, err := openForTest(t, agentService).Query(); err == nil && status.ServiceSpecificExitCode != 0 {
-			t.Fatalf("the agent: %s", agentProblems[status.ServiceSpecificExitCode])
+		var problem uint32 // nothing may keep this service open, or Windows would not delete it below
+		_, _ = withService(agentService, func(s *mgr.Service) error {
+			status, err := s.Query()
+			problem = status.ServiceSpecificExitCode
+			return err
+		})
+		if problem != 0 {
+			t.Fatalf("the agent: %s", agentProblems[problem])
 		}
 		return s != nil && s.Stage != hostupdate.Downloading && s.Stage != hostupdate.Installing && ends()
 	})

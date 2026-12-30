@@ -72,17 +72,20 @@ computer() {
   sudo find /run /tmp /var/tmp /var/log /var/cache -xdev -name '*vps*' ! -path "$work*" -printf 'file %p\n'
   getent passwd | sed 's/^/user /'
   getent group | sed 's/^/group /'
-  dpkg-query -W -f 'package ${Package} ${Version} ${db:Status-Status}\n'
+  dpkg-query -W -f 'package ${Package}:${Architecture} ${db:Status-Status}\n' # no version: QEMU can need a newer library, which then stays
   systemctl list-unit-files --no-legend --plain | awk '{ print "unit", $1, $2 }'
   systemctl list-units --all --no-legend --plain 'vps*' | awk '{ print "loaded", $1, $3 }'
   pgrep -l '^(vps-|qemu)' | sed 's/^[0-9]*/process/' || true
   sudo ufw status | sed 's/^/firewall /'
 }
-# These come from the work of Ubuntu itself: a package that was there for a moment lets it make its lists again.
-ubuntu='^. file (/etc/(ld\.so\.cache|mailcap)|/usr/(lib|share)/.*(\.cache|\.pyc|__pycache__)|/var/lib/(dpkg|systemd|update-notifier|PackageKit|fwupd|logrotate|private|cloud|waagent|snapd)/[^ ]*) '
+# These come from the work of Ubuntu itself: a package that was there for a moment lets it make its lists again, and the group
+# rdma stays behind when the libraries of QEMU go.
+ubuntu='^> group rdma:|^. file (/etc/(ld\.so\.cache|mailcap)|/usr/(lib|share)/.*(\.cache|\.pyc|__pycache__)|/var/lib/(dpkg|systemd|update-notifier|PackageKit|fwupd|logrotate|private|cloud|waagent|snapd)/[^ ]*) '
 same() {
   computer | sort >"$work/after"
-  if diff "$work/before" "$work/after" | grep '^[<>]' | grep -vE "$ubuntu"; then
+  # Not in one line with grep: diff has the exit code 1 when it finds something, and with pipefail that would look like nothing.
+  diff "$work/before" "$work/after" >"$work/changes" || [ $? = 1 ] || fail "Could not compare"
+  if grep '^[<>]' "$work/changes" | grep -vE "$ubuntu"; then
     fail "This is not as it was before (< is gone, > is new)"
   fi
 }

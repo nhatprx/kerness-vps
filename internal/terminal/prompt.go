@@ -32,7 +32,7 @@ func (s *Screen) Prompt(names []string) (string, error) {
 		s.prompt = term.NewTerminal(struct {
 			io.Reader
 			io.Writer
-		}{s.in, s.out}, margin+s.paint(accent, s.signs.prompt)+" ")
+		}{s.in, s.out}, margin+s.colors(s.paint(green, signHere))+" ")
 		if s.history == nil {
 			s.history = s.prompt.History
 		}
@@ -40,7 +40,7 @@ func (s *Screen) Prompt(names []string) (string, error) {
 		s.prompt.AutoCompleteCallback = func(line string, at int, key rune) (string, int, bool) { return complete(names, line, at, key) }
 	}
 	_ = s.prompt.SetSize(s.columns(), 1)
-	restore, err := s.raw()
+	restore, err := s.take(s.raw)
 	if err != nil {
 		return "", err
 	}

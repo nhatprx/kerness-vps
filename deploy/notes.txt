@@ -1,5 +1,5 @@
-Your VPS can have its own address. Connect Cloudflare and enter your domain, for example example.com. You then open the dashboard at vps.example.com, only from addresses that you allow, with your password and a code from your phone. http://localhost:8787 works as before.
-Developers: on the page People, give somebody limits for projects, CPU, memory and disk. They sign in at dev.example.com and make their own projects.
-Publish gives a project the address project.example.com, without a domain of its own. New static sites get one at once.
-Nothing changes until you choose a domain, on the page Cloudflare. Websites stay online during this update.
-From 1.0.2: "SSH key detected" says in which file the key is, and vps update says when no spare key is saved. Save one with: vps key
+Deploy from GitHub: open a project, connect a repository with a Dockerfile or compose.yaml, and each push goes live. A version that does not start leaves the one before in place, and you can go back to the last versions.
+PostgreSQL, MySQL and Redis for a project with one click. The app gets the address in a variable.
+Several VPSs on one PC: vps add NAME makes another one. Each has its own disk, SSH key and password.
+A PC with Ubuntu 24.04 or newer can be the VPS itself, without a virtual machine. Setup asks for that at the start, and needs a USB stick for the spare key.
+Nothing changes for the VPS that you have. Websites stay online during this update.

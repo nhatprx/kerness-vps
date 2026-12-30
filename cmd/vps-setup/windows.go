@@ -266,7 +266,7 @@ func (in installer) mayStillMake(ctx context.Context, p plan, f facts) error {
 	if isMade, err := in.exists(ctx, p.Name); err != nil || isMade {
 		return cmp.Or(err, hasAlready(p))
 	}
-	return nil
+	return in.fitsNext(ctx, p, f)
 }
 
 // fitsNext is about the memory for a VPS next to others.

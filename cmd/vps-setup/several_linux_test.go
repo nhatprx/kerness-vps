@@ -363,6 +363,16 @@ func TestLinuxTwoVPSsAtOnce(t *testing.T) {
 		t.Errorf("%v, %+v", err, p.settingsFor("shop"))
 	}
 
+	enter = p.waits(answersForWeb, "add", "third", "--port", "51999")
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{Port: 51999})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wantError(t, enter(), "Another program uses UDP port 51999"); p.unfinished() != "" { // the port was asked for, so it is no other one
+		t.Error("it has begun")
+	}
+	conn.Close()
+
 	enter = p.waits(answersForWeb, "add", "third")
 	works := p.host.download
 	p.host.download = func(context.Context, string, func(int64, int64)) error { return errCut }
@@ -532,6 +542,12 @@ func TestLinuxMemoryOfAll(t *testing.T) {
 		limit([]int{16, 16, 12}[i])
 	}
 	f := facts{memoryGB: 24, others: 1}
+	big := p.host
+	big.isSmall = false
+	if err := big.hasMemory(plan{vps: "third"}, f); err != nil {
+		t.Error(err)
+	}
+	wantError(t, big.hasMemory(plan{vps: "third"}, facts{memoryGB: 24, others: 2}), "at least 32 GB")
 	if text := p.lessForMain(plan{vps: "third"}, facts{memoryGB: 24, others: 2}); !strings.Contains(text, "up to 8 GB, and not 12 GB") {
 		t.Errorf("%q", text)
 	}

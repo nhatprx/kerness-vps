@@ -448,7 +448,14 @@ func (h host) run(ctx context.Context, p plan) error {
 	if !hasPort {
 		p.Port = h.freePort(p)
 	}
-	if err := errors.Join(h.hasFree(p), h.begin(p)); err != nil {
+	f.others = h.others(p.vps)
+	if err := h.hasFree(p); err != nil {
+		return err
+	}
+	if err := h.hasMemory(p, f); err != nil {
+		return err
+	}
+	if err := h.begin(p); err != nil {
 		return err
 	}
 	return h.install(ctx, p, f)
@@ -522,10 +529,9 @@ func (h host) look(ctx context.Context, p plan) (f facts, err error) {
 		return f, fmt.Errorf("This computer needs at least %d GB of memory, and has %d GB", leastMemory, f.memoryGB)
 	case f.freeGB < least:
 		return f, fmt.Errorf("The VPS needs at least %d GB of free disk space in %s, and there are %d GB", least, parent, f.freeGB)
-	case !p.isMain():
-		if err := errors.Join(fitsAnother(f.memoryGB, f.others+1), h.mainLeaves(f)); err != nil {
-			return f, err
-		}
+	}
+	if err := h.hasMemory(p, f); err != nil {
+		return f, err
 	}
 	address, err := netip.ParseAddrPort(tunnel.OwnAddress(p.Port))
 	if err != nil {

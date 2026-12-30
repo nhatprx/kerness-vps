@@ -28,6 +28,17 @@ func limitNextTo(others, memoryGB int) int {
 	return max(agent.LeastMemoryGB, min(limit, memoryGB-hostMemory-others*anotherMemory))
 }
 
+// hasMemory is about one more VPS.
+func (h host) hasMemory(p plan, f facts) error {
+	if h.isSmall || p.isMain() {
+		return nil
+	}
+	if err := fitsAnother(f.memoryGB, f.others+1); err != nil {
+		return err
+	}
+	return h.mainLeaves(f)
+}
+
 // mainLeaves is an error when the main VPS has more now than it could have next to one more.
 func (h host) mainLeaves(f facts) error {
 	s, err := vm.Load(h.settingsOf(usualName))

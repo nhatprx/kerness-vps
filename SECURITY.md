@@ -2,41 +2,52 @@
 
 ## Report a vulnerability
 
-Please report it in private, so that it can be fixed before others learn of it: open the tab *Security* of this repository and choose [*Report a vulnerability*](https://github.com/nhatprx/vps-controller/security/advisories/new). That is GitHub's private vulnerability reporting. You need a GitHub account. Do not open an issue or a pull request for it.
+Please report it in private, so that it can be fixed before others learn of it: open the tab *Security* of this repository and choose [*Report a vulnerability*](https://github.com/nhatprx/vps-controller/security/advisories/new). You need a GitHub account. Do not open an issue or a pull request for it.
 
 Tell us:
 
 - which version you use, or which commit you built, and on which system
-- what somebody can do with it, and what they need for that, for example the key file of a device or an account of a person
+- what somebody can do with it, and what they need for that, for example the key file of a device
 - the steps to see it happen
 
-Do not paste real keys, tokens, passwords, key files of devices or addresses of your own server, also not in a private report. Replace them with made-up ones. Only test on a server and accounts of your own.
+Do not paste real keys, tokens, passwords, key files or addresses of your own server, also not in a private report. Only test on a server and accounts of your own.
 
-## What is in scope
+**Which versions get fixes:** only the newest release. A fix comes as a new version, and older ones are not patched.
 
-The code in this repository: the programs in `cmd/` and `internal/`, the dashboard in `web/`, Agent Pool in `agent-pool/`, the npm package in `npm/`, and the scripts and systemd units in `deploy/`. For example:
+**In scope** is all code in this repository: the programs, the dashboard, Agent Pool, the npm package and the scripts. A flaw in a program that VPS Control uses, such as Incus, Garage, restic, `cloudflared`, WireGuard or [teamclaude](https://github.com/KarpelesLab/teamclaude), belongs to that project. Report it here too when the way VPS Control installs, changes or connects it makes the flaw matter.
 
-- getting into the dashboard or the VPS without both the key file of a device and a password
-- a person who does more than their access allows, or who keeps access that was taken away
-- getting from a project, a site build or a public website to the VPS, to other projects or to the home network
-- making a VPS install a version that is not signed with the release key, or one older than its own
-- making the agent on Windows do more than change its one virtual machine within its limits
-- using Agent Pool, or reading its accounts and keys, without a key that the owner made for this device
-- doing anything with such a key, or with that of a project, at Anthropic or OpenAI other than requests to a model
-- secrets that end up in a log, a backup without encryption or a place that others can read
+## What protects the VPS
 
-The section [Security](README.md#security) of the README says what the design protects, and where its limits are. These limits are known, so they are not vulnerabilities by themselves:
+- **Signing in** needs the key file of a device and the password of the person it belongs to. Five wrong passwords in a minute lock the device for a minute. A person has at most 20 sessions and 10 terminals at a time, and a session ends after 7 days.
+- **The dashboard listens on no port of the VPS,** only inside the WireGuard tunnel. Apps and containers there cannot reach it. SSH comes through the tunnel too, and takes keys only.
+- **Other programs at `localhost`** get the cookie of the dashboard, because browsers send it to every port. It is worth nothing alone: every request also needs a key that only the page of the dashboard has.
+- **The computer that runs the VPS** opens no port for its agent. The key of the agent does not open the dashboard. The agent changes one virtual machine, within limits that are set on that computer, even if the VPS is taken over. The VPS can ask for an update of the programs there, but not say which version, or from where.
+- **On a Linux host** the VPS reaches the internet and the home network, but not the computer that it runs on.
+- **Projects** cannot reach each other, the VPS or the home network. Sites are built in containers that are deleted afterwards.
+- **Public names** go through a Cloudflare Tunnel. `cloudflared` runs as a user without rights, and cannot reach the VPS or the home network.
+- **The connection to Cloudflare** is in a file that only the dashboard can read, and in no backup.
+- **Agent Pool** runs as a user of its own, which cannot read the data of the dashboard, sites and projects. Every program needs a key for it, also those on the VPS. Such a key works for requests to a model and nothing else at Anthropic or OpenAI.
 
-- The owner's account is as strong as root.
-- A program at another port of `localhost`, or somebody else on the same computer, can get at the sign-in under the conditions that the README describes.
-- A phone uses plain HTTP inside the tunnel, so signing in while WireGuard is off is not safe.
-- Projects share the Linux kernel with the VPS, so do not let strangers run code in a project.
-- `vps-setup.exe` has no code signature.
-- Somebody who takes over your Cloudflare account can change what visitors see, and somebody who takes over the place of the releases can hide a version.
-- Agent Pool is for the accounts and devices of one person, and the [terms of the providers](https://code.claude.com/docs/en/legal-and-compliance) apply to them. That other people must not use it is by design.
+## Who can release a version
 
-A flaw in a program that VPS Control uses, such as Incus, Garage, restic, `cloudflared`, WireGuard or [teamclaude](https://github.com/KarpelesLab/teamclaude), the proxy in `agent-pool/engine`, belongs to that project. Report it here too when the way VPS Control installs, pins, changes or connects it makes the flaw matter.
+Every version has one list of its files, signed with the release key. The npm package, the VPS, the programs on its computer and `vps-connect` refuse a list without this signature and a file that does not fit it. A version older than the installed one is refused too, unless somebody types `--older`.
 
-## Which versions get fixes
+- **Only the owner of this repository, [nhatprx](https://github.com/nhatprx), can release.** GitHub builds the files, and the key signs only after the owner has approved that one version. Nobody else reviews it.
+- **Whoever takes over the owner's GitHub account or the release key can install programs on every VPS,** on the computers they run on, and on the devices that connect. An access token of that account that may write to repositories is enough: GitHub takes an approval from it as well, without asking for a second factor.
+- **`npx` starts what npm gives it.** The package has no code of others, but whoever takes over its place at npm can change it.
+- A `vps-setup` file that you download by hand is not checked by anything, and has no code signature of Windows or macOS.
+- The page of the dashboard is built with packages of others. A bad one could do on the VPS what the owner can. So their versions are fixed with checksums, and they never run where the key is.
 
-There is no release yet, so for now only the newest state of the branch `main`. From version 1.0.0 on, only the newest release: a fix comes as a new version, and older ones are not patched. [Updates](README.md#updates) in the README says how to update.
+## Known limits
+
+These are known, so they are not vulnerabilities by themselves.
+
+- **The owner's account is as strong as root.** The user `vps` has `sudo` without a password.
+- **Phones use plain HTTP inside the tunnel.** While WireGuard is off, `http://10.213.77.1` goes to the Wi-Fi that the phone is in, and whoever controls that can show a false sign-in page. The browser may keep that page and show it again later. If you signed in while WireGuard was off, delete the data of the browser for this address, sign in again, and change the password. Computers with `vps-connect` do not have this problem.
+- **Shared computers.** While `vps-connect` does not run, another person on the same computer could take its port and show a false sign-in page. Do not use it on a computer that you share with people you do not trust.
+- **Projects share the Linux kernel with the VPS.** That is a weaker wall than a virtual machine. Do not let strangers run code in a project.
+- **Incus comes from Ubuntu 26.04,** with version 6.0.5, which is behind the newest one. Projects have no access to its guest API, which closes one known way to use up the memory of the VPS (GHSA-23fc-ggg4-5r2r). Others, such as a project with very many network addresses, stay open.
+- **Your Cloudflare account** decides what visitors of your public names see. So does somebody who takes it over.
+- **Agent Pool** can reach the internet and your home network. It keeps the sign-ins of your accounts, and so do the encrypted copies outside the VPS. It is for one person: that others must not use it is by design.
+- **Somebody who takes over the VPS** also has the key of the bucket with the copies. The page *Backups* shows how to protect them from deletion.
+- **Files are deleted, not overwritten,** when you delete a VPS.

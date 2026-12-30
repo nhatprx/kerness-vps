@@ -22,7 +22,7 @@ func Script(t testing.TB, script, module string) (powerShell, guarded string) {
 	} else {
 		var err error
 		if powerShell, err = exec.LookPath("pwsh"); err != nil {
-			t.Skip("needs PowerShell; see README")
+			t.Skip("needs PowerShell; see CONTRIBUTING.md")
 		}
 	}
 	for name, file := range map[string]string{"FAKE_SCRIPT": script, "FAKE_MODULE": module} {

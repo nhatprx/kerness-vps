@@ -12,6 +12,7 @@ beforeEach(() => {
   location.hash = ''
   sessionStorage.clear()
   localStorage.clear()
+  vi.stubGlobal('isSecureContext', true) // as at http://localhost. happy-dom does not know it
   const complain = (...args: unknown[]) => {
     const text = args.map(String).join(' ')
     // The page of Agent Pool is in a frame. happy-dom does not load it, which is right, but it says so each time.

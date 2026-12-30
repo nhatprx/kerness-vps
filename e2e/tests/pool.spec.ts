@@ -186,6 +186,33 @@ test.describe('the page of Agent Pool', () => {
     await expect(frame.getByRole('button', { name: 'refused, refused' })).toBeVisible()
     await owner.waitForTimeout(500)
     expect(owner.url()).toBe('http://localhost:8787/#pool')
+
+    // A page that the frame opens is outside its sandbox. Firefox would let it lead the dashboard away, so it must not reach it at all.
+    // A header of the dashboard sees to that in every browser, so it shows in this one too.
+    await inside.evaluate(() => {
+      window.name = 'frame-of-the-pool'
+      const button = document.querySelector<HTMLButtonElement>('body > button:last-child')!
+      button.textContent = 'Another trap'
+      button.onclick = () => { window.open('/?a-page-of-its-own', '_blank') }
+    })
+    const [popup] = await Promise.all([owner.context().waitForEvent('page'), frame.getByRole('button', { name: 'Another trap' }).click()])
+    await popup.waitForURL('**/?a-page-of-its-own')
+    expect(await popup.evaluate(() => [origin, opener === null])).toEqual(['http://localhost:8788', true])
+    await popup.close()
+    // Nor may the tab that the dashboard opens find the frame by its name, and through it the dashboard.
+    const [tab] = await Promise.all([owner.waitForEvent('popup'), owner.getByRole('button', { name: 'Open in a new tab' }).click()])
+    await tab.waitForURL('http://localhost:8788/**')
+    await tab.evaluate(() => {
+      const button = document.createElement('button')
+      button.textContent = 'Find it'
+      button.onclick = () => {
+        const found = window.open('/?found', 'frame-of-the-pool')
+        button.textContent = found && found.parent !== found ? 'found the frame' : 'found nothing'
+      }
+      document.body.replaceChildren(button)
+    })
+    await tab.getByRole('button', { name: 'Find it' }).click()
+    await expect(tab.getByRole('button')).toHaveText('found nothing')
   })
 })
 

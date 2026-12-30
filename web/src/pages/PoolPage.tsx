@@ -30,8 +30,17 @@ const PAGE = '/pool/open'
 /**
  * Its page has an address of its own, and may do there what a page needs: also open the sign-in page of a provider, which must
  * work like any other. It may not lead the tab of the dashboard away, for example to a copy of the sign-in page.
+ *
+ * This alone does not stop it in Firefox: a page that the frame opens leads that tab away through its `opener`. So the server sends
+ * Cross-Origin-Opener-Policy with the dashboard, which leaves such a page no way back. See canFrame for where that does not work.
  */
 const FRAME_MAY = 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads'
+
+/**
+ * Browsers ignore Cross-Origin-Opener-Policy at an address like http://10.213.77.1, which phones use. Without a frame nothing leads
+ * back to the dashboard, so Agent Pool has only a tab of its own there.
+ */
+const canFrame = () => window.isSecureContext
 
 function Pool({ pool, onChanged }: { pool: PoolState; onChanged: () => Promise<void> }) {
   const { condition, domain } = pool
@@ -56,7 +65,9 @@ function Pool({ pool, onChanged }: { pool: PoolState; onChanged: () => Promise<v
             {menu}
           </div>
         </div>
-        <PoolFrame />
+        {canFrame() ? <PoolFrame /> : (
+          <p className="max-w-180 shrink-0 text-mini text-text-secondary">Click Open in a new tab to see and change your accounts. At this address the browser cannot keep the page of Agent Pool apart from the dashboard, so it is not shown in here.</p>
+        )}
       </>}
       {condition === 'starting' && <div className="flex shrink-0 items-center gap-3"><div className="min-w-0 flex-1"><Notice tone="info">Agent Pool is starting. This takes a few seconds.</Notice></div>{menu}</div>}
       {condition === 'failed' && (
@@ -115,9 +126,9 @@ function Pool({ pool, onChanged }: { pool: PoolState; onChanged: () => Promise<v
 }
 
 function describe({ accounts, proxy }: PoolState) {
-  if (accounts === 0) return 'There is no account yet. Click Add account below.'
+  if (accounts === 0) return 'There is no account yet. Click Add account in Agent Pool.'
   const count = `${accounts} account${accounts === 1 ? '' : 's'}`
-  return proxy ? `${count}, ready for your devices. Share says how they connect.` : `${count}, but the proxy is off, so no device can use ${accounts === 1 ? 'it' : 'them'}. Start it below.`
+  return proxy ? `${count}, ready for your devices. Share says how they connect.` : `${count}, but the proxy is off, so no device can use ${accounts === 1 ? 'it' : 'them'}. Start it in Agent Pool.`
 }
 
 function PoolFrame() {

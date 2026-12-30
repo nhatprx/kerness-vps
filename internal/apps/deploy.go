@@ -471,7 +471,7 @@ func (s steps) startCompose(ctx context.Context, before running, d *Deployment, 
 			return nil, nil
 		}
 		waited, _ := strconv.ParseInt(strings.TrimSpace(lost), 10, 64)
-		return new(min(max(waited, 0), time.Since(begin).Milliseconds())), nil
+		return new(min(max(waited, 1), time.Since(begin).Milliseconds())), nil
 	}
 	if ctx.Err() != nil {
 		return nil, err

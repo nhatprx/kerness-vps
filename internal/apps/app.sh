@@ -29,6 +29,12 @@ answers() {
   [ "$code" != 000 ]
 }
 
+# clock sets now, in milliseconds. The time of day can jump, this one cannot.
+clock() {
+  read -r now _ </proc/uptime
+  now=${now%.*}${now#*.}0
+}
+
 # await PORT SECONDS PROJECT [MODEL]: until the app of this project of Compose answers. It does not wait for one that has
 # ended, but nobody can tell when a container uses the network of the machine itself.
 await() {
@@ -217,14 +223,15 @@ up) # PORT SECONDS: reads a model and runs it. Answers how many milliseconds nob
   lost=$(mktemp)
   echo 1 >"$lost" # never 0: a gap can be shorter than what the loop sees
   (
-    sum=0 good=$(date +%s%3N) bad=
+    clock
+    sum=0 good=$now bad=
     while :; do
-      now=$(date +%s%3N)
       if answers "$1"; then
-        [ -z "$bad" ] || { sum=$((sum + $(date +%s%3N) - good)); echo $sum >"$lost"; bad=; }
-        good=$(date +%s%3N)
+        clock
+        [ -z "$bad" ] || { sum=$((sum + now - good)); echo $sum >"$lost"; bad=; }
+        good=$now
       else
-        bad=$now
+        bad=yes
       fi
       sleep 0.1
     done

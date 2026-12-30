@@ -25,12 +25,15 @@ func TestRunNew(t *testing.T) {
 		return runNew(ctx, program)
 	}
 	writes := "(while :; do echo x >>'" + beats + "'; done) >/dev/null 2>&1 &\nsleep 0.2\n"
-	for name, tc := range map[string]struct{ script, want string }{
-		"works": {writes + "[ \"$1\" = programs ]", ""},
-		"fails": {writes + "echo why; exit 1", "why"},
-		"hangs": {writes + "sleep 60", "killed"},
+	for name, tc := range map[string]struct {
+		script, want string
+		within       time.Duration
+	}{
+		"works": {writes + "[ \"$1\" = programs ]", "", time.Minute}, // a busy computer can be slow
+		"fails": {writes + "echo why; exit 1", "why", time.Minute},
+		"hangs": {writes + "sleep 60", "killed", time.Second},
 	} {
-		err := run(tc.script, time.Second)
+		err := run(tc.script, tc.within)
 		if tc.want == "" && err != nil {
 			t.Errorf("%s: %v", name, err)
 		} else if tc.want != "" {

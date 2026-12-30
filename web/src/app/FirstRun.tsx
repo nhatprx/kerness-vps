@@ -1,5 +1,5 @@
 import { Check } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { doorOf, DoorLink, DoorState, LOCAL, useAllowForm, useBaseForm } from '../pages/AddressParts.tsx'
 import { ConnectPanel, useReturn } from '../pages/CloudflareConnect.tsx'
 import { useSecondStepSetup } from '../pages/SecondStepParts.tsx'
@@ -125,7 +125,8 @@ function App({ onCodes, onLater, onDone }: StepProps & { onCodes: () => void }) 
   const { stage, submit, fields, isSaved, button } = useSecondStepSetup()
   const { isPending, run } = useAction()
   const isShowingCodes = stage === 'codes'
-  useEffect(() => { if (isShowingCodes) onCodes() }, [isShowingCodes])
+  // Before the browser draws them: a button that leaves the page must not be there for a moment.
+  useLayoutEffect(() => { if (isShowingCodes) onCodes() }, [isShowingCodes])
   return (
     <Form title={isShowingCodes ? 'Recovery codes' : 'Authenticator app'} button={isShowingCodes ? 'Next' : button} isDisabled={isPending || (isShowingCodes && !isSaved)}
       onSubmit={() => (isShowingCodes ? onDone() : run(submit))} onLater={isShowingCodes ? undefined : onLater}>

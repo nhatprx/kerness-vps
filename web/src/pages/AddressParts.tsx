@@ -89,7 +89,7 @@ export function useAllowForm({ here, allowed }: Addresses, isTyped: boolean, onS
           value={range} onChange={e => setRange(e.target.value)} />
         : <p>The network that the VPS is in: <span className="font-mono text-text wrap-anywhere">{here}</span></p>}
       <LabelledField label="Name" hint="So that you know it again." placeholder="Office" required maxLength={40} autoComplete="off" value={name} onChange={e => setName(e.target.value)} />
-      {!isTyped && <p>Your internet provider can change this address. Then allow the new one at {LOCAL}.</p>}
+      {!isTyped && <p>Your internet provider can change this address. Then allow the new one at {LOCAL}. If the page does not open on one of your devices, that device may use another address, often an IPv6 one. Add it by hand on the page Cloudflare.</p>}
     </>
   )
   return { fields, submit, isKnown: here !== '', isDone: allowed.some(({ isHere }) => isHere) }

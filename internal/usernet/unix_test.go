@@ -39,16 +39,18 @@ func init() {
 
 func TestDatagrams(t *testing.T) {
 	ours, theirs := datagramPair(t)
-	r := startOn(t, ours, theirs, Config{Allowed: nowhere}, usual)
+	outside := listenUDP(t)
+	r := startOn(t, ours, theirs, Config{Allowed: nowhere, Outside: outside}, usual)
 	r.wireGuard(t)
-	big := strings.Repeat("x", 60000)
-	// It goes in 40 pieces, and a busy Mac may lose one of them, as every network may.
-	got := ""
-	for try := 0; try < 5 && got != strings.ToUpper(big); try++ {
-		got = ask(call(t, r.at), big)
+	device := call(t, r.at)
+	for _, c := range []net.Conn{outside, device} { // without this, macOS sends at most 9216 bytes at once
+		if err := c.(*net.UDPConn).SetWriteBuffer(1 << 17); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if got != strings.ToUpper(big) {
-		t.Errorf("%.40q", got)
+	big := strings.Repeat("x", 60000)
+	if got := ask(device, big); got != strings.ToUpper(big) {
+		t.Errorf("%.80q", got)
 	}
 }
 

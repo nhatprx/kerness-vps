@@ -192,7 +192,9 @@ func call(t testing.TB, to string) net.Conn {
 // ask says something, once, and returns the answer.
 func ask(c net.Conn, text string) string {
 	_ = c.SetDeadline(time.Now().Add(2 * time.Second))
-	c.Write([]byte(text))
+	if _, err := c.Write([]byte(text)); err != nil {
+		return err.Error()
+	}
 	b := make([]byte, 65536)
 	n, err := c.Read(b)
 	if err != nil {

@@ -352,6 +352,32 @@ func TestRequestsEndWhenTheDashboardStartsAgain(t *testing.T) {
 	}
 }
 
+// WireGuard does not answer a second call that comes right after the first one, and calls again only after 5 seconds.
+func TestConnectRightAfterAnotherConnection(t *testing.T) {
+	inTemp(t)
+	v, text := newVPS(t)
+	defer v.start(t, echo(t)).Close()
+	keyFile := filepath.Join(t.TempDir(), "mac.conf")
+	if err := os.WriteFile(keyFile, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 6 { // it depends on milliseconds whether the VPS ignores one
+		key, err := tunnel.OpenKeyFile(keyFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if conn, err := key.Connect(t.Context()); err == nil {
+			conn.Close()
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		isReady := false
+		err = foreground(ctx, keyFile, func() { isReady = true; cancel() })
+		if cancel(); err != nil || !isReady {
+			t.Fatalf("%v, ready %t", err, isReady)
+		}
+	}
+}
+
 func TestConnectNeedsItsPort(t *testing.T) {
 	far, key := newVPS(t)
 	far.start(t, "127.0.0.1:1")

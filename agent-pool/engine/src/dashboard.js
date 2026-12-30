@@ -30,7 +30,7 @@ export function renderDashboardHtml() {
  */
 export function inlineScripts(html) {
   const out = [];
-  const re = /<script>([\s\S]*?)<\/script>/g;
+  const re = /<script>([\s\S]*?)<\/script\s*>/gi;
   let m;
   while ((m = re.exec(html)) !== null) out.push(m[1]);
   return out;

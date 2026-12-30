@@ -2839,7 +2839,7 @@ async function accountsCommand() {
     const routeTag = describeRouting(accountRouting(a, localListener(config)));
 
     if (a.type === 'apikey') {
-      console.log(`  [${i + 1}] ${a.name} (apikey)  ${a.apiKey?.slice(0, 15)}...`);
+      console.log(`  [${i + 1}] ${a.name} (apikey)  ...${a.apiKey?.slice(-4)}`);
       if (routeTag) console.log(`       Route: ${routeTag}`);
       continue;
     }

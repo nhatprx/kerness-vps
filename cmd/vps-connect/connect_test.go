@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -103,6 +104,7 @@ type vps struct {
 	state   *tunnel.State
 	port    int
 	version func() string // what it answers at VersionPath, if anything
+	asked   atomic.Int32  // how often watch has asked
 }
 
 func newVPS(t *testing.T) (*vps, string) {
@@ -158,6 +160,9 @@ func (v *vps) start(t *testing.T, sshServer string) *tunnel.Server {
 		if r.URL.Path == tunnel.VersionPath && v.version != nil {
 			io.WriteString(w, v.version())
 			return
+		}
+		if r.URL.Path == tunnel.AddressesPath {
+			v.asked.Add(1)
 		}
 		if r.URL.Path == "/slow" {
 			w.(http.Flusher).Flush()
@@ -331,6 +336,7 @@ func TestRequestsEndWhenTheDashboardStartsAgain(t *testing.T) {
 	defer res.Body.Close()
 	ended := make(chan struct{})
 	go func() { defer close(ended); io.Copy(io.Discard, res.Body) }()
+	within(t, 15*time.Second, "the second question of watch, which comes after the first answer", func() bool { return far.asked.Load() >= 2 })
 	server.Close()
 	far.start(t, "127.0.0.1:1")
 	began := time.Now()

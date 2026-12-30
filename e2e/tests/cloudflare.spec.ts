@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { act, expect, lookLike, LOOKS, open, shot, sticksOut, test } from './fixtures.ts'
 
 const LOGIN = 'https://dash.cloudflare.com/oauth2/auth'
@@ -53,7 +54,7 @@ function installTunnel() {
     printf '#!/bin/sh\\necho "$*" >>/tmp/sudo\\n' >/usr/local/bin/sudo
     chmod +x /usr/local/bin/sudo`)
   return {
-    actions: () => execFileSync('cat', ['/tmp/sudo'], { encoding: 'utf8' }).trim().split('\n').map(line => line.replace(/^.*systemctl /, '')),
+    actions: () => readFileSync('/tmp/sudo', 'utf8').trim().split('\n').map(line => line.replace(/^.*systemctl /, '')),
     remove: () => run('rm -rf /usr/local/lib/vps-control /usr/local/bin/sudo /tmp/sudo'),
   }
 }

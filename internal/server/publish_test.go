@@ -143,6 +143,14 @@ func TestASiteIsPublicAtOnce(t *testing.T) {
 	}
 }
 
+// The first thing that a new VPS gets is its address, and Incus may still be starting.
+func TestTheBaseNeedsNoIncus(t *testing.T) {
+	f := newPublishFixture(t)
+	f.do(200, "DELETE", "/api/addresses/base", "")
+	f.machine.incusFails = errors.New("Incus does not answer")
+	f.do(200, "PUT", "/api/addresses/base", `{"domain":"example.com"}`)
+}
+
 func TestLimitsForNobodyKnownYet(t *testing.T) {
 	f := newLoggedInServer(t)
 	lan, _ := f.newMember("lan", `{"shop":"manage"}`)

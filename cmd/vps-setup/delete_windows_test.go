@@ -179,20 +179,20 @@ func TestFolderWithASecretOwner(t *testing.T) {
 	quick(t)
 	withoutBackupRights(t)
 	w := newWorld(t)
-	w.pc.isOurs = isOurs // the real one
+	w.pc.isOurs = w.folders().isOurs // the real one
 	target := filepath.Join(t.TempDir(), "protected")
 	disk := filepath.Join(target, "web", "disk.vhdx")
 	link(t, w.drive("V"), target)
 	w.put(disk)
 	deny(t, w.drive("V"), "D:P(D;;RC;;;OW)(D;;RC;;;WD)(A;;0x1500ff;;;WD)")
 	t.Cleanup(func() { deny(t, w.drive("V"), "D:P(A;;FA;;;WD)") })
-	if _, _, err := isOurs(w.drive("V")); !errors.Is(err, os.ErrPermission) {
+	if _, _, err := w.pc.isOurs(w.drive("V")); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("the test does not work: %v", err)
 	}
 	w.state.Task = true // so that there is something to remove
 	w.save()
 	code, err, shown := w.uninstall("--yes")
-	if code != exitGone || err != nil || !exists(disk) || !strings.Contains(shown, "somebody else has made it") {
+	if code != exitGone || err != nil || !exists(disk) || !strings.Contains(shown, madeByOthers) {
 		t.Errorf("%d, %v, the disk is there: %v\n%s", code, err, exists(disk), shown)
 	}
 	// Without administrator rights that is normal, and says nothing.

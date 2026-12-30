@@ -143,6 +143,7 @@ func installerIn(t *testing.T, dir string) installer {
 		isElevated:  func() bool { return true },
 		root:        func(letter string) string { return filepath.Join(drives, letter) },
 		privateDir:  func(path, _ string) error { return os.MkdirAll(path, 0o700) },
+		ownDir:      func(path string) error { return os.MkdirAll(path, 0o700) },
 		isOurs:      statIsOurs,
 		service:     func(string) (string, error) { return "", nil },
 		isInGroups:  func() (bool, error) { return false, nil },
@@ -181,6 +182,8 @@ func installerIn(t *testing.T, dir string) installer {
 	}
 	return installer{dir: filepath.Join(drives, "C", "ProgramData", product), powerShell: self, pc: p}
 }
+
+const madeByOthers = "perhaps somebody else has made it"
 
 func statIsOurs(folder string) (os.FileInfo, bool, error) {
 	this, err := os.Lstat(folder)
@@ -221,6 +224,7 @@ type world struct {
 	groups    bool
 	// Windows does not let go of the profile of the service before it restarts.
 	holdsProfile, hasProfileTask bool
+	held                         map[string]windows.Handle // see useRealFolders
 }
 
 func newWorld(t *testing.T) *world {
@@ -590,7 +594,7 @@ func TestAFolderOfSomebodyElse(t *testing.T) {
 		return this, isOurs && folder != w.drive("V"), err
 	}
 	code, err, shown := w.uninstall("--yes")
-	if code != exitGone || err != nil || !strings.Contains(shown, "somebody else has made it") || !exists(w.drive("V", usualName, "disk.vhdx")) || len(w.saved().Machines) != 1 {
+	if code != exitGone || err != nil || !strings.Contains(shown, madeByOthers) || !exists(w.drive("V", usualName, "disk.vhdx")) || len(w.saved().Machines) != 1 {
 		t.Errorf("%d, %v\n%s", code, err, shown)
 	}
 }

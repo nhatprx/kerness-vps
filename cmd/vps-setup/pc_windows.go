@@ -34,7 +34,8 @@ type pc struct {
 	root          func(letter string) string
 	isPresent     func(letter string) bool                                       // the drive is connected and unlocked
 	privateDir    func(path, more string) error                                  // see there
-	isOurs        func(folder string) (this os.FileInfo, isOurs bool, err error) // see there
+	ownDir        func(path string) error                                        // folders.own
+	isOurs        func(folder string) (this os.FileInfo, isOurs bool, err error) // folders.isOurs
 	people        func() ([]person, error)
 	service       func(name string) (string, error) // its state, or "" without it
 	isInGroups    func() (bool, error)              // the account of vps-agent
@@ -139,7 +140,7 @@ func newPC() (pc, error) {
 		machine: hive{key: registry.LOCAL_MACHINE}, users: hive{key: registry.USERS},
 		isElevated: func() bool { return !elevate.IsNeeded() },
 		root:       func(letter string) string { return letter + `:\` },
-		privateDir: privateDir, isOurs: isOurs, service: serviceState, isInGroups: isAgentInGroups, atRestart: deleteAtRestart, goesAtRestart: isDeletedAtRestart, sleep: windowsSleep, connectTo: connectTo, openProgram: openInExplorer,
+		privateDir: privateDir, service: serviceState, isInGroups: isAgentInGroups, atRestart: deleteAtRestart, goesAtRestart: isDeletedAtRestart, sleep: windowsSleep, connectTo: connectTo, openProgram: openInExplorer,
 		restart: func() error { return exec.Command("shutdown.exe", "/r", "/t", "3").Run() },
 	}
 	p.isPresent = func(letter string) bool {

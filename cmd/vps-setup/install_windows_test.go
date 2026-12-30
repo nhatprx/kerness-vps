@@ -17,6 +17,7 @@ import (
 func newWorldToInstall(t *testing.T) (w *world, sleep map[setting]uint32) {
 	t.Helper()
 	w = newWorld(t)
+	w.useRealFolders()
 	w.put(w.pc.self)
 	w.state.Feature = "Disabled"
 	w.save()
@@ -43,6 +44,7 @@ var errRestart = errors.New("this is where Windows restarts")
 
 func (w *world) run(args string, exchanges ...exchange) (int, error, string) {
 	w.t.Helper()
+	defer w.letGo() // a program ends here
 	s, shown := talk(w.t, exchanges...)
 	w.screen = s
 	code, err := appOn(w.installer, s).run(w.t.Context(), strings.Fields(args))

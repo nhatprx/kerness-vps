@@ -375,6 +375,9 @@ func (in installer) contents(home string) (vpss, others []string, err error) {
 	}
 	for _, entry := range entries {
 		path := filepath.Join(home, entry.Name())
+		if isOrigin(entry.Name()) { // it goes with the folder, see removeHome
+			continue
+		}
 		if entry.IsDir() && isVPSFolder(path) && !(home == in.dir && isPart(entry.Name())) {
 			vpss = append(vpss, path)
 		} else {
@@ -426,9 +429,9 @@ func (in installer) obstacles(ctx context.Context, folder string) error {
 			}
 		}
 	}
-	files, err := filepath.Glob(filepath.Join(in.dir, driveFile+"*"))
-	if err != nil {
-		return err
+	var files []string
+	if !in.isForeign(in.dir) {
+		files, _ = filepath.Glob(filepath.Join(literal(in.dir), driveFile+"*")) // the pattern is fine
 	}
 	for _, file := range files {
 		if folder != "" && !strings.EqualFold(filepath.Base(file), driveFile+filepath.Base(folder)) {
@@ -476,7 +479,7 @@ func (in installer) foundVPSs(ctx context.Context) (list []finding, err error) {
 		}
 	}
 	for _, folder := range foreign {
-		list = append(list, finding{text: folder, stays: "This folder does not belong to administrators, so somebody else has made it"})
+		list = append(list, finding{text: folder, stays: "Nothing says that VPS Control made this folder, so perhaps somebody else has made it"})
 	}
 	return list, err
 }
@@ -502,7 +505,7 @@ func (in installer) removeVPSs(ctx context.Context, step *terminal.Step) error {
 	homes, _ := in.presentHomes()
 	for _, home := range homes {
 		if home != in.dir {
-			_ = os.Remove(home) // when it is empty now
+			in.removeHome(home)
 		}
 	}
 	return err
@@ -542,7 +545,7 @@ func (in installer) removeVPS(ctx context.Context, v vps, step *terminal.Step) e
 		return err
 	}
 	if home != in.dir {
-		_ = os.Remove(home) // when it is empty now
+		in.removeHome(home)
 	}
 	if v.hasTwin {
 		return nil
@@ -684,6 +687,10 @@ func (in installer) foundPrograms(context.Context) (list []finding, err error) {
 	if hasEntry {
 		list = append(list, finding{text: "VPS Control in the list of installed apps"})
 	}
+	noted, e := in.pc.machine.foldersNoted()
+	if err = errors.Join(err, e); slices.ContainsFunc(noted, in.isGone) {
+		list = append(list, finding{text: `folders of VPS Control that are gone, in the registry under HKEY_LOCAL_MACHINE\` + originKey})
+	}
 	programs, e := os.ReadDir(in.programDir())
 	if e == nil {
 		list = append(list, in.folderFinding(in.programDir(), programs, isProgramPart))
@@ -699,6 +706,7 @@ func (in installer) foundPrograms(context.Context) (list []finding, err error) {
 		list = append(list, finding{text: in.dir})
 		err = errors.Join(err, e)
 	default:
+		entries = slices.DeleteFunc(entries, func(e os.DirEntry) bool { return isOrigin(e.Name()) }) // goes when nothing else is there
 		list = append(list, in.folderFinding(in.dir, entries, func(name string) bool { return name == filepath.Base(in.computerFile()) }))
 	}
 	return list, err
@@ -728,8 +736,9 @@ func isOldProgram(name string) bool {
 func (in installer) removePrograms(context.Context, *terminal.Step) (err error) {
 	if !in.isForeign(in.dir) {
 		err = in.deleteOurs(in.computerFile())
-		_ = os.Remove(in.dir) // when it is empty now
+		in.removeHome(in.dir)
 	}
+	err = errors.Join(err, in.pc.machine.forgetFolders(func(_, folder string) bool { return in.isGone(folder) }))
 	entries, _ := os.ReadDir(in.programDir())
 	for _, e := range entries {
 		path := filepath.Join(in.programDir(), e.Name())

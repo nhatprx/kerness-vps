@@ -69,6 +69,9 @@ const (
 func (in installer) install(ctx context.Context, p plan, f facts, d drive) error {
 	// There is no virtual machine with this name, so what is there comes from a try that failed.
 	folder := filepath.Join(in.homeOn(d), p.Name)
+	if err := errors.Join(in.prepareHome(p), in.pc.ownDir(in.homeOn(d))); err != nil { // or it could delete something behind a link
+		return err
+	}
 	if err := setup.ClearFailedTry(p.Name, in.folder(p), folder, in.key(p, "")); err != nil {
 		return err
 	}
@@ -121,7 +124,7 @@ func (in installer) create(ctx context.Context, p plan, f facts, d drive, image 
 	}
 	step.Detail("Connecting it to your home network. This PC may be offline for a few seconds")
 	vm := agent.HyperV{PowerShell: in.powerShell, Script: filepath.Join(in.dir, "hyperv.ps1"), VMName: p.Name}
-	if err := os.WriteFile(vm.Script, agent.Script, 0o600); err != nil {
+	if err := replaceFile(vm.Script, agent.Script); err != nil {
 		return undo(err)
 	}
 	if _, err := vm.JoinHomeNetwork(ctx); err != nil {
@@ -230,7 +233,7 @@ func (in installer) address(p plan, step *terminal.Step) (netip.Addr, error) {
 	if err != nil {
 		return ip, fmt.Errorf("%w\n\nOpen this setup again to go on. To start over, first delete this VPS in PowerShell:\n%s", err, in.removeCommand())
 	}
-	return ip, errors.Join(os.WriteFile(file+".new", []byte(ip.String()), 0o600), os.Rename(file+".new", file))
+	return ip, replaceFile(file, []byte(ip.String()))
 }
 
 func (in installer) client(p plan, file string, address netip.Addr) (tunnel.Client, error) {

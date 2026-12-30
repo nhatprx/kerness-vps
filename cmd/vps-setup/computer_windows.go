@@ -64,7 +64,7 @@ func (in installer) hasTraces(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	isOurs := func(e os.DirEntry) bool { return !strings.HasSuffix(e.Name(), newFile) } // cut off, right here
+	isOurs := func(e os.DirEntry) bool { return !strings.HasSuffix(e.Name(), newFile) && !isOrigin(e.Name()) } // cut off, right here
 	if hasEntry || exists(in.agentDir()) || slices.ContainsFunc(entries, isOurs) {
 		return true, nil
 	}
@@ -74,6 +74,9 @@ func (in installer) hasTraces(ctx context.Context) (bool, error) {
 
 // computerBefore is not known when the file is missing or damaged.
 func (in installer) computerBefore() (c computer, isKnown bool, err error) {
+	if in.isForeign(in.dir) {
+		return c, false, nil
+	}
 	raw, err := os.ReadFile(in.computerFile())
 	if errors.Is(err, fs.ErrNotExist) {
 		return c, false, nil

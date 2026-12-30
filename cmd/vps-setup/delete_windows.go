@@ -42,7 +42,7 @@ func (in installer) openOurs(folder string) (*os.Root, error) {
 		return nil, err
 	}
 	if !isOurs {
-		return nil, fmt.Errorf("The folder %s does not belong to administrators, so nothing in it was deleted", folder)
+		return nil, fmt.Errorf("Nothing says that VPS Control made the folder %s, so nothing in it was deleted", folder)
 	}
 	return openAs(folder, this)
 }

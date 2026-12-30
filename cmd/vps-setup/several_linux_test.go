@@ -262,6 +262,13 @@ func TestLinuxKeysOfSeveral(t *testing.T) {
 	write(t, device, mainKey)
 	write(t, web, webKey)
 	write(t, web+".addresses", "x")
+	c, err := readKey(web) // of a VPS on another computer, and perhaps the only copy
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ServerKey, c.PrivateKey = c.PrivateKey, c.ServerKey
+	office := filepath.Join(p.config, "office.conf")
+	write(t, office, c.String())
 	for inUse, want := range map[string][2]bool{"device.conf\n": {true, false}, "web.conf\n": {false, true}, "": {false, false}} {
 		write(t, current, inUse)
 		for i, name := range []string{usualName, "web"} {
@@ -291,7 +298,7 @@ func TestLinuxKeysOfSeveral(t *testing.T) {
 	if code, err := a.run(t.Context(), []string{"delete", "web"}); code != exitDone || err != nil {
 		t.Fatalf("%d, %v\n%s", code, err, shown())
 	}
-	if raw, _ := os.ReadFile(device); string(raw) != mainKey || exists(web) || exists(web+".addresses") || p.has("home/me/did") || !p.has("home/me/vps-key.conf") || p.has("home/me/vps-key-web.conf") {
+	if raw, _ := os.ReadFile(device); string(raw) != mainKey || exists(web) || exists(web+".addresses") || !exists(office) || p.has("home/me/did") || !p.has("home/me/vps-key.conf") || p.has("home/me/vps-key-web.conf") {
 		t.Error(p.tree())
 	}
 }

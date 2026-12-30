@@ -34,6 +34,7 @@ import { forwardRefusal, guardedLookup, FORBIDDEN_FORWARD } from './forward-targ
 import { createUsageRecorder, resolveUsageDimensions, usageDimensionHeaderNames } from './client-usage.js';
 import { responsesEventUsage, isResponsesBody, normalizeResponsesUsage } from './responses-usage.js';
 import { classificationPath } from './classification-path.js';
+import { notForModels } from './model-requests.js';
 import { serveManagementMcp } from './mcp-tools.js';
 import { isLocalAIPath, serveLocalAIPassthrough } from './local-ai.js';
 import { isCliproxyPath, presentedManagementKey, serveCliproxyApi } from './cliproxy-api.js';
@@ -992,6 +993,17 @@ export function createProxyServer(accountManager, config, hooks = {}, sx = null,
         return;
       }
 
+      // VPS Control: and nothing but requests to a model, before anything below relays it or puts an account on it.
+      if (auth.scope === 'inference') {
+        const refused = notForModels(req);
+        if (refused) {
+          res.writeHead(refused.status, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ type: 'error', error: { type: refused.type, message: `Agent Pool: ${refused.message}` } }));
+          return;
+        }
+        req.tcModelsOnly = true;
+      }
+
       // A client key (proxy.clientKeys) names a tenant of the proxy, not its
       // operator: it may spend quota under its own name, read status and nudge
       // the running fleet (switch, reload — runtime-only and older than client
@@ -1870,6 +1882,15 @@ export function createProxyServer(accountManager, config, hooks = {}, sx = null,
         socket.destroy();
         return;
       }
+      // VPS Control: the same list as for requests. The websocket of Codex is refused to every key, as on the MITM
+      // listener: the relay below leads to Anthropic, and without an account. Codex takes 426 as "go on over HTTP".
+      const refused = auth.scope === 'inference' ? notForModels(req, true) : null;
+      if (refused || providerForPath(req.url) !== DEFAULT_PROVIDER) {
+        const status = refused?.status ?? 426;
+        try { socket.write(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); } catch { /* already gone */ }
+        socket.destroy();
+        return;
+      }
       // The identity the gate resolved rides along, as it does on the request
       // path (req.tcClient): a handshake authenticated with a client key is
       // attributed to that client, or it is a channel the operator cannot see
@@ -2534,7 +2555,7 @@ export function createProxyRequestListener({ accountManager, upstream, logDir = 
       // but suppresses the activity entry; 'block' answers 200 locally without
       // forwarding (no upstream round-trip, no account/token spent).
       const eventLogging = config?.eventLogging || 'hide';
-      const isEventLog = (req.url || '').startsWith('/api/event_logging');
+      const isEventLog = classificationPath(req.url).startsWith('/api/event_logging');
       if (isEventLog && eventLogging === 'block') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end('{}');
@@ -2585,7 +2606,7 @@ export function createProxyRequestListener({ accountManager, upstream, logDir = 
       }
       // Client token refresh: pass through untouched (the proxy manages its own
       // tokens via ensureTokenFresh; rewriting client refreshes would conflict).
-      if (req.method === 'POST' && req.url === '/v1/oauth/token') { await relayRaw(req, res, upstream, sx, resolveMaxBodyBytes(config), shouldStripOverageHeaders(config), usageDimensionHeaderNames(/** @type {any} */ (config).proxy)); return; }
+      if (req.method === 'POST' && classificationPath(req.url) === '/v1/oauth/token') { await relayRaw(req, res, upstream, sx, resolveMaxBodyBytes(config), shouldStripOverageHeaders(config), usageDimensionHeaderNames(/** @type {any} */ (config).proxy)); return; }
       // Account pin: a request to `/tc-acct/<name-or-index>/...` (e.g. via
       // ANTHROPIC_BASE_URL=http://host:port/tc-acct/deepseek) is forced onto that
       // one account, bypassing rotation. Used by the keep-warm scheduler and for
@@ -2666,7 +2687,8 @@ export function createProxyRequestListener({ accountManager, upstream, logDir = 
       // calls on chatgpt.com — belongs to the client's own login there, not to
       // either pool, and goes to that host as sent (#492). Before the identity
       // plane below, which is Anthropic's.
-      const passthrough = clientPassthroughOrigin({ authority: requestAuthority(req), url: req.url, config, accounts: /** @type {any} */ (accountManager).accounts });
+      // VPS Control: never with a key that is only for models: this goes by the Host, which nobody has judged.
+      const passthrough = req.tcModelsOnly ? null : clientPassthroughOrigin({ authority: requestAuthority(req), url: req.url, config, accounts: /** @type {any} */ (accountManager).accounts });
       // Both relays drop the usage-dimension headers, as relayRaw above and the
       // forward path below do: on those paths the operator's labels stay here.
       // relayHttpForward, which in practice sees only third-party hosts (it

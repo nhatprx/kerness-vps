@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { serveLocalAIPassthrough } from '../engine/src/local-ai.js';
 import { listen } from './support/cleanup.mjs';
 import { engineWorld } from './support/engine-world.mjs';
-import { ask, raw, upgradeText } from './support/remote-world.mjs';
+import { ask, POOL_KEY, raw, upgradeText } from './support/remote-world.mjs';
 import { tunnel } from './support/tunnel.mjs';
 
 const HEADS = ['099 Odd', '000 Odd', '200 OK\r\nx-odd: a\x01b'];
@@ -22,7 +22,7 @@ function answers(w) {
     },
     async goesOn(what) {
       w.upstream.answer = good;
-      assert.equal((await ask(w.port, { method: 'GET', path: '/v1/code/sessions' })).status, 200, what);
+      assert.equal((await ask(w.port, { key: POOL_KEY, method: 'GET', path: '/v1/code/sessions' })).status, 200, what);
     },
   };
 }
@@ -33,7 +33,7 @@ test('a relayed request gets 502', async t => {
   for (const [method, path] of RELAYED) {
     for (const head of HEADS) {
       say(head);
-      const answer = await ask(w.port, { method, path });
+      const answer = await ask(w.port, { key: POOL_KEY, method, path });
       assert.deepEqual([answer.status, JSON.parse(answer.text).error.type], [502, 'proxy_error'], `${path} ${head}`);
       await goesOn(`after ${path} ${head}`);
     }
@@ -45,7 +45,7 @@ test('a request on an account is refused, and an upgrade gets 502', async t => {
   const { say, goesOn } = answers(w);
   say(HEADS[0]);
   assert((await ask(w.port, { body: '{"model":"m","max_tokens":1,"messages":[]}' })).status >= 400);
-  assert.match((await raw(w.port, upgradeText('/v1/ws'))).text, /^HTTP\/1\.1 502 Bad Gateway\r\n/);
+  assert.match((await raw(w.port, upgradeText('/v1/ws', [`x-api-key: ${POOL_KEY}`]))).text, /^HTTP\/1\.1 502 Bad Gateway\r\n/);
   await goesOn('after an account');
 });
 

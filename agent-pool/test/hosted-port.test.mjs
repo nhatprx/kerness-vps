@@ -69,7 +69,7 @@ test('a stranger on the port of the proxy is sent nothing, and the proxy starts 
   assert.deepEqual([o.up, o.managed, o.current], [false, false, null]);
   const refused = await w.message(key);
   assert.equal(refused.status, 503, refused.text);
-  const upgrade = await ask(w.shareSocket, '/v1/x', { headers: { 'x-api-key': key, connection: 'Upgrade', upgrade: 'websocket' } });
+  const upgrade = await ask(w.shareSocket, '/backend-api/codex/responses', { headers: { 'x-api-key': key, connection: 'Upgrade', upgrade: 'websocket' } });
   assert.equal(upgrade.status, 503);
   // What changes something tells the proxy, or asks it.
   await w.device('Tablet');

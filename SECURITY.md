@@ -22,6 +22,7 @@ The code in this repository: the programs in `cmd/` and `internal/`, the dashboa
 - making a VPS install a version that is not signed with the release key, or one older than its own
 - making the agent on Windows do more than change its one virtual machine within its limits
 - using Agent Pool, or reading its accounts and keys, without a key that the owner made for this device
+- doing anything with such a key, or with that of a project, at Anthropic or OpenAI other than requests to a model
 - secrets that end up in a log, a backup without encryption or a place that others can read
 
 The section [Security](README.md#security) of the README says what the design protects, and where its limits are. These limits are known, so they are not vulnerabilities by themselves:

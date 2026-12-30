@@ -2,14 +2,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ACCOUNT_KEY, CODEX_UPSTREAM, engineWorld, UPSTREAM } from './support/engine-world.mjs';
-import { ask, DEVICE_KEY, raw, upgradeText } from './support/remote-world.mjs';
+import { ask, DEVICE_KEY, POOL_KEY, raw, upgradeText } from './support/remote-world.mjs';
 import { tunnel } from './support/tunnel.mjs';
 
 const NOT_PATHS = ['other://x/v1/messages', 'other://x/backend-api/codex/responses', 'other://x/api/oauth/profile', '*'];
 // Refused before the proxy sees them on HTTP/1, but not on HTTP/2.
 const NO_SLASH = ['http:/v1/messages', '@other.example.com/v1/messages', ':81/v1/messages', '.example.com/v1/messages', 'v1/messages',
   '\\v1/messages'];
-// Odd, and still paths: they may be served, but only by the configured host.
+// Odd, and still paths: with the key of the pool they may be served, but only by the configured host.
 const ODD_PATHS = ['//other.example.com/v1/messages', '/\\other.example.com/v1/messages', '/@other.example.com/v1/messages',
   '/:81/v1/messages', '/%2f%2fother.example.com', '/%40other.example.com', '/tc-acct/A//other.example.com/v1/x',
   '/tc-acct/A/@other.example.com'];
@@ -35,24 +35,25 @@ for (const place of ['port', 'gateway']) {
     assert.deepEqual([w.got, w.hosts()], [[], []]);
   });
 
-  test(`paths, plain and odd, reach the configured host as written (${place})`, async t => {
-    const w = await engineWorld(t);
-    for (const [path, host] of PATHS) {
-      assert.equal((await ask(w[place], { ...BODY, path })).text, '{"from":"upstream"}', path);
-      const { headers, ...last } = w.got.at(-1);
-      assert.deepEqual(last, { host, url: path.replace('/tc-acct/C', '') });
-      assert(JSON.stringify(headers).includes(ACCOUNT_KEY), 'with the credential of the account');
-    }
-    assert.match((await raw(w[place], upgradeText('/v1/ws?a=1'))).text, /^HTTP\/1\.1 101 /);
-    assert.deepEqual([w.got.at(-1).host, w.got.at(-1).url], [UPSTREAM, '/v1/ws?a=1']);
-    for (const path of ODD_PATHS) {
-      await ask(w[place], { ...BODY, path });
-      await raw(w[place], upgradeText(path));
-    }
-    assert(w.got.length > ODD_PATHS.length, 'they were tried');
-    onlyConfigured(w);
-  });
 }
+
+test('with the key of the pool, paths, plain and odd, reach the configured host as written', async t => {
+  const w = await engineWorld(t), key = POOL_KEY, headers = [`x-api-key: ${POOL_KEY}`];
+  for (const [path, host] of PATHS) {
+    assert.equal((await ask(w.port, { ...BODY, key, path })).text, '{"from":"upstream"}', path);
+    const { headers: sent, ...last } = w.got.at(-1);
+    assert.deepEqual(last, { host, url: path.replace('/tc-acct/C', '') });
+    assert(JSON.stringify(sent).includes(ACCOUNT_KEY), 'with the credential of the account');
+  }
+  assert.match((await raw(w.port, upgradeText('/v1/ws?a=1', headers))).text, /^HTTP\/1\.1 101 /);
+  assert.deepEqual([w.got.at(-1).host, w.got.at(-1).url], [UPSTREAM, '/v1/ws?a=1']);
+  for (const path of ODD_PATHS) {
+    await ask(w.port, { ...BODY, key, path });
+    await raw(w.port, upgradeText(path, headers));
+  }
+  assert(w.got.length > ODD_PATHS.length, 'they were tried');
+  onlyConfigured(w);
+});
 
 test('inside a tunnel the same targets, and whole addresses, get 400', async t => {
   const w = await engineWorld(t);
@@ -67,10 +68,10 @@ test('inside a tunnel the same targets, and whole addresses, get 400', async t =
 test('a whole http address is still fetched from its own host, without the account', async t => {
   const w = await engineWorld(t);
   const path = 'http://printer.example.com/page?a=1';
-  assert.equal((await ask(w.port, { path, method: 'GET' })).status, 200);
+  assert.equal((await ask(w.port, { path, method: 'GET', key: POOL_KEY })).status, 200);
   assert.deepEqual([w.got[0].host, w.got[0].url, w.hosts()], ['printer.example.com', '/page?a=1', ['printer.example.com']]);
   const sent = JSON.stringify(w.got[0].headers);
-  assert(!sent.includes(ACCOUNT_KEY) && !sent.includes(DEVICE_KEY), sent);
-  assert.equal((await ask(w.gateway, { path, method: 'GET' })).status, 400);
+  assert(!sent.includes(ACCOUNT_KEY) && !sent.includes(POOL_KEY), sent);
+  for (const place of ['port', 'gateway']) assert.equal((await ask(w[place], { path, method: 'GET', key: DEVICE_KEY })).status, 400, place);
   assert.equal(w.got.length, 1);
 });

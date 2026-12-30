@@ -31,6 +31,8 @@ The service starts it with these variables:
 
 `src/server/hosted.mjs` lists what is allowed on a server and what is switched off there. A route that is on neither list is closed.
 
+The key of a device or a project is only for requests to a model: `engine/src/model-requests.js` is the list, and both `src/server` and the engine ask it. Everything else at Anthropic and OpenAI, such as files, batches, the profile and Remote Control, answers 404, and an address that is written in an odd way 400. When a new version of Claude Code or Codex needs another address, add it there, and only after a look at what it can show or change with the accounts of the owner.
+
 ## Try it
 
 With Node 24, in this folder:

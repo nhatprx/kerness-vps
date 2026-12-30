@@ -37,6 +37,9 @@
 // separator itself (`..%2f..%2f`, `.%2f`, `..%5c`) even though nothing in this
 // process folds those. The literal and `%2e` spellings were already refused. No
 // client of ours emits any of them.
+//
+// VPS Control: empty segments are left out too (`//api/oauth/profile`, `/api//oauth/profile`). Anthropic's servers
+// answer those like the plain path, so a test that does not know them puts a pooled token on the identity plane.
 
 // Splits a path into segments AND separators, so a rejoin reproduces it.
 const KEEP_SEPARATORS = /([/\\])/;
@@ -76,7 +79,7 @@ function decodeOncePath(path) {
 /**
  * `url` reduced to the path the proxy should make its routing decisions on:
  * query and fragment removed, percent-decoded once, backslashes folded to
- * forward slashes.
+ * forward slashes, empty segments left out.
  *
  * Decode BEFORE folding, not after: `%5c` is only a backslash once it has been
  * decoded, and folding first would leave it encoded and unseen. The order also
@@ -85,5 +88,5 @@ function decodeOncePath(path) {
  * @param {unknown} url
  */
 export function classificationPath(url) {
-  return decodeOncePath(pathOnly(url)).replaceAll('\\', '/');
+  return decodeOncePath(pathOnly(url)).replaceAll('\\', '/').replace(/\/{2,}/g, '/');
 }

@@ -130,5 +130,7 @@ export function raw(port, text, { ms = 8000 } = {}) {
   });
 }
 
+/** The only upgrade that a device may ask for. */
+export const WEBSOCKET = '/backend-api/codex/responses';
 export const upgradeText = (path, headers = [`x-api-key: ${DEVICE_KEY}`]) =>
   [`GET ${path} HTTP/1.1`, 'host: pool.example.com', 'connection: Upgrade', 'upgrade: websocket', ...headers, '', ''].join('\r\n');

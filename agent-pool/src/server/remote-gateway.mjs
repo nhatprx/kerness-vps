@@ -3,11 +3,11 @@
 // The proxy admits loopback callers without a key unless the request carries a forwarding header. cloudflared
 // connects from 127.0.0.1, so pointing it straight at the proxy would rest the whole pool's safety on Cloudflare
 // always adding X-Forwarded-For. The gateway sets that header on every request itself, so the proxy always
-// treats tunnel traffic as remote and requires a key; it also refuses keyless requests and the proxy's control
-// routes before they reach the proxy.
+// treats tunnel traffic as remote and requires a key; it also refuses keyless requests, and all that are not requests
+// to a model, before they reach the proxy.
 
-import { createServer, request as httpRequest } from 'node:http';
-import { cleanHeaders, deny, fail, headOf, isPath, passHead, refusedPath, UNREACHABLE } from './gateway-headers.mjs';
+import { createServer, request as httpRequest, STATUS_CODES } from 'node:http';
+import { cleanHeaders, deny, fail, headOf, notForDevices, passHead, UNREACHABLE } from './gateway-headers.mjs';
 import { listenOn } from './hosted.mjs';
 import { proxyUp } from './proxy-status.mjs';
 
@@ -36,19 +36,19 @@ export async function startGateway({ proxyPort, readConfig, tap, log, socket = n
     answer();
   }
 
-  /** Why a request or an upgrade does not get in: [status, its name, a sentence for the device], or null. */
-  async function refusal(req) {
-    if (!req.headers['x-api-key']) return [401, 'Unauthorized', 'Agent Pool: this device has no key (x-api-key).'];
-    if (!isPath(req.url)) return [400, 'Bad Request', 'Agent Pool: the address must be a path that starts with "/".'];
-    if (refusedPath(req.url)) return [403, 'Forbidden', 'Agent Pool: control routes are only available on the host machine.'];
-    if (socket && !await deviceOf(req)) return [401, 'Unauthorized', 'Agent Pool: this key is not known, or was revoked.'];
-    if (!(await proxyUp(await proxyPort()))) return [503, 'Service Unavailable', 'Agent Pool: the proxy on the host machine is off.'];
+  /** Why a request or an upgrade does not get in: [status, a sentence for the device, the type of the error], or null. */
+  async function refusal(req, isUpgrade = false) {
+    if (!req.headers['x-api-key']) return [401, 'Agent Pool: this device has no key (x-api-key).'];
+    if (socket && !await deviceOf(req)) return [401, 'Agent Pool: this key is not known, or was revoked.'];
+    const refused = notForDevices(req, isUpgrade);
+    if (refused) return [refused.status, `Agent Pool: ${refused.message}`, refused.type];
+    if (!(await proxyUp(await proxyPort()))) return [503, 'Agent Pool: the proxy on the host machine is off.'];
     return null;
   }
 
   async function onRequest(req, res) {
     const refused = await refusal(req);
-    if (refused) return deny(res, refused[0], refused[2]);
+    if (refused) return deny(res, ...refused);
     const port = await proxyPort();
     const watch = tap ? await watcher(req) : null;
     const up = httpRequest(toProxy(req, port), r => {
@@ -69,8 +69,8 @@ export async function startGateway({ proxyPort, readConfig, tap, log, socket = n
   }
 
   async function onUpgrade(req, client, first) {
-    const refused = await refusal(req);
-    if (refused) return fail(client, refused[0], refused[1]);
+    const refused = await refusal(req, true);
+    if (refused) return fail(client, refused[0], STATUS_CODES[refused[0]]);
     const port = await proxyPort();
     const up = httpRequest(toProxy(req, port));
     up.on('upgrade', (r, upSock, upFirst) => {

@@ -1,5 +1,8 @@
 // What the remote gateway (remote.mjs) lets through between a device and the proxy, and how it is written.
 
+import { classificationPath } from '../../engine/src/classification-path.js';
+import { notForModels } from '../../engine/src/model-requests.js';
+
 // Cloudflare's own headers must not travel on (they would also reach the upstream API, itself behind Cloudflare), nor any
 // forwarding header the caller sent, which the gateway replaces with its own. Trailers are not passed on, so neither is
 // the header that announces them.
@@ -17,14 +20,17 @@ export function cleanHeaders(h, port) {
   return out;
 }
 
-// Only inference goes through; the proxy's control routes stay on this machine (the engine also refuses them
-// to an inference-scoped key, status included).
-export function refusedPath(url) {
-  return /^\/(teamclaude|teamrouter)(\/|$)/i.test(String(url || '').split('?')[0]);
+/**
+ * Why a request, or an upgrade, of a device does not go on to the proxy: { status, type, message }, or null. Only
+ * requests to a model do, and the list of them is the engine's, which asks the same again. The proxy's control routes
+ * stay on this machine.
+ */
+export function notForDevices(req, isUpgrade) {
+  if (req.url.startsWith('/') && /^\/(teamclaude|teamrouter)(\/|$)/i.test(classificationPath(req.url))) {
+    return { status: 403, message: 'control routes are only available on the host machine.' };
+  }
+  return notForModels(req, isUpgrade);
 }
-
-/** Devices ask for paths only. A whole address would make the host fetch from elsewhere for them. */
-export const isPath = url => String(url || '').startsWith('/');
 
 /** The first lines of the proxy's answer to an upgrade, as they came. */
 export function headOf(r) {
@@ -36,10 +42,10 @@ export function headOf(r) {
 export const UNREACHABLE = 'Agent Pool: the proxy on the host machine cannot be reached.';
 
 /** Refuses a request in the words of the model API. One that is already being answered is broken off. */
-export function deny(res, code, message) {
+export function deny(res, code, message, type = code === 401 ? 'authentication_error' : 'api_error') {
   if (res.headersSent) return res.destroy();
   res.writeHead(code, { 'content-type': 'application/json' });
-  res.end(JSON.stringify({ type: 'error', error: { type: code === 401 ? 'authentication_error' : 'api_error', message } }));
+  res.end(JSON.stringify({ type: 'error', error: { type, message } }));
 }
 
 /** Refuses an upgrade. */

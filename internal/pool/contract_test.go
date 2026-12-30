@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -91,8 +92,10 @@ func wait(t *testing.T, what string, isThere func() bool) {
 // The dashboard and Agent Pool are written apart from each other, so this has the two of them talk. The accounts are made
 // up, and a stand-in takes the place of Anthropic.
 func TestContract(t *testing.T) {
+	var others atomic.Int32 // requests with an account that are not for a model
 	anthropic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/messages" {
+			others.Add(1)
 			http.NotFound(w, r)
 			return
 		}
@@ -167,10 +170,18 @@ func TestContract(t *testing.T) {
 		{"the key of the pool itself", "/v1/messages", "tc-made-up", 401},
 		{"a control route", "/teamclaude/status", laptop, 403},
 		{"the same in disguise", "/%74eamclaude/status", laptop, 403},
+		{"the owner at Anthropic", "/api/oauth/profile", laptop, 404},
+		{"the same with an empty part", "//api/oauth/claude_cli/create_api_key", laptop, 400},
+		{"the same with one that is escaped", "/%2fapi/oauth/profile", laptop, 400},
+		{"the same with dots", "/v1/messages/../../api/oauth/profile", laptop, 400},
+		{"the files of the owner", "/v1/files", laptop, 404},
 	} {
 		if status, body := send(tc.path, tc.key); status != tc.want || !json.Valid([]byte(body)) {
 			t.Errorf("%s = %d %s, want %d", tc.name, status, body, tc.want)
 		}
+	}
+	if n := others.Load(); n != 0 {
+		t.Errorf("%d requests went to Anthropic that are not for a model", n)
 	}
 	for range 2 {
 		if err := p.RemoveKey(t.Context(), "laptop"); err != nil {

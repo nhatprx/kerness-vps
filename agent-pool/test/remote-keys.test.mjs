@@ -9,7 +9,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { freePort, listen, stop, track } from './support/cleanup.mjs';
-import { ask, DEVICE_KEY, ENGINE, openGateway, POOL_KEY, raw, remoteWorld, upgradeText } from './support/remote-world.mjs';
+import { ask, DEVICE_KEY, ENGINE, openGateway, POOL_KEY, raw, remoteWorld, upgradeText, WEBSOCKET } from './support/remote-world.mjs';
 import { until } from './support/wait.mjs';
 
 const GUARD = pathToFileURL(join(ENGINE, '..', 'test', 'support', 'no-internet.mjs')).href;
@@ -67,7 +67,7 @@ test('a right key is served; wrong, missing and removed keys are not', async t =
   denied(await ask(port, { ...BODY, key: `${DEVICE_KEY}x` }));
   assert.equal((await ask(port, { ...BODY, key: null })).status, 401);
   assert.equal(asked.length, 1);
-  assert.match((await raw(port, upgradeText('/v1/ws', ['x-api-key: apd-wrong']))).text, /^HTTP\/1\.1 401/);
+  assert.match((await raw(port, upgradeText(WEBSOCKET, ['x-api-key: apd-wrong']))).text, /^HTTP\/1\.1 401/);
   const { key } = await world.remote.addDevice({ name: 'phone' });
   spent(await ask(port, { ...BODY, key }));
   await world.remote.removeDevice('phone');
@@ -75,23 +75,21 @@ test('a right key is served; wrong, missing and removed keys are not', async t =
   spent(await ask(port, BODY));
 });
 
-// Path, then what a device gets and what the key of the pool gets. 200 is the stand-in for the upstream: the path was
-// taken for one of the model API.
-const SPELLINGS = [['//teamclaude/status', 200, 200], ['/%74eamclaude/status', 403, 404], ['/teamclaude%2Fstatus', 403, 404],
+// Path, then what the gateway answers to everybody, and the proxy itself to the key of the pool.
+const SPELLINGS = [['//teamclaude/status', 403, 404], ['/%74eamclaude/status', 403, 404], ['/teamclaude%2Fstatus', 403, 404],
   ['/%74eamrouter/reload', 403, 404], ['/teamclaude%5Cstatus', 403, 404], ['/v1/../teamclaude/status', 400, 400],
   ['/./teamclaude/status', 400, 400]];
 
 test('other spellings of a control route give nothing to a device, nor to the key of the pool', async t => {
-  const { asked, port } = await engineWorld(t);
-  for (const [path, device, pool] of SPELLINGS) {
-    for (const [key, status] of [[DEVICE_KEY, device], [POOL_KEY, pool]]) {
-      const before = asked.length;
-      const answer = await ask(port, { path, method: 'GET', key });
-      assert.equal(answer.status, status, path);
+  const { world, asked, port } = await engineWorld(t);
+  for (const [path, gateway, itself] of SPELLINGS) {
+    for (const [place, key, status] of [[port, DEVICE_KEY, gateway], [port, POOL_KEY, gateway], [world.port, DEVICE_KEY, gateway], [world.port, POOL_KEY, itself]]) {
+      const answer = await ask(place, { path, method: 'GET', key });
+      assert.equal(answer.status, status, `${path} ${key}`);
       assert(!/"accounts"|"caller"/.test(answer.text), `${path}: ${answer.text}`);
-      assert.equal(asked.length, before + (status === 200 ? 1 : 0), path);
     }
   }
+  assert.deepEqual(asked, []);
 });
 
 // The proxy takes an absolute address as a request to fetch it. It refuses this computer; a machine of the local
@@ -101,7 +99,8 @@ test('an absolute address of this computer is refused by the proxy, and any by t
   for (const host of [`127.0.0.1:${world.port}`, `localhost:${world.port}`, '[::1]:1', '0.0.0.0:1']) {
     const path = `http://${host}/teamclaude/status`;
     assert.equal((await ask(port, { path, method: 'GET' })).status, 400, host);
-    const answer = await ask(world.port, { path, method: 'GET' });
+    assert.equal((await ask(world.port, { path, method: 'GET' })).status, 400, host);
+    const answer = await ask(world.port, { path, method: 'GET', key: POOL_KEY });
     assert.equal(answer.status, 403, host);
     assert.equal(JSON.parse(answer.text).error.type, 'permission_error');
   }

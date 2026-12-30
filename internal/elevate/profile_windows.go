@@ -91,7 +91,7 @@ func profileScript(service, folder, schtasks string) string {
 	quote := func(text string) string { return "'" + strings.ReplaceAll(text, "'", "''") + "'" }
 	return strings.Join([]string{
 		"$ErrorActionPreference = 'Stop'; foreach ($try in 1..30) { try {",
-		"if (-not (Test-Path", quote(`HKLM:\SYSTEM\CurrentControlSet\Services\` + service) + ")) {", // or it is installed again
+		"if (-not (Test-Path", quote(`HKLM:\SYSTEM\CurrentControlSet\Services\`+service) + ")) {", // or it is installed again
 		"Get-WmiObject Win32_UserProfile -Filter", quote("SID='" + ServiceSID(service) + "'"), "| ForEach-Object { $_.Delete() };",
 		"if (Test-Path -LiteralPath", quote(folder) + ") { [IO.Directory]::Delete(" + quote(folder) + ", $true) } };",
 		schtasks, "/Delete /TN", quote(profileTask(service)), "/F; exit",

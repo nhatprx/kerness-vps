@@ -67,6 +67,12 @@ func installPrograms(args []string) (code int) {
 	}
 	noWait = o.noWait
 
+	program, err := hostupdate.OpenSelf()
+	if err != nil {
+		return finish(terminal.Open(product), err)
+	}
+	defer program.Close()
+
 	if elevate.IsNeeded() {
 		if err := elevate.Again(); err != nil {
 			return finish(terminal.Open(product), fmt.Errorf("This needs administrator rights. Open it again, and press Yes when Windows asks (%w)", err))
@@ -80,7 +86,7 @@ func installPrograms(args []string) (code int) {
 	if !noWait {
 		screen.Card(product, release.Version, terminal.Row{Text: "Lets the dashboard show this PC, and change the CPU and memory of the VPS."})
 	}
-	return finish(screen, install(screen, o))
+	return finish(screen, install(screen, program, o))
 }
 
 var noWait bool
@@ -104,11 +110,9 @@ func programDir() (string, error) {
 }
 
 // install also updates an existing installation, and then keeps its key and limits unless new ones are given.
-func install(screen *terminal.Screen, o options) error {
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
+// program is this one, see hostupdate.OpenSelf.
+func install(screen *terminal.Screen, program *os.File, o options) error {
+	self := program.Name()
 	dir, err := programDir()
 	if err != nil {
 		return err
@@ -137,7 +141,7 @@ func install(screen *terminal.Screen, o options) error {
 	var settings agent.Settings
 	var service *mgr.Service
 	err = steps.Run(installing, func(*terminal.Step) (err error) {
-		settings, service, err = replaceService(manager, dir, self, key, o)
+		settings, service, err = replaceService(manager, dir, program, key, o)
 		return err
 	})
 	if err != nil {
@@ -145,11 +149,12 @@ func install(screen *terminal.Screen, o options) error {
 	}
 	defer service.Close()
 	logPath := filepath.Join(dir, logFile)
-	if err := steps.Run(connecting, func(*terminal.Step) error { return waitForConnection(logPath) }); err != nil {
-		return err
-	}
+	err = steps.Run(connecting, func(*terminal.Step) error { return waitForConnection(logPath) })
 	if o.update {
-		return nil
+		return withoutLog(err)
+	}
+	if err != nil {
+		return err
 	}
 	vm, err := hyperV(dir, settings.VMName)
 	if err != nil {
@@ -188,7 +193,7 @@ func readKey(newKey, installed string) ([]byte, error) {
 }
 
 // replaceService puts the files in place and starts the service with them.
-func replaceService(manager *mgr.Mgr, dir, self string, key []byte, o options) (settings agent.Settings, service *mgr.Service, err error) {
+func replaceService(manager *mgr.Mgr, dir string, program *os.File, key []byte, o options) (settings agent.Settings, service *mgr.Service, err error) {
 	fail := func(err error) (agent.Settings, *mgr.Service, error) { return settings, nil, err }
 	if err := os.MkdirAll(dir, 0o755); err != nil { // Program Files: only administrators can write here
 		return fail(err)
@@ -215,7 +220,7 @@ func replaceService(manager *mgr.Mgr, dir, self string, key []byte, o options) (
 		return fail(err)
 	}
 	exe := filepath.Join(dir, "vps-agent.exe")
-	if err := errors.Join(hostupdate.Replace(self, exe), replaceWith(filepath.Join(dir, scriptFile), agent.Script)); err != nil {
+	if err := errors.Join(hostupdate.ReplaceWith(program, exe), replaceWith(filepath.Join(dir, scriptFile), agent.Script)); err != nil {
 		return fail(err)
 	}
 	if !o.update {
@@ -232,6 +237,7 @@ func replaceService(manager *mgr.Mgr, dir, self string, key []byte, o options) (
 	if err != nil {
 		return fail(err)
 	}
+	_ = elevate.KeepProfile(serviceName) // of an earlier installation. If this fails, the task sees the service, and keeps it too
 	opened := service
 	defer func() {
 		if err != nil {
@@ -505,6 +511,8 @@ func patiently(do func() error) error {
 var windowsProfiles = struct {
 	delete func(sid string) error
 	folder func() (string, error)
+	later  func(folder string) error // deletes it when Windows starts the next time
+	forget func() error              // that again
 }{
 	func(sid string) error {
 		name, err := windows.UTF16PtrFromString(sid)
@@ -520,24 +528,33 @@ var windowsProfiles = struct {
 		dir, err := windows.GetSystemWindowsDirectory()
 		return filepath.Join(dir, "ServiceProfiles", serviceName), err
 	},
+	func(folder string) error { return elevate.DeleteProfileAtRestart(serviceName, folder) },
+	func() error { return elevate.KeepProfile(serviceName) },
 }
 
 // removeProfile deletes what Windows made for the account of the service: a folder like those of people, and its registry.
-func removeProfile(sid string) error {
-	err := patiently(func() error {
+// Windows can keep both open until it restarts, and then they go at that time.
+func removeProfile(sid string) (isLater bool, err error) {
+	folder, err := windowsProfiles.folder()
+	if err != nil {
+		return false, err
+	}
+	err = patiently(func() error {
 		if err := windowsProfiles.delete(sid); !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) { // that means none is there
 			return err
 		}
 		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("Windows still uses the profile of the service. Try again after a restart: %w", err)
+	if err == nil {
+		err = os.RemoveAll(folder) // usually gone by now
 	}
-	folder, err := windowsProfiles.folder()
-	if err != nil {
-		return err
+	if err == nil {
+		return false, windowsProfiles.forget() // that an earlier removal has left it to the restart
 	}
-	return os.RemoveAll(folder) // usually gone by now
+	if e := windowsProfiles.later(folder); e != nil {
+		return false, fmt.Errorf("Windows still uses the profile of the service: %w", errors.Join(err, e))
+	}
+	return true, nil
 }
 
 func stopService(manager *mgr.Mgr) error {
@@ -623,6 +640,21 @@ func writePrivate(path string, content []byte, service *windows.SID, rights stri
 	return os.WriteFile(path, content, 0o600)
 }
 
+// notConnected has the log in it, which can have the address of the VPS.
+type notConnected struct{ path, log string }
+
+func (e notConnected) Error() string {
+	return fmt.Sprintf("It is installed, but the service does not work yet. It keeps trying. This is its log, %s:\n%s", e.path, e.log)
+}
+
+// withoutLog is for the updater: its reason goes to the dashboard, and to a file that everybody on this PC can read.
+func withoutLog(err error) error {
+	if e := (notConnected{}); errors.As(err, &e) {
+		return fmt.Errorf("The new VPS Agent did not reach the VPS and Hyper-V. More is in %s, for administrators", e.path)
+	}
+	return err
+}
+
 // waitForConnection follows the log until the service reached both the VPS and Hyper-V.
 func waitForConnection(path string) error {
 	var text string
@@ -636,7 +668,7 @@ func waitForConnection(path string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("It is installed, but the service does not work yet. It keeps trying. This is its log, %s:\n%s", path, text)
+	return notConnected{path, text}
 }
 
 func uninstall(screen *terminal.Screen) error {
@@ -659,9 +691,14 @@ func uninstall(screen *terminal.Screen) error {
 	if err := removeService(manager, filepath.Join(dir, "vps-agent.exe")); err != nil {
 		return err // it still works, so it still needs its files
 	}
-	if err := errors.Join(patiently(func() error { return os.RemoveAll(dir) }), removeProfile(elevate.ServiceSID(serviceName))); err != nil {
+	isLater, err := removeProfile(elevate.ServiceSID(serviceName))
+	if err = errors.Join(patiently(func() error { return os.RemoveAll(dir) }), err); err != nil {
 		return err
 	}
-	screen.Success("VPS Agent is removed", terminal.Row{Text: "The virtual machine stays as it is."})
+	rows := []terminal.Row{{Text: "The virtual machine stays as it is."}}
+	if isLater {
+		rows = append(rows, terminal.Row{Text: "Windows still has the profile of the service open. It deletes it when you restart Windows."})
+	}
+	screen.Success("VPS Agent is removed", rows...)
 	return nil
 }

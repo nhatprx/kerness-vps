@@ -140,16 +140,15 @@ func installerIn(t *testing.T, dir string) installer {
 	p := pc{
 		self: filepath.Join(dir, "download.exe"), sid: mySID, programFiles: filepath.Join(drives, "C", "Program Files"), temp: t.TempDir(), profiles: filepath.Join(drives, "C", "Windows", "ServiceProfiles"),
 		machine: hive{registry.CURRENT_USER, path + `\machine\`}, users: hive{registry.CURRENT_USER, path + `\users\`},
-		isElevated: func() bool { return true },
-		root:       func(letter string) string { return filepath.Join(drives, letter) },
-		privateDir: func(path, _ string) error { return os.MkdirAll(path, 0o700) },
-		isOurs: func(folder string) (os.FileInfo, bool, error) {
-			this, err := os.Lstat(folder)
-			return this, err == nil, err
-		},
+		isElevated:  func() bool { return true },
+		root:        func(letter string) string { return filepath.Join(drives, letter) },
+		privateDir:  func(path, _ string) error { return os.MkdirAll(path, 0o700) },
+		isOurs:      statIsOurs,
 		service:     func(string) (string, error) { return "", nil },
 		isInGroups:  func() (bool, error) { return false, nil },
 		runOwn:      func(string, ...string) error { return errors.New("not expected") },
+		hasOwn:      func(string) bool { return true },
+		profileGoes: func() (bool, error) { return false, nil },
 		connectTo:   func(context.Context, string) (connection, error) { return connection{noDashboard{}, func() {}}, nil },
 		openProgram: func(string) error { return errors.New("not expected") },
 		restart:     func() error { return errors.New("not expected") },
@@ -181,6 +180,11 @@ func installerIn(t *testing.T, dir string) installer {
 		t.Fatal(err)
 	}
 	return installer{dir: filepath.Join(drives, "C", "ProgramData", product), powerShell: self, pc: p}
+}
+
+func statIsOurs(folder string) (os.FileInfo, bool, error) {
+	this, err := os.Lstat(folder)
+	return this, err == nil, err
 }
 
 func deleteKey(path string) {
@@ -215,6 +219,8 @@ type world struct {
 	service   string
 	updater   string // its state
 	groups    bool
+	// Windows does not let go of the profile of the service before it restarts.
+	holdsProfile, hasProfileTask bool
 }
 
 func newWorld(t *testing.T) *world {
@@ -236,13 +242,32 @@ func newWorld(t *testing.T) *world {
 			return errors.New("the updater can bring the agent back")
 		}
 		w.service, w.groups = "", false
-		key := profileList + `\` + elevate.ServiceSID(agentService)
-		if has, _ := w.pc.machine.has(key); has {
-			deleteKey(w.pc.machine.path + key)
+		if w.hasProfileTask = w.holdsProfile; w.holdsProfile {
+			return os.RemoveAll(w.agentDir())
 		}
-		return errors.Join(os.RemoveAll(w.agentDir()), os.RemoveAll(filepath.Join(w.pc.profiles, agentService)))
+		return errors.Join(os.RemoveAll(w.agentDir()), w.deleteProfile())
 	}
+	w.pc.profileGoes = func() (bool, error) { return w.hasProfileTask, nil }
 	return w
+}
+
+func (w *world) deleteProfile() error {
+	key := profileList + `\` + elevate.ServiceSID(agentService)
+	if has, _ := w.pc.machine.has(key); has {
+		deleteKey(w.pc.machine.path + key)
+	}
+	return os.RemoveAll(filepath.Join(w.pc.profiles, agentService))
+}
+
+// restart does what the task for the profile does, see internal/elevate.
+func (w *world) restart() {
+	w.holdsProfile = false
+	if w.hasProfileTask && w.service == "" {
+		if err := w.deleteProfile(); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+	w.hasProfileTask = false
 }
 
 func (w *world) saved() windowsState {
@@ -618,6 +643,53 @@ func TestTheProgramThatRuns(t *testing.T) {
 				t.Errorf("a look afterwards: %d, %v\n%s", code, err, shown)
 			}
 		})
+	}
+}
+
+// The updater has replaced the program while somebody had it open, and now this window removes everything.
+func TestProgramsThatStillRunGoAtTheRestart(t *testing.T) {
+	quick(t)
+	w := newWorld(t)
+	program := filepath.Join(w.programDir(), setupFile)
+	aside := program + "-0a1b2c3d.old"
+	write(t, aside, string(programOf(t, v1)))
+	runs := exec.Command(aside, "stay")
+	if err := runs.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = runs.Process.Kill(); _ = runs.Wait() }()
+	w.put(program)
+	setValue(t, w.pc.machine, appsKey, "DisplayName", product)
+	w.save()
+	code, err, shown := w.uninstall("--yes")
+	if has, _ := w.pc.machine.has(appsKey); code != exitGone || err != nil || has || exists(w.programDir()) {
+		t.Errorf("%d, %v\n%s", code, err, shown)
+	}
+	if code, err, shown = w.uninstall("--check"); code != exitDone || err != nil || !strings.Contains(shown, "at the next restart") {
+		t.Errorf("a look afterwards: %d, %v\n%s", code, err, shown)
+	}
+}
+
+// Whoever can write next to a download could otherwise exchange it before it copies itself to Program Files.
+func TestTheProgramCopiesWhatItHasOpen(t *testing.T) {
+	w := newWorld(t)
+	write(t, w.pc.self, "bad")
+	w.put(w.pc.self + ".open") // as if it had been there at the start
+	own, err := os.Open(w.pc.self + ".open")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer own.Close()
+	w.pc.own = own
+	if err := w.register(); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(w.programDir(), setupFile)); string(raw) != "x" {
+		t.Errorf("installed %q", raw)
+	}
+	w.pc.own, w.pc.notOpen = nil, errors.New("somebody has it open")
+	if err := w.register(); !errors.Is(err, w.pc.notOpen) {
+		t.Errorf("copied it all the same: %v", err)
 	}
 }
 

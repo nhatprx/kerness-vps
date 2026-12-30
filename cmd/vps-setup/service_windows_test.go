@@ -31,6 +31,7 @@ import (
 	"vps-control/internal/elevate"
 	"vps-control/internal/hostupdate"
 	"vps-control/internal/release"
+	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
 )
 
@@ -90,26 +91,12 @@ func (u updateWorld) installer() (installer, error) {
 		if in, err = newInstaller(nil); err != nil {
 			return in, err
 		}
-		in.pc.runOwn = func(_ string, args ...string) error {
-			dir, err := in.pc.newFolder()
-			if err != nil {
-				return err
-			}
-			defer os.RemoveAll(dir)
-			program, err := in.pc.agentProgram(dir)
-			if err != nil {
-				return err
-			}
-			if out, err := exec.Command(program, args...).CombinedOutput(); err != nil {
-				return fmt.Errorf("%w: %s", err, out)
-			}
-			return nil
-		}
 	} else {
 		in = installer{dir: u.file(`ProgramData\VPS Control`), pc: pc{
 			self: self, programFiles: u.file("Program Files"), machine: hive{registry.CURRENT_USER, u.Registry + `\machine\`},
 			isElevated: func() bool { return true },
 			privateDir: func(path, _ string) error { return os.MkdirAll(path, 0o700) },
+			isOurs:     statIsOurs,
 			service:    func(string) (string, error) { raw, err := os.ReadFile(u.file("state")); return string(raw), err },
 			restartAgent: func(context.Context) error {
 				if versionOf(filepath.Join(in.agentDir(), "vps-agent.exe")) == "" {
@@ -213,8 +200,6 @@ func playProgram(args []string) {
 func (u updateWorld) agentInstaller(in installer, args []string) error {
 	ctx := context.Background()
 	switch got := strings.Join(args, " "); {
-	case got == "-uninstall" && u.IsReal:
-		return removeAgentForTest(in)
 	case u.Role == "by hand":
 		return os.WriteFile(u.file("options"), []byte(got), 0o600)
 	case got != "-vm vps -update":
@@ -338,11 +323,11 @@ func (u *updateTest) serve() {
 // has checks which version of everything is there, and how the last update went.
 func (u *updateTest) has(version string, stage hostupdate.Stage, why string) {
 	u.t.Helper()
-	agent, setup := versionOf(filepath.Join(u.agentDir(), "vps-agent.exe")), versionOf(filepath.Join(u.programDir(), setupFile))
+	agent, installed := versionOf(filepath.Join(u.agentDir(), "vps-agent.exe")), versionOf(filepath.Join(u.programDir(), setupFile))
 	script, _ := os.ReadFile(filepath.Join(u.agentDir(), "hyperv.ps1"))
 	shown, _ := u.pc.machine.value(appsKey, "DisplayVersion")
-	if agent != version || setup != version || string(script) != "script of "+version || shown != version {
-		u.t.Errorf("agent %s, setup %s, %s, in Apps %s; want %s", agent, setup, script, shown, version)
+	if agent != version || installed != version || string(script) != "script of "+version || shown != version {
+		u.t.Errorf("agent %s, setup %s, %s, in Apps %s; want %s", agent, installed, script, shown, version)
 	}
 	s, err := hostupdate.ReadStatus(u.programDir())
 	if err != nil || s == nil || s.Stage != stage || !strings.Contains(s.Error, why) || len(s.Error) > 2*longestReason {
@@ -414,6 +399,9 @@ func TestUpdateOfThePrograms(t *testing.T) {
 			program, _ := os.ReadFile(u.file("updater"))
 			if isRegistered := string(program) == filepath.Join(u.programDir(), setupFile); isRegistered != tc.isRegistered {
 				t.Errorf("registered %q", program)
+			}
+			if left, _ := filepath.Glob(filepath.Join(u.dir, setup.AgentFolder+"*")); len(left) > 0 {
+				t.Errorf("left %s", left)
 			}
 			if tc.role == "something stays" {
 				u.nothingRuns()
@@ -502,6 +490,9 @@ func TestPowerCutInAnUpdate(t *testing.T) {
 			if out, err := exec.Command(program, "service").CombinedOutput(); err != nil {
 				t.Fatalf("%v %s", err, out)
 			}
+			if left, _ := filepath.Glob(filepath.Join(u.dir, setup.AgentFolder+"*")); len(left) > 0 { // each cut would add one more
+				t.Errorf("left %s", left)
+			}
 			// The new one has put another one in its own place, and says so in the list of apps.
 			u.has(v1, hostupdate.Undone, "The update was interrupted")
 		})
@@ -539,6 +530,77 @@ func TestTakeOver(t *testing.T) {
 	u.has(v2, hostupdate.Done, "")
 }
 
+// cutOffUpdate is what an update leaves in a power cut. isTakenOver is true while an installation by hand is at work, and then
+// nothing of that update is left.
+func (w *world) cutOffUpdate() (isTakenOver func() bool) {
+	previous, status := filepath.Join(w.updateDir(), "previous"), filepath.Join(w.programDir(), hostupdate.StatusFile)
+	write(w.t, filepath.Join(previous, "files.json"), `{"version":"1.10.0","from":"1.9.0","files":[]}`)
+	write(w.t, status, `{"stage":"installing"}`)
+	return func() bool {
+		done, err := hostupdate.TakeOver(w.updateDir())
+		if err == nil {
+			done()
+		}
+		return errors.Is(err, hostupdate.ErrBusy) && !exists(previous) && !exists(status)
+	}
+}
+
+// Otherwise the updater would put the old programs back over the new ones at the next start of Windows.
+func TestAnInstallationTakesOver(t *testing.T) {
+	w, _ := newWorldToInstall(t)
+	isTakenOver, asked := w.cutOffUpdate(), false
+	w.pc.restart = func() error {
+		if asked = true; !isTakenOver() {
+			t.Error("add leaves the update as it is")
+		}
+		return errRestart
+	}
+	if code, err, shown := w.run("add", append(newAnswers, exchange{"Press Enter to restart now", "\n"})...); !asked {
+		t.Fatalf("%d, %v\n%s", code, err, shown)
+	}
+
+	w, _ = newWorldToInstall(t)
+	w.state.Feature, w.state.Fails = "Enabled", "start" // which is the next thing after it
+	w.machine("V", usualName)
+	w.save()
+	for _, file := range []string{windowsKey, addressFile} {
+		w.put(w.key(plan{Name: usualName}, file))
+	}
+	w.cutOffUpdate()
+	code, err, shown := w.run("resume")
+	if code != exitFailed || err == nil || exists(filepath.Join(w.updateDir(), "previous")) || exists(filepath.Join(w.programDir(), hostupdate.StatusFile)) {
+		t.Errorf("resume leaves the update as it is: %d, %v\n%s", code, err, shown)
+	}
+}
+
+// When a program is frozen, Windows waits for half a minute and then gives up.
+func TestAFrozenServiceIsEnded(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answers []error // the last one stays
+		isEnded bool
+		fails   bool
+	}{
+		{"stops", []error{nil, windows.ERROR_SERVICE_NOT_ACTIVE}, false, false},
+		{"is still starting", []error{windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL, windows.ERROR_SERVICE_NOT_ACTIVE}, false, false},
+		{"frozen", []error{windows.ERROR_SERVICE_REQUEST_TIMEOUT}, true, false},
+		{"does not end", []error{windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL}, true, false},
+		{"not allowed", []error{windows.ERROR_ACCESS_DENIED}, false, true},
+	} {
+		isEnded := false
+		err := stopOrEnd(t.Context(), func(svc.Cmd) (svc.Status, error) {
+			err := tc.answers[0]
+			if len(tc.answers) > 1 {
+				tc.answers = tc.answers[1:]
+			}
+			return svc.Status{State: svc.StopPending}, err
+		}, func() error { isEnded = true; return nil }, time.Second)
+		if isEnded != tc.isEnded || (err != nil) != tc.fails {
+			t.Errorf("%s: ended %v, %v", tc.name, isEnded, err)
+		}
+	}
+}
+
 // The command update is for people, and also brings the updater to installations that had none.
 func TestUpdateByHand(t *testing.T) {
 	w, _ := newWorldToInstall(t)
@@ -554,7 +616,13 @@ func TestUpdateByHand(t *testing.T) {
 		t.Fatal(err)
 	}
 	registered := ""
-	w.pc.agentProgram, w.pc.registerUpdater = other.pc.agentProgram, func(program string) error { registered = program; return nil }
+	isTakenOver := w.cutOffUpdate()
+	w.pc.agentProgram, w.pc.registerUpdater = other.pc.agentProgram, func(program string) error {
+		if registered = program; !isTakenOver() {
+			t.Error("an update could start meanwhile, or put the old programs back later")
+		}
+		return nil
+	}
 	program := filepath.Join(w.programDir(), setupFile)
 	write(t, program, string(programOf(t, v1)))
 	runs := exec.Command(program, "stay") // as the updater can do there
@@ -658,7 +726,10 @@ func TestRealService(t *testing.T) {
 	u.install()
 	u.pc.self = filepath.Join(u.Folder, "download.exe")
 	write(t, u.pc.self, string(programOf(t, v1)))
+	_ = u.pc.own.Close() // it is this test, and not the version above
+	u.pc.own = nil
 
+	u.deletesAProfile()
 	addAgentForTest(t, filepath.Join(u.agentDir(), "vps-agent.exe"))
 	for range 2 { // each update registers it again
 		if err := errors.Join(u.prepare(), u.register(), u.addUpdater()); err != nil {
@@ -736,19 +807,211 @@ func TestRealService(t *testing.T) {
 		t.Log(log())
 	}
 
+	restartsAFrozenService(t)
 	updater.Close()
-	for _, args := range []string{"uninstall --yes", "uninstall --check"} {
-		s, shown := talk(t)
-		u.screen = s
-		code, err := appOn(u.installer, s).run(t.Context(), strings.Fields(args))
-		want := exitGone
-		if strings.HasSuffix(args, "--check") {
-			want = exitDone
+	u.removesWithAHeldProfile()
+}
+
+// restartsAFrozenService is what the updater has to do when the new agent hangs.
+func restartsAFrozenService(t *testing.T) {
+	t.Helper()
+	turnOn(t, "SeDebugPrivilege") // the updater is a part of the system, and may end the programs of other accounts
+	agent := openForTest(t, agentService)
+	defer agent.Close()
+	before, err := agent.Query()
+	if err == nil {
+		err = freeze(before.ProcessId)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restartAgent(t.Context()); err != nil {
+		t.Fatalf("a frozen service: %v", err)
+	}
+	if after, err := agent.Query(); err != nil || after.State != svc.Running || after.ProcessId == before.ProcessId {
+		t.Errorf("the frozen service: %+v, %v", after, err)
+	}
+}
+
+// removesWithAHeldProfile uses the real vps-agent.
+func (u *updateTest) removesWithAHeldProfile() {
+	t := u.t
+	t.Helper()
+	built := filepath.Join(t.TempDir(), agentProgram)
+	if out, err := exec.Command("go", "build", "-o", built, "vps-control/cmd/vps-agent").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	u.pc.hasOwn = func(name string) bool { return name == agentProgram }
+	u.pc.runOwn = func(name string, args ...string) error {
+		dir, err := u.pc.newFolder() // others must not be able to change it
+		if err != nil {
+			return err
 		}
-		if code != want || err != nil {
-			t.Errorf("%s: %d, %v\n%s", args, code, err, shown())
+		defer os.RemoveAll(dir)
+		program := filepath.Join(dir, name)
+		if err := hostupdate.Replace(built, program); err != nil {
+			return err
+		}
+		out, err := exec.Command(program, args...).CombinedOutput()
+		if t.Logf("%s %q: %s", name, args, out); err != nil {
+			return fmt.Errorf("%w: %s", err, out)
+		}
+		return nil
+	}
+	sid := elevate.ServiceSID(agentService)
+	hasProfile := func() bool {
+		t.Helper()
+		has, err := u.pc.machine.has(profileList + `\` + sid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return has
+	}
+	removes := func(isLater bool) {
+		t.Helper()
+		for _, args := range []string{"uninstall --yes", "uninstall --check"} {
+			s, shown := talk(t)
+			u.screen = s
+			code, err := appOn(u.installer, s).run(t.Context(), strings.Fields(args))
+			want := exitGone
+			if strings.HasSuffix(args, "--check") {
+				want = exitDone
+			}
+			if code != want || err != nil || strings.Contains(shown(), goesAtRestart) != isLater {
+				t.Errorf("%s, the profile goes later %v: %d, %v\n%s", args, isLater, code, err, shown())
+			}
+		}
+		if goes, err := elevate.GoesAtRestart(agentService); goes != isLater || err != nil || hasProfile() != isLater {
+			t.Errorf("left to the next start: %v, %v, profile %v", goes, err, hasProfile())
 		}
 	}
+	// As long as somebody has a key in it open, Windows does not close this part of the registry.
+	held, err := registry.OpenKey(registry.USERS, sid, registry.QUERY_VALUE)
+	if err != nil {
+		t.Fatalf("the service has no profile: %v", err)
+	}
+	defer held.Close()
+	removes(true)
+
+	// Installed again before the restart. The task comes, sees the service and goes.
+	program := filepath.Join(u.agentDir(), agentProgram)
+	write(t, program, string(programOf(t, v1)))
+	addAgentForTest(t, program)
+	runTheTask(u, agentService)
+	if state, err := serviceState(agentService); state != "running" || err != nil || !hasProfile() || !exists(filepath.Join(u.pc.profiles, agentService)) {
+		t.Errorf("the new service is %s, %v, profile %v", state, err, hasProfile())
+	}
+	removes(true)
+
+	// Windows may keep it all the same. Then the task stays, as on a real PC, and the next start has to do it.
+	held.Close()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
+		if isLoaded, _ := u.pc.users.has(sid); !isLoaded {
+			t.Log("Windows has let go of the profile without a restart")
+			runTheTask(u, agentService)
+			if hasProfile() || exists(filepath.Join(u.pc.profiles, agentService)) {
+				t.Error("the task has left something")
+			}
+			return
+		}
+	}
+	t.Log("Windows keeps the profile of a service open after its end")
+}
+
+// runTheTask does now what the next start of Windows does, and waits until the task has deleted itself.
+func runTheTask(u *updateTest, service string) {
+	u.t.Helper()
+	if out, err := exec.Command("schtasks.exe", "/Run", "/TN", service+" profile").CombinedOutput(); err != nil {
+		u.t.Fatalf("%v %s", err, out)
+	}
+	u.waitFor("the task for the profile", func() bool { goes, err := elevate.GoesAtRestart(service); return !goes && err == nil })
+}
+
+// deletesAProfile is about one that Windows does not have open, as after a restart, and that has a link in it.
+func (u *updateTest) deletesAProfile() {
+	t := u.t
+	t.Helper()
+	const service = "vps-control-test"
+	sid := elevate.ServiceSID(service)
+	sid16, _ := windows.UTF16PtrFromString(sid)
+	name, _ := windows.UTF16PtrFromString(service)
+	path := make([]uint16, windows.MAX_PATH)
+	userenv := windows.NewLazySystemDLL("userenv.dll")
+	if code, _, _ := userenv.NewProc("CreateProfile").Call(uintptr(unsafe.Pointer(sid16)), uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&path[0])), uintptr(len(path))); code != 0 {
+		t.Fatalf("Could not make a profile: %#x", code)
+	}
+	folder, other := windows.UTF16ToString(path), t.TempDir()
+	write(t, filepath.Join(other, "file"), "x")
+	link(t, filepath.Join(folder, "AppData", "link"), other)
+	if err := elevate.DeleteProfileAtRestart(service, folder); err != nil {
+		t.Fatal(err)
+	}
+	if goes, err := elevate.GoesAtRestart(service); !goes || err != nil {
+		t.Fatalf("there is no task: %v", err)
+	}
+	// A look without administrator rights has to see it too. 4 is DACL_SECURITY_INFORMATION.
+	rights, err := exec.Command(u.powerShell, "-NoProfile", "-NonInteractive", "-Command",
+		"$s = New-Object -ComObject Schedule.Service; $s.Connect(); $s.GetFolder('\\').GetTask('"+service+" profile').GetSecurityDescriptor(4)").CombinedOutput()
+	if err != nil || !strings.Contains(string(rights), ";;;AU)") {
+		t.Errorf("not everybody can see the task: %v %s", err, rights)
+	}
+	runTheTask(u, service)
+	if has, err := u.pc.machine.has(profileList + `\` + sid); has || err != nil || exists(folder) {
+		t.Errorf("the profile is still there: %v, %v, %s: %v", has, err, folder, exists(folder))
+	}
+	if !exists(filepath.Join(other, "file")) {
+		t.Error("the task followed a link")
+	}
+}
+
+func turnOn(t *testing.T, privilege string) {
+	t.Helper()
+	name, _ := windows.UTF16PtrFromString(privilege)
+	var token windows.Token
+	var state windows.Tokenprivileges
+	state.PrivilegeCount = 1
+	state.Privileges[0].Attributes = windows.SE_PRIVILEGE_ENABLED
+	err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token)
+	if err == nil {
+		defer token.Close()
+		err = windows.LookupPrivilegeValue(nil, name, &state.Privileges[0].Luid)
+	}
+	if err == nil {
+		err = windows.AdjustTokenPrivileges(token, false, &state, 0, nil, nil)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func freeze(process uint32) error {
+	list, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(list)
+	suspend := windows.NewLazySystemDLL("kernel32.dll").NewProc("SuspendThread")
+	entry, count := windows.ThreadEntry32{}, 0
+	entry.Size = uint32(unsafe.Sizeof(entry))
+	for err = windows.Thread32First(list, &entry); err == nil; err = windows.Thread32Next(list, &entry) {
+		if entry.OwnerProcessID != process {
+			continue
+		}
+		thread, err := windows.OpenThread(windows.THREAD_SUSPEND_RESUME, false, entry.ThreadID)
+		if err != nil {
+			return err
+		}
+		result, _, err := suspend.Call(uintptr(thread))
+		windows.CloseHandle(thread)
+		if uint32(result) == 0xffffffff {
+			return err
+		}
+		count++
+	}
+	if count == 0 {
+		return errors.New("it has no threads")
+	}
+	return nil
 }
 
 func openForTest(t *testing.T, name string) *mgr.Service {
@@ -791,7 +1054,7 @@ func addAgentForTest(t *testing.T, program string) {
 	}
 }
 
-// removeAgentForTest does what vps-agent -uninstall does.
+// removeAgentForTest is for when the test stops before the real vps-agent has done it.
 func removeAgentForTest(in installer) error {
 	_, err := withService(agentService, func(s *mgr.Service) error {
 		return errors.Join(stopService(context.Background(), s, agentStopsWithin), s.Delete())
@@ -804,7 +1067,7 @@ func removeAgentForTest(in installer) error {
 		return err
 	}
 	deleteProfile := windows.NewLazySystemDLL("userenv.dll").NewProc("DeleteProfileW")
-	return errors.Join(patiently(func() error { return os.RemoveAll(in.agentDir()) }), patiently(func() error {
+	return errors.Join(elevate.KeepProfile(agentService), patiently(func() error { return os.RemoveAll(in.agentDir()) }), patiently(func() error {
 		if ok, _, err := deleteProfile.Call(uintptr(unsafe.Pointer(sid)), 0, 0); ok == 0 && !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
 			return err
 		}

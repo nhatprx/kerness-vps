@@ -2,9 +2,11 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,16 +48,20 @@ func TestRemoveProfile(t *testing.T) {
 	tryAgainAfter = time.Millisecond
 	before := windowsProfiles
 	defer func() { windowsProfiles = before }()
+	noTask := errors.New("no task")
 	for _, tc := range []struct {
-		name  string
-		busy  int
-		then  error
-		fails bool
+		name    string
+		busy    int
+		then    error
+		noTask  error
+		isLater bool
+		fails   bool
 	}{
-		{"at once", 0, nil, false},
-		{"after a moment", 9, nil, false},
-		{"none there, only a folder", 0, windows.ERROR_FILE_NOT_FOUND, false},
-		{"never", 10, nil, true},
+		{name: "at once"},
+		{name: "after a moment", busy: 9},
+		{name: "none there, only a folder", then: windows.ERROR_FILE_NOT_FOUND},
+		{name: "not before the restart", busy: 10, isLater: true},
+		{name: "never", busy: 10, noTask: noTask, fails: true},
 	} {
 		folder := filepath.Join(t.TempDir(), "vps-agent")
 		if err := os.MkdirAll(filepath.Join(folder, "AppData"), 0o700); err != nil {
@@ -72,10 +78,28 @@ func TestRemoveProfile(t *testing.T) {
 			}
 			return tc.then
 		}
-		err := removeProfile("S-1-5-80-1")
-		if _, e := os.Stat(folder); (err != nil) != tc.fails || errors.Is(e, os.ErrNotExist) == tc.fails {
-			t.Errorf("%s: %v, folder: %v", tc.name, err, e)
+		left := "of the last time"
+		windowsProfiles.later = func(folder string) error { left = folder; return tc.noTask }
+		windowsProfiles.forget = func() error { left = ""; return nil }
+		isLater, err := removeProfile("S-1-5-80-1")
+		isGone, want := !tc.isLater && !tc.fails, ""
+		if !isGone {
+			want = folder
 		}
+		if _, e := os.Stat(folder); (err != nil) != tc.fails || isLater != tc.isLater || errors.Is(e, os.ErrNotExist) != isGone || left != want {
+			t.Errorf("%s: %v, %v, folder: %v, left to the restart: %q", tc.name, isLater, err, e, left)
+		}
+	}
+}
+
+// The reason of the updater can be read by everybody, and the log is private.
+func TestTheUpdaterDoesNotTellTheLog(t *testing.T) {
+	err := withoutLog(fmt.Errorf("a step: %w", notConnected{`C:\agent.log`, "cannot reach 203.0.113.7"}))
+	if err == nil || strings.Contains(err.Error(), "203.0.113.7") || !strings.Contains(err.Error(), `C:\agent.log`) {
+		t.Errorf("%v", err)
+	}
+	if other := errors.New("other"); withoutLog(other) != other || withoutLog(nil) != nil {
+		t.Error("lost another error")
 	}
 }
 

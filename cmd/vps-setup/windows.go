@@ -578,17 +578,9 @@ func (in installer) enableHyperV(ctx context.Context) error {
 	err := steps.Run(enabling, func(step *terminal.Step) error {
 		step.Detail("This is a part of Windows. It takes a few minutes")
 		// A copy, since the downloaded file may be gone after the restart, and other programs could change it there.
-		self, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		program := filepath.Join(in.dir, "vps-setup.exe")
-		if !strings.EqualFold(self, program) {
-			raw, err := os.ReadFile(self)
-			if err != nil {
-				return err
-			}
-			if err := os.WriteFile(program, raw, 0o700); err != nil {
+		program := filepath.Join(in.dir, setupFile)
+		if !strings.EqualFold(in.pc.self, program) {
+			if err := in.pc.copySelf(program); err != nil {
 				return err
 			}
 		}

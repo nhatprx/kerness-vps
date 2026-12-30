@@ -340,5 +340,10 @@ func realPath(path string) string {
 	if folder == path {
 		return path
 	}
+	if drive := filepath.VolumeName(path); drive != "" { // a computer in the network that is off takes a long time to not answer
+		if _, err := os.Lstat(drive + `\`); err != nil {
+			return path
+		}
+	}
 	return filepath.Join(realPath(folder), filepath.Base(path))
 }

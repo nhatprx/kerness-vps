@@ -50,7 +50,9 @@ func (in installer) updateHost() hostupdate.Host {
 		Keep: []string{filepath.Join(in.agentDir(), "vps-agent.exe"), filepath.Join(in.agentDir(), "hyperv.ps1"), filepath.Join(in.agentDir(), "agent.json"),
 			filepath.Join(in.programDir(), setupFile)},
 		Install: func(ctx context.Context, program string) error {
-			if err := runWhole(ctx, program, "programs"); err != nil {
+			err := runWhole(ctx, program, "programs")
+			_ = in.removeUnpacked() // what it was too late for itself
+			if err != nil {
 				return err
 			}
 			if state, err := in.pc.service(agentService); err != nil || state != "running" {
@@ -58,7 +60,8 @@ func (in installer) updateHost() hostupdate.Host {
 			}
 			return nil
 		},
-		Restart: in.pc.restartAgent,
+		// This also comes after an update that was cut off.
+		Restart: func(ctx context.Context) error { _ = in.removeUnpacked(); return in.pc.restartAgent(ctx) },
 	}
 }
 
@@ -335,11 +338,18 @@ func sleep(ctx context.Context, d time.Duration) error {
 
 // stopService ends the program of a service that does not stop.
 func stopService(ctx context.Context, service *mgr.Service, within time.Duration) error {
+	return stopOrEnd(ctx, service.Control, func() error { return endService(service) }, within)
+}
+
+func stopOrEnd(ctx context.Context, control func(svc.Cmd) (svc.Status, error), end func() error, within time.Duration) error {
 	for deadline := time.Now().Add(within); time.Now().Before(deadline); {
 		// Again and again, because a service that is still starting does not listen.
-		status, err := service.Control(svc.Stop)
+		status, err := control(svc.Stop)
 		if errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) || err == nil && status.State == svc.Stopped {
 			return nil
+		}
+		if errors.Is(err, windows.ERROR_SERVICE_REQUEST_TIMEOUT) { // Windows has waited for half a minute: the program is frozen
+			break
 		}
 		if err != nil && !errors.Is(err, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL) && !errors.Is(err, windows.ERROR_INVALID_SERVICE_CONTROL) {
 			return err
@@ -348,7 +358,7 @@ func stopService(ctx context.Context, service *mgr.Service, within time.Duration
 			return err
 		}
 	}
-	return endService(service)
+	return end()
 }
 
 func endService(service *mgr.Service) error {
@@ -374,6 +384,12 @@ func endService(service *mgr.Service) error {
 	event, err := windows.WaitForSingleObject(process, uint32(endsWithin.Milliseconds()))
 	if err == nil && event != windows.WAIT_OBJECT_0 {
 		err = errors.New("The program of the service " + service.Name + " does not end")
+	}
+	// Windows notices it a moment later. Until then it would say that the service runs.
+	for deadline := time.Now().Add(endsWithin); err == nil && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if now, e := service.Query(); e != nil || now.ProcessId != status.ProcessId {
+			return e
+		}
 	}
 	return err
 }

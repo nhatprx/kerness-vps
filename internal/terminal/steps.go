@@ -44,19 +44,37 @@ type Step struct {
 	warnings []string
 }
 
+// LeaveInterrupts is for a program that has something to put back at Ctrl+C, and handles it alone. Otherwise the steps end the
+// program, and could be faster than it.
+func (s *Screen) LeaveInterrupts() { s.leavesInterrupts = true }
+
+// Freeze is for the end of such a program: nothing moves any more, so its last words stay readable.
+func (s *Screen) Freeze() {
+	s.stepsLock.Lock()
+	defer s.stepsLock.Unlock()
+	if s.isFrozen = true; s.steps != nil {
+		s.steps.End()
+	}
+}
+
 func (s *Screen) Steps(names ...string) *Steps {
+	s.stepsLock.Lock()
+	defer s.stepsLock.Unlock()
 	st := &Steps{s: s, stop: make(chan struct{}), stopped: make(chan struct{})}
 	for _, name := range names {
 		st.list = append(st.list, &Step{of: st, name: name, part: -1})
 	}
-	if !s.isLive {
+	if !s.isLive || s.isFrozen {
 		close(st.stopped)
 		return st
 	}
+	s.steps = st
 	s.print("")
 	fmt.Fprint(s.out, "\x1b[?25l")
 	interrupts := make(chan os.Signal, 1)
-	signal.Notify(interrupts, os.Interrupt)
+	if !s.leavesInterrupts {
+		signal.Notify(interrupts, os.Interrupt)
+	}
 	go func() {
 		defer close(st.stopped)
 		defer signal.Stop(interrupts)

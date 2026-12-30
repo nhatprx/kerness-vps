@@ -67,6 +67,11 @@ type Request struct {
 	// Update asks the computer to look for a new version of its programs. The VPS cannot say which one, or from where:
 	// it must not be able to choose what runs there.
 	Update bool `json:"update,omitempty"`
+
+	// These two want no answer, and have the ID 0. An agent from before version 1.0.1 answers them with its status.
+
+	Owner     *Owner     `json:"owner,omitempty"` // when the agent connects, and whenever it changes
+	OrderDone *OrderDone `json:"orderDone,omitempty"`
 }
 
 // Reply answers a Request. The agent also sends replies with ID 0 on its own: a status when it connects, readings of the machine,
@@ -80,6 +85,7 @@ type Reply struct {
 	Error        string   `json:"error,omitempty"`
 	Notice       string   `json:"notice,omitempty"`
 	Machine      *Machine `json:"machine,omitempty"`
+	Order        *Order   `json:"order,omitempty"` // the VPS answers it with an OrderDone
 }
 
 var (

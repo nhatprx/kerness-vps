@@ -216,7 +216,8 @@ func sound(frame []byte) []byte {
 		}
 	}
 	// gVisor joins a header of TCP that comes in pieces, and then reads the memory of a piece that it has given back. When
-	// another packet is there by then, this program can crash. Nobody cuts a header: even a small packet has room for it.
+	// another packet is there by then, this program can crash. With the MTU of this
+	// cable nobody honest cuts a header. A far smaller one, such as 68, has no room for the longest.
 	if len(ip) >= header.IPv4MinimumSize && ip.TransportProtocol() == header.TCPProtocolNumber && ip.More() && ip.FragmentOffset() == 0 {
 		tcp := header.TCP(ip[min(int(ip.HeaderLength()), len(ip)):])
 		if len(tcp) < header.TCPMinimumSize || len(tcp) < int(tcp.DataOffset()) {

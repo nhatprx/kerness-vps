@@ -42,6 +42,7 @@ var payload embed.FS
 
 func main() {
 	screen := terminal.Open(product)
+	screen.LeaveInterrupts() // what a removal has changed is put back below
 	a := &app{
 		screen: screen, machine: newMachine(screen), dashboard: "http://" + tunnel.LocalHost,
 		lacksRights: elevate.IsNeeded, withRights: elevate.AndWait, runConnect: runConnect, askPassword: askPassword,
@@ -53,7 +54,8 @@ func main() {
 		signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM) // Go calls it SIGTERM when somebody closes the window
 		for why := range interrupts {
 			if why != os.Interrupt || !isChildRunning.Load() { // it got Ctrl+C as well, and ends by itself
-				a.undo.stop() // first, because it can write to the window
+				screen.Freeze()
+				a.undo.stop() // before Close, because it can write to the window
 				screen.Close()
 				if noKeyboard == nil { // it shows nothing while somebody types a password
 					_ = term.Restore(keyboard, before)

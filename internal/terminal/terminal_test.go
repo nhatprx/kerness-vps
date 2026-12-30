@@ -4,8 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"os"
+	"os/signal"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // window is a Screen of 60 columns with somebody who types.
@@ -117,6 +121,39 @@ func TestStepsWithoutAWindow(t *testing.T) {
 	}
 	if got, want := errOut.String(), "careful\nbroken\n"; got != want {
 		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+// vps-setup starts VPS Connect again at Ctrl+C. The steps must not end the program before that.
+func TestStepsLeaveCtrlC(t *testing.T) {
+	s, out, _ := window("", true)
+	s.LeaveInterrupts()
+	steps := s.Steps("One")
+	if runtime.GOOS != "windows" { // there nobody can send it to one program alone
+		interrupts := make(chan os.Signal, 1)
+		signal.Notify(interrupts, os.Interrupt)
+		defer signal.Stop(interrupts)
+		me, err := os.FindProcess(os.Getpid())
+		if err == nil {
+			err = me.Signal(os.Interrupt)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-interrupts
+		time.Sleep(3 * frameTime) // the steps would end this program now
+	}
+	s.Freeze()
+	if !strings.HasSuffix(out.String(), "\x1b[?25h") {
+		t.Error("the cursor stays hidden")
+	}
+	before := out.Len()
+	_ = steps.Run("One", func(p *Step) error { p.Detail("more"); return nil })
+	steps.End()
+	s.Steps("Two").End()
+	time.Sleep(3 * frameTime)
+	if out.Len() != before {
+		t.Errorf("wrote %q over the last words", out.String()[before:])
 	}
 }
 

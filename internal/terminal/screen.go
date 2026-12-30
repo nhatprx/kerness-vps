@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"golang.org/x/term"
@@ -36,6 +37,11 @@ type Screen struct {
 	ownsWindow  func() bool                  // it closes together with the program
 	prompt      *term.Terminal               // see Prompt
 	history     term.History
+
+	leavesInterrupts bool
+	stepsLock        sync.Mutex
+	steps            *Steps // the last list
+	isFrozen         bool
 }
 
 // Open takes over the window that the program runs in. Close gives it back.

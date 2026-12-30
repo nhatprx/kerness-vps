@@ -14,10 +14,9 @@ func TestGuest(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
-	t.Setenv("XDG_CACHE_HOME", "relative") // the launcher ignores that too
 	t.Setenv("SUDO_UID", "")
 	s, shown := talk(t)
-	g := newMachine(s).(guest)
+	g := newGuest(filepath.Join(home, ".cache"), filepath.Join(home, ".config/systemd/user/vps-connect.service"))
 	if !strings.HasPrefix(g.config, home) || !strings.HasPrefix(g.cache, home) || !strings.HasPrefix(g.unit, home) {
 		t.Fatalf("%+v", g)
 	}

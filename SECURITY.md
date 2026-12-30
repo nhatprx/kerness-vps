@@ -33,7 +33,7 @@ Do not paste real keys, tokens, passwords, key files or addresses of your own se
 Every version has one list of its files, signed with the release key. The npm package, the VPS, the programs on its computer and `vps-connect` refuse a list without this signature, a file that does not fit it, and a version older than the one they have.
 
 - **Only the owner of this repository, [nhatprx](https://github.com/nhatprx), can release.** GitHub builds the files, and the key signs only after the owner has approved that one version. Nobody else reviews it.
-- **Whoever takes over the owner's GitHub account or the release key can install programs on every VPS,** on the computers they run on, and on the devices that connect.
+- **Whoever takes over the owner's GitHub account or the release key can install programs on every VPS,** on the computers they run on, and on the devices that connect. An access token of that account that may write to repositories is enough: GitHub takes an approval from it as well, without asking for a second factor.
 - **`npx` starts what npm gives it.** The package has no code of others, but whoever takes over its place at npm can change it.
 - A `vps-setup` file that you download by hand is not checked by anything, and has no code signature of Windows or macOS.
 - The page of the dashboard is built with packages of others. A bad one could do on the VPS what the owner can. So their versions are fixed with checksums, and they never run where the key is.

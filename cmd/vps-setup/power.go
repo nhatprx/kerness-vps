@@ -383,6 +383,9 @@ func (a *app) changePassword(ctx context.Context, v vps, store hostkey.Store, ha
 		return cmp.Or(ctx.Err(), a.machine.start(ctx, v))
 	})
 	if err == nil {
+		err = ctx.Err() // whoever pressed Ctrl+C meanwhile wants no new password any more
+	}
+	if err == nil {
 		err = order()
 	}
 	err = errors.Join(err, steps.Run(turnOff, func(step *terminal.Step) error {

@@ -20,6 +20,8 @@ type Windows interface {
 	Configure(ctx context.Context, c host.Config, restart bool) (restarting bool, err error)
 	Programs() *host.Programs
 	UpdatePrograms(ctx context.Context) error
+	SetOwner(o host.Owner)
+	Obey(do func(ctx context.Context, o host.Order) error)
 }
 
 // agentOnly is the only thing that the agent's key opens.

@@ -24,6 +24,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	letters "vps-control/internal/host"
 	vm "vps-control/internal/machine"
 	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
@@ -543,6 +544,14 @@ func (l linux) prepare(ctx context.Context) error {
 	if !exists(trigger) {
 		if err := h.place(trigger, nil, 0o644, agentAccount); err != nil {
 			return err
+		}
+	}
+	// What is in them stays: the VPS may be off now, and then nothing else here knows the password for it.
+	for _, name := range letters.FileNames() {
+		if file := filepath.Join(filepath.Dir(trigger), name); !exists(file) {
+			if err := h.place(file, nil, 0o600, agentAccount); err != nil {
+				return err
+			}
 		}
 	}
 	return l.systemctl(ctx, "daemon-reload")

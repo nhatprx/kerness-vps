@@ -21,6 +21,7 @@ import (
 
 	"vps-control/internal/agent"
 	"vps-control/internal/elevate"
+	"vps-control/internal/host"
 	"vps-control/internal/hostupdate"
 	"vps-control/internal/release"
 	"vps-control/internal/terminal"
@@ -268,12 +269,18 @@ func replaceService(manager *mgr.Mgr, dir string, program *os.File, key []byte, 
 		return fail(fmt.Errorf("Could not give the service its rights: %w", err))
 	}
 	learned := learnedAddresses(filepath.Join(dir, keyFile), key)
+	letters := keptLetters(dir, key)
 	// The service may read its key file, and note new addresses of the VPS in a file of their own. Nobody else but administrators can open them.
 	if err := writePrivate(filepath.Join(dir, keyFile), key, sid, "FR"); err != nil {
 		return fail(err)
 	}
 	if err := writePrivate(tunnel.AddressesFile(filepath.Join(dir, keyFile)), learned, sid, "FRFW"); err != nil {
 		return fail(err)
+	}
+	for _, name := range host.FileNames() {
+		if err := writePrivate(filepath.Join(dir, name), letters[name], sid, "FRFW"); err != nil {
+			return fail(err)
+		}
 	}
 	if err := writePrivate(filepath.Join(dir, logFile), nil, sid, "FRFW"); err != nil {
 		return fail(err)
@@ -317,6 +324,20 @@ func learnedAddresses(keyPath string, key []byte) []byte {
 	}
 	learned, _ := os.ReadFile(tunnel.AddressesFile(keyPath)) // there is none before the first connection
 	return learned
+}
+
+// keptLetters is what the VPS has told already, as long as it is the same VPS. An update must not lose it, because the VPS
+// may be off now, and then nothing else on this PC knows the password for it.
+func keptLetters(dir string, key []byte) map[string][]byte {
+	letters := map[string][]byte{}
+	before, err := os.ReadFile(filepath.Join(dir, keyFile))
+	if err != nil || !bytes.Equal(before, key) {
+		return letters
+	}
+	for _, name := range host.FileNames() {
+		letters[name], _ = os.ReadFile(filepath.Join(dir, name)) // there are none before version 1.0.1
+	}
+	return letters
 }
 
 // joinHomeNetwork goes back to the old network when the VPS cannot be reached on the new one.

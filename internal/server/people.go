@@ -129,6 +129,9 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request) (any, er
 	if p, err = s.Accounts.SetPassword(p, in.Password); err != nil {
 		return nil, err
 	}
+	if p.IsOwner() {
+		s.tellHost()
+	}
 	key := s.startSession(w, p, caller.Device)
 	s.endOldSessions()
 	s.event(r, store.Auth, "Changed their password", true)

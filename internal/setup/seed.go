@@ -15,6 +15,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"vps-control/internal/config"
+	"vps-control/internal/host"
 	"vps-control/internal/tunnel"
 )
 
@@ -91,6 +92,9 @@ type Server struct {
 	// Computer is the address at home of the computer that runs the VPS, if that passes Port on to the VPS. So it is on Linux
 	// and macOS, where the VPS has no address of its own. Hyper-V connects the VPS to the home network, and this stays empty.
 	Computer netip.Addr `json:"computer,omitzero"`
+	// HostKey is the public key whose orders the VPS obeys, see internal/host. Without one, the VPS takes the first that it is
+	// offered.
+	HostKey string `json:"hostKey,omitempty"`
 }
 
 // The installer keeps folders with these names next to those of the VPSs.
@@ -132,6 +136,11 @@ func NewSeed(parent string, server Server, programs map[string][]byte) (Seed, er
 	if !validHash.MatchString(server.RootHash) {
 		return s, errors.New("The password of root is not valid")
 	}
+	if server.HostKey != "" {
+		if _, err := host.ParseKey(server.HostKey); err != nil {
+			return s, err
+		}
+	}
 	dir, err := os.MkdirTemp(parent, SeedFolder)
 	if err != nil {
 		return s, err
@@ -158,7 +167,7 @@ func NewSeed(parent string, server Server, programs map[string][]byte) (Seed, er
 	if !passedOn {
 		state.Endpoint = ""
 	}
-	if err := errors.Join(state.Save(), config.Save(dir, config.Config{PasswordHash: server.PasswordHash})); err != nil {
+	if err := errors.Join(state.Save(), config.Save(dir, config.Config{PasswordHash: server.PasswordHash, HostKey: server.HostKey})); err != nil {
 		return s, err
 	}
 	files := map[string][]byte{

@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/windows/svc"
 
 	"vps-control/internal/agent"
+	"vps-control/internal/host"
 	"vps-control/internal/release"
 	"vps-control/internal/tunnel"
 )
@@ -97,3 +98,5 @@ func hyperV(dir, vmName string) (agent.HyperV, error) {
 		Script:     filepath.Join(dir, scriptFile), VMName: vmName,
 	}, err
 }
+
+func lettersFolder(dir string) host.Folder { return host.Folder(dir) }

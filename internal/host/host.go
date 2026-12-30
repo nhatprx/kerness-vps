@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -121,6 +122,9 @@ type Hub struct {
 	// machine is nil while the agent is not connected: old readings would mislead.
 	machine *Machine
 
+	owner *Owner // what the agent should know. nil until SetOwner
+	obey  func(ctx context.Context, o Order) error
+
 	// home has no part in mu, which is held while a status is saved. The tunnel asks for it while no device can come in.
 	home atomic.Pointer[[]string]
 }
@@ -130,6 +134,10 @@ type link struct {
 	nextID  int64
 	waiting map[int64]chan Reply
 	closed  chan struct{}
+
+	telling sync.Mutex // held while the owner is sent, so that the newest one is the last
+	told    *Owner
+	obeying sync.Mutex // one order at a time
 }
 
 // Memory keeps the last status across restarts of the dashboard, which happen whenever the VPS restarts.
@@ -169,13 +177,73 @@ func (h *Hub) Serve(ctx context.Context, conn *websocket.Conn) {
 		close(l.closed)
 	}()
 	go KeepAlive(ctx, conn)
+	go h.tell(ctx, l)
 	for {
 		var r Reply
 		if err := wsjson.Read(ctx, conn, &r); err != nil {
 			return
 		}
 		h.receive(l, r)
+		if r.Order != nil {
+			go h.carryOut(ctx, l, *r.Order)
+		}
 	}
+}
+
+// Obey has to come before the first Serve. do decides whether an order counts: the agent that brings it is not trusted.
+func (h *Hub) Obey(do func(ctx context.Context, o Order) error) { h.obey = do }
+
+// SetOwner tells the agent about the owner, now when it is connected, and whenever it connects.
+func (h *Hub) SetOwner(o Owner) {
+	h.mu.Lock()
+	isNews := h.owner == nil || !reflect.DeepEqual(*h.owner, o)
+	if isNews {
+		h.owner = &o
+	}
+	l := h.link
+	h.mu.Unlock()
+	if isNews && l != nil {
+		go h.tell(context.Background(), l)
+	}
+}
+
+// tell sends the owner of now, unless the agent knows it.
+func (h *Hub) tell(ctx context.Context, l *link) {
+	l.telling.Lock()
+	defer l.telling.Unlock()
+	h.mu.Lock()
+	now := h.owner
+	h.mu.Unlock()
+	if now == nil || now == l.told {
+		return
+	}
+	if send(ctx, l, Request{Owner: now}) == nil {
+		l.told = now
+	}
+}
+
+func send(ctx context.Context, l *link, r Request) error {
+	ctx, cancel := context.WithTimeout(ctx, pongWithin)
+	defer cancel()
+	return wsjson.Write(ctx, l.conn, r)
+}
+
+// carryOut goes on when the connection ends: nobody should have to guess whether half of an order was done.
+func (h *Hub) carryOut(ctx context.Context, l *link, o Order) {
+	done := OrderDone{ID: o.ID}
+	switch {
+	case h.obey == nil:
+		done.Error = "This VPS takes no orders"
+	case !l.obeying.TryLock():
+		done.Error = "The VPS is still busy with another order. Try again in a moment"
+	default:
+		if err := h.obey(context.WithoutCancel(ctx), o); err != nil {
+			done.Error = err.Error()
+		}
+		l.obeying.Unlock()
+	}
+	h.tell(ctx, l) // first: whoever sees the answer may need the next challenge
+	_ = send(ctx, l, Request{OrderDone: &done})
 }
 
 func (h *Hub) receive(l *link, r Reply) {

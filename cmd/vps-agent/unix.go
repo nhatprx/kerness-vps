@@ -19,6 +19,7 @@ import (
 	"golang.org/x/term"
 
 	"vps-control/internal/agent"
+	"vps-control/internal/host"
 	"vps-control/internal/machine"
 	"vps-control/internal/release"
 )
@@ -96,6 +97,9 @@ func installPrograms([]string) (code int) {
 	fmt.Fprintln(os.Stderr, "This program is a part of VPS Control, and vps-setup starts it. There is nothing to do by hand.")
 	return 2
 }
+
+// lettersFolder is next to the other file that the agent may write to.
+func lettersFolder(string) host.Folder { return host.Folder(filepath.Dir(triggerFile)) }
 
 func newMachine(_ string, settings agent.Settings) (agent.VM, error) {
 	return machine.Open(settings.VMName), nil

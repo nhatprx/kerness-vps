@@ -62,3 +62,20 @@ func TestSaveAndLoad(t *testing.T) {
 		t.Errorf("mode = %v, want 600", info.Mode())
 	}
 }
+
+func TestKeeper(t *testing.T) {
+	dir := t.TempDir()
+	k := Keep(dir, Config{PasswordHash: "one"})
+	if err := k.SetHostKey("key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.SetPasswordHash("two"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load(dir); err != nil || got != (Config{PasswordHash: "two", HostKey: "key"}) || k.HostKey() != "key" {
+		t.Errorf("%+v, %v", got, err)
+	}
+	if !IsHash(HashPassword("a password")) || IsHash("argon2id::") || IsHash(HashPassword("x")+"\n") {
+		t.Error("IsHash")
+	}
+}

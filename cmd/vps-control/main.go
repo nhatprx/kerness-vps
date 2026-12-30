@@ -222,10 +222,8 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	people, err := accounts.New(st, cfg.PasswordHash, func(hash string) error {
-		cfg.PasswordHash = hash
-		return config.Save(dir, cfg)
-	})
+	settings := config.Keep(dir, cfg)
+	people, err := accounts.New(st, cfg.PasswordHash, settings.SetPasswordHash)
 	if err != nil {
 		return err
 	}
@@ -274,7 +272,7 @@ func serve(ctx context.Context, dir string) error {
 	}
 	handlers := server.New(ctx, server.Parts{
 		Network: tun, Machine: machine, Projects: projects, Windows: programs, Cloudflare: cloud, DynDNS: names, Domains: webs, StaticSites: static, Storage: files, Backups: saver, Updates: updates,
-		Pool: agentPool, PoolAccess: poolAccess, Store: st, Monitor: mon, Accounts: people, UI: ui,
+		Pool: agentPool, PoolAccess: poolAccess, Store: st, Monitor: mon, Accounts: people, HostKey: settings, UI: ui,
 	})
 	monitoring := make(chan struct{})
 	go func() { defer close(monitoring); mon.Run(ctx) }()

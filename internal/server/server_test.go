@@ -181,6 +181,7 @@ type fakeMachine struct {
 	real               system.Machine
 	mu                 sync.Mutex
 	actions            []string
+	told               []host.Owner // to the host computer
 	isUpdating         bool
 	lastUpdate         *update.Status
 	programs           *host.Programs
@@ -310,7 +311,13 @@ func (f fakeWindows) Configure(_ context.Context, c host.Config, restart bool) (
 	}
 	return true, f.record("host", c)
 }
-func (f fakeWindows) Programs() *host.Programs { return f.programs }
+func (f fakeWindows) SetOwner(o host.Owner) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.told = append(f.told, o)
+}
+func (fakeWindows) Obey(func(context.Context, host.Order) error) {}
+func (f fakeWindows) Programs() *host.Programs                   { return f.programs }
 func (f fakeWindows) UpdatePrograms(context.Context) error {
 	if f.hostFails != nil {
 		return f.hostFails
@@ -324,6 +331,7 @@ type fixture struct {
 	machine *fakeMachine
 	store   *store.Store
 	server  *server
+	config  string // the folder of the settings
 	handler http.Handler
 	sites   Sites
 	pool    fakePool
@@ -347,7 +355,9 @@ func newHandler(t *testing.T) *fixture {
 	f := &fixture{t: t, network: &fakeNetwork{host: "vps.test", callers: map[string]tunnel.Caller{}, devices: []tunnel.Device{{Name: "mac", Person: accounts.Owner, Current: true}, {Name: "ipad", Person: accounts.Owner}}}, machine: &fakeMachine{}, store: st}
 	f.pool = fakePool{f.machine, make(chan struct{})}
 	ui := fstest.MapFS{"index.html": {Data: []byte("the page")}}
-	people, err := accounts.New(st, passwordHash(), func(string) error { return nil })
+	f.config = t.TempDir()
+	settings := config.Keep(f.config, config.Config{PasswordHash: passwordHash()})
+	people, err := accounts.New(st, passwordHash(), settings.SetPasswordHash)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +371,7 @@ func newHandler(t *testing.T) *fixture {
 	f.server = build(ctx, Parts{
 		PoolAccess: f.access,
 		Network:    f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, Cloudflare: noCloudflare(t), DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
-		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, UI: ui,
+		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, HostKey: settings, UI: ui,
 	})
 	f.sites = f.server.sites()
 	f.handler = f.sites.Dashboard

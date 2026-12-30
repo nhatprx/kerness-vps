@@ -83,13 +83,15 @@ func TestSeed(t *testing.T) {
 	}
 	for _, bad := range []Server{
 		{Name: "Bad name", RootHash: root}, {Name: "-x", RootHash: root}, {Name: "x\nruncmd:", RootHash: root}, {Name: "box", RootHash: "x\"}"}, {Name: "box"},
+		{Name: "box", RootHash: root, HostKey: "ssh-ed25519 AAAA"},
 		{Name: "box", RootHash: root, Computer: netip.MustParseAddr("10.213.76.1")},
 	} {
 		if _, err := NewSeed(t.TempDir(), bad, nil); err == nil {
 			t.Errorf("accepted %+v", bad)
 		}
 	}
-	seed, err := NewSeed(t.TempDir(), Server{Name: "box-1", PasswordHash: "a hash", RootHash: root}, map[string][]byte{"vps-control-firewall.service": []byte("unit"), "vps-control": big})
+	const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl the host"
+	seed, err := NewSeed(t.TempDir(), Server{Name: "box-1", PasswordHash: "a hash", RootHash: root, HostKey: key}, map[string][]byte{"vps-control-firewall.service": []byte("unit"), "vps-control": big})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +109,7 @@ func TestSeed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), read["config.json"], 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if c, err := config.Load(dir); err != nil || c.PasswordHash != "a hash" {
+	if c, err := config.Load(dir); err != nil || c.PasswordHash != "a hash" || c.HostKey != key {
 		t.Errorf("config %+v, %v", c, err)
 	}
 	// On Hyper-V the router gives the VPS an address, and the VPS finds its own.

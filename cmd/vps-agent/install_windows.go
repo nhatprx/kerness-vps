@@ -34,6 +34,7 @@ type options struct {
 	cpu, memoryGB     int // 0 leaves the choice to chooseSettings
 	uninstall, noWait bool
 	update            bool // by the updater, see cmd/vps-setup
+	older             bool // somebody has typed that he wants this version, also when it is older
 }
 
 func readOptions(args []string) (options, error) {
@@ -45,6 +46,7 @@ func readOptions(args []string) (options, error) {
 	flags.BoolVar(&o.uninstall, "uninstall", false, "remove the agent from this PC")
 	flags.BoolVar(&o.noWait, "no-wait", false, "close at the end, for the installer")
 	flags.BoolVar(&o.update, "update", false, "only replace the program, and leave the limits and the network of the VPS as they are")
+	flags.BoolVar(&o.older, "older", false, "replace a newer version with this one")
 	if err := flags.Parse(args); err != nil {
 		return o, err // it has said why
 	}
@@ -120,6 +122,11 @@ func install(screen *terminal.Screen, program *os.File, o options) error {
 	if isInstalled(self, dir) {
 		return errors.New("This is the installed copy. Open vps-agent.exe in the folder that you copied to this PC")
 	}
+	if !o.older {
+		if err := mayReplace(filepath.Join(dir, "vps-agent.exe")); err != nil {
+			return err
+		}
+	}
 	newKey := filepath.Join(filepath.Dir(self), keyFile)
 	key, err := readKey(newKey, filepath.Join(dir, keyFile))
 	if err != nil {
@@ -178,6 +185,15 @@ func install(screen *terminal.Screen, program *os.File, o options) error {
 }
 
 func isInstalled(self, dir string) bool { return strings.EqualFold(filepath.Dir(self), dir) }
+
+// mayReplace is an error when the installed program is newer than this one. One that does not answer is broken, and gets repaired.
+func mayReplace(program string) error {
+	if has := hostupdate.VersionOf(context.Background(), program); release.IsNewer(has, release.Version) {
+		return fmt.Errorf("Version %s of VPS Agent is on this PC, and this is version %s, which is older. So nothing was changed. "+
+			"An older version can have a hole that is closed by now. If you still want it, start this program with -older", has, release.Version)
+	}
+	return nil
+}
 
 // readKey takes the new key, or the installed one when there is no new one.
 func readKey(newKey, installed string) ([]byte, error) {

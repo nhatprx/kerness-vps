@@ -77,7 +77,7 @@ func (a *app) toNewest(ctx context.Context, has string) (int, error) {
 		return failed(err)
 	}
 	if a.screen.HasKeyboard() { // a script that says update means it
-		if isWanted, err := a.askForUpdate(n, top); err != nil || !isWanted {
+		if err := a.askForUpdate(n, top); err != nil {
 			return failed(err)
 		}
 	}
@@ -156,7 +156,7 @@ func seconds(d time.Duration) string {
 
 const mostNotes = 400 // the rest is in the dashboard, and the question has to fit into the window
 
-func (a *app) askForUpdate(n news, top []terminal.Line) (isWanted bool, err error) {
+func (a *app) askForUpdate(n news, top []terminal.Line) error {
 	text := []rune(strings.TrimSpace(n.Notes))
 	if len(text) > mostNotes {
 		text = append(text[:mostNotes], '.', '.', '.')
@@ -173,11 +173,10 @@ func (a *app) askForUpdate(n news, top []terminal.Line) (isWanted bool, err erro
 		}
 	}
 	chosen, err := a.screen.Pick(p, []terminal.Choice{{Name: "Update now", Detail: from + " to " + n.Version}, {Name: "Later", Detail: "change nothing"}}, 0)
-	if errors.Is(err, terminal.ErrBack) || err == nil && chosen == 1 {
-		a.screen.Say("", "Nothing was changed.")
-		return false, nil
+	if err == nil && chosen == 1 {
+		err = terminal.ErrBack
 	}
-	return err == nil, err
+	return err
 }
 
 // The steps. The VPS goes through the first four, see update.Stage.

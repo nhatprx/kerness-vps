@@ -18,6 +18,7 @@ import (
 	"vps-control/internal/hostkey"
 	"vps-control/internal/hostupdate"
 	"vps-control/internal/release"
+	"vps-control/internal/terminal"
 )
 
 // fakeUpdates is the updater of a computer. Each look at it is one step further in runs.
@@ -317,9 +318,9 @@ func TestQuestionBeforeTheUpdate(t *testing.T) {
 		s, shown := talk(t, exchange{"", typed})
 		n := news{Release: release.Release{Version: v1_2, Notes: "Shorter restarts." + strings.Repeat(" more", 200)}, isForVPS: true, isHere: true, has: v1_1}
 		n.owner.Version = v1_1
-		got, err := appOn(&computerOf{}, s).askForUpdate(n, nil)
-		if got != isWanted || err != nil || strings.Contains(shown(), "Nothing was changed") == isWanted {
-			t.Errorf("%q: %v, %v\n%s", typed, got, err, shown())
+		err := appOn(&computerOf{}, s).askForUpdate(n, nil)
+		if isWanted && err != nil || !isWanted && !errors.Is(err, terminal.ErrBack) {
+			t.Errorf("%q: %v\n%s", typed, err, shown())
 		}
 		for _, part := range []string{"Shorter restarts.", "1.0.1 to 1.0.2", "go on running"} {
 			if !strings.Contains(shown(), part) {
@@ -332,7 +333,7 @@ func TestQuestionBeforeTheUpdate(t *testing.T) {
 	}
 }
 
-// Whoever presses Ctrl+C hears what goes on without him. Main calls undo.stop then.
+// Whoever presses Ctrl+C hears what goes on without them. Main calls undo.stop then.
 func TestStoppedWhileItUpdates(t *testing.T) {
 	for _, tc := range []struct {
 		name, want, not string

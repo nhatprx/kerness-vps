@@ -460,7 +460,7 @@ func TestLinuxInstallAndRemove(t *testing.T) {
 	}
 	p.did = nil
 	_ = p.do(exitDone, "restart")
-	if strings.Join(p.did, " ") != "/stop /start" {
+	if strings.Join(p.did, "|") != "/stop|systemctl start "+machineService(usualName)+"|/start" {
 		t.Error(p.did)
 	}
 	_ = p.do(exitSomethingThere, "uninstall", "--check")

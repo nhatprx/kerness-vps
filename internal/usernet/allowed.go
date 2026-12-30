@@ -1,6 +1,7 @@
 package usernet
 
 import (
+	"encoding/binary"
 	"net"
 	"net/netip"
 	"os"
@@ -25,18 +26,31 @@ func allowed(to netip.Addr, source func(netip.Addr) netip.Addr, ours func(netip.
 	return own.IsValid() && own != to && own == source(internet) && !ours(to)
 }
 
-// ours tells whether an address belongs to this computer. When that cannot be found out, it does.
+// ours tells whether packets to an address end up at this computer. When that cannot be found out, they do.
 func ours(to netip.Addr) bool {
 	addresses, err := net.InterfaceAddrs()
 	if err != nil {
 		return true
 	}
 	for _, a := range addresses {
-		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(to.AsSlice()) {
+		if n, ok := a.(*net.IPNet); ok && (n.IP.Equal(to.AsSlice()) || isForAll(to, n)) {
 			return true
 		}
 	}
 	return false
+}
+
+// isForAll tells whether an address is the last one of a network, which everybody there listens to, or the first one, which
+// some systems take for the same.
+func isForAll(to netip.Addr, n *net.IPNet) bool {
+	ones, bits := n.Mask.Size()
+	if bits != 32 || ones > 30 || !n.Contains(to.AsSlice()) { // smaller networks have no such addresses
+		return false
+	}
+	all := uint32(1)<<(32-ones) - 1
+	b := to.As4()
+	machine := binary.BigEndian.Uint32(b[:]) & all
+	return machine == 0 || machine == all
 }
 
 var internet = netip.MustParseAddr("192.0.2.1") // reserved for documentation, so it goes the way of all the rest

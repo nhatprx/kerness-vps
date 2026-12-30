@@ -80,9 +80,14 @@ func TestFilesBelongToAgent(t *testing.T) {
 		s.say(t, answerTo(o, ""))
 	})
 	check(t, s.Order(t.Context(), host.OrderPassword, "hash"))
+}
 
-	// Its folder can belong to root. Then the key of the agent says who it is.
-	check(t, os.Chown(s.Agent, 0, 0))
+// The folder of the agent can belong to root. Then the key of the agent says who it is.
+func TestFilesBelongToOwnerOfKey(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	s := newStore(t)
 	check(t, config.WriteJSON(s.ofAgent("agent.conf"), ""))
 	check(t, os.Chown(s.ofAgent("agent.conf"), 1235, 1235))
 	check(t, s.place(host.Order{}))

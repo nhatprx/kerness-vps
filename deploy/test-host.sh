@@ -41,7 +41,7 @@ else
 fi
 if [ "$command" = logs ]; then
   if $isMac; then
-    for service in agent machine.vps update recover; do sudo launchctl print "system/vps-control.$service" || true; done
+    for service in agent machine.vps machine.web machine.shop update recover; do sudo launchctl print "system/vps-control.$service" || true; done
     sudo sh -c 'tail -n 200 "$1"/logs/*' sh "$ours" || true
     tail -n 50 "$HOME/Library/Application Support/VPS Control/vps-connect.log" || true
     sudo ls -lR "$ours" "$run" || true
@@ -84,8 +84,10 @@ setup() {
   cat "$log"
   is "The end of vps-setup $*" "$code" "$want"
 }
-# type_answers: the name, the password twice, the same one for root, and yes
+# type_answers: the name, the password twice, the same one for root, and yes. type_more is for a VPS after the first one, whose
+# name is known.
 type_answers() { printf '\n%s\n%s\n\n\n' "$password" "$password"; }
+type_more() { type_answers | tail -n +2; }
 
 # computer lists what an installation could leave. Only names, owners and rights: a time or a cache may change.
 computer() { if $isMac; then mac; else linux; fi; }
@@ -119,10 +121,11 @@ linux() {
 }
 # These come from the work of Ubuntu itself: a package that was there for a moment lets it make its lists again.
 ubuntu='^. file (/etc/(ld\.so\.cache|mailcap)|/usr/(lib|share)/.*(\.cache|\.pyc|__pycache__)|/var/lib/(dpkg|systemd|update-notifier|PackageKit|fwupd|logrotate|private|cloud|waagent|snapd)/[^ ]*) '
+# same [BEFORE]: nothing is different from that list, which is the one from before everything when it is not given
 same() {
   computer | sort >"$work/after"
   # Not in one line with grep: diff has the exit code 1 when it finds something, and with pipefail that would look like nothing.
-  diff "$work/before" "$work/after" >"$work/changes" || [ $? = 1 ] || fail "Could not compare"
+  diff "${1:-$work/before}" "$work/after" >"$work/changes" || [ $? = 1 ] || fail "Could not compare"
   if grep '^[<>]' "$work/changes" | grep -vE "$ubuntu"; then
     fail "This is not as it was before (< is gone, > is new)"
   fi
@@ -268,13 +271,14 @@ whileRuns() {
 # When dpkg unpacks the packages of QEMU, they have no accounts yet. Those come later, when it configures them.
 unpacks() { pgrep -f '^/usr/bin/dpkg .*--unpack'; }
 
-# killAt STEP COMMAND...: kills vps-setup when it has begun with this step and the command is done. The answers are on stdin.
+# killAt STEP COMMAND...: kills vps-setup add when it has begun with this step and the command is done. The answers are on
+# stdin, and another VPS than the first one is in the variable name.
 killAt() {
   local step=$1
   shift
   say "Killed in the step \"$step\""
   : >"$log"
-  sudo VPS_TEST_SMALL=1 "$work/vps-setup" add >"$log" 2>&1 <&0 &
+  sudo VPS_TEST_SMALL=1 "$work/vps-setup" add ${name:+"$name"} >"$log" 2>&1 <&0 &
   local setup=$! code=0
   whileRuns 900 grep -F "$step" "$log" # after a question it is in the same line
   "$@"
@@ -402,7 +406,68 @@ within 400 isBack
 inside 'test -e /root/still-here' || fail "The VPS has lost a file"
 setup 3 uninstall --check </dev/null
 
-say "Everything goes"
+# --- Other VPSs next to the first one. A variable before a function is only for that one call
+
+say "A second VPS"
+before=$(boot)
+computer | sort >"$work/with-one"
+others=$(dirname "$run")
+second=$((port + 1))
+type_more | setup 0 add web
+grep -q 'The VPS web is ready' "$log"
+is "The name of the second VPS" "$(run=$others/web inside hostname)" web
+port=$second allowed || fail "The firewall keeps other devices away from the second VPS"
+is "The start of the first VPS, which shall not notice" "$(boot)" "$before"
+setup 0 status </dev/null
+is "The number of VPSs that run" "$(sudo pgrep "$($isMac && echo '^vfkit$' || echo '^qemu-')" | wc -l | tr -d ' ')" 2
+setup 1 add web </dev/null # there is one already
+
+say "Its dashboard opens, and that of the first one again"
+isSecond() { answers_page && sign_in && host '.connected | not'; } # only the first one has an agent
+# show NAME KEY: this computer is connected to that VPS from now on
+show() {
+  if [ -n "$connect" ]; then
+    kill "$connect"
+    wait "$connect" || true
+    "$work/vps-connect" connect "$2" --window >"$work/connect.log" 2>&1 &
+    connect=$!
+  else
+    "$work/vps-setup" open "$1" </dev/null
+  fi
+}
+if [ -n "$connect" ]; then
+  sudo cat "$HOME/vps-key-web.conf" >"$work/web.conf"
+  port=$second has_address "$work/web.conf"
+  port=$second try_key "$work/web.conf"
+fi
+show web "$work/web.conf"
+within 60 isSecond
+show vps "$work/device.conf"
+within 60 isBack
+
+say "The second VPS is deleted, and the first one works on"
+# delete_web answers when it is asked, and not at once: that would count as typed by accident.
+delete_web() {
+  within 120 grep -F 'Type delete to agree' "$log"
+  sleep 2
+  echo delete
+  within 120 grep -F 'Domains at Cloudflare' "$log"
+  sleep 2
+  echo # no password: there is nothing at Cloudflare
+}
+: >"$log"
+delete_web | setup 0 delete web
+grep -q 'The VPS web is gone' "$log"
+within 60 isBack
+is "The start of the first VPS" "$(boot)" "$before"
+allowed || fail "The firewall keeps other devices away from the first VPS"
+same "$work/with-one"
+
+type_more | name=shop killAt "Install the software in the VPS" sleep 30
+sudo test -e "$data/shop/disk.raw" && sudo test -e "$data/vps/disk.raw" || fail "There are not two VPSs, so the end shows less than it should"
+is "The start of the first VPS" "$(boot)" "$before"
+
+say "Everything goes, with both VPSs"
 if [ -n "$connect" ]; then # it runs in its window, and is not installed here
   kill "$connect"
   wait "$connect" || true

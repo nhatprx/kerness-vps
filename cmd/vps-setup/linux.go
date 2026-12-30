@@ -445,8 +445,13 @@ func (l linux) aboutPackages(ctx context.Context, before computer, note func(fun
 				}
 			}
 			step.Detail("Removing " + strconv.Itoa(len(ours)) + " packages")
-			if err := l.change(ctx, p, p.remove, ours); err != nil {
-				return err
+			for range 2 { // of a package that was half gone already, the first time leaves the settings
+				if err := l.change(ctx, p, p.remove, ours); err != nil {
+					return err
+				}
+				if ours = stillThere(); len(ours) == 0 {
+					break
+				}
 			}
 		}
 		l.removeAccounts(ctx, before.Accounts)

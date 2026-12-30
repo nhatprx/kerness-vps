@@ -116,6 +116,20 @@ test('Auto-update IP is turned on with what people paste made clean', async () =
   expect(sent()).toEqual([{ method: 'PUT', path: '/dyndns', body: { name: 'home.example.com', takeOver: false } }])
 })
 
+test('what somebody types before the present state is there stays', async () => {
+  const dyndns = held()
+  const sent = await devices({ 'GET /dyndns': dyndns.answer, 'PUT /dyndns': { ok: true } })
+  click('Auto-update IP')
+  await dialog('Auto-update IP')
+  await waitFor(() => expect(field('Domain name')).toBeTruthy())
+  type('Domain name', 'home.example.com')
+  dyndns.resolve({ name: '', ip: '', error: null })
+  await waitFor(() => expect(button('Save').disabled).toBe(false))
+  click('Save')
+  await waitFor(() => expect(noDialog()).toBeNull())
+  expect(sent()[0]!.body).toEqual({ name: 'home.example.com', takeOver: false })
+})
+
 test('an empty domain name turns it off', async () => {
   const sent = await follow({ 'PUT /dyndns': { ok: true } })
   type('Domain name', '')

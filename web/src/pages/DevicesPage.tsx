@@ -93,7 +93,12 @@ function EditAddress({ onClose }: { onClose: () => void }) {
   const [endpoint, setEndpoint] = useState('')
   const { isPending, run } = useAction()
   const close = useWhileShown(onClose)
-  useEffect(() => { void run(async () => setEndpoint((await api<{ endpoint: string }>('/endpoint')).endpoint)) }, [])
+  useEffect(() => {
+    void run(async () => {
+      const now = (await api<{ endpoint: string }>('/endpoint')).endpoint
+      setEndpoint(typed => typed || now) // the person may have been faster
+    })
+  }, [])
   const save = () => run(async () => { await api('/endpoint', 'PUT', { endpoint }); close() })
   return (
     <Modal title="VPS address" submitLabel="Save" isPending={isPending} onSubmit={save} onClose={onClose}>
@@ -111,8 +116,9 @@ function FollowAddress({ onClose }: { onClose: () => void }) {
   const { isPending: isSaving, set, question, answer } = useSetDomain()
   const close = useWhileShown(onClose)
   const host = hostOf(name)
-  // Save waits for this, because the name is empty until then, and saving that would turn it off.
-  useEffect(() => { void run(async () => { const now = await api<DynDNS>('/dyndns'); setState(now); setName(now.name) }) }, [])
+  // Save waits for this, because the name is empty until then, and saving that would turn it off. What somebody has typed
+  // meanwhile stays, for the same reason.
+  useEffect(() => { void run(async () => { const now = await api<DynDNS>('/dyndns'); setState(now); setName(typed => typed || now.name) }) }, [])
   const save = () => set({ name: host, path: '/dyndns', body: { name: host }, success: host ? 'Auto-update IP is on' : 'Auto-update IP is off', then: close })
   if (question) return <ConfirmModal confirmation={question} onClose={answer} />
   // What is on can be turned off without Cloudflare.

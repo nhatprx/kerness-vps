@@ -30,7 +30,7 @@ Do not paste real keys, tokens, passwords, key files or addresses of your own se
 
 ## Who can release a version
 
-Every version has one list of its files, signed with the release key. The npm package, the VPS, the programs on its computer and `vps-connect` refuse a list without this signature and a file that does not fit it. A version older than the installed one is refused too, unless somebody types `--older`.
+Every version has one list of its files, signed with the release key. The npm package, the VPS, the programs on its computer and `vps-connect` refuse a list without this signature and a file that does not fit it. A version older than the installed one is refused too. Only `add`, `update` and `connect` take one, when somebody types `--older`.
 
 - **Only the owner of this repository, [nhatprx](https://github.com/nhatprx), can release.** GitHub builds the files, and the key signs only after the owner has approved that one version. Nobody else reviews it.
 - **Whoever takes over the owner's GitHub account or the release key can install programs on every VPS,** on the computers they run on, and on the devices that connect. An access token of that account that may write to repositories is enough: GitHub takes an approval from it as well, without asking for a second factor.

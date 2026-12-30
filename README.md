@@ -64,7 +64,7 @@ Write each one after `npx @nhatprx/vps-controller`. Without a command, the progr
 
 You have to type `delete` before anything is deleted. Then you are asked for the password of the dashboard, so that the VPS can take back its domains and its tunnel at Cloudflare. Press Enter to leave them there.
 
-At the end, `uninstall` says what you have to look at yourself, such as the port in your router and copies outside the VPS. On Windows, *Settings*, *Apps*, *VPS Control* does the same. If it says that a folder only goes when Windows starts again, choose *Restart*, not *Shut down*.
+At the end, `uninstall` says what you have to look at yourself, such as the port in your router and copies outside the VPS. On Windows, *Settings*, *Apps*, *VPS Control* does the same. Windows can still have something of VPS Control open, and then deletes it when it starts again: choose *Restart*, not *Shut down*. For the profile of its service account, one small task stays for that, and removes itself.
 
 ## Connect a device
 
@@ -85,7 +85,7 @@ On Linux it runs while you are signed in. To keep it running on a server, use `l
 **Away from home,** do this before you make key files, because the address is written into them:
 
 1. Your internet provider has to give you a public IP address. If your router shows one between `100.64.x.x` and `100.127.x.x`, ask them to change it.
-2. In the router, forward **UDP port 51820**, and always give the target the same address. With Windows, the target is the VPS, which has an address of its own in your network. With Linux, it is the computer. Setup shows the address at the end.
+2. In the router, forward **UDP port 51820** (or the one that you chose with `--port`), and always give the target the same address. With Windows, the target is the VPS, which has an address of its own in your network. With Linux, it is the computer. Setup shows the address at the end.
 3. Connect [Cloudflare](docs/dashboard.md#cloudflare), and turn on *Auto-update IP* on the page *Devices*. Or enter your public IP address there under *VPS address*.
 
 Computers learn a new address by themselves. In the WireGuard app you change the line `Endpoint` by hand.

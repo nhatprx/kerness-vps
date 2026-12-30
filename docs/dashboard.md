@@ -110,7 +110,7 @@ Then press *Turn on*, and add your accounts.
 | A project, after *Use Agent Pool* in its menu | `http://localhost:3466` |
 | Any other device, after you set a domain under *Share* | `https://` and the domain |
 
-- *Share*, *Add device* makes a key for one device, with a limit per week if you want. The key is shown once, with the text for Claude Code, VS Code and Codex. You take it back in Agent Pool, under *Settings*, *Connect*.
+- *Share*, *Add device* makes a key for one device, with a limit per week if you want. The key is shown once, with the text for Claude Code, VS Code and Codex, and is only for requests to a model. You take it back in Agent Pool, under *Settings*, *Connect*.
 - A project gets a key of its own. Everybody who can open the project can read it, so this does not work for a project with members, and you cannot add members while it is on. The key ends when you turn it off or delete the project.
 - With a domain, Agent Pool can be reached from the internet, but only with a key. Do not turn on Cloudflare Access for it: the programs cannot pass its sign-in page.
 - On a phone, Agent Pool opens in a tab of its own.

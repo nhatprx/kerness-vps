@@ -25,6 +25,8 @@ type vps struct {
 	IsMain      bool
 	// hasTwin says that another VPS has a folder with this name, and what setup keeps under that name is for that one.
 	hasTwin bool
+	// hasNoScreen says that nobody on this computer opens the dashboard.
+	hasNoScreen bool
 }
 
 // machine is what one operating system knows about its VPSs. The commands and their texts are the same everywhere.

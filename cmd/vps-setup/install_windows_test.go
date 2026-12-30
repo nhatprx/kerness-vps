@@ -73,7 +73,7 @@ type roundTrip func(*http.Request) (*http.Response, error)
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // The answers for a new installation. The VPS can only be on one drive, so nobody asks for it.
-var newAnswers = []exchange{{"Name", "home\n"}, {"New password", "long enough\nlong enough\n"}, {"spare key be saved", "2\n"}, {"Press Enter to install", "\n"}}
+var newAnswers = []exchange{{"How should this PC run the VPS?", "1\n"}, {"Name", "home\n"}, {"New password", "long enough\nlong enough\n"}, {"spare key be saved", "2\n"}, {"Press Enter to install", "\n"}}
 
 const askedToGoOn = "did not get to its end"
 

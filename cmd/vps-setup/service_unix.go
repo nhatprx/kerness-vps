@@ -63,7 +63,7 @@ func (h host) installPrograms(ctx context.Context) error {
 	if err := h.isComplete(); err != nil {
 		return err
 	}
-	if err := h.replacePrograms(ctx, func(string) {}, true); err != nil {
+	if err := h.replacePrograms(ctx, func(string) {}, h.isOn == nil || h.isOn(ctx)); err != nil {
 		return err
 	}
 	h.lastSteps(ctx, h.screen.Warn)
@@ -75,7 +75,7 @@ func (h host) isComplete() error {
 	switch {
 	case h.isUnfinished():
 		return errors.New("The installation did not get to its end. The command add goes on with it")
-	case !exists(h.settingsOf(usualName)):
+	case !exists(h.settingsOf(usualName)) && !h.isWhole():
 		return errors.New("There is no VPS on this computer, so there is nothing to update. The command add makes one")
 	}
 	return nil

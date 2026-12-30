@@ -100,14 +100,18 @@ func TestStopAndStartAll(t *testing.T) {
 		t.Fatalf("%+v, %v", w, err)
 	}
 	for range 2 { // the second time there is nothing to do
-		if err := m.StartAll(t.Context(), []string{"shop", "gone", "blog"}, func(string) {}); err != nil {
+		if err := m.StartAll(t.Context(), []string{"shop", "gone", "blog"}); err != nil {
 			t.Error(err)
 		}
 	}
-	if err := m.ShutDown(t.Context(), w.Running, func(string) {}); err != nil {
+	if err := m.ShutDown(t.Context(), w.Running); err != nil {
 		t.Error(err)
 	}
-	if want := []string{"start blog", "stop shop"}; !slices.Equal(fake.did, want) {
+	fake.instances[templatePrefix+"abc"]["status"] = "Running" // a build that nobody waits for any more
+	if err := m.StopRest(t.Context()); err != nil {
+		t.Error(err)
+	}
+	if want := []string{"start blog", "stop shop", "stop blog", "stop " + templatePrefix + "abc"}; !slices.Equal(fake.did, want) {
 		t.Errorf("%q, want %q", fake.did, want)
 	}
 }

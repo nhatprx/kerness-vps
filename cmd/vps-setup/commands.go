@@ -297,7 +297,7 @@ func (a *app) add(ctx context.Context, o options) (int, error) {
 	if err := a.mayInstall(ctx, o); err != nil {
 		return exitFailed, err
 	}
-	return failed(a.machine.add(ctx, o, a.undo.add))
+	return failed(a.addHere(ctx, o))
 }
 
 // mayInstall refuses to replace programs that are newer than this one. This program can be an old download, or somebody can

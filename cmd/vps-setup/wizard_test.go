@@ -98,7 +98,7 @@ type wizard struct {
 
 func (z wizard) play(t *testing.T, replies ...reply) (p *player, code int, err error, shown string) {
 	t.Helper()
-	p = &player{t: t, replies: replies}
+	p = &player{t: t, replies: append([]reply{{title: pageHow}}, replies...)}
 	before := windowOf
 	defer func() { windowOf = before }()
 	windowOf = func(s *terminal.Screen) window { p.Screen = s; return p }
@@ -110,6 +110,7 @@ func (z wizard) play(t *testing.T, replies ...reply) (p *player, code int, err e
 }
 
 const (
+	pageHow      = "How should this PC"
 	pageName     = "What is its name?"
 	pagePassword = "Choose a password"
 	pageSpare    = "Where should the spare key"
@@ -155,8 +156,8 @@ func TestStoppedBeforeTheInstallation(t *testing.T) {
 		replies []reply
 		code    int
 	}{
-		"Esc at the first question":    {[]reply{{title: pageName, err: back}}, exitUnchanged},
-		"Esc all the way":              {append(slices.Clone(toReady), reply{title: pageReady, err: back}, reply{title: pageSpare, err: back}, reply{title: pagePassword, err: back}, reply{title: pageName, err: back}), exitUnchanged},
+		"Esc at the first question":    {[]reply{{title: pageName, err: back}, {title: pageHow, err: back}}, exitUnchanged},
+		"Esc all the way":              {append(slices.Clone(toReady), reply{title: pageReady, err: back}, reply{title: pageSpare, err: back}, reply{title: pagePassword, err: back}, reply{title: pageName, err: back}, reply{title: pageHow, err: back}), exitUnchanged},
 		"Ctrl+C at the last question":  {append(slices.Clone(toReady), reply{title: pageReady, err: stop}), exitInterrupted},
 		"Ctrl+C after the way back":    {append(slices.Clone(toReady), reply{title: pageReady, err: back}, reply{title: pageSpare, err: stop}), exitInterrupted},
 		"Ctrl+C before there is a key": {append(slices.Clone(toReady[:3]), reply{title: pageFolder, err: stop}), exitInterrupted},

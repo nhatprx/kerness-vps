@@ -121,7 +121,7 @@ func (a *app) done(title string, rows ...terminal.Row) (int, error) {
 
 // addressOf is empty for a VPS whose dashboard this computer does not open.
 func (a *app) addressOf(v vps) []terminal.Row {
-	if !v.IsMain {
+	if !v.opensHere() {
 		return nil
 	}
 	return []terminal.Row{{Name: "Dashboard", Text: a.dashboard}}
@@ -147,11 +147,11 @@ func (a *app) start(ctx context.Context, o options) (int, error) {
 			return failed(err)
 		}
 	}
-	names := []string{stepKey, stepMachine}
+	names := []string{stepKey, a.part(stepMachine)}
 	if isOld {
 		names = names[1:]
 	}
-	if v.IsMain {
+	if v.opensHere() {
 		names = append(names, stepDashboard)
 	}
 	if isOld {
@@ -187,7 +187,7 @@ func (a *app) start(ctx context.Context, o options) (int, error) {
 
 // itRuns also says when the dashboard does not answer yet.
 func (a *app) itRuns(v vps, answers bool, title string, rows []terminal.Row) (int, error) {
-	if v.IsMain && !answers {
+	if v.opensHere() && !answers {
 		title = v.Name + " is on, but its dashboard does not answer here yet"
 		rows = append(rows, terminal.Row{Name: "What now", Text: "Give it another minute. If it stays like that, look whether VPS Connect runs on this computer: " + a.machine.typed() + " status"})
 	}
@@ -208,8 +208,8 @@ func (a *app) keyStep(steps *terminal.Steps, store hostkey.Store) {
 
 // turnOn also waits for the dashboard, when this computer opens it.
 func (a *app) turnOn(ctx context.Context, v vps, steps *terminal.Steps) (answers bool, err error) {
-	err = steps.Run(stepMachine, func(step *terminal.Step) error { step.Result("on"); return a.machine.start(ctx, v) })
-	if err != nil || !v.IsMain {
+	err = steps.Run(a.part(stepMachine), func(step *terminal.Step) error { step.Result("on"); return a.machine.start(ctx, v) })
+	if err != nil || !v.opensHere() {
 		return false, err
 	}
 	err = steps.Run(stepDashboard, func(step *terminal.Step) error {
@@ -232,9 +232,13 @@ func (a *app) turnOn(ctx context.Context, v vps, steps *terminal.Steps) (answers
 }
 
 func (a *app) turnOff(ctx context.Context, v vps, steps *terminal.Steps) error {
-	return steps.Run(stepUbuntu, func(step *terminal.Step) error {
+	return steps.Run(a.part(stepUbuntu), func(step *terminal.Step) error {
 		step.Detail("closing the projects and shutting down")
 		step.Result("shut down")
+		if a.isWhole() {
+			step.Detail("closing the projects")
+			step.Result("stopped. Ubuntu runs on")
+		}
 		return a.machine.stop(ctx, v)
 	})
 }
@@ -257,7 +261,7 @@ func (a *app) stop(ctx context.Context, o options) (int, error) {
 	if err != nil {
 		return failed(err)
 	}
-	steps := a.screen.Work(terminal.Page{Title: "Stopping " + v.Name}, stepKey, stepUbuntu)
+	steps := a.screen.Work(terminal.Page{Title: "Stopping " + v.Name}, stepKey, a.part(stepUbuntu))
 	defer steps.End()
 	a.keyStep(steps, store)
 	if err := a.turnOff(ctx, v, steps); err != nil {
@@ -284,8 +288,8 @@ func (a *app) restart(ctx context.Context, o options) (int, error) {
 	if err != nil {
 		return failed(err)
 	}
-	names := []string{stepKey, stepUbuntu, stepMachine}
-	if v.IsMain {
+	names := []string{stepKey, a.part(stepUbuntu), a.part(stepMachine)}
+	if v.opensHere() {
 		names = append(names, stepDashboard)
 	}
 	steps := a.screen.Work(terminal.Page{Title: "Restarting " + v.Name}, names...)
@@ -330,6 +334,9 @@ func (a *app) resetPassword(ctx context.Context, o options) (int, error) {
 	rows := a.addressOf(v)
 	if v.isOff() {
 		rows = []terminal.Row{{Name: "Turn it on", Text: a.machine.typed() + " start"}}
+	}
+	if a.isWhole() {
+		return a.done("The new password works", append(rows, terminal.Row{Name: "Ubuntu", Text: "The accounts of this PC keep the passwords that they have."})...)
 	}
 	return a.done("The new password works", append(rows, terminal.Row{Name: "On its screen", Text: "root keeps the password that it has. That is only for " + a.machine.typed() + " console."})...)
 }

@@ -188,6 +188,7 @@ func (k *spareKey) makeKey(step *terminal.Step) error {
 	step.Result("made")
 	public, err := k.store.Make()
 	if errors.Is(err, hostkey.ErrHasKey) { // from the question before, or from a setup that was cut off
+		step.Result("is there")
 		var found hostkey.Found
 		found, err = k.store.Find(nil)
 		public = found.Public

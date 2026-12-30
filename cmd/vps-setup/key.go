@@ -79,7 +79,14 @@ func (a *app) key(ctx context.Context, o options) (int, error) {
 	if err != nil {
 		return failed(err)
 	}
-	file, err := a.saveSpare(v, store, key)
+	var file string
+	if m, ok := a.machine.(interface {
+		saveCopy(context.Context, hostkey.Store) (string, error)
+	}); ok {
+		file, err = m.saveCopy(ctx, store)
+	} else {
+		file, err = a.saveSpare(v, store, key)
+	}
 	if err != nil {
 		return failed(err)
 	}

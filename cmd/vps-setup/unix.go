@@ -159,7 +159,8 @@ type host struct {
 	supervisor func(name string) vm.Client
 	download   func(ctx context.Context, path string, progress func(done, total int64)) error
 	isRoot     bool
-	isSmall    bool // for the test on a small computer
+	isSmall    bool                       // for the test on a small computer
+	isOn       func(context.Context) bool // on a PC that is the VPS itself, which has no supervisor
 }
 
 // places are the folders of the computer. Only root can write there.
@@ -268,8 +269,15 @@ func nowFile(trigger string) string { return filepath.Join(filepath.Dir(trigger)
 func (g guest) now() (wire.Now, bool) { return wire.Now{}, false }
 func (h host) now() (wire.Now, bool)  { return wire.ReadNow(nowFile(h.trigger)), h.hasHost() }
 
-func (h host) isHere() bool       { return h.hasHost() || h.guest.isHere() }
-func (h host) isUnfinished() bool { return exists(h.key(usualName, "")) }
+func (h host) isHere() bool { return h.hasHost() || h.guest.isHere() }
+
+func (h host) isUnfinished() bool {
+	if h.isWhole() {
+		n, err := h.readWhole()
+		return err == nil && !n.IsReady
+	}
+	return exists(h.key(usualName, ""))
+}
 
 // needsRights is false on a computer that is only connected to a VPS, which can also be that of somebody without sudo.
 func (h host) needsRights() bool { return h.hasHost() || !h.guest.isHere() }
@@ -1238,6 +1246,9 @@ func (h host) update(ctx context.Context) error {
 	err = steps.Run(updating, func(step *terminal.Step) error {
 		now, err := h.supervisor(usualName).Now(ctx)
 		isOn := err == nil && now.State == vm.Running // nobody can connect to one that is off
+		if h.isOn != nil {
+			isOn = h.isOn(ctx)
+		}
 		if err := h.replacePrograms(ctx, step.Detail, isOn); err != nil {
 			return err
 		}
@@ -1256,7 +1267,11 @@ func (h host) update(ctx context.Context) error {
 		return err
 	}
 	steps.End()
-	h.screen.Success("Everything is up to date", terminal.Row{Name: "The VPS", Text: "It has an Update button of its own, on the page Settings. The program that runs it takes effect when it restarts."})
+	about := "It has an Update button of its own, on the page Settings."
+	if h.isOn == nil {
+		about += " The program that runs it takes effect when it restarts."
+	}
+	h.screen.Success("Everything is up to date", terminal.Row{Name: "The VPS", Text: about})
 	return nil
 }
 

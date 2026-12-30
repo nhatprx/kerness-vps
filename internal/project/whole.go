@@ -22,6 +22,8 @@ type Whole struct {
 	HasPool  bool
 	// Foreign are instances that are not ours, and PoolUsers is what keeps our pool from going with the rest.
 	Foreign, PoolUsers []string
+
+	isOn map[string]bool // of all of ours
 }
 
 func (w Whole) IsEmpty() bool {
@@ -38,6 +40,7 @@ func (m *Manager) Look(ctx context.Context) (w Whole, err error) {
 		return w, err
 	}
 	ours := []string{}
+	w.isOn = map[string]bool{}
 	for _, i := range instances {
 		isHidden := strings.HasPrefix(i.Name, buildPrefix) || strings.HasPrefix(i.Name, templatePrefix)
 		switch isUsual := i.Project == "" || i.Project == "default"; {
@@ -53,7 +56,7 @@ func (m *Manager) Look(ctx context.Context) (w Whole, err error) {
 			w.Projects = append(w.Projects, i.Name)
 		}
 		ours = append(ours, "/1.0/instances/"+i.Name)
-		if i.Status == "Running" && !isHidden {
+		if w.isOn[i.Name] = i.Status == "Running"; w.isOn[i.Name] && !isHidden {
 			w.Running = append(w.Running, i.Name)
 		}
 	}
@@ -101,22 +104,34 @@ func (m *Manager) has(ctx context.Context, path string, into any) (bool, error) 
 }
 
 // ShutDown stops these projects one after the other. One that does not end by itself is cut off.
-func (m *Manager) ShutDown(ctx context.Context, names []string, each func(name string)) (err error) {
+func (m *Manager) ShutDown(ctx context.Context, names []string) (err error) {
 	for _, name := range names {
-		each(name)
 		err = errors.Join(err, m.Stop(ctx, name))
 	}
 	return err
 }
 
+// StopRest is for what still runs of ours when the dashboard is off, such as a site that was being built.
+func (m *Manager) StopRest(ctx context.Context) error {
+	w, err := m.Look(ctx)
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Concat(w.Projects, w.Others) {
+		if w.isOn[name] {
+			err = errors.Join(err, m.shutDown(ctx, name))
+		}
+	}
+	return err
+}
+
 // StartAll leaves out what is gone. What runs already is no error, because this can be the second try.
-func (m *Manager) StartAll(ctx context.Context, names []string, each func(name string)) (err error) {
+func (m *Manager) StartAll(ctx context.Context, names []string) (err error) {
 	for _, name := range names {
 		i, e := m.own(ctx, name)
 		if errors.Is(e, ErrMissing) || e == nil && i.Status == "Running" {
 			continue
 		}
-		each(name)
 		if e == nil {
 			e = m.Start(ctx, name)
 		}

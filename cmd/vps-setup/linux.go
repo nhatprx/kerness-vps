@@ -38,6 +38,9 @@ type linux struct {
 	root string // "" except in tests
 	// run returns what a program says. It gets full rights, so nobody else decides which program that is.
 	run func(ctx context.Context, program string, args ...string) (string, error)
+	// isWhole is a computer that is the VPS itself, see whole_linux.go. It has no KVM and QEMU, and needs these packages.
+	isWhole bool
+	wants   []string
 }
 
 func newMachine(screen *terminal.Screen) machine {
@@ -51,11 +54,15 @@ func newMachine(screen *terminal.Screen) machine {
 	if isRoot {
 		syscall.Umask(0o022) // the services read some files that setup writes, whatever the shell of the owner says
 	}
-	return host{
+	h := host{
 		guest:  newGuest(cache, filepath.Join(config, "systemd", "user", "vps-connect.service")),
 		places: placesIn("/"), system: linux{run: runProgram}, screen: screen, payload: payload,
 		supervisor: vm.Open, download: setup.Download, isRoot: isRoot, isSmall: os.Getenv(smallTest) == "1",
 	}
+	if h.isWhole() {
+		return h.asWhole()
+	}
+	return h
 }
 
 // placesIn has names that a removal by any later version knows too. They may be added to, and never change.
@@ -100,13 +107,15 @@ func (l linux) systemctl(ctx context.Context, args ...string) error {
 
 // --- What this computer is
 
-func (l linux) check(context.Context) error {
+func (l linux) check(ctx context.Context) error {
 	release, _ := os.ReadFile(l.path("/proc/sys/kernel/osrelease"))
 	switch {
 	case strings.Contains(strings.ToLower(string(release)), "microsoft"):
 		return errors.New("This is Linux inside of Windows. Run this in a terminal of Windows itself")
 	case !exists(l.path("/run/systemd/system")):
 		return errors.New("This Linux does not use systemd, which runs the VPS")
+	case l.isWhole:
+		return l.checkWhole(ctx)
 	}
 	file, err := os.OpenFile(l.path(kvm), os.O_RDWR, 0)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -243,9 +252,20 @@ func (l linux) packager() (packager, bool) {
 		if p.program == "dnf" && strings.Contains(string(about), "platform:el") { // Red Hat and those like it have only this one
 			p.packages = map[string][]string{"amd64": {"qemu-kvm-core"}, "arm64": {"qemu-kvm-core", "edk2-aarch64"}}
 		}
+		if l.isWhole {
+			p = p.forWhole(l.wants)
+		}
 		return p, true
 	}
 	return packager{}, false
+}
+
+// brings is what the packages are, for the owner.
+func (l linux) brings() string {
+	if l.isWhole {
+		return "Incus and ZFS"
+	}
+	return "QEMU"
 }
 
 func (l linux) missing() string {
@@ -295,7 +315,7 @@ func (l linux) isBusy(p packager) bool {
 func (l linux) install(ctx context.Context, detail func(string), before computer, note func(func(*computer)) error) error {
 	p, ok := l.packager()
 	if !ok {
-		return errors.New("Setup does not know how this system installs programs. Install QEMU 7.2 or newer, then run this again")
+		return errors.New("Setup does not know how this system installs programs. Install " + l.brings() + " yourself, then run this again")
 	}
 	isAgain := before.AccountsBefore != nil
 	if isAgain {
@@ -432,7 +452,7 @@ func (l linux) aboutPackages(ctx context.Context, before computer, note func(fun
 	stillThere := func() []string {
 		return slices.DeleteFunc(slices.Clone(before.Packages), func(name string) bool { return !l.isInstalled(ctx, p, name) })
 	}
-	remove := []trace{{name: "QEMU", remove: func(ctx context.Context, step *terminal.Step) error {
+	remove := []trace{{name: l.brings(), remove: func(ctx context.Context, step *terminal.Step) error {
 		if l.isBusy(p) {
 			step.Detail("Waiting until " + p.program + " is ready")
 			l.waitForPackages(ctx, p)
@@ -469,7 +489,7 @@ func (l linux) aboutPackages(ctx context.Context, before computer, note func(fun
 		return nil, nil, nil
 	}
 	stays := func(why string) []terminal.Row {
-		return []terminal.Row{{Name: "QEMU", Text: why + " To remove what setup installed: " + p.byHand + strings.Join(ours, " ")}}
+		return []terminal.Row{{Name: l.brings(), Text: why + " To remove what setup installed: " + p.byHand + strings.Join(ours, " ")}}
 	}
 	said, err := l.simulate(ctx, p, p.simulateRemoval, ours)
 	if err != nil {
@@ -480,7 +500,7 @@ func (l linux) aboutPackages(ctx context.Context, before computer, note func(fun
 		return nil, stays("It stays, because these need it: " + strings.Join(others, ", ") + "."), nil
 	}
 	if !isQuiet {
-		screen.Say("Remove QEMU too?", fmt.Sprintf("Setup installed it for the VPS, in %d packages. Nothing else needs them. If you use QEMU yourself by now, keep them.", len(ours)))
+		screen.Say("Remove "+l.brings()+" too?", fmt.Sprintf("Setup installed this for the VPS, in %d packages. Nothing else needs them. If you use some of it yourself by now, keep them.", len(ours)))
 		chosen, err := screen.Choose([]terminal.Option{{Name: "Remove", Detail: "as it was before setup"}, {Name: "Keep", Detail: "leave the packages where they are"}})
 		if err != nil {
 			return nil, nil, err
@@ -503,23 +523,30 @@ func (l linux) isInstalled(ctx context.Context, p packager, name string) bool {
 
 // --- Services and accounts
 
-func unitNames() (names []string) {
+func (l linux) unitNames() (names []string) {
 	entries, _ := units.ReadDir("units")
 	for _, entry := range entries {
+		if l.isWhole && strings.HasPrefix(entry.Name(), "vps-machine@") {
+			continue
+		}
 		names = append(names, entry.Name())
 	}
 	return names
 }
 
 func (l linux) serviceFiles() (files []string) {
-	for _, name := range unitNames() {
+	for _, name := range l.unitNames() {
 		files = append(files, l.path(path.Join(unitFolder, name)))
 	}
 	return files
 }
 
 func (l linux) prepare(ctx context.Context) error {
-	for _, account := range []string{machineAccount, agentAccount} {
+	accounts := []string{machineAccount, agentAccount}
+	if l.isWhole {
+		accounts = accounts[1:]
+	}
+	for _, account := range accounts {
 		if _, _, err := l.ids(account); err == nil {
 			continue
 		}
@@ -534,7 +561,7 @@ func (l linux) prepare(ctx context.Context) error {
 	}
 	h := host{system: l}
 	for i, file := range l.serviceFiles() {
-		raw, err := units.ReadFile("units/" + unitNames()[i])
+		raw, err := units.ReadFile("units/" + l.unitNames()[i])
 		if err != nil {
 			return err
 		}
@@ -571,6 +598,9 @@ func (l linux) prepare(ctx context.Context) error {
 // kvmGroup is the one that may use /dev/kvm. Its name is not the same everywhere, and when all may use it, there is none.
 func (l linux) kvmGroup() (string, error) {
 	var stat syscall.Stat_t
+	if l.isWhole {
+		return "", nil
+	}
 	if err := syscall.Stat(l.path(kvm), &stat); err != nil {
 		return "", err
 	}
@@ -855,7 +885,7 @@ func (l linux) firewallTrace(h host) trace {
 				said, e := l.run(ctx, "ufw", "show", "added")
 				if e != nil && exists(l.path("/usr/sbin/ufw")) {
 					err = errors.Join(err, e)
-				} else if strings.Contains(said, " "+port+" comment '"+ruleComment+"'") {
+				} else if strings.Contains(said, " "+port+" comment '"+ruleComment+"'") || l.isWhole && strings.Contains(said, " "+port) { // install.sh takes the comment away
 					rules = append(rules, rule)
 				}
 			case "firewalld":

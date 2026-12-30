@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
+	"unicode"
 
 	"golang.org/x/sys/unix"
 
@@ -167,7 +169,9 @@ type packager struct {
 	remove             []string
 	news, gone         func(said string) []string
 	byHand             string
-	mayFailSimulations bool // it calls a simulation a failure
+	mayFailSimulations bool     // it calls a simulation a failure
+	repair             []string // when repairIf is in an error, because something has cut it off
+	repairIf           string
 }
 
 var packagers = []packager{
@@ -178,10 +182,12 @@ var packagers = []packager{
 		simulate:        []string{"-s", "install", "--no-install-recommends"},
 		install:         []string{"-y", "-o", "DPkg::Lock::Timeout=300", "install", "--no-install-recommends"},
 		simulateRemoval: []string{"-s", "purge"},
-		remove:          []string{"-y", "-o", "DPkg::Lock::Timeout=300", "purge"},
-		news:            func(said string) []string { return names(aptNews, said) },
-		gone:            func(said string) []string { return names(aptGone, said) },
-		byHand:          "sudo apt-get purge ",
+		// The option is for a package that was only half unpacked when the power went.
+		remove: []string{"-y", "-o", "DPkg::Lock::Timeout=300", "-o", "DPkg::Options::=--force-remove-reinstreq", "purge"},
+		news:   func(said string) []string { return names(aptNews, said) },
+		gone:   func(said string) []string { return names(aptGone, said) },
+		byHand: "sudo apt-get purge ",
+		repair: []string{"dpkg", "--configure", "-a"}, repairIf: "dpkg --configure -a",
 	},
 	{
 		program:         "dnf",
@@ -254,15 +260,49 @@ func (l linux) simulate(ctx context.Context, p packager, args []string, packages
 	return said, err
 }
 
-func (l linux) install(ctx context.Context, detail func(string), note func(func(*computer)) error) error {
+// change is for all that changes packages.
+func (l linux) change(ctx context.Context, p packager, args []string, packages []string) error {
+	_, err := l.run(ctx, p.program, slices.Concat(args, packages)...)
+	if err != nil && p.repair != nil && strings.Contains(err.Error(), p.repairIf) {
+		_, _ = l.run(ctx, p.repair[0], p.repair[1:]...) // what it cannot repair, the next line can
+		_, err = l.run(ctx, p.program, slices.Concat(args, packages)...)
+	}
+	return err
+}
+
+// waitForPackages is for the program that an earlier setup has started: it goes on when that setup is stopped, and until its
+// end nobody can see what it brings.
+func (l linux) waitForPackages(ctx context.Context, p packager) {
+	for end := time.Now().Add(10 * time.Minute); l.isBusy(p) && ctx.Err() == nil && time.Now().Before(end); {
+		time.Sleep(lookEvery)
+	}
+}
+
+func (l linux) isBusy(p packager) bool {
+	files, _ := filepath.Glob(l.path("/proc/[0-9]*/cmdline"))
+	return slices.ContainsFunc(files, func(file string) bool {
+		raw, _ := os.ReadFile(file) // each argument ends with a zero
+		args := strings.Split(string(raw), "\x00")
+		isIts := slices.ContainsFunc(args, func(arg string) bool { return path.Base(arg) == p.program })
+		return isIts && slices.Contains(args, p.packages[runtime.GOARCH][0])
+	})
+}
+
+// install can run again after it was cut off at any moment: before.AccountsBefore says so.
+func (l linux) install(ctx context.Context, detail func(string), before computer, note func(func(*computer)) error) error {
 	p, ok := l.packager()
 	if !ok {
 		return errors.New("Setup does not know how this system installs programs. Install QEMU 7.2 or newer, then run this again")
 	}
+	isAgain := before.AccountsBefore != nil
+	if isAgain {
+		detail("Waiting until " + p.program + " is ready")
+		l.waitForPackages(ctx, p)
+	}
 	packages := p.packages[runtime.GOARCH]
 	detail("Asking " + p.program + " what it needs")
 	said, err := l.simulate(ctx, p, p.simulate, packages)
-	if p.refresh != nil && (err != nil || len(p.news(said)) == 0) { // it may never have asked which packages there are
+	if p.refresh != nil && (err != nil || len(p.news(said)) == 0 && !isAgain) { // it may never have asked which packages there are
 		if _, err := l.run(ctx, p.program, p.refresh...); err != nil {
 			return err
 		}
@@ -271,14 +311,86 @@ func (l linux) install(ctx context.Context, detail func(string), note func(func(
 	if err != nil {
 		return err
 	}
-	if err := note(func(c *computer) { c.Packages = append(c.Packages, p.news(said)...) }); err != nil {
+	before.Packages = append(before.Packages, p.news(said)...)
+	if !isAgain {
+		before.AccountsBefore = l.accounts()
+	}
+	if err := note(func(c *computer) { c.Packages, c.AccountsBefore = before.Packages, before.AccountsBefore }); err != nil {
 		return err
 	}
 	detail("Installing " + strings.Join(packages, ", "))
-	before := l.accounts()
-	_, err = l.run(ctx, p.program, slices.Concat(p.install, packages)...)
-	made := slices.DeleteFunc(l.accounts(), func(account string) bool { return slices.Contains(before, account) })
-	return errors.Join(err, note(func(c *computer) { c.Accounts = append(c.Accounts, made...) }))
+	if err := l.change(ctx, p, p.install, packages); err != nil {
+		return err
+	}
+	made := l.accountsSince(before.AccountsBefore)
+	if isAgain {
+		made = l.madeBy(ctx, p, before.Packages, made)
+	}
+	return note(func(c *computer) { c.Accounts, c.AccountsBefore = append(c.Accounts, made...), nil })
+}
+
+func (l linux) accountsSince(before []string) []string {
+	return slices.DeleteFunc(l.accounts(), func(account string) bool { return slices.Contains(before, account) })
+}
+
+// makesAccounts finds the lines of scripts that make accounts, those of sysusers.d, and what rpm says about both.
+var makesAccounts = regexp.MustCompile(`(?:user|group)add|add(?:user|group)|^(?:user|group)\(|^[ugm]\s`)
+
+// madeBy leaves only the accounts that belong to these packages. Between two tries can be weeks, in which others make some
+// too, and nobody may delete those.
+func (l linux) madeBy(ctx context.Context, p packager, packages, accounts []string) (made []string) {
+	if len(packages) == 0 || len(accounts) == 0 {
+		return nil
+	}
+	var text string
+	if p.program == "dnf" {
+		text, _ = l.run(ctx, "rpm", slices.Concat([]string{"-q", "--scripts", "--provides"}, packages)...) // it fails when one is missing
+	} else {
+		text = l.dpkgAccounts(packages)
+	}
+	var words []string
+	for line := range strings.Lines(strings.ReplaceAll(text, "\\\n", " ")) {
+		if makesAccounts.MatchString(line) {
+			words = append(words, strings.FieldsFunc(line, func(r rune) bool {
+				return !strings.ContainsRune("_-.", r) && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+			})...)
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(accounts), func(account string) bool {
+		_, name, _ := strings.Cut(account, " ")
+		return !slices.Contains(words, name)
+	})
+}
+
+// dpkgAccounts is what these packages bring that can make accounts.
+func (l linux) dpkgAccounts(packages []string) string {
+	var text strings.Builder
+	add := func(file string) string {
+		raw, _ := os.ReadFile(file)
+		text.Write(raw)
+		text.WriteString("\n")
+		return string(raw)
+	}
+	for _, name := range packages {
+		for _, of := range []string{name, name + ":*"} { // some have their processor in the name
+			for _, script := range []string{".preinst", ".postinst"} {
+				files, _ := filepath.Glob(l.path("/var/lib/dpkg/info/" + of + script))
+				for _, file := range files {
+					add(file)
+				}
+			}
+			lists, _ := filepath.Glob(l.path("/var/lib/dpkg/info/" + of + ".list"))
+			for _, list := range lists {
+				raw, _ := os.ReadFile(list)
+				for line := range strings.Lines(string(raw)) {
+					if file := strings.TrimSpace(line); strings.HasPrefix(file, "/usr/lib/sysusers.d/") {
+						add(l.path(file))
+					}
+				}
+			}
+		}
+	}
+	return text.String()
 }
 
 // accounts are "user NAME" and "group NAME". A group with members beside its own user is left out, because somebody has use
@@ -309,18 +421,43 @@ func (l linux) removeAccounts(ctx context.Context, made []string) {
 }
 
 // aboutPackages removes QEMU only when setup brought it, and when nothing else needs it by now.
-func (l linux) aboutPackages(ctx context.Context, before computer, isQuiet bool, screen *terminal.Screen) ([]trace, []terminal.Row, error) {
+func (l linux) aboutPackages(ctx context.Context, before computer, note func(func(*computer)) error, isQuiet bool, screen *terminal.Screen) ([]trace, []terminal.Row, error) {
 	p, ok := l.packager()
 	if len(before.Packages) == 0 || !ok {
 		return nil, nil, nil
 	}
-	var ours []string // that are still there
-	for _, name := range before.Packages {
-		if l.isInstalled(ctx, p, name) {
-			ours = append(ours, name)
-		}
+	stillThere := func() []string {
+		return slices.DeleteFunc(slices.Clone(before.Packages), func(name string) bool { return !l.isInstalled(ctx, p, name) })
 	}
+	remove := []trace{{name: "QEMU", remove: func(ctx context.Context, step *terminal.Step) error {
+		if l.isBusy(p) {
+			step.Detail("Waiting until " + p.program + " is ready")
+			l.waitForPackages(ctx, p)
+		}
+		if ours := stillThere(); len(ours) > 0 {
+			if before.AccountsBefore != nil { // the installation did not get to the point where it writes them down
+				if p.repair != nil { // the next change would do this anyway, and it can make some of them
+					_, _ = l.run(ctx, p.repair[0], p.repair[1:]...)
+				}
+				before.Accounts = append(before.Accounts, l.madeBy(ctx, p, ours, l.accountsSince(before.AccountsBefore))...)
+				if err := note(func(c *computer) { c.Accounts = before.Accounts }); err != nil {
+					return err
+				}
+			}
+			step.Detail("Removing " + strconv.Itoa(len(ours)) + " packages")
+			if err := l.change(ctx, p, p.remove, ours); err != nil {
+				return err
+			}
+		}
+		l.removeAccounts(ctx, before.Accounts)
+		return note(func(c *computer) { c.AccountsBefore = nil })
+	}}}
+	ours := stillThere()
 	if len(ours) == 0 {
+		isLeft := slices.ContainsFunc(before.Accounts, func(account string) bool { return slices.Contains(l.accounts(), account) })
+		if isLeft || before.AccountsBefore != nil { // something was cut off, and the packages can even still come
+			return remove, nil, nil
+		}
 		return nil, nil, nil
 	}
 	stays := func(why string) []terminal.Row {
@@ -330,7 +467,7 @@ func (l linux) aboutPackages(ctx context.Context, before computer, isQuiet bool,
 	if err != nil {
 		return nil, stays("It stays, because " + p.program + " could not say what else needs it."), nil
 	}
-	others := slices.DeleteFunc(p.gone(said), func(name string) bool { return slices.Contains(ours, strings.TrimSuffix(name, "*")) })
+	others := slices.DeleteFunc(p.gone(said), func(name string) bool { return slices.Contains(before.Packages, strings.TrimSuffix(name, "*")) })
 	if len(others) > 0 {
 		return nil, stays("It stays, because these need it: " + strings.Join(others, ", ") + "."), nil
 	}
@@ -344,14 +481,7 @@ func (l linux) aboutPackages(ctx context.Context, before computer, isQuiet bool,
 			return nil, stays("It stays, as you wanted."), nil
 		}
 	}
-	return []trace{{name: "QEMU", remove: func(ctx context.Context, step *terminal.Step) error {
-		step.Detail("Removing " + strconv.Itoa(len(ours)) + " packages")
-		if _, err := l.run(ctx, p.program, slices.Concat(p.remove, ours)...); err != nil {
-			return err
-		}
-		l.removeAccounts(ctx, before.Accounts)
-		return nil
-	}}}, nil, nil
+	return remove, nil, nil
 }
 
 func (l linux) isInstalled(ctx context.Context, p packager, name string) bool {
@@ -494,22 +624,69 @@ func (l linux) restartAgent(ctx context.Context) error {
 	return l.systemctl(ctx, "restart", agentService)
 }
 
+// awake are the services that systemd runs, or is about to start again. It keeps one whose file somebody has deleted.
+func (l linux) awake(ctx context.Context, patterns ...string) (services []string, err error) {
+	if !exists(l.path("/run/systemd/system")) {
+		return nil, nil
+	}
+	said, err := l.run(ctx, "systemctl", append([]string{"list-units", "--all", "--plain", "--no-legend", "--full"}, patterns...)...)
+	for line := range strings.Lines(said) {
+		if fields := strings.Fields(line); len(fields) >= 4 && fields[2] != "inactive" && fields[2] != "failed" {
+			services = append(services, fields[0])
+		}
+	}
+	return services, err
+}
+
+// awakeVPSs also has one of which there is no file left. It keeps its memory and its port.
+func (l linux) awakeVPSs(ctx context.Context) (names []string, err error) {
+	services, err := l.awake(ctx, machineService("*"))
+	for _, service := range services {
+		name := strings.TrimSuffix(strings.TrimPrefix(service, "vps-machine@"), ".service")
+		if checkName(name) == nil {
+			names = append(names, name)
+		}
+	}
+	return names, err
+}
+
+// foundServices is found for files and services.
+func (l linux) foundServices(ctx context.Context, files, services []string) ([]finding, error) {
+	list, err := findAll(files...)
+	awake, e := l.awake(ctx, services...)
+	for _, service := range awake {
+		list = append(list, finding{text: "the service " + service + ", which runs"})
+	}
+	return list, errors.Join(err, e)
+}
+
+// stop ends a service, whether its file is still there or not.
+func (l linux) stop(ctx context.Context, service string) error {
+	awake, err := l.awake(ctx, service)
+	if err != nil {
+		return err
+	}
+	if len(awake) == 0 && !exists(l.path(path.Join(unitFolder, service))) {
+		return nil
+	}
+	return l.systemctl(ctx, "stop", service)
+}
+
 func (l linux) agentTrace(h host) trace {
 	services := []string{"vps-host-update.path", "vps-host-update.service", "vps-host-recover.service", agentService}
 	files := []string{filepath.Join(h.settings, agentKey), h.settingsOf("agent"), h.updates, filepath.Dir(h.trigger)}
 	return trace{
 		name:  "VPS Agent",
-		found: func(context.Context) ([]finding, error) { return findAll(files...) },
+		found: func(ctx context.Context) ([]finding, error) { return l.foundServices(ctx, files, services) },
 		remove: func(ctx context.Context, _ *terminal.Step) error {
 			for _, service := range services { // first of all what could put programs back
-				if !exists(l.path(path.Join(unitFolder, service))) {
-					continue
-				}
-				if err := l.systemctl(ctx, "stop", service); err != nil {
+				if err := l.stop(ctx, service); err != nil {
 					return err
 				}
-				// Not every one of them starts with the computer, and disable says so.
-				_ = l.systemctl(ctx, "disable", service)
+				if exists(l.path(path.Join(unitFolder, service))) {
+					// Not every one of them starts with the computer, and disable says so.
+					_ = l.systemctl(ctx, "disable", service)
+				}
 			}
 			var err error
 			for _, file := range files {
@@ -535,15 +712,15 @@ func (l linux) servicesTrace() trace {
 	awake := "vps-awake.service"
 	files := append(l.serviceFiles(), l.path(socketFolder))
 	return trace{
-		name:  "Services",
-		found: func(context.Context) ([]finding, error) { return findAll(append(l.links(), files...)...) },
+		name: "Services",
+		found: func(ctx context.Context) ([]finding, error) {
+			return l.foundServices(ctx, append(l.links(), files...), []string{awake})
+		},
 		remove: func(ctx context.Context, _ *terminal.Step) error {
-			if exists(l.path(path.Join(unitFolder, awake))) {
-				if err := l.systemctl(ctx, "stop", awake); err != nil {
-					return err
-				}
+			err := l.stop(ctx, awake)
+			if err != nil {
+				return err
 			}
-			var err error
 			for _, file := range append(l.links(), files...) {
 				err = errors.Join(err, os.RemoveAll(file))
 			}
@@ -739,8 +916,11 @@ func (l linux) as(ctx context.Context, p person, program string, args ...string)
 	command := func(env []string, program string, args ...string) *exec.Cmd {
 		cmd := exec.CommandContext(ctx, program, args...)
 		cmd.Env, cmd.Dir = env, "/"
+		// That person decides what really runs here. In a session of its own it cannot open the terminal of root, where it could
+		// read a password, or type.
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		if p.uid != os.Geteuid() {
-			cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(p.uid), Gid: uint32(p.gid)}}
+			cmd.SysProcAttr.Credential = &syscall.Credential{Uid: uint32(p.uid), Gid: uint32(p.gid)}
 		}
 		return cmd
 	}

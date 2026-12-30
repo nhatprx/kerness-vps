@@ -69,8 +69,11 @@ func (h host) traces() []trace {
 func (h host) tracesOf(v vps) [][]trace {
 	itself := trace{
 		name: "The VPS " + v.Name,
-		found: func(context.Context) ([]finding, error) {
-			return findAll(h.folder(v.Name), h.settingsOf(v.Name), h.key(v.Name, ""))
+		found: func(ctx context.Context) ([]finding, error) {
+			awake, err := h.system.awakeVPSs(ctx)
+			list, e := h.leftOf(v.Name, awake)
+			keys, e2 := findAll(h.key(v.Name, ""))
+			return append(list, keys...), errors.Join(err, e, e2)
 		},
 		remove: func(ctx context.Context, _ *terminal.Step) error { return h.removeVPS(ctx, v.Name) },
 	}
@@ -92,20 +95,37 @@ func (h host) questions(ctx context.Context, isQuiet bool) ([]trace, []terminal.
 	if !isKnown {
 		return nil, []terminal.Row{{Name: "Not known", Text: "Nothing says how this computer was before, so the programs for virtual machines and the settings of the firewall stay as they are."}}, nil
 	}
-	return h.system.aboutPackages(ctx, before, isQuiet, h.screen)
+	return h.system.aboutPackages(ctx, before, h.note, isQuiet, h.screen)
 }
 
-func (h host) foundVPSs(context.Context) (list []finding, err error) {
-	names, err := h.names()
+// allNames also has the VPSs that run without any file.
+func (h host) allNames(ctx context.Context) (names, awake []string, err error) {
+	names, err1 := h.names()
+	awake, err2 := h.system.awakeVPSs(ctx)
+	names = slices.Concat(names, awake)
+	slices.Sort(names)
+	return slices.Compact(names), awake, errors.Join(err1, err2)
+}
+
+func (h host) leftOf(name string, awake []string) ([]finding, error) {
+	list, err := findAll(h.folder(name), h.settingsOf(name))
+	if slices.Contains(awake, name) {
+		list = append(list, finding{text: "the VPS " + name + ", which runs"})
+	}
+	return list, err
+}
+
+func (h host) foundVPSs(ctx context.Context) (list []finding, err error) {
+	names, awake, err := h.allNames(ctx)
 	for _, name := range names {
-		found, e := findAll(h.folder(name), h.settingsOf(name))
+		found, e := h.leftOf(name, awake)
 		list, err = append(list, found...), errors.Join(err, e)
 	}
 	return list, err
 }
 
 func (h host) removeVPSs(ctx context.Context, step *terminal.Step) error {
-	names, err := h.names()
+	names, _, err := h.allNames(ctx)
 	for _, name := range names {
 		step.Detail("Deleting " + name)
 		err = errors.Join(err, h.removeVPS(ctx, name))

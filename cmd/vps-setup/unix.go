@@ -220,7 +220,7 @@ type system interface {
 	memory() (int64, error)
 	hypervisor(ctx context.Context) (program, firmware string, err error)
 	// install gets the hypervisor. With note it writes down what will be new, before that changes.
-	install(ctx context.Context, detail func(string), note func(add func(*computer)) error) error
+	install(ctx context.Context, detail func(string), before computer, note func(add func(*computer)) error) error
 	missing() string // what install is going to do, for the owner
 
 	prepare(ctx context.Context) error // accounts, services and folders. It may run again
@@ -228,6 +228,7 @@ type system interface {
 	serviceFiles() []string // their paths
 	startVPS(ctx context.Context, name string) error
 	killVPS(ctx context.Context, name string) error // it does not start again
+	awakeVPSs(ctx context.Context) (names []string, err error)
 	lastWords(ctx context.Context, name string) string
 	restartAgent(ctx context.Context) error // also starts it with the computer from now on
 	agentSaid(ctx context.Context) string   // since its last start
@@ -249,7 +250,7 @@ type system interface {
 	firewallTrace(h host) trace
 	servicesTrace() trace
 	accountsTrace() trace
-	aboutPackages(ctx context.Context, before computer, isQuiet bool, screen *terminal.Screen) ([]trace, []terminal.Row, error)
+	aboutPackages(ctx context.Context, before computer, note func(func(*computer)) error, isQuiet bool, screen *terminal.Screen) ([]trace, []terminal.Row, error)
 }
 
 func (h host) hasHost() bool {
@@ -411,9 +412,10 @@ func (h host) look(ctx context.Context, port uint16) (f facts, err error) {
 		return f, fmt.Errorf("Another program uses UDP port %d of this computer, perhaps WireGuard. Stop that program, or choose another port: %s add --port %d (%w)", port, npx, port+1, err)
 	}
 	conn.Close()
-	program, _, err := h.system.hypervisor(ctx)
-	f.hasHypervisor = program != ""
-	return f, err
+	program, _, err1 := h.system.hypervisor(ctx)
+	before, _, err2 := h.computerBefore()
+	f.hasHypervisor = program != "" && before.AccountsBefore == nil // QEMU can answer when its packages are only half there
+	return f, errors.Join(err1, err2)
 }
 
 func (h host) diskGB(f facts) int {
@@ -447,8 +449,11 @@ func (h host) begin(p plan) error {
 type computer struct {
 	Packages []string `json:"packages"`
 	Accounts []string `json:"accounts,omitempty"` // that the packages have made. The system leaves them when it removes those
-	Firewall []string `json:"firewall"`
-	Folders  []string `json:"folders,omitempty"` // that were not there before, and are not for us alone
+	// AccountsBefore are those that were there, for as long as the installation of the packages is not complete. From them, the
+	// next try finds out which ones are new.
+	AccountsBefore []string `json:"accountsBefore,omitempty"`
+	Firewall       []string `json:"firewall"`
+	Folders        []string `json:"folders,omitempty"` // that were not there before, and are not for us alone
 }
 
 func (p places) computerFile() string { return p.settingsOf("computer") }
@@ -556,7 +561,11 @@ func (h host) install(ctx context.Context, p plan, f facts) error {
 	defer steps.End()
 	if !f.hasHypervisor {
 		err := steps.Run(stepHypervisor, func(step *terminal.Step) error {
-			return h.system.install(ctx, step.Detail, h.note)
+			before, _, err := h.computerBefore()
+			if err != nil {
+				return err
+			}
+			return h.system.install(ctx, step.Detail, before, h.note)
 		})
 		if err != nil {
 			return err

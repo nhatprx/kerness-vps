@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -36,7 +37,11 @@ type pretend struct {
 	did     []string
 	calls   int
 	cutAt   int  // the call at which the power goes, or 0. Nothing works after it
-	needed  bool // another program needs QEMU by now
+	dies    bool // the cut also ends setup itself, and is not only an error
+	howCut  string
+	isHalf  bool     // dpkg was cut off
+	awake   []string // services that nobody started here
+	needed  bool     // another program needs QEMU by now
 	console string
 	status  vm.Status
 	server  *http.Server
@@ -76,7 +81,7 @@ func newPretend(t *testing.T, exchanges ...exchange) (p *pretend, shown func() s
 	s, shown := talk(t, exchanges...)
 	p = &pretend{T: t, root: root, home: "/home/me", console: "@@vps step Downloading Docker\n@@vps ready 10.213.76.2\n", status: vm.Status{State: vm.Running, CPU: 1, MemoryGB: 4}}
 	home := filepath.Join(root, p.home)
-	for _, folder := range []string{"proc/sys/kernel", "run/systemd/system", "dev", "usr/bin", "usr/sbin", "usr/local", "etc/systemd/system/multi-user.target.wants", "var/lib", home[len(root):]} {
+	for _, folder := range []string{"proc/sys/kernel", "run/systemd/system", "dev", "usr/bin", "usr/sbin", "usr/local", "var/lib/dpkg/info", "etc/systemd/system/multi-user.target.wants", "var/lib", home[len(root):]} {
 		if err := os.MkdirAll(filepath.Join(root, folder), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -149,12 +154,27 @@ func without(start string) func(string) string {
 func (p *pretend) run(_ context.Context, program string, args ...string) (string, error) {
 	words := strings.Join(append([]string{program}, args...), " ")
 	last := args[len(args)-1]
-	isLook := program == "getent" || strings.Contains(words, " show ") || strings.Contains(words, "status") || strings.HasPrefix(words, "journalctl") || last == "--version"
+	isLook := program == "getent" || program == "dpkg-query" || strings.Contains(words, " show ") || strings.Contains(words, " list-units ") || strings.Contains(words, "status") || strings.HasPrefix(words, "journalctl") || last == "--version"
 	if !isLook { // a look changes nothing, so a cut there is like one before the next change
 		if err := p.cut(); err != nil {
+			if isChange := strings.Contains(words, " install --no-install") || strings.Contains(words, " purge "); p.calls == p.cutAt && isChange && args[0] != "-s" {
+				switch p.howCut {
+				case goesOn:
+					p.changePackages(words)
+				case half:
+					p.isHalf = true
+					write(p.T, filepath.Join(p.root, qemuHere), "")
+				}
+			}
+			if p.dies {
+				panic(err)
+			}
 			return "", err
 		}
 		p.did = append(p.did, words)
+	}
+	if strings.HasPrefix(words, "systemctl stop") {
+		p.awake = slices.DeleteFunc(p.awake, func(service string) bool { return service == last })
 	}
 	wants := "etc/systemd/system/multi-user.target.wants/"
 	switch {
@@ -177,13 +197,16 @@ func (p *pretend) run(_ context.Context, program string, args ...string) (string
 			return "Purg qemu-system-x86 [1]\nPurg libvirt-daemon [1]\nPurg seabios [1]\n", nil
 		}
 		return "Purg qemu-system-x86 [1]\nPurg seabios [1]\n", nil
-	case strings.Contains(words, " install --no-install"):
-		write(p.T, filepath.Join(p.root, qemuHere), "")
-		p.change("etc/group", func(s string) string { return s + "rdma:x:101:\n" }) // purge leaves it
+	case strings.Contains(words, " install --no-install") || strings.Contains(words, " purge "):
+		if p.isHalf {
+			return "", errors.New("apt-get: exit status 100 E: dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem.")
+		}
+		p.changePackages(words)
+	case words == "dpkg --configure -a":
+		p.isHalf = false
+		p.changePackages("install")
 	case program == "groupdel":
 		p.change("etc/group", without(last+":"))
-	case strings.Contains(words, " purge "):
-		_ = os.Remove(filepath.Join(p.root, qemuHere))
 	case program == "dpkg-query":
 		if !p.has(qemuHere) {
 			return "", errors.New("no packages found")
@@ -204,6 +227,21 @@ func (p *pretend) run(_ context.Context, program string, args ...string) (string
 			return "loaded\n", nil
 		}
 		return "not-found\n", nil
+	case strings.HasPrefix(words, "systemctl list-units"):
+		awake := slices.Clone(p.awake)
+		if p.server != nil {
+			awake = append(awake, machineService(usualName))
+		}
+		if p.has("var/run-agent") {
+			awake = append(awake, agentService)
+		}
+		said := "vps-old.service loaded failed failed VPS\n"
+		for _, service := range awake {
+			if slices.ContainsFunc(args, func(pattern string) bool { fits, _ := filepath.Match(pattern, service); return fits }) {
+				said += service + " not-found active running " + service + "\n"
+			}
+		}
+		return said, nil
 	case program == "journalctl":
 		if p.has("var/run-agent") {
 			return "starts\n" + agent.ConnectedLog + ", and the virtual machine vps answers\n", nil
@@ -230,6 +268,24 @@ func (p *pretend) run(_ context.Context, program string, args ...string) (string
 		p.turnOff()
 	}
 	return "", nil
+}
+
+// How the power can go while the packages change.
+const (
+	goesOn = "only setup ends, and apt-get goes on"
+	half   = "the files are there, and nothing is configured"
+)
+
+// changePackages is apt-get install or purge.
+func (p *pretend) changePackages(words string) {
+	script := filepath.Join(p.root, "var/lib/dpkg/info/seabios:all.postinst")
+	if strings.Contains(words, "purge") {
+		_ = errors.Join(os.Remove(filepath.Join(p.root, qemuHere)), os.Remove(script)) // the group stays
+		return
+	}
+	write(p.T, filepath.Join(p.root, qemuHere), "")
+	write(p.T, script, "getent group rdma >/dev/null || addgroup --system \\\n  rdma\n")
+	p.change("etc/group", func(s string) string { return without("rdma:")(s) + "rdma:x:101:\n" })
 }
 
 const qemuHere = "usr/bin/qemu-system-x86_64"
@@ -413,10 +469,18 @@ func TestLinuxPort(t *testing.T) {
 
 // Whatever call is the last one before the power goes, the installation can go on, and can be removed.
 func TestLinuxCutOff(t *testing.T) {
+	for _, how := range []string{"nothing goes on", goesOn, half} {
+		for _, isResumed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, resumed %t", how, isResumed), func(t *testing.T) { testCutOff(t, how, isResumed) })
+		}
+	}
+}
+
+func testCutOff(t *testing.T, how string, isResumed bool) {
 	for at := 1; ; at++ {
 		p, shown := newPretend(t, exchange{"", answers + answers})
 		before := p.tree()
-		p.cutAt = at
+		p.cutAt, p.howCut = at, how
 		_, err := appOn(p.host, p.host.screen).run(t.Context(), []string{"add"})
 		if err == nil {
 			t.Logf("%d calls", p.calls)
@@ -430,17 +494,66 @@ func TestLinuxCutOff(t *testing.T) {
 		}
 		p.turnOff()
 		p.cutAt = 0
-		if at%2 == 0 {
+		p.change("etc/group", func(s string) string { return s + others }) // somebody makes it before the next try
+		if isResumed {
 			if err := p.do(exitDone, "resume"); err != nil {
 				t.Fatalf("%d: %v\n%s", at, err, shown())
 			}
 			if p.isUnfinished() {
 				t.Errorf("%d: it is still not done", at)
 			}
+			if p.isHalf {
+				t.Errorf("%d: the packages are not complete", at)
+			}
+			if text := p.read("etc/vps-host/computer.json"); !strings.Contains(text, `"accounts":["group rdma"],"firewall"`) {
+				t.Errorf("%d: %s", at, text)
+			}
 		}
 		_ = p.do(exitGone, "uninstall", "--yes")
+		if !strings.Contains(p.read("etc/group"), others) {
+			t.Errorf("%d: the account of somebody else is gone", at)
+		}
+		p.change("etc/group", without(others))
 		if after := p.tree(); after != before {
 			t.Fatalf("%d: before:\n%s\nafter:\n%s", at, before, after)
+		}
+	}
+}
+
+const others = "postgres:x:102:\n"
+
+// A removal that was cut off anywhere can also go on.
+func TestLinuxRemovalCutOff(t *testing.T) {
+	for _, how := range []string{"nothing goes on", goesOn, half} {
+		for at := 1; ; at++ {
+			p, shown := newPretend(t, exchange{"", answers})
+			before := p.tree()
+			if err := p.do(exitDone, "add"); err != nil {
+				t.Fatalf("%v\n%s", err, shown())
+			}
+			p.calls, p.cutAt, p.howCut, p.dies = 0, at, how, true
+			isDone := func() (isDone bool) {
+				defer func() {
+					if why := recover(); why != nil && why != errCut {
+						panic(why)
+					}
+				}()
+				_ = p.do(exitGone, "uninstall", "--yes")
+				return true
+			}()
+			if isDone {
+				t.Logf("%s: %d calls", how, p.calls)
+				if at < 10 {
+					t.Error("it did not do much")
+				}
+				break
+			}
+			p.turnOff()
+			p.cutAt = 0
+			_ = p.do(exitGone, "uninstall", "--yes")
+			if after := p.tree(); after != before {
+				t.Fatalf("%s, %d: before:\n%s\nafter:\n%s", how, at, before, after)
+			}
 		}
 	}
 }
@@ -471,6 +584,8 @@ func TestLinuxTraces(t *testing.T) {
 			write(t, p.computerFile(), `{"packages":[],"firewall":["ufw 51820/udp"]}`)
 			_, _ = p.run(t.Context(), "ufw", "allow")
 		},
+		"VPS that runs":    func(p *pretend) { p.awake = []string{"vps-machine@web.service"} },
+		"agent that runs":  func(p *pretend) { p.awake = []string{agentService, "vps-awake.service"} },
 		"connect":          func(p *pretend) { write(t, filepath.Join(p.guest.config, "device.conf"), key(p)) },
 		"unit of a person": func(p *pretend) { write(t, p.guest.unit, "x") },
 		"downloads":        func(p *pretend) { write(t, filepath.Join(p.cache, "1.0.0", "vps-setup"), "x") },
@@ -676,6 +791,33 @@ func TestLinuxUpdate(t *testing.T) {
 	}
 	if err := p.do(exitDone, "service"); err != nil || strings.Contains(p.read("var/lib/vps-host-update/update.json"), "undone") {
 		t.Error(err)
+	}
+}
+
+// Setup is stopped, and apt-get still works. Only at its end everybody can see what it has brought.
+func TestLinuxWaits(t *testing.T) {
+	p, _ := newPretend(t)
+	before := p.tree()
+	write(t, p.computerFile(), `{"packages":["qemu-system-x86","seabios"],"accountsBefore":["group root"],"firewall":[]}`)
+	apt := filepath.Join(p.root, "proc/12/cmdline")
+	write(t, apt, strings.Join([]string{"/usr/bin/apt-get", "-y", "install", packagers[0].packages[runtime.GOARCH][0], ""}, "\x00"))
+	time.AfterFunc(100*time.Millisecond, func() {
+		p.changePackages("install")
+		_ = os.RemoveAll(filepath.Dir(apt))
+	})
+	_ = p.do(exitGone, "uninstall", "--yes")
+	if after := p.tree(); after != before {
+		t.Errorf("before:\n%s\nafter:\n%s", before, after)
+	}
+}
+
+// Somebody can put a program of his own in the place of the one that root runs for him.
+func TestLinuxOtherPeople(t *testing.T) {
+	me := person{name: "me", home: t.TempDir(), uid: os.Getuid(), gid: os.Getgid()}
+	cmd, _ := linux{}.as(t.Context(), me, "sh", "-c", `read -r pid name state parent group session rest <"/proc/$$/stat"; echo "$pid $session"`)
+	said, err := cmd.Output()
+	if fields := strings.Fields(string(said)); err != nil || len(fields) != 2 || fields[0] != fields[1] {
+		t.Errorf("it has the session of root, and so its terminal: %q, %v", said, err)
 	}
 }
 

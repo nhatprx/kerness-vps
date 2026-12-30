@@ -59,7 +59,9 @@ func (r Repository) Code(ctx context.Context, dir, branch, folder string) (Code,
 	if err := r.Fetch(ctx, work, "refs/heads/"+branch); err != nil {
 		return Code{}, err
 	}
-	in := func(args ...string) (string, error) { return r.Git(ctx, append([]string{"--git-dir=" + work}, args...)...) }
+	in := func(args ...string) (string, error) {
+		return r.Git(ctx, append([]string{"--git-dir=" + work}, args...)...)
+	}
 	about, err := in("log", "-1", "--format=%H %s", "FETCH_HEAD")
 	if err != nil {
 		return Code{}, err

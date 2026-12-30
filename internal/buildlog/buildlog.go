@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -39,13 +40,18 @@ func Create(path string, env map[string]string) (*Log, error) {
 
 // New writes to out, and closes it at the end if it can be closed. env are the variables whose values are hidden.
 func New(out io.Writer, env map[string]string) *Log {
-	var pairs []string
+	var secrets, pairs []string
 	for _, value := range env {
 		for line := range strings.Lines(value) {
 			if line = strings.TrimSpace(line); len(line) >= minSecret {
-				pairs = append(pairs, line, "***")
+				secrets = append(secrets, line)
 			}
 		}
+	}
+	// The longest first, or one that another one begins with would leave the rest of that one.
+	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
+	for _, secret := range secrets {
+		pairs = append(pairs, secret, "***")
 	}
 	return &Log{out: out, secrets: strings.NewReplacer(pairs...)}
 }

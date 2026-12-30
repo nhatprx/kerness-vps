@@ -107,7 +107,7 @@ func (s *server) removeDevice(_ http.ResponseWriter, r *http.Request) (any, erro
 	err = s.Network.RemoveDevice(name)
 	// Its address can go to another device now, which must not get what was still open. Also after an error: the device
 	// may be gone all the same, and its owner wants it out in any case.
-	s.sessions.endWhere(func(one session) bool { return one.device == name })
+	s.sessions.endWhere(func(one session) bool { return one.from.device == name })
 	s.requests.checkAgain()
 	if err != nil {
 		return nil, err

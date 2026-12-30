@@ -39,6 +39,8 @@ func (f *fixture) routes() []sample {
 				return "bank"
 			case "{person}":
 				return "m-none"
+			case "{port}":
+				return "3000"
 			}
 			return "ipad"
 		})
@@ -97,6 +99,7 @@ func memberLogin(name, password string) string {
 // what the visitor may not see.
 var openToMembers = []string{
 	"GET /api/domains", "GET /api/me", "GET /api/projects", "POST /api/logout", "PUT /api/me/password",
+	"GET /api/second-step", "POST /api/second-step/begin", "POST /api/second-step/confirm", "DELETE /api/second-step", // their own
 }
 
 func TestEveryRouteNeedsASession(t *testing.T) {
@@ -198,6 +201,14 @@ func TestEveryRouteRefusesMembersByDefault(t *testing.T) {
 			continue
 		}
 		lan.expect(403, r.method, r.path, "{}")
+	}
+	// Limits open one route more, and nothing about the projects of others.
+	minh, _ := f.newDeveloper("minh", 2)
+	f.machine.actions = nil
+	for _, r := range routes {
+		if !slices.Contains(openToMembers, r.pattern) && r.pattern != "POST /api/projects" {
+			minh.expect(403, r.method, r.path, "{}")
+		}
 	}
 	if got := f.machine.recorded(); len(got) != 0 {
 		t.Errorf("refused requests did %q", got)
@@ -393,7 +404,7 @@ func TestDeviceAndPersonBelongTogether(t *testing.T) {
 			t.Errorf("the session of %s: %s", who, got)
 		}
 	}
-	if got := f.expect(200, "GET", "/api/login", "") + phone.expect(200, "GET", "/api/login", ""); got != "{\"asksName\":false}\n{\"asksName\":true}\n" {
+	if got := f.expect(200, "GET", "/api/login", "") + phone.expect(200, "GET", "/api/login", ""); got != "{\"asksName\":false,\"door\":\"\"}\n{\"asksName\":true,\"door\":\"\"}\n" {
 		t.Errorf("sign-in pages: %s", got)
 	}
 }
@@ -457,7 +468,7 @@ func TestSessionFromAnOldPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	var token string
-	token, f.key = f.server.sessions.create(p, "mac")
+	token, f.key = f.server.sessions.create(p, origin{device: "mac"})
 	f.client.Jar = nil
 	req := f.request("GET", "/api/snapshot", "")
 	req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
@@ -469,8 +480,8 @@ func TestSessionFromAnOldPassword(t *testing.T) {
 // Another program on this computer can lead the browser to its own port of localhost, and set a cookie there that comes first.
 func TestSecondCookieDoesNotLockOut(t *testing.T) {
 	s := newSessions(t.Context())
-	token, key := s.create(accounts.Person{ID: accounts.Owner}, "mac")
-	other, _ := s.create(accounts.Person{ID: accounts.Owner}, "mac")
+	token, key := s.create(accounts.Person{ID: accounts.Owner}, origin{device: "mac"})
+	other, _ := s.create(accounts.Person{ID: accounts.Owner}, origin{device: "mac"})
 	for cookies, want := range map[string]bool{
 		"forged; " + cookieName + "=" + token:   true,
 		other + "; " + cookieName + "=" + token: true,
@@ -586,7 +597,7 @@ func TestOldestSessionsEnd(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		s := newSessions(ctx)
 		create := func(person, device string) [2]string {
-			token, key := s.create(accounts.Person{ID: person}, device)
+			token, key := s.create(accounts.Person{ID: person}, origin{device: device})
 			return [2]string{token, key}
 		}
 		isLive := func(session [2]string) bool {

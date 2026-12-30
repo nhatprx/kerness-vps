@@ -8,6 +8,10 @@ StartLimitIntervalSec=0
 [Service]
 # @USER@ is replaced by install.sh. The dashboard and its terminal run as this ordinary user.
 User=@USER@
+# For the two sockets through which cloudflared brings visitors to the dashboard. It believes what they say about the
+# visitor, so only the group that cloudflared runs with can open the folder. The sockets get their group from it. The
+# dashboard also starts without the folder, because the way in through WireGuard does not need it.
+ExecStartPre=-+/usr/bin/install -d -m 2710 -o @USER@ -g vps-control-door /run/vps-control-door
 ExecStart=/usr/local/bin/vps-control serve
 StateDirectory=vps-control
 StateDirectoryMode=0700

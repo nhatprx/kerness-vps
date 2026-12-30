@@ -10,17 +10,21 @@ import (
 	"strings"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/domains"
 	"vps-control/internal/store"
 )
 
 // loginForm tells the sign-in page what to ask for. The owner's own devices need no name. A member's do, and the page
 // does not say whose they are.
 func (s *server) loginForm(_ http.ResponseWriter, r *http.Request) (any, error) {
+	if v, ok := visitOf(r); ok {
+		return map[string]any{"asksName": v.door == domains.DevDoor, "door": v.door}, nil
+	}
 	caller, err := s.caller(r)
 	if err != nil {
 		return nil, errBadDevice
 	}
-	return map[string]bool{"asksName": !caller.IsOwners()}, nil
+	return map[string]any{"asksName": !caller.IsOwners(), "door": ""}, nil
 }
 
 // login only ever opens the account of the person whose device it is, so nobody can guess at the account of another.
@@ -31,6 +35,9 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
+	}
+	if v, ok := visitOf(r); ok {
+		return s.loginAtDoor(r, v, in.Name, in.Password)
 	}
 	caller, err := s.caller(r)
 	if err != nil {
@@ -52,13 +59,13 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, signInFailure(err)
 	}
 	s.Monitor.EventBy(p.Name, store.Auth, "Signed in to the dashboard from "+caller.Device, true)
-	return s.startSession(w, p, caller.Device), nil
+	return s.startSession(w, p, origin{device: caller.Device}), nil
 }
 
 func signInFailure(err error) error {
 	var locked lockedError
 	switch {
-	case errors.As(err, &locked), errors.Is(err, errChecking):
+	case errors.As(err, &locked), errors.Is(err, errChecking), errors.Is(err, errCrowded):
 		return failure{http.StatusTooManyRequests, err.Error()}
 	case errors.Is(err, accounts.ErrWrongPassword), errors.Is(err, accounts.ErrExpired):
 		return failure{http.StatusUnauthorized, err.Error()}
@@ -67,32 +74,39 @@ func signInFailure(err error) error {
 }
 
 // startSession sets the cookie, and returns the answer with the key.
-func (s *server) startSession(w http.ResponseWriter, p accounts.Person, device string) map[string]string {
-	token, key := s.sessions.create(p, device)
-	http.SetCookie(w, sessionCookie(token, int(sessionLife.Seconds())))
+func (s *server) startSession(w http.ResponseWriter, p accounts.Person, from origin) map[string]string {
+	token, key := s.sessions.create(p, from)
+	http.SetCookie(w, sessionCookie(from, token, int(sessionLife.Seconds())))
 	return map[string]string{"key": key}
 }
 
 // logout ends all sessions on this device. One can be left over, when the browser has lost its cookie or its key, and would
-// keep the page of Agent Pool open: see withOwnerSignedIn.
+// keep the page of Agent Pool open: see withOwnerSignedIn. At a door it is only the one of this browser, because nobody knows
+// which others are on the same computer.
 func (s *server) logout(w http.ResponseWriter, r *http.Request) (any, error) {
-	device := currentSession(r).device
-	s.sessions.endWhere(func(one session) bool { return one.device == device })
-	http.SetCookie(w, sessionCookie("", -1))
+	mine := currentSession(r)
+	s.sessions.endWhere(func(one session) bool { return one.from == mine.from && (mine.from.door == "" || one.key == mine.key) })
+	http.SetCookie(w, sessionCookie(mine.from, "", -1))
 	return nil, nil
 }
 
-// sessionCookie is not marked Secure: the browser sees plain HTTP, and WireGuard does the encryption. Programs at other
+// sessionCookie is not marked Secure in the tunnel: the browser sees plain HTTP, and WireGuard does the encryption. Programs at other
 // ports of localhost get it too, but it is worth nothing without the key. See Security in docs/guide.md about a phone without
 // WireGuard.
-func sessionCookie(value string, maxAge int) *http.Cookie {
-	return &http.Cookie{Name: cookieName, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteStrictMode}
+func sessionCookie(from origin, value string, maxAge int) *http.Cookie {
+	c := &http.Cookie{Name: cookieName, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteStrictMode}
+	if from.door != "" {
+		c.Name, c.Secure = doorCookie, true
+	}
+	return c
 }
 
 // me tells the UI what to show. The server decides on each request again.
 func (s *server) me(_ http.ResponseWriter, r *http.Request) (any, error) {
 	p := visitor(r)
-	return map[string]any{"name": p.Name, "isOwner": p.IsOwner(), "mustChoosePassword": p.MustChoosePassword(), "rights": rightsOf(p)}, nil
+	limits, used := s.myLimits(r.Context(), p)
+	return map[string]any{"name": p.Name, "isOwner": p.IsOwner(), "mustChoosePassword": p.MustChoosePassword(), "rights": rightsOf(p), "limits": limits, "used": used,
+		"door": currentSession(r).from.door, "secondStep": s.SecondSteps.IsOn(p.ID)}, nil
 }
 
 func rightsOf(p accounts.Person) map[string]accounts.Right {
@@ -111,17 +125,9 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request) (any, er
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	caller, err := s.caller(r)
+	p, err := s.verifyAgain(r, in.Current)
 	if err != nil {
-		return nil, errBadDevice
-	}
-	who := visitor(r)
-	p, _, err := s.sessions.attempt(caller, func() (accounts.Person, error) { return s.Accounts.Verify(who.ID, who.Name, in.Current) })
-	if errors.Is(err, accounts.ErrWrongPassword) {
-		return nil, badRequest("The current password is wrong") // a 401 would show the sign-in page
-	}
-	if err != nil {
-		return nil, signInFailure(err)
+		return nil, err
 	}
 	if in.Password == in.Current {
 		return nil, accounts.ErrSamePassword
@@ -132,10 +138,34 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request) (any, er
 	if p.IsOwner() {
 		s.tellHost()
 	}
-	key := s.startSession(w, p, caller.Device)
+	key := s.startSession(w, p, currentSession(r).from)
 	s.endOldSessions()
 	s.event(r, store.Auth, "Changed their password", true)
 	return key, nil
+}
+
+// verifyAgain asks somebody who is signed in for the password once more.
+func (s *server) verifyAgain(r *http.Request, password string) (accounts.Person, error) {
+	who := visitor(r)
+	verify := func() (accounts.Person, error) { return s.Accounts.Verify(who.ID, who.Name, password) }
+	var p accounts.Person
+	var err error
+	if v, ok := visitOf(r); ok {
+		p, _, err = s.doors[v.door].attempt(r.Context(), v.place(), who.Name, verify)
+	} else {
+		caller, failed := s.caller(r)
+		if failed != nil {
+			return p, errBadDevice
+		}
+		p, _, err = s.sessions.attempt(caller, verify)
+	}
+	if errors.Is(err, accounts.ErrWrongPassword) {
+		return p, badRequest("The current password is wrong") // a 401 would show the sign-in page
+	}
+	if err != nil {
+		return p, signInFailure(err)
+	}
+	return p, nil
 }
 
 // endOldSessions has to follow every change of a person.
@@ -154,8 +184,11 @@ type personView struct {
 	IsOwner     bool                      `json:"isOwner"`
 	IsDisabled  bool                      `json:"isDisabled"`
 	IsTemporary bool                      `json:"isTemporary"` // the password
+	SecondStep  bool                      `json:"secondStep"`
 	Rights      map[string]accounts.Right `json:"rights"`
 	Devices     []string                  `json:"devices"`
+	Limits      accounts.Limits           `json:"limits"`
+	Own         []string                  `json:"own"` // projects
 }
 
 func (s *server) people(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -165,7 +198,7 @@ func (s *server) people(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	list := []personView{}
 	for _, p := range s.Accounts.People() {
-		v := personView{ID: p.ID, Name: p.Name, IsOwner: p.IsOwner(), IsDisabled: p.Disabled, IsTemporary: p.MustChoosePassword(), Rights: rightsOf(p), Devices: []string{}}
+		v := personView{ID: p.ID, Name: p.Name, IsOwner: p.IsOwner(), IsDisabled: p.Disabled, IsTemporary: p.MustChoosePassword(), SecondStep: s.SecondSteps.IsOn(p.ID), Rights: rightsOf(p), Devices: []string{}, Limits: p.Limits, Own: append([]string{}, p.Own...)}
 		for _, d := range devices {
 			if d.Person == p.ID {
 				v.Devices = append(v.Devices, d.Name)
@@ -297,6 +330,9 @@ func (s *server) removePerson(_ http.ResponseWriter, r *http.Request) (any, erro
 	}
 	s.endOldSessions()
 	s.event(r, store.Auth, "Removed person "+p.Name, true)
+	if err := s.SecondSteps.Remove(p.ID); err != nil { // worth nothing any more
+		log.Printf("Could not delete the second step of %s: %v", p.Name, err)
+	}
 	for _, d := range devices {
 		if d.Person != p.ID {
 			continue

@@ -133,6 +133,9 @@ case $(uname -m) in
   *) arch=arm64 sum=4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947 ;;
 esac
 getent passwd vps-control-web >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin vps-control-web
+# This group has no members. Only the unit of cloudflared gets it, and with it the sockets of the dashboard. The group
+# vps-control-web would not do: the web server for static sites has it too.
+getent group vps-control-door >/dev/null || groupadd --system vps-control-door
 install -d -m 750 -o root -g vps-control-web /var/lib/vps-control-web
 install -d -m 755 /usr/local/lib/vps-control
 program=/usr/local/lib/vps-control/cloudflared

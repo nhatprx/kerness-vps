@@ -10,15 +10,19 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/allowed"
 	"vps-control/internal/cloudflare"
+	"vps-control/internal/domains"
 	"vps-control/internal/dyndns"
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
 	"vps-control/internal/pool"
 	"vps-control/internal/project"
+	"vps-control/internal/secondstep"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
 	"vps-control/internal/tunnel"
@@ -78,6 +82,10 @@ type Parts struct {
 	Store       *store.Store
 	Monitor     *monitor.Monitor
 	UI          fs.FS
+	SecondSteps *secondstep.Manager
+	Allowed     *allowed.List // from where the owner may come through the internet
+	// PublicAddresses are those of the network that the VPS is in, as others see them.
+	PublicAddresses func(context.Context) []netip.Addr
 }
 
 type server struct {
@@ -87,12 +95,18 @@ type server struct {
 	previews previews
 	shells   shells
 	orders   orders
+	doors    map[string]*door
+	tickets  tickets
+	pending  pendingSteps
+	codes    codeGate // of people on a device
+	here     here
+	changes  changes
 
 	firstWithin time.Duration // the tests shorten it
 }
 
-// Sites are the handlers of the tunnel's ports.
-type Sites struct{ Dashboard, PoolUI, PoolAPI, Previews http.Handler }
+// Sites are the handlers of the tunnel's ports, and of the doors to the internet.
+type Sites struct{ Dashboard, PoolUI, PoolAPI, Previews, OwnerDoor, DevDoor http.Handler }
 
 // New builds the handlers. Sessions and open sockets end when ctx does.
 func New(ctx context.Context, parts Parts) Sites {
@@ -103,6 +117,7 @@ func New(ctx context.Context, parts Parts) Sites {
 
 func build(ctx context.Context, parts Parts) *server {
 	s := &server{Parts: parts, sessions: newSessions(ctx), requests: requests{open: map[*func()]struct{}{}}, firstWithin: firstWithin}
+	s.doors = map[string]*door{domains.OwnerDoor: newDoor(), domains.DevDoor: newDoor()}
 	s.orders.challenge = rand.Text()
 	s.Windows.Obey(s.obey)
 	s.tellHost()
@@ -123,6 +138,8 @@ func (s *server) sites() Sites {
 	public.Handle("/", http.FileServerFS(s.UI))
 
 	return Sites{
+		OwnerDoor: s.atDoor(domains.OwnerDoor, private.mux),
+		DevDoor:   s.atDoor(domains.DevDoor, private.mux),
 		Dashboard: s.guard(http.NewCrossOriginProtection().Handler(public)),
 		PoolUI:    s.poolUI(),
 		PoolAPI:   s.whileAllowed(s.ownersDevice, s.Pool.API()),
@@ -136,10 +153,23 @@ func (s *server) routes() *router {
 	private.handle("POST /api/logout", ownAccount, api(s.logout))
 	private.handle("GET /api/me", ownAccount, api(s.me))
 	private.handle("PUT /api/me/password", ownAccount, api(s.changePassword))
+	private.handle("GET /api/second-step", anyMember, api(s.secondStep))
+	private.handle("POST /api/second-step/begin", anyMember, api(s.beginSecondStep))
+	private.handle("POST /api/second-step/confirm", anyMember, api(s.confirmSecondStep))
+	private.handle("DELETE /api/second-step", anyMember, api(s.removeSecondStep))
+	private.handle("DELETE /api/people/{person}/second-step", ownerOnly, api(s.resetSecondStep))
+	private.handle("GET /api/addresses", ownerOnly, api(s.addresses))
+	private.handle("POST /api/addresses/seen", ownerOnly, api(s.firstRunSeen))
+	private.handle("PUT /api/addresses/base", ownerOnly, api(s.setBase))
+	private.handle("DELETE /api/addresses/base", ownerOnly, api(s.removeBase))
+	private.handle("PUT /api/addresses/doors/{door}", ownerOnly, api(s.setDoor))
+	private.handle("POST /api/addresses/allowed", ownerOnly, api(s.allowAddress))
+	private.handle("DELETE /api/addresses/allowed/{id}", ownerOnly, api(s.forbidAddress))
 	private.handle("GET /api/people", ownerOnly, api(s.people))
 	private.handle("POST /api/people", ownerOnly, api(s.addPerson))
 	private.handle("DELETE /api/people/{person}", ownerOnly, api(s.removePerson))
 	private.handle("PUT /api/people/{person}/rights", ownerOnly, api(s.setRights))
+	private.handle("PUT /api/people/{person}/limits", ownerOnly, api(s.setLimits))
 	private.handle("PUT /api/people/{person}/state", ownerOnly, api(s.setPersonState))
 	private.handle("POST /api/people/{person}/password", ownerOnly, api(s.resetPassword))
 	private.handle("POST /api/people/{person}/sign-out", ownerOnly, api(s.signOutPerson))
@@ -155,10 +185,12 @@ func (s *server) routes() *router {
 	private.handle("GET /api/dyndns", ownerOnly, api(s.dynDNS))
 	private.handle("PUT /api/dyndns", ownerOnly, api(s.setDynDNS))
 	private.handle("GET /api/projects", anyMember, api(s.listProjects))
-	private.handle("POST /api/projects", ownerOnly, api(s.createProject))
-	private.handle("PUT /api/projects/{project}", ownerOnly, api(s.configureProject))
+	private.handle("POST /api/projects", developer, api(s.createProject))
+	private.handle("PUT /api/projects/{project}", ownProject, api(s.configureProject))
 	private.handle("POST /api/projects/{project}/state", onProject(accounts.Manage), api(s.setProjectState))
-	private.handle("DELETE /api/projects/{project}", ownerOnly, api(s.deleteProject))
+	private.handle("DELETE /api/projects/{project}", ownProject, api(s.deleteProject))
+	private.handle("PUT /api/projects/{project}/public/{port}", publisher, api(s.publishProject))
+	private.handle("DELETE /api/projects/{project}/public/{port}", publisher, api(s.unpublishProject))
 	private.handle("GET /api/domains", anyMember, api(s.domains))
 	private.handle("PUT /api/projects/{project}/domains/{domain}", ownerOnly, api(s.setDomain)) // a name of the owner's in wrong hands could host a fake page
 	private.handle("DELETE /api/projects/{project}/domains/{domain}", ownerOnly, api(s.removeDomain))
@@ -195,6 +227,8 @@ func (s *server) routes() *router {
 	private.handle("POST /api/sites/{name}/live", ownerOnly, api(s.goToDeployment))
 	private.handle("GET /api/sites/{name}/log", ownerOnly, api(s.siteLog))
 	private.handle("POST /api/sites/{name}/open", ownerOnly, api(s.openSite))
+	private.handle("PUT /api/sites/{name}/public", ownerOnly, api(s.publishSite))
+	private.handle("DELETE /api/sites/{name}/public", ownerOnly, api(s.unpublishSite))
 	private.handle("PUT /api/sites/{name}/domains/{domain}", ownerOnly, api(s.setSiteDomain))
 	private.handle("DELETE /api/sites/{name}/domains/{domain}", ownerOnly, api(s.removeSiteDomain))
 	private.handle("GET /api/storage", ownerOnly, api(s.storage))
@@ -244,13 +278,7 @@ func (s *server) guard(next http.Handler) http.Handler {
 	policy := fmt.Sprintf("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src http://%s http://%s:%d; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 		tunnel.LocalPool, s.Network.Host(), tunnel.PoolPort)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
-		// Otherwise Firefox lets a page that the frame of Agent Pool has opened lead the dashboard to a copy of the sign-in page.
-		h.Set("Cross-Origin-Opener-Policy", "same-origin")
-		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy", policy)
+		protect(w.Header(), policy)
 		if r.Host != s.Network.Host() && r.Host != tunnel.LocalHost { // blocks DNS rebinding
 			fail(w, errBadAddress)
 			return
@@ -278,6 +306,15 @@ func (s *server) guard(next http.Handler) http.Handler {
 		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 		next.ServeHTTP(w, r)
 	})
+}
+
+func protect(h http.Header, policy string) {
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	// Otherwise Firefox lets a page that the frame of Agent Pool has opened lead the dashboard to a copy of the sign-in page.
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Content-Security-Policy", policy)
 }
 
 // failure is an error with a specific HTTP status.
@@ -315,7 +352,7 @@ func fail(w http.ResponseWriter, err error) {
 	var cloud cloudflare.InputError
 	var other cloudflare.OtherVPSError
 	switch {
-	case errors.Is(err, host.ErrNoUpdater):
+	case errors.Is(err, host.ErrNoUpdater), errors.As(err, new(domains.TakenError)):
 		status = http.StatusConflict
 	case errors.As(err, &other):
 		status = http.StatusConflict
@@ -323,15 +360,19 @@ func fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, host.ErrNeedsRestart):
 		status = http.StatusConflict
 		body["needsRestart"] = true
+	case errors.Is(err, errStartOver):
+		status = http.StatusUnauthorized
+		body["restart"] = true
 	case errors.As(err, &notNow):
 		status = http.StatusConflict
 	case errors.As(err, &f):
 		status = f.status
-	case errors.As(err, &input), errors.As(err, &cloud), errors.As(err, &refused),
+	case errors.As(err, &input), errors.As(err, &cloud), errors.As(err, &refused), errors.As(err, new(allowed.InputError)),
+		errors.Is(err, secondstep.ErrWrongCode), errors.Is(err, secondstep.ErrIsOn), errors.Is(err, secondstep.ErrIsOff),
 		errors.Is(err, system.ErrBadName), errors.Is(err, store.ErrBadRange),
 		errors.Is(err, tunnel.ErrBadName), errors.Is(err, tunnel.ErrNameTaken), errors.Is(err, tunnel.ErrNoDevice), errors.Is(err, tunnel.ErrBadEndpoint),
 		errors.Is(err, accounts.ErrNoPerson), errors.Is(err, accounts.ErrNameTaken), errors.Is(err, accounts.ErrBadName), errors.Is(err, accounts.ErrBadRight),
-		errors.Is(err, accounts.ErrBadPassword), errors.Is(err, accounts.ErrSamePassword), errors.Is(err, accounts.ErrTooMany),
+		errors.Is(err, accounts.ErrBadPassword), errors.Is(err, accounts.ErrSamePassword), errors.Is(err, accounts.ErrTooMany), errors.Is(err, accounts.ErrBadLimits), errors.Is(err, accounts.ErrOwnProject),
 		errors.Is(err, update.ErrRunning), errors.Is(err, update.ErrNoOffer):
 		status = http.StatusBadRequest
 	}

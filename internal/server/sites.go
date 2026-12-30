@@ -32,8 +32,8 @@ type StaticSites interface {
 	Log(name string, deployment int) (string, error)
 }
 
-func (s *server) listSites(http.ResponseWriter, *http.Request) (any, error) {
-	return s.StaticSites.List(), nil
+func (s *server) listSites(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return s.viewSites(r.Context()), nil
 }
 
 type siteInput struct {
@@ -46,7 +46,10 @@ func (s *server) createSite(_ http.ResponseWriter, r *http.Request) (any, error)
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	return nil, s.logged(r, "Add site "+in.Name, func(ctx context.Context) error { return s.StaticSites.Create(ctx, in.Config, in.Env) })
+	if err := s.logged(r, "Add site "+in.Name, func(ctx context.Context) error { return s.StaticSites.Create(ctx, in.Config, in.Env) }); err != nil {
+		return nil, err
+	}
+	return s.newSite(r, in.Name), nil
 }
 
 func (s *server) updateSite(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -211,7 +214,7 @@ func (s *server) withPass(site string) check {
 
 func (s *server) stillAllowed(old session, caller tunnel.Caller, r *http.Request, allowed rule) bool {
 	now, ok := s.Accounts.Find(old.person.ID)
-	return ok && old.ctx.Err() == nil && old.device == caller.Device && old.person.ID == caller.Person && now.Epoch == old.person.Epoch && allowed(now, r)
+	return ok && old.ctx.Err() == nil && old.from == (origin{device: caller.Device}) && old.person.ID == caller.Person && now.Epoch == old.person.Epoch && allowed(now, r)
 }
 
 // previewProxy asks the same web server that visitors get.

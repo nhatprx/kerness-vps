@@ -14,11 +14,24 @@ import (
 )
 
 // whoAmI tells everybody which address they have on the internet.
-const whoAmI = "https://1.1.1.1/cdn-cgi/trace"
+const (
+	whoAmI  = "https://1.1.1.1/cdn-cgi/trace"
+	whoAmI6 = "https://[2606:4700:4700::1111]/cdn-cgi/trace"
+)
 
 // publicIP asks Cloudflare which address the VPS has on the internet.
 func publicIP(ctx context.Context, trace string) (netip.Addr, error) {
-	failed := errors.New("Could not get the current IP from Cloudflare")
+	ip, err := traced(ctx, trace)
+	if err == nil && !ip.Is4() {
+		err = errNoIP
+	}
+	return ip, err
+}
+
+var errNoIP = errors.New("Could not get the current IP from Cloudflare")
+
+func traced(ctx context.Context, trace string) (netip.Addr, error) {
+	failed := errNoIP
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, trace, nil)
 	if err != nil {
 		return netip.Addr{}, failed
@@ -34,12 +47,23 @@ func publicIP(ctx context.Context, trace string) (netip.Addr, error) {
 	}
 	for line := range strings.Lines(string(raw)) {
 		if value, ok := strings.CutPrefix(strings.TrimSpace(line), "ip="); ok {
-			if ip, err := netip.ParseAddr(value); err == nil && ip.Is4() {
+			if ip, err := netip.ParseAddr(value); err == nil {
 				return ip, nil
 			}
 		}
 	}
 	return netip.Addr{}, failed
+}
+
+// PublicAddresses are those that others on the internet see when the VPS asks them something: one of IPv4, and one of IPv6
+// where there is such a thing.
+func PublicAddresses(ctx context.Context) (list []netip.Addr) {
+	for _, trace := range []string{whoAmI, whoAmI6} {
+		if ip, err := traced(ctx, trace); err == nil {
+			list = append(list, ip)
+		}
+	}
+	return list
 }
 
 // newMark tells the records of this VPS from those of another one, such as one that the owner only tries out.

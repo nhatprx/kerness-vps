@@ -64,6 +64,9 @@ const (
 	keyStaticSites   = "staticSites"
 	keyHostPrograms  = "hostPrograms"
 	keyPoolAccess    = "poolAccess"
+	keySecondSteps   = "secondSteps"
+	keyAllowed       = "allowedAddresses"
+	keyFirstRun      = "firstRun"
 )
 
 var ranges = map[string]struct{ span, bucket time.Duration }{
@@ -290,6 +293,18 @@ func (s *Store) SetPoolAccess(value any) error { return s.save(keyPoolAccess, va
 // People holds the members and the hashes of their passwords.
 func (s *Store) People(value any) error    { return s.load(keyPeople, value) }
 func (s *Store) SetPeople(value any) error { return s.save(keyPeople, value) }
+
+// SecondSteps holds what belongs to the authenticator apps of the people, with their secrets.
+func (s *Store) SecondSteps(value any) error    { return s.load(keySecondSteps, value) }
+func (s *Store) SetSecondSteps(value any) error { return s.save(keySecondSteps, value) }
+
+// AllowedAddresses holds from where the owner may open the dashboard through the internet.
+func (s *Store) AllowedAddresses(value any) error    { return s.load(keyAllowed, value) }
+func (s *Store) SetAllowedAddresses(value any) error { return s.save(keyAllowed, value) }
+
+// FirstRun is true on a new VPS, until the owner has seen what the dashboard shows first.
+func (s *Store) FirstRun(value *bool) error   { return s.load(keyFirstRun, value) }
+func (s *Store) SetFirstRun(value bool) error { return s.save(keyFirstRun, value) }
 
 // StaticSites holds the websites that are published from GitHub, with the variables for their builds.
 func (s *Store) StaticSites(value any) error    { return s.load(keyStaticSites, value) }

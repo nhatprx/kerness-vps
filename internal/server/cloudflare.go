@@ -141,6 +141,7 @@ func (s *server) disconnectCloudflare(_ http.ResponseWriter, r *http.Request) (a
 	var left []string
 	err := s.logged(r, "Disconnect Cloudflare", func(ctx context.Context) error {
 		rest, err := s.Domains.Disconnect(ctx)
+		s.closeDoors() // their names are gone
 		left = append(left, rest...)
 		for _, disconnect := range []func() (string, error){
 			func() (string, error) { return s.DynDNS.Disconnect(ctx, in.RemoveAddress) },

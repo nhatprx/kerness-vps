@@ -3,6 +3,7 @@
 - [Overview](#overview)
 - [Host](#host)
 - [Cloudflare](#cloudflare)
+- [The dashboard on the internet](#the-dashboard-on-the-internet)
 - [Projects](#projects)
 - [Sites](#sites)
 - [Storage](#storage)
@@ -40,6 +41,36 @@ Domain names and *Auto-update IP* use your own Cloudflare account. You connect i
 
 If Cloudflare ends the connection, websites keep working. New domains and *Auto-update IP* wait until you connect again.
 
+## The dashboard on the internet
+
+On the page *Cloudflare*, you can give the VPS a main domain, for example `example.com`. It has to be in the account that you have connected. The VPS then makes two names:
+
+| Name | For | From where |
+|---|---|---|
+| `vps.example.com` | The owner | Only from addresses that you allow |
+| `dev.example.com` | Members, such as developers | Everywhere |
+
+When one of these names is in use for something else, choose another first part. Nothing at Cloudflare is overwritten.
+
+**For the owner,** on a device that is connected with WireGuard:
+
+1. Set up an authenticator app. Keep the ten recovery codes somewhere else than on the phone. Each works once.
+2. Allow the network of the VPS, or type an address. Look at `https://www.cloudflare.com/cdn-cgi/trace` on the device that you want to use: the line `ip=` is its address. It can be IPv4 or IPv6, and many networks have both. Then allow both.
+
+At any other address, the page stays an empty *403*. When your provider changes your address, allow the new one on a connected device.
+
+**Members** open `dev.example.com`, enter name and password, and set up their own app the first time. They need no WireGuard. When somebody has lost the app and the recovery codes, reset it on the page *People*.
+
+- `http://localhost:8787` and WireGuard work as before, and are your way back in after every lockout.
+- After 10 wrong codes, somebody has to wait an hour at that name. Wrong passwords make them wait a minute.
+- Agent Pool and previews of sites open only on connected devices.
+- Do not make a rule at Cloudflare that caches everything for these names. The dashboard forbids it, but such a rule is stronger.
+- *Disconnect* and removing the main domain take both names off the internet at once, and also the automatic addresses of projects and sites. After you have chosen another main domain, publish those again.
+- After `vps reset-password`, and after a restore on a new VPS, set up the app of the owner again. A new VPS also has an empty list of addresses.
+- **Cloudflare can read what goes through these names,** also passwords. See [SECURITY.md](../SECURITY.md#known-limits).
+
+If you go back to version 1.0.x, the two names stay at Cloudflare and lead to an error page. When you update again, the VPS removes them, and you set the main domain once more.
+
 ## Projects
 
 ![The page Projects, with made-up data](images/projects.png)
@@ -53,6 +84,14 @@ If Cloudflare ends the connection, websites keep working. New domains and *Auto-
 - The main domain has to be at Cloudflare. Free HTTPS covers `example.com` and one level below it, such as `shop.example.com`.
 - A name that is in use for something else is refused. A name of another VPS with VPS Control is only taken over after a question.
 - The app finds the address of the visitor in the header `CF-Connecting-IP`.
+
+**Automatic addresses:** when the VPS has a main domain, such as `example.com`, every project has an address under it. The project `shop` has `shop.example.com`.
+
+- A project is private until you press *Publish* and enter the port of the app. A second port gets `shop-8080.example.com`. A project can have 10 public ports.
+- Some names are never given, such as `www`, `mail` or `login`. If a name is reserved or in use, also at Cloudflare, the project gets `shop-2.example.com`, and the page says so. A record that is there already is never changed.
+- A name stays with whoever has it first. If there is a project `shop-8080`, port 8080 of `shop` gets `shop-8080-2.example.com`.
+- *Unpublish*, or deleting the project, removes the address. If Cloudflare cannot be reached at that moment, the VPS goes on trying.
+- A new site is public at its automatic address at once.
 
 ## Sites
 
@@ -136,6 +175,15 @@ Then press *Turn on*, and add your accounts.
 | *View* | State, usage and domains |
 | *Manage* | Also start, stop, restart, and a terminal with all rights inside the project |
 
-Everything else is for the owner only. Give the person the temporary password and the key file in two different ways. The password works for 3 days, and they choose their own at the first sign-in.
+**Developers** make projects of their own. Give a person limits: how many projects, and how much CPU, memory and disk they can have together.
+
+- What counts is what a project may use, not what it does use, and a project that is off counts too.
+- Developers can change, start, stop, publish and delete their own projects, and open a terminal in them. They do not see the projects of others, or anything about the VPS.
+- They can publish at automatic addresses only. Other domain names, Storage, Agent Pool, snapshots and backups stay with the owner. They can also publish a project of yours, if they have *Manage* on it.
+- With lower limits, the projects that are there stay as they are, and only cannot grow.
+- When you remove the person, their projects stay and belong to you. They keep running and stay public until you change that.
+- All projects share the Linux kernel of the VPS. So only make somebody a developer whom you trust.
+
+A person without limits makes no projects. Everything else is for the owner only. Give the person the temporary password and the key file in two different ways. The password works for 3 days, and they choose their own at the first sign-in.
 
 Taking access away works at once. What the person left inside a project stays, such as a program or an SSH key, so look at the project afterwards.

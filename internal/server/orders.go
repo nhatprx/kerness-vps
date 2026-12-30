@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"vps-control/internal/accounts"
 	"vps-control/internal/host"
 	"vps-control/internal/store"
 )
@@ -90,6 +91,10 @@ func (s *server) obey(ctx context.Context, o host.Order) error {
 	}
 	switch o.Action {
 	case host.OrderPassword:
+		// Whoever forgot the password may have lost the phone too. Without a second step the door of the owner is closed.
+		if err := s.SecondSteps.Remove(accounts.Owner); err != nil {
+			return err
+		}
 		if err := s.Accounts.SetOwnerHash(o.Body); err != nil {
 			return err
 		}

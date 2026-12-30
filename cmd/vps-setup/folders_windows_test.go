@@ -26,6 +26,17 @@ func (w *world) useRealFolders() {
 	w.t.Cleanup(w.letGo)
 }
 
+// own is for folders of an installation.
+func (w *world) own(folders ...string) {
+	w.t.Helper()
+	for _, folder := range folders {
+		if err := w.pc.ownDir(folder); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+	w.letGo()
+}
+
 // letGo is the end of a program.
 func (w *world) letGo() {
 	for path, handle := range w.held {

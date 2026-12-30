@@ -181,7 +181,8 @@ func (in installer) firewallTrace(mayStay bool) trace {
 		people, err := in.pc.people()
 		// Each only once, because there can be many rules and a slow drive.
 		folders := []string{realPath(in.agentDir()), realPath(in.programDir()), realPath(in.dir)}
-		var temps, roaming []string
+		temps := []string{realPath(in.pc.programFiles)} // see elevate.NewFolder
+		var roaming []string
 		for _, p := range people {
 			temps, roaming = append(temps, realPath(p.temp)), append(roaming, realPath(p.roaming))
 			folders = append(folders, realPath(p.roaming), realPath(p.cache))
@@ -198,7 +199,8 @@ func (in installer) firewallTrace(mayStay bool) trace {
 				slices.ContainsFunc(temps, func(temp string) bool {
 					rel, err := filepath.Rel(temp, real)
 					first, _, isFolder := strings.Cut(rel, `\`)
-					return err == nil && isFolder && strings.HasPrefix(strings.ToLower(first), "vps-connect-")
+					first = strings.ToLower(first)
+					return err == nil && isFolder && (strings.HasPrefix(first, "vps-connect-") || strings.HasPrefix(first, temporary))
 				})
 			isFromUs = isFromUs || strings.EqualFold(real, self) // see leaveCloudflare
 			if mayStay && exists(program) && slices.ContainsFunc(roaming, isIn) {

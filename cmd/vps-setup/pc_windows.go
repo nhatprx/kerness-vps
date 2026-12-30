@@ -211,8 +211,6 @@ func (p pc) newFolder() (string, error) {
 	return os.MkdirTemp(p.temp, temporary)
 }
 
-const temporary = "vps-control-"
-
 // peopleIn leaves out the accounts of Windows itself and of services.
 func peopleIn(machine hive) ([]person, error) {
 	list, err := machine.open(profileList, registry.ENUMERATE_SUB_KEYS)

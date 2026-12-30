@@ -1,7 +1,9 @@
 package elevate
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -15,6 +17,21 @@ func TestMain(m *testing.M) {
 		os.Exit(3)
 	}
 	os.Exit(m.Run())
+}
+
+func TestNewFolder(t *testing.T) {
+	temp, programs := t.TempDir(), t.TempDir()
+	t.Setenv("TMP", temp)
+	for isPerson, want := range map[bool]string{true: temp, false: programs} {
+		folder, err := newFolder("vps-control-", isPerson, func() (string, error) { return programs, nil })
+		if err != nil || filepath.Dir(folder) != want {
+			t.Errorf("without rights %v: %s, %v", isPerson, folder, err)
+		}
+	}
+	noFolder := errors.New("no such folder")
+	if folder, err := newFolder("vps-control-", false, func() (string, error) { return "", noFolder }); folder != "" || err != noFolder {
+		t.Errorf("used %q instead: %v", folder, err)
+	}
 }
 
 // The verb "open" asks nobody, and is the same otherwise.

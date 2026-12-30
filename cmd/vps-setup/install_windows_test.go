@@ -228,6 +228,7 @@ func TestContinueWithoutHyperV(t *testing.T) {
 // A damaged plan is no reason to be stuck.
 func TestADamagedPlanAsksAgain(t *testing.T) {
 	w, _ := newWorldToInstall(t)
+	w.own(w.dir)
 	write(t, w.planFile(), `{"name":"vps","server"`)
 	code, err, shown := w.run("add", append([]exchange{{askedToGoOn, "1\n"}}, append(newAnswers, exchange{"Press Enter to restart now", "\n"})...)...)
 	if code != exitFailed || !errors.Is(err, errRestart) {
@@ -242,6 +243,7 @@ func TestADamagedPlanAsksAgain(t *testing.T) {
 func TestResumeKeepsAVPSThatWasReady(t *testing.T) {
 	for name, file := range map[string]string{"ready": addressFile, "finished": ""} {
 		w, _ := newWorldToInstall(t)
+		w.own(w.dir, w.drive("V"))
 		w.state.Feature = "Enabled"
 		w.machine("V", usualName)
 		w.save()
@@ -274,6 +276,7 @@ func TestRecordComputer(t *testing.T) {
 	}
 	for feature, want := range map[string]bool{"Enabled": true, "EnablePending": true, "Disabled": false, "DisablePending": false, "": false} {
 		w, _ := newWorldToInstall(t)
+		w.own(w.dir)
 		w.put(w.computerFile() + newFile) // a power cut, right here
 		if c, isThere := record(w, facts{Feature: feature, HyperV: feature == "Enabled"}); !isThere || c != (computer{HyperVWasOn: want, PowerScheme: "balanced", SleepAfter: 1200}) {
 			t.Errorf("%q: %+v, %v", feature, c, isThere)
@@ -288,12 +291,14 @@ func TestRecordComputer(t *testing.T) {
 		"a VPS for trying out":         func(w *world) { w.put(filepath.Join(w.dir, "vps-test", "disk.vhdx")) },
 	} {
 		w, _ := newWorldToInstall(t)
+		w.own(w.dir, w.drive("V"))
 		put(w)
 		if c, isThere := record(w, facts{}); isThere {
 			t.Errorf("%s: wrote down %+v", name, c)
 		}
 	}
 	w, _ := newWorldToInstall(t)
+	w.own(w.dir)
 	write(t, w.computerFile(), "{}")
 	if raw, _ := os.ReadFile(w.computerFile()); string(raw) != "{}" {
 		t.Errorf("wrote again: %s", raw)

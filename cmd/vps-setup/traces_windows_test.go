@@ -394,7 +394,8 @@ var plants = []struct {
 	{"its switch in the Task Manager", "VPS Connect", func(w *world) { setValue(w.t, w.pc.users, mySID+`\`+approvedKey, runValue, "x") }},
 	{"rules of the firewall", "Windows Firewall", func(w *world) {
 		me := w.person(mySID)
-		w.state.Rules = append(w.state.Rules, strings.ToLower(filepath.Join(me.roaming, "vps-connect.exe")), filepath.Join(shortName(w.t, me.temp), "vps-connect-1", "vps-connect.exe"))
+		w.state.Rules = append(w.state.Rules, strings.ToLower(filepath.Join(me.roaming, "vps-connect.exe")), filepath.Join(shortName(w.t, me.temp), "vps-connect-1", "vps-connect.exe"),
+			filepath.Join(me.temp, "vps-control-1", "vps-connect.exe"), filepath.Join(w.pc.programFiles, "vps-control-1", "vps-connect.exe"))
 	}},
 	{"files for a moment", "Files", func(w *world) {
 		me := w.person(mySID)

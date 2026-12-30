@@ -26,6 +26,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"vps-control/internal/agent"
+	orders "vps-control/internal/host"
 	"vps-control/internal/hostkey"
 	vm "vps-control/internal/machine"
 	"vps-control/internal/setup"
@@ -80,6 +81,7 @@ exit 10
 func newPretend(t *testing.T, exchanges ...exchange) (p *pretend, shown func() string) {
 	t.Helper()
 	setup.RootCost = bcrypt.MinCost
+	spareDrive(t, t.TempDir())
 	root, err := os.MkdirTemp("", "") // the path of a socket cannot be long, and that of t.TempDir can
 	if err != nil {
 		t.Fatal(err)
@@ -102,7 +104,7 @@ func newPretend(t *testing.T, exchanges ...exchange) (p *pretend, shown func() s
 	t.Setenv("SUDO_UID", "")
 	p.host = host{
 		guest:  guest{config: filepath.Join(home, ".config", product), cache: filepath.Join(home, ".cache/vps-controller"), unit: filepath.Join(home, ".config/systemd/user/vps-connect.service"), self: filepath.Join(root, "download")},
-		places: placesIn(root), screen: s, isRoot: true, isSmall: true, sparePlaces: spareDrive(t.TempDir()),
+		places: placesIn(root), screen: s, isRoot: true, isSmall: true,
 		payload: fstest.MapFS{
 			"payload/vps-control": {Data: []byte("control")}, "payload/vps-sites": {Data: []byte("sites")}, "payload/install.sh": {Data: []byte("sh")}, "payload/vps-control.service": {Data: []byte("unit")},
 			"payload/vps-agent": {Data: []byte("agent")}, "payload/vps-connect": {Data: []byte(fakeConnect)}, "payload/agent-pool.tar": {Data: []byte("tar")},
@@ -384,8 +386,19 @@ func (p *pretend) do(want int, args ...string) error {
 // answers are for the name, the password twice, the drive for the spare key, and the last question.
 const answers = "server\nlong password\nlong password\n2\n\n"
 
+// isKnown is the VPS after its first connection. The key is there since the last steps of the installation.
+func (p *pretend) isKnown() {
+	p.Helper()
+	store, _ := p.keys(vps{})
+	key, err := store.Find(nil)
+	if err != nil {
+		p.Fatal(err)
+	}
+	tells(p.T, store, orders.Owner{PasswordHash: rightHash(), HostKey: key.Public, Challenge: "first"})
+}
+
 func TestLinuxInstallAndRemove(t *testing.T) {
-	p, shown := newPretend(t, exchange{"", answers})
+	p, shown := newPretend(t, exchange{"", answers + strings.Repeat(ownPassword+"\n", 3)})
 	before := p.tree()
 	if err := p.do(exitDone, "uninstall", "--check"); err != nil || p.tree() != before {
 		t.Fatal("a look changed something", err)
@@ -441,20 +454,26 @@ func TestLinuxInstallAndRemove(t *testing.T) {
 
 	_ = p.do(exitFailed, "add") // there is one already
 	_ = p.do(exitDone, "status")
+	p.isKnown()
 	_ = p.do(exitDone, "stop")
+	p.status.State = vm.Stopped
 	_ = p.do(exitDone, "start")
+	p.status.State = vm.Running
 	if !slices.Contains(p.did, "/stop") || p.did[len(p.did)-1] != "/start" {
 		t.Error(p.did)
 	}
 	if to, err := os.Readlink(p.command); err != nil || to != p.program("vps-setup") || p.typed() != "vps" || !strings.Contains(shown(), "until you run: vps start") {
 		t.Errorf("the command vps: %s, %v", to, err)
 	}
+	if !hasSpare(p.host) {
+		t.Error("the first screen would advise to save a spare key")
+	}
 	if p.startsAtBoot() {
 		t.Error("nobody has asked that it starts with the computer")
 	}
 	for _, on := range []bool{true, false} {
 		p.did = nil
-		_ = p.do(exitDone, "autostart", map[bool]string{true: "on", false: "off"}[on])
+		_ = p.do(exitDone, "autostart", map[bool]string{true: "on", false: "off"}[on]) // the key is enough
 		if p.startsAtBoot() != on || p.server == nil || len(p.did) != 1 {
 			t.Errorf("autostart %v, it did %q", on, p.did)
 		}
@@ -602,6 +621,7 @@ func TestLinuxUpdateFromTheFirstVersion(t *testing.T) {
 		if err := p.do(exitDone, "add"); err != nil {
 			t.Fatal(err)
 		}
+		p.isKnown()
 		_ = p.do(exitDone, "autostart", "on")
 		if err := errors.Join(os.Remove(p.command), os.Remove(p.decidedFile())); err != nil {
 			t.Fatal(err)
@@ -907,6 +927,14 @@ func TestLinuxUpdate(t *testing.T) {
 	wantError(t, p.do(exitFailed, "programs"), "It crashed")
 	if p.read("usr/local/libexec/vps-host/vps-setup") != "newer setup" {
 		t.Error("vps-setup was replaced too early")
+	}
+	// The command update only touches the file that systemd watches.
+	trigger, long := filepath.Join(p.root, "var/lib/vps-host-agent/update"), time.Now().Add(-time.Hour)
+	if err := errors.Join(os.Chtimes(trigger, long, long), p.host.startUpdater(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(trigger); err != nil || time.Since(info.ModTime()) > time.Minute {
+		t.Errorf("the updater does not start: %v", err)
 	}
 	// Nobody can reach a VPS that is off, and its programs can still be new.
 	p.status.State = vm.Stopped

@@ -6,7 +6,7 @@ Your own Linux server with a dashboard, on your own computer. More about it: [nh
 npx @nhatprx/vps-controller
 ```
 
-This installs a VPS on this computer. From then on you type `vps` there, for example `vps start`, and do not need this package any more. On another computer it opens the dashboard of that VPS.
+This installs a VPS on this computer. From then on you type `vps` there, for example `vps start`, and do not need this package any more. `vps help` lists the commands, and [the README](https://github.com/nhatprx/vps-controller#ssh-key-and-password) says which of them need the SSH key of that computer and your password. On another computer it opens the dashboard of that VPS.
 
 It needs [Node.js](https://nodejs.org) 20 or newer. Always type the whole name: `vps-controller` without `@nhatprx/` is a package of somebody else.
 

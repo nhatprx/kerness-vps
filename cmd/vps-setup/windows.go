@@ -280,8 +280,8 @@ func (in installer) summary(p plan, f facts, d drive, spare string) []terminal.R
 func (in installer) newSpareKey() *spareKey {
 	wasThere := exists(in.dir)
 	return &spareKey{
-		window: windowOf(in.screen), plugIn: "plug it in, then press Enter here", example: `E:\Backup`,
-		open: func() (hostkey.Store, error) { return in.keys(vps{}) }, places: in.pc.sparePlaces, notPlace: notOnThisPC,
+		window: windowOf(in.screen), plugIn: "plug it in, then press Enter here", example: exampleFolder,
+		open: func() (hostkey.Store, error) { return in.keys(vps{}) }, notPlace: notOnThisPC,
 		isBegun: func(public string) bool {
 			p, _, _ := in.savedPlan()
 			return p.HostKey == public || exists(in.key(p, "")) || exists(filepath.Join(in.agentDir(), agentKey))

@@ -129,7 +129,7 @@ func TestCutOff(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w, sleep := newWorldToInstall(t)
 			tc.until(t, w, sleep)
-			store, spareFile := hostkey.Store{Folder: w.dir, Agent: w.dir}, filepath.Join(w.pc.sparePlaces()[0].folder, hostkey.SpareName)
+			store, spareFile := hostkey.Store{Folder: w.dir, Agent: w.dir}, filepath.Join(findPlaces()[0].folder, hostkey.SpareName)
 			key, err := store.Find(nil)
 			if err != nil || !store.IsSpare(spareFile) {
 				t.Errorf("no key or no spare one: %v", err)

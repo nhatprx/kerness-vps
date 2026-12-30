@@ -166,7 +166,7 @@ func (u updateWorld) hang() error {
 
 // playProgram is for a copy of this test that one of our programs has started. It does not return then.
 func playProgram(args []string) {
-	if !slices.Contains([]string{"programs", "service", "-no-wait", "agent", "stay", "version"}, args[0]) {
+	if !slices.Contains([]string{"programs", "service", "update", "-no-wait", "agent", "stay", "version"}, args[0]) {
 		return
 	}
 	if args[0] == "version" {
@@ -199,6 +199,15 @@ func playProgram(args []string) {
 	in, err := u.installer()
 	if err != nil {
 		fail(err)
+	}
+	if args[0] == "update" { // see TestTheCommandReplacesItsOwnProgram
+		in.pc.ownDir = func(path string) error { return os.MkdirAll(path, 0o700) }
+		in.pc.startUpdater = func() error {
+			cmd := exec.Command(filepath.Join(in.programDir(), setupFile), "service", lookNow)
+			cmd.Stderr = os.Stderr
+			in.pc.startUpdater = nil // only once
+			return cmd.Start()
+		}
 	}
 	switch {
 	case args[0] == "-no-wait":
@@ -760,7 +769,7 @@ func TestRealService(t *testing.T) {
 	t.Setenv(worldVariable, "")
 	t.Cleanup(func() { _ = os.Remove(worldFile()) })
 	t.Cleanup(func() { _ = errors.Join(removeUpdater(), removeAgentForTest(in)) }) // also when it fails halfway
-	pathBefore := pathNow(t, u.pc.machine)
+	pathBefore := pathNow(t, in.pc.machine)
 	u.serve()
 	u.save()
 	u.install()

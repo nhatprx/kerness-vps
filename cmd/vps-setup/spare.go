@@ -15,24 +15,16 @@ import (
 
 var errKeyIsGone = errors.New("The SSH key that this setup has made is gone. Perhaps another window of VPS Control has deleted it. Start the setup again")
 
-// place is a drive on which a spare key can be.
-type place struct {
-	name, detail string
-	folder       string
-	isStick      bool
-}
-
 // spareKey makes the SSH key of this computer and saves the spare one, while the setup asks its questions. When the setup ends
 // before the installation begins, all of that goes again.
 type spareKey struct {
 	window   window
 	open     func() (hostkey.Store, error) // the private folder of setup, which it makes
-	places   func() []place
-	notPlace func(folder string) string // what is wrong with a path that somebody has typed
-	plugIn   string                     // how a stick gets on the list
-	example  string                     // of a folder
-	isBegun  func(public string) bool   // an installation needs this key, also one in another window
-	tidy     func() error               // takes away what open has made
+	notPlace func(folder string) string    // what is wrong with a path that somebody has typed
+	plugIn   string                        // how a stick gets on the list
+	example  string                        // of a folder
+	isBegun  func(public string) bool      // an installation needs this key, also one in another window
+	tidy     func() error                  // takes away what open has made
 
 	chosen, typed string // the last answers
 	public, saved string // the key, and the file with the spare one
@@ -44,20 +36,9 @@ type spareKey struct {
 	isOver  bool   // from here on, nothing goes away
 }
 
-func sticksFirst(list []place) {
-	slices.SortStableFunc(list, func(a, b place) int {
-		switch {
-		case a.isStick == b.isStick:
-			return 0
-		case a.isStick:
-			return -1
-		}
-		return 1
-	})
-}
-
 const (
 	stick         = "USB stick"
+	safest        = "safest" // the tag of a USB stick, see sparePlaces
 	anotherFolder = "Another folder"
 
 	stepMakeKey   = "Make the key"
@@ -96,22 +77,18 @@ func (k *spareKey) ask(name string, canGoBack bool) error {
 	page := terminal.Page{Title: "Where should the spare key be saved?", CanGoBack: canGoBack,
 		Text: "This computer gets a hidden SSH key. Only with it can somebody turn " + name + " on or off, or set a new password. The spare one is a small file, for the day when the hidden one is lost."}
 	for {
-		places := k.places()
-		if !slices.ContainsFunc(places, func(p place) bool { return p.isStick }) {
-			places = slices.Insert(places, 0, place{name: stick, detail: k.plugIn, isStick: true})
+		places := findPlaces()
+		if !slices.ContainsFunc(places, func(p place) bool { return p.tag == safest }) {
+			places = slices.Insert(places, 0, place{name: stick, detail: k.plugIn, tag: safest})
 		}
 		places = append(places, place{name: anotherFolder, detail: "you type which one"})
 		var choices []terminal.Choice
 		at := 0
 		for i, p := range places {
-			c := terminal.Choice{Name: p.name, Detail: p.detail}
-			if p.isStick {
-				c.Tag = "safest"
-			}
 			if p.name == k.chosen {
 				at = i
 			}
-			choices = append(choices, c)
+			choices = append(choices, terminal.Choice{Name: p.name, Detail: p.detail, Tag: p.tag})
 		}
 		i, err := k.window.Pick(page, choices, at)
 		if err != nil {
@@ -155,9 +132,8 @@ func (k *spareKey) askFolder() (string, error) {
 	return k.typed, nil
 }
 
-// cleanFolder is also for a path that Windows has copied, which has quotation marks.
 func cleanFolder(typed string) string {
-	if typed = strings.Trim(strings.TrimSpace(typed), `"`); typed == "" {
+	if typed = typedFolder(typed); typed == "" {
 		return ""
 	}
 	return filepath.Clean(typed)
@@ -234,6 +210,19 @@ func (k *spareKey) write(file string) error {
 	}
 	k.saved = file
 	return nil
+}
+
+// noteSetupSpare is for the end of an installation. There the key is always from the questions, which also save a spare one,
+// unless a version before the key has begun it.
+func noteSetupSpare(m machine) {
+	store, err := m.keys(vps{})
+	if err != nil {
+		return
+	}
+	store.Agent = store.Folder
+	if _, err := store.Find(nil); err == nil {
+		_ = noteSpare(m) // without it, the first screen only advises to save one
+	}
 }
 
 // keep is for when the installation has begun.

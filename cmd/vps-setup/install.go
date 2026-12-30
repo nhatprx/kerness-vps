@@ -211,7 +211,7 @@ func (in installer) finish(ctx context.Context, p plan, steps *terminal.Steps) (
 		return err
 	})
 	// One failing is no reason to leave out the others.
-	_ = steps.Run(stepCommand, func(step *terminal.Step) error { in.lastSteps(ctx, step.Warn); return nil })
+	_ = steps.Run(stepCommand, func(step *terminal.Step) error { noteSetupSpare(in); in.lastSteps(ctx, step.Warn); return nil })
 	err = errors.Join(err, steps.Run(stepConnect, func(step *terminal.Step) error { return openConnect(ctx, windowsClient.String(), step) }))
 	if err != nil {
 		return nil, fmt.Errorf("%w\n\nThe VPS itself is ready, and its keys are safe. Open this setup again to go on", err)

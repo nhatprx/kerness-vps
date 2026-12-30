@@ -44,6 +44,7 @@ work=$(mktemp -d)
 arch=$(dpkg --print-architecture)
 for program in vps-setup vps-connect; do install -m 755 "$2/$program-linux-$arch" "$work/$program"; done
 log=$work/setup.log
+mkdir "$work/spare"
 password='password-for-ci'
 
 is() { [ "$2" = "$3" ] || fail "$1 is \"$2\", and should be \"$3\""; }
@@ -67,8 +68,10 @@ setup() {
 }
 # hears TEXT: whether vps-setup has said this, in however many lines
 hears() { tr -s '[:space:]' ' ' <"$log" | grep -F "$1" >/dev/null || fail "Nobody hears this: $1"; }
-# type_answers: the name, the password twice, the same one for root, and yes
-type_answers() { printf '\n%s\n%s\n\n\n' "$password" "$password"; }
+# type_answers: the usual name, the password twice, a folder of its own for the spare key, and Enter to install
+type_answers() { printf '\n%s\n%s\nAnother folder\n%s\n\n' "$password" "$password" "$work/spare"; }
+# with_password ARGUMENTS...: setup 0, for a command that asks for the password of the dashboard
+with_password() { echo "$password" | setup 0 "$@"; }
 
 # computer lists what an installation could leave. Only names, owners and rights: a time or a cache may change.
 computer() {
@@ -250,6 +253,8 @@ say "And now to the end"
 echo | setup 0 add
 grep -q 'vps runs' "$log"
 sudo test ! -e /var/lib/vps-host/vps/seed.iso || fail "The CD with the private key of the VPS is still there"
+sudo test -f /var/lib/vps-host/host-key || fail "This computer has no SSH key"
+sudo grep -q "OPENSSH PRIVATE KEY" "$work/spare/vps-spare-key.txt" || fail "There is no spare key"
 sudo ufw status | grep -q "$port/udp" || fail "The firewall keeps other devices away from the VPS"
 
 say "The command vps, and no VPS that starts by itself"
@@ -318,20 +323,20 @@ is "What the VPS reaches" "$reached" https://github.com
 
 say "The commands of vps-setup"
 setup 0 status </dev/null
-grep -q running "$log"
+grep -qi running "$log"
 before=$(boot)
-setup 0 update </dev/null
+setup 0 update --older </dev/null
 within 60 isBack
 is "The start of the VPS after an update of the programs" "$(boot)" "$before"
 # The owner types these without sudo, and the program asks for the rights itself.
 cd / # which program it starts must not depend on this
 vps status </dev/null | tee "$log"
-grep -q running "$log"
+grep -qi running "$log"
 vps autostart </dev/null | tee "$log"
 grep -qw off "$log" || fail "It does not say that the VPS stays off"
 vps autostart on </dev/null
 starts enabled
-setup 0 update </dev/null
+setup 0 update --older </dev/null
 starts enabled # an update does not change what the owner has decided
 vps autostart off </dev/null
 starts disabled
@@ -341,7 +346,7 @@ is "The start of the VPS after all of that" "$(boot)" "$before"
 say "An update of version 1.0.0, which had no command, and whose VPS started with the computer"
 sudo rm $command_link /etc/vps-host/autostart-decided
 sudo systemctl enable $unit
-setup 0 update </dev/null
+setup 0 update --older </dev/null
 hears 'To change that, type: vps autostart on'
 starts disabled
 is "What vps leads to" "$(readlink $command_link)" $installed
@@ -350,21 +355,23 @@ is "The start of the VPS after that" "$(boot)" "$before"
 say "Another program has the name vps"
 sudo rm $command_link
 echo 'echo mine' | sudo tee $command_link >/dev/null
-setup 0 update </dev/null
+setup 0 update --older </dev/null
 hears "There is another program at $command_link"
 is "The other program" "$(cat $command_link)" 'echo mine'
 sudo rm $command_link
-setup 0 update </dev/null
+setup 0 update --older </dev/null
 within 60 isBack
 
 say "Off, on, and both"
-setup 0 stop </dev/null
+echo not-the-password | setup 1 stop
+answers_page || fail "A wrong password has turned the VPS off"
+with_password stop
 ! answers_page || fail "The VPS is still on"
-setup 0 start </dev/null
+with_password start
 within 400 isBack
 inside 'test -e /root/still-here' || fail "The VPS has lost a file"
 before=$(boot)
-vps restart </dev/null
+echo "$password" | vps restart
 within 400 isBack
 [ "$(boot)" != "$before" ] || fail "The VPS did not start again"
 is "The shutdowns of Ubuntu before that" "$(shutdowns)" 1

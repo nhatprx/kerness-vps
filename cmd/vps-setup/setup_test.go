@@ -79,6 +79,7 @@ func onPC(t *testing.T, typed string, answers map[string]string) (in installer, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	spareDrive(t, t.TempDir())
 	dir := t.TempDir()
 	log := filepath.Join(dir, "requests")
 	t.Setenv(fakeAnswers, string(raw))

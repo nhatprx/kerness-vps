@@ -14,7 +14,7 @@ func newWizard(t *testing.T) wizard {
 	w.save()
 	return wizard{
 		add:    func() (int, error, string) { return w.run("add") },
-		hidden: w.dir, places: &w.pc.sparePlaces,
+		hidden: w.dir,
 		public: func() string { p, _, _ := w.savedPlan(); return p.HostKey },
 		tree: func() string {
 			var all strings.Builder

@@ -14,8 +14,11 @@ import (
 	"vps-control/internal/terminal"
 )
 
-func spareDrive(folder string) func() []place {
-	return func() []place { return []place{{name: "Drive E:", detail: "another drive", folder: folder}} }
+// spareDrive is the only drive on which a spare key can be.
+func spareDrive(t *testing.T, folder string) {
+	before := findPlaces
+	findPlaces = func() []place { return []place{{name: "Drive E:", detail: "another drive", folder: folder}} }
+	t.Cleanup(func() { findPlaces = before })
 }
 
 // reply is what somebody does on the page with this title.
@@ -91,7 +94,6 @@ type wizard struct {
 	tree   func() string // everything on it
 	hidden string        // the folder for the key
 	public func() string // the key in the plan of the installation, which ends in the download
-	places *func() []place
 }
 
 func (z wizard) play(t *testing.T, replies ...reply) (p *player, code int, err error, shown string) {
@@ -177,7 +179,7 @@ func TestPlacesForTheSpareKey(t *testing.T) {
 	full, good := t.TempDir(), t.TempDir()
 	of := filepath.Join(full, hostkey.SpareName)
 	write(t, of, "of another VPS")
-	*z.places = spareDrive(full)
+	spareDrive(t, full)
 	p, _, err, _ := z.play(t, reply{title: pageName}, reply{title: pagePassword},
 		reply{title: pageSpare, do: stick}, reply{title: pageNotSaved}, // there is none
 		reply{title: pageSpare, do: "Drive E:"}, reply{title: pageNotSaved, err: terminal.ErrBack}, // it has a file already

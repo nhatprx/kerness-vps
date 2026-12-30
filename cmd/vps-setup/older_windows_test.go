@@ -86,14 +86,14 @@ func TestUpdateByHandWithAnOldDownload(t *testing.T) {
 	}
 	w, options, programs = begin(t)
 	w.programs(v1, v1, v1)
-	_, err, _ = w.run("update")
+	_, err, _ = w.run("update --older")
 	if wantError(t, err, withoutConnect); programs() != v1+" "+v1 || options() != "-vm vps" {
 		t.Errorf("the same version again: %s, agent %q", programs(), options())
 	}
 	// The new version is in place, but the updater would go back, and so may somebody.
 	w, options, programs = begin(t)
 	write(t, filepath.Join(w.updateDir(), "previous", "files.json"), `{"version":"`+v2+`","from":"`+v1+`","files":[]}`)
-	_, err, _ = w.run("update")
+	_, err, _ = w.run("update --older")
 	if wantError(t, err, withoutConnect); programs() != v1+" "+v1 || options() != "-vm vps -older" || hostupdate.Proven(w.updateDir()) != "" {
 		t.Errorf("in an update that was cut off: %s, agent %q", programs(), options())
 	}

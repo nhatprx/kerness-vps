@@ -11,6 +11,7 @@ The host is the computer that runs the VPS, with Hyper-V on Windows and QEMU on 
 | Program | Runs on | Job |
 |---|---|---|
 | `vps-control` | The VPS | The dashboard, with WireGuard in it |
+| `vps-sites` | The VPS | The web server for static sites |
 | `vps-connect` | Devices | Brings the dashboard to `http://localhost:8787` |
 | `vps-setup` | The host | Installs, updates and removes everything |
 | `vps` | A Windows host | What somebody types: starts the installed `vps-setup.exe`. On Linux, a link to `vps-setup` does that |
@@ -28,7 +29,7 @@ The host is the computer that runs the VPS, with Hyper-V on Windows and QEMU on 
 | `internal/project` | Projects and snapshots, through the API of Incus |
 | `internal/cloudflare` | The connection to the Cloudflare account. `cloudflaretest` in it is a small Cloudflare for tests |
 | `internal/domains`, `internal/dyndns` | Domain names, Auto-update IP |
-| `internal/sites`, `internal/deploykey` | Static sites, and reading their repositories at GitHub |
+| `internal/sites`, `internal/siteserver`, `internal/deploykey` | Static sites, the server that shows them, and reading their repositories at GitHub |
 | `internal/storage`, `internal/backups` | Storage, and backups with restic |
 | `internal/pool` | Agent Pool on and off, and the way to it |
 | `internal/update` | Updates the VPS, and goes back when they fail |
@@ -36,7 +37,7 @@ The host is the computer that runs the VPS, with Hyper-V on Windows and QEMU on 
 | `internal/release` | What a version consists of, its signed list, and how to get it from GitHub |
 | `internal/setup` | Parts of the installer: disk image, first start, `setup.ps1` |
 | `internal/machine`, `internal/usernet` | Run a VPS on Linux, later on macOS, and its network card, which needs no rights |
-| `internal/agent`, `internal/host` | Both ends of the conversation between the host and the VPS |
+| `internal/agent`, `internal/host` | Both ends of the conversation between the host and the VPS, and the files through which the agent passes orders |
 | `internal/hostkey` | The SSH key of the host, the check of the password while the VPS is off, and signed orders to the VPS |
 | `internal/temperature` | The temperature of the CPU on Windows, through the driver PawnIO. A mode of `vps-setup` runs it as the service `vps-temperature`, and VPS Agent finds the number in the registry |
 | `internal/system`, `internal/disk`, `internal/monitor` | Reading and controlling Linux, its disk, alerts |
@@ -62,8 +63,15 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - What `deploy/install.sh` installs must be in `systemFiles` in `internal/update/apply.go`. Otherwise an update that fails cannot be undone completely. Name the services `vps-control*`.
 - `install.sh` runs on new and on existing VPSs, and has to work when it runs twice.
 - It pins `cloudflared`, Garage, restic and Node.js by version and SHA-256.
+- An update only restarts what has changed. So nothing in `vps-sites` and `agent-pool.tar` may name the version of a release, and a new `vps-sites` answers before the old one ends.
 - To back up another folder, add a `Folder` in `cmd/vps-control/main.go`.
 - `vps-control-pool.service` may not make links. The dashboard connects to its sockets, and has the rights for Docker and Incus.
+
+**The SSH key**
+
+- The agent keeps what the VPS tells of its owner in `vps.json`. A program of the administrator writes `order.json`, the agent sends it on and writes `answer.json`. See `internal/host/owner.go` and `internal/hostkey`.
+- An order is signed over its challenge, action and body, and each challenge works once. Only the first key comes without a signature, to a VPS that has none.
+- The private key stays on the host. The password goes to the VPS as a hash, never as text.
 
 **Between versions**
 
@@ -77,6 +85,8 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 
 **Security**
 
+- An order of the host counts by its signature, never because the agent brought it. The agent only sees the password as a hash, and can hold orders back, but not make them or use them twice.
+- On a Linux host, `/var/lib/vps-host-agent/orders` belongs to the agent. What writes there with all rights follows no link, as `internal/hostkey`.
 - `internal/release` and `cmd/vps-release` use only the standard library, so that no code of others runs next to the key. In the workflows, only the job `sign` of `release.yml` sees it.
 - The supervisor of a VPS on Linux (`internal/machine`) checks the limits again, although the agent did, because the agent talks to the VPS. It only ends an old virtual machine that runs as its own user.
 - `10.213.76.0/24` is the network between a Linux host and its VPS. It must never get into a key file. The port in `tunnel.json` is the one outside. Inside the VPS it is always UDP 51820.

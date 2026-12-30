@@ -11,9 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"golang.org/x/sys/windows"
-
-	"vps-control/internal/hostkey"
 	"vps-control/internal/terminal"
 )
 
@@ -46,29 +43,6 @@ func (d drive) String() string {
 		about += fmt.Sprintf("   the VPS gets up to %d GB", d.Free/gigabyte*4/5)
 	}
 	return about
-}
-
-// sparePlaces are the drives for a spare key: USB sticks first, and never the drive of Windows, where the hidden key is.
-func sparePlaces() (list []place) {
-	system, _ := windows.GetSystemWindowsDirectory()
-	for _, root := range hostkey.Spares() {
-		name, err := windows.UTF16PtrFromString(root)
-		if err != nil || strings.EqualFold(filepath.VolumeName(system)+`\`, root) {
-			continue
-		}
-		var free uint64
-		if windows.GetDiskFreeSpaceEx(name, &free, nil, nil) != nil { // a card reader without a card, or a locked drive
-			continue
-		}
-		switch letter := strings.TrimSuffix(root, `\`); windows.GetDriveType(name) {
-		case windows.DRIVE_REMOVABLE:
-			list = append(list, place{name: stick + " " + letter, detail: "unplug it and put it away", folder: root, isStick: true})
-		case windows.DRIVE_FIXED:
-			list = append(list, place{name: "Drive " + letter, detail: "another drive of this computer", folder: root})
-		}
-	}
-	sticksFirst(list)
-	return list
 }
 
 // notOnThisPC is about a folder that somebody has typed. Another computer in the network may not be there when it is needed.

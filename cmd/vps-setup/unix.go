@@ -22,8 +22,6 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"vps-control/internal/agent"
 	"vps-control/internal/elevate"
 	"vps-control/internal/hostkey"
@@ -155,13 +153,12 @@ type host struct {
 	guest
 	places
 	system
-	screen      *terminal.Screen
-	payload     fs.FS
-	supervisor  func(name string) vm.Client
-	download    func(ctx context.Context, path string, progress func(done, total int64)) error
-	isRoot      bool
-	isSmall     bool // for the test on a small computer
-	sparePlaces func() []place
+	screen     *terminal.Screen
+	payload    fs.FS
+	supervisor func(name string) vm.Client
+	download   func(ctx context.Context, path string, progress func(done, total int64)) error
+	isRoot     bool
+	isSmall    bool // for the test on a small computer
 }
 
 // places are the folders of the computer. Only root can write there.
@@ -496,14 +493,13 @@ func (h host) share(f facts) (first vm.Share, limitCPU, limitGB int) {
 func (h host) newSpareKey() *spareKey {
 	wasThere := exists(h.data)
 	return &spareKey{
-		window: windowOf(h.screen), plugIn: "plug it in and mount it, then press Enter here", example: "/media/me/STICK",
+		window: windowOf(h.screen), plugIn: "plug it in and mount it, then press Enter here", example: exampleFolder,
 		open: func() (hostkey.Store, error) {
 			if err := os.MkdirAll(h.data, 0o755); err != nil {
 				return hostkey.Store{}, err
 			}
 			return h.keys(vps{})
 		},
-		places: h.sparePlaces,
 		notPlace: func(folder string) string {
 			if !filepath.IsAbs(folder) {
 				return "Type the whole path, beginning with /"
@@ -522,36 +518,6 @@ func (h host) newSpareKey() *spareKey {
 			return removeFile(h.data) // it is empty
 		},
 	}
-}
-
-// mediaFolders are where systems put the drives that somebody plugs in, or that he mounts himself.
-var mediaFolders = []string{"/media/", "/run/media/", "/mnt/", "/Volumes/"}
-
-// sparePlaces are the drives for a spare key: USB sticks first.
-func sparePlaces() (list []place) {
-	for _, folder := range hostkey.Spares() {
-		isMedia := slices.ContainsFunc(mediaFolders, func(media string) bool { return strings.HasPrefix(folder+"/", media) })
-		device, isMount := mountedAt(folder)
-		if !isMedia || !isMount || unix.Access(folder, unix.W_OK) != nil {
-			continue
-		}
-		if path, _ := filepath.EvalSymlinks(fmt.Sprintf("/sys/dev/block/%d:%d", unix.Major(device), unix.Minor(device))); strings.Contains(path, "/usb") {
-			list = append(list, place{name: stick + " " + folder, detail: "unplug it and put it away", folder: folder, isStick: true})
-		} else {
-			list = append(list, place{name: "Drive " + folder, detail: "another drive or partition", folder: folder})
-		}
-	}
-	sticksFirst(list)
-	return list
-}
-
-// mountedAt is false for a folder that is only a part of a drive.
-func mountedAt(folder string) (device uint64, isMount bool) {
-	var this, above unix.Stat_t
-	if unix.Stat(folder, &this) != nil || unix.Stat(filepath.Dir(folder), &above) != nil {
-		return 0, false
-	}
-	return uint64(this.Dev), this.Dev != above.Dev
 }
 
 const (
@@ -974,7 +940,7 @@ func (h host) finish(ctx context.Context, s vm.Settings, steps *terminal.Steps) 
 	})
 	r := &ready{name: s.Name}
 	if err == nil {
-		_ = steps.Run(stepCommand, func(step *terminal.Step) error { h.lastSteps(ctx, step.Warn); return nil })
+		_ = steps.Run(stepCommand, func(step *terminal.Step) error { noteSetupSpare(h); h.lastSteps(ctx, step.Warn); return nil })
 		err = steps.Run(stepConnect, func(step *terminal.Step) (err error) {
 			r.rows, r.hasDashboard, err = h.setUpConnect(ctx, s, step)
 			return err

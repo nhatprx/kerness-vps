@@ -117,6 +117,16 @@ func (s Store) CheckPassword(password string) error {
 	return nil
 }
 
+// ForgetTries is for a new password: the wrong ones were about the old one.
+func (s Store) ForgetTries() error {
+	unlock, err := s.lock(triesLock)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return remove(s.own(triesFile))
+}
+
 func (s Store) tries() (t tries, err error) {
 	raw, err := readSmall(s.own(triesFile), maxBytes)
 	if errors.Is(err, fs.ErrNotExist) {

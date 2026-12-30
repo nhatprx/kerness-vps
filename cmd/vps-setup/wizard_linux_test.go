@@ -24,7 +24,7 @@ func newWizard(t *testing.T) wizard {
 			code, err := appOn(p.host, s).run(t.Context(), []string{"add"})
 			return code, err, shown()
 		},
-		tree: p.tree, hidden: p.data, places: &p.sparePlaces,
+		tree: p.tree, hidden: p.data,
 		public: func() string {
 			var saved plan
 			raw, _ := os.ReadFile(p.key(usualName, planFile))
@@ -45,7 +45,7 @@ func TestLinuxTheVPSGetsThePublicKey(t *testing.T) {
 	if cd, _ := os.ReadFile(filepath.Join(p.folder(usualName), seedFile)); !strings.Contains(string(cd), key.Public) {
 		t.Error("the CD does not have the key " + key.Public)
 	}
-	if !hostkey.Store.IsSpare(hostkey.Store{Folder: p.data}, filepath.Join(p.sparePlaces()[0].folder, hostkey.SpareName)) {
+	if !hostkey.Store.IsSpare(hostkey.Store{Folder: p.data}, filepath.Join(findPlaces()[0].folder, hostkey.SpareName)) {
 		t.Error("no spare key")
 	}
 }

@@ -76,6 +76,7 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - `whole` in `cmd/vps-setup` is a `host` with other answers. What it does not answer itself is the same as with a virtual machine. So a new method of `host` that touches the virtual machine needs one in `whole` too.
 - `install.sh` cannot know which way it runs, and must not: what it changes on a computer that has things of others needs a look before, as for the cache of ZFS. A new file of it also has to get into `wholeFiles`, or a removal leaves it.
 - In Incus and ZFS only what VPS Control made may be touched: `internal/project/whole.go` tells it from the rest.
+- Both ways use the same places of the main VPS (key, port, part of the agent). So `noMachines` and `mayMake` refuse the other way, once more after the questions, under the lock.
 - The account of the dashboard is `vps`, or `vps-control-owner` when somebody has that name already.
 
 **The SSH key**

@@ -333,6 +333,8 @@ if [ "$command" = whole ]; then
   host '.status.whole' || fail "The dashboard takes this for a virtual machine"
   if api PUT /api/host '{"cpu":2,"minGB":4,"maxGB":4,"restart":true}'; then fail "The dashboard may change the CPU of a real computer"; fi
   sudo incus storage show projects >/dev/null || fail "There is no disk for the projects"
+  setup 1 add shop </dev/null
+  hears "no other VPS can be on it"
 
   say "Something of the owner in the same Incus"
   sudo incus storage create mine dir

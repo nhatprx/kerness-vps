@@ -4,6 +4,7 @@ Everything about installing and operating VPS Control. [The dashboard](dashboard
 
 - [What you need](#what-you-need)
 - [Install](#install)
+- [The whole PC as the VPS](#the-whole-pc-as-the-vps)
 - [Commands](#commands)
 - [SSH key and password](#ssh-key-and-password)
 - [Temperature of the CPU](#temperature-of-the-cpu)
@@ -24,6 +25,8 @@ Everything about installing and operating VPS Control. [The dashboard](dashboard
 
 Both need 8 GB of memory, 60 GB of free disk space, and virtualization turned on in the BIOS (Intel VT-x or AMD SVM). On Windows the space has to be on a built-in drive.
 
+The VPS is a virtual machine there, and you go on using the PC as before. A PC that is only a server can also be [the VPS itself](#the-whole-pc-as-the-vps): that needs Ubuntu 24.04 or newer, 4 GB of memory, 25 GB of free disk space and a USB stick, and no virtualization.
+
 These **cannot** be the home of a VPS: Windows Home, Windows on Arm (setup refuses it), Linux inside Windows (WSL), and macOS, which comes later. A Mac can open the dashboard of a VPS on another computer.
 
 ## Install
@@ -35,7 +38,7 @@ These **cannot** be the home of a VPS: Windows Home, Windows on Arm (setup refus
    npx @nhatprx/vps-controller
    ```
 
-3. Agree when it asks for administrator rights, and answer the questions: a name, a password, and where to save the [spare key](#ssh-key-and-password). On Windows, setup first asks for the drive if more than one fits. The password has at least 10 characters. It is for the dashboard, and `root` in the VPS gets the same one. Write it down.
+3. Agree when it asks for administrator rights, and answer the questions. The first one is how this PC runs the VPS: press Enter for a virtual machine. Then come a name, a password, and where to save the [spare key](#ssh-key-and-password). On Windows, setup first asks for the drive if more than one fits. The password has at least 10 characters. It is for the dashboard, and `root` in the VPS gets the same one. Write it down.
 4. Windows restarts once to turn on Hyper-V. Sign in again, and setup goes on by itself.
 
 Installing the software takes 5 to 15 minutes. Then press Enter, and the dashboard opens at http://localhost:8787. From now on, use the command `vps` in a new terminal, not `npx`. On a Linux server without a desktop, setup puts a key file called `vps-key.conf` into your home folder instead: [connect another computer](#connect-a-device) with it.
@@ -48,6 +51,32 @@ Installing the software takes 5 to 15 minutes. Then press Enter, and the dashboa
 - Was setup cut off? Run the same command again. It offers to continue, or to remove everything.
 - Setup says that it did not make a folder called *VPS Control*? Somebody else may have put it there. Look into it, then rename or delete it, and try again. Do not delete it when it has the disk of a VPS that you still need.
 - Does another program on a Linux computer use UDP port 51820? Choose another port: `npx @nhatprx/vps-controller add --port 51821`
+
+## The whole PC as the VPS
+
+For a PC that is only a server. Install [Ubuntu](https://ubuntu.com/download) 24.04 or newer on it first, Server or Desktop. Then run `npx @nhatprx/vps-controller` there, and choose **The whole PC is the VPS** in the first question. On Windows, macOS and other systems setup says why it cannot be chosen.
+
+1. Setup looks whether everything fits. Until you press Enter on the last page, it changes nothing in Ubuntu.
+2. Choose the password of the dashboard. The passwords of Ubuntu stay as they are.
+3. Setup makes the [SSH key](#ssh-key-and-password), and shows in which file it is and its fingerprint. Never what is in it.
+4. **Plug in a USB stick for the spare key.** This step cannot be left out: when the key on the disk is lost, only the stick can stop the VPS or set a new password. Setup writes one file, reads it back and compares it. What is on the stick stays. A folder is only accepted on another drive than the one of Ubuntu.
+5. With a desktop, the dashboard opens at http://localhost:8787. Without one, take `vps-key.conf` from your home folder to [another computer](#connect-a-device), or make a key for your phone there.
+
+| What | How it is on such a PC |
+|---|---|
+| Ubuntu, your files, your programs | Stay, and you can go on using them |
+| New programs | Incus and ZFS, if they are not there. Setup does not install Docker and does not turn on a firewall. If `ufw` is on, it gets a rule for UDP port 51820 |
+| `vps stop` | Stops the dashboard, the projects, the websites and the storage. The PC stays on. `vps start` brings back what ran |
+| A restart of the PC | The VPS comes back if it ran before. So there is nothing to choose with `vps autostart` |
+| Sleep | The PC does not go to sleep while the VPS runs |
+| The page *Host* | Shows this PC. There is no CPU or memory to change |
+| `vps delete`, `vps console` | Are only for a virtual machine. Use `vps uninstall`, and the terminal of the PC |
+| `vps uninstall` | Removes what VPS Control made, **with all projects**, after you type `delete`. Ubuntu and your files stay, and so do other machines in Incus and other ZFS pools |
+
+- Type `vps stop` and `vps uninstall` on the PC itself or over SSH, not in *Terminal* of the dashboard: that would end in the middle.
+- Setup only removes programs that it installed and that nothing else needs. When you use Incus or ZFS yourself, or another program needs a part of them, they stay, and `uninstall` names them.
+- Setup says no when Incus or ZFS already has a storage called `projects`, or when another program, such as WireGuard, uses UDP port 51820.
+- **The dashboard has all rights on this PC.** Read [Security](#security) before you put it on a PC with other things on it.
 
 ## Commands
 
@@ -172,13 +201,14 @@ An older version does not replace a newer one: `add`, `update` and `connect` cha
 | See the log of the installation in the VPS | `/var/log/vps-setup.log` |
 | See the logs on a Windows host, as administrator | `C:\Program Files\VPS Agent\agent.log`, and for updates `C:\Program Files\VPS Control\update\update.log` |
 | See the logs on a Linux host | `sudo journalctl -u vps-agent -u vps-machine@vps -u vps-host-update` |
+| See the logs when the whole PC is the VPS | `sudo journalctl -u "vps-*"` |
 | See the log of a device that connects | Windows: `%APPDATA%\VPS Control\vps-connect.log`. macOS: `~/Library/Application Support/VPS Control/vps-connect.log`. Linux: `journalctl --user -u vps-connect` |
 
 ### Forgot the password of the dashboard?
 
 Run `vps reset-password` on the computer that runs the VPS. It needs the SSH key, not the old password. A VPS that is off is turned on for it, and off again. Everybody who is signed in has to sign in again. `root` in the console keeps the password that it had.
 
-**Lost the key too, and the spare one?** Then `start`, `stop` and `reset-password` do not work. While the VPS runs, `vps console` still does: sign in as `root`. Then:
+**Lost the key too, and the spare one?** Then `start`, `stop` and `reset-password` do not work. While the VPS runs, `vps console` still does: sign in as `root`. When the whole PC is the VPS, use its own terminal and `sudo -i`, and the account that `ls -ld /var/lib/vps-control` shows if it is not `vps`. Then:
 
 ```sh
 su - vps
@@ -192,6 +222,7 @@ sudo systemctl start vps-control
 ## Security
 
 - **The computer that runs the VPS is trusted.** Its administrator has the SSH key, and can set a new password with it. So guard that computer and the spare key like the password.
+- **When the whole PC is the VPS,** there is no wall between them: whoever takes over the dashboard has the whole PC, with all files on it, the SSH key and what is in Docker or Incus. Use this way only for a PC that has no other job. In a virtual machine, your PC stays apart.
 - **Two locks:** the key file of a device, and the password of its person. The owner of the dashboard can do everything on the VPS, so use a strong password. *Sign out* ends every session on that device.
 - **One open port,** UDP 51820, which does not answer without a valid key.
 - **Phones use plain HTTP inside the tunnel.** Never sign in while WireGuard is off: whoever controls the Wi-Fi could show you a false page and get your password. Turn on *On-Demand Activation* (iPhone, iPad) or *Always-on VPN* (Android, with *Block connections without VPN* off).
@@ -206,6 +237,7 @@ sudo systemctl start vps-control
 
 There are automatic tests, but nobody has tried these things for real. Look here first when something fails.
 
+- **The whole PC as the VPS:** on a real PC, with a real USB stick and with a desktop.
 - **Windows:** setup of this version on a real PC. Only early versions were installed on one. Removing an early version from it worked completely.
 - **The temperature of the CPU** on Windows, with the real driver.
 - **Linux:** setup on a real computer, Fedora and other systems with SELinux, and Linux on Arm.

@@ -8,6 +8,8 @@ host:    vps-agent ──── WireGuard ─────────┘   chang
 
 The host is the computer that runs the VPS, with Hyper-V on Windows and QEMU on Linux. The VPS is Ubuntu 26.04. In it, [Incus](https://linuxcontainers.org/incus/) runs the projects on ZFS, [Garage](https://garagehq.deuxfleurs.fr) is Storage, [restic](https://restic.net) makes the copies outside, and `cloudflared` brings visitors.
 
+A PC with Ubuntu can also be both: `vps-setup` then runs `deploy/install.sh` on it instead of making a virtual machine, and VPS Agent speaks to the dashboard on the same computer. Everything else is the same.
+
 | Program | Runs on | Job |
 |---|---|---|
 | `vps-control` | The VPS | The dashboard, with WireGuard in it |
@@ -22,7 +24,7 @@ The host is the computer that runs the VPS, with Hyper-V on Windows and QEMU on 
 
 | Folder | Content |
 |---|---|
-| `cmd/` | The programs. In `vps-setup`: `commands.go` has the commands, `remove.go` the removal, `traces_*.go` the list of what may be there, `command_*.go` the command `vps` and the PATH, `units/` the services of a Linux host. In `vps-connect`: `update.go` gets new versions of itself and tries them |
+| `cmd/` | The programs. In `vps-setup`: `commands.go` has the commands, `remove.go` the removal, `traces_*.go` the list of what may be there, `command_*.go` the command `vps` and the PATH, `units/` the services of a Linux host. `whole.go` asks how the computer runs the VPS, and `whole_*linux.go` has the way without a virtual machine. In `vps-connect`: `update.go` gets new versions of itself and tries them |
 | `internal/server` | The API. Every route names who may use it, see `access.go` |
 | `internal/accounts` | People, passwords, access per project, and the limits of developers |
 | `internal/secondstep`, `internal/allowed` | Codes of authenticator apps, and the addresses from which the owner may come through the internet |
@@ -67,6 +69,14 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - An update only restarts what has changed. So nothing in `vps-sites` and `agent-pool.tar` may name the version of a release, and a new `vps-sites` answers before the old one ends.
 - To back up another folder, add a `Folder` in `cmd/vps-control/main.go`.
 - `vps-control-pool.service` may not make links. The dashboard connects to its sockets, and has the rights for Docker and Incus.
+
+**A PC that is the VPS itself**
+
+- `/etc/vps-host/whole_pc.json` says that a computer is one, and what was there before: missing packages, folders, the limit for the cache of ZFS. It is written before the first change, and goes last. A removal goes by it.
+- `whole` in `cmd/vps-setup` is a `host` with other answers. What it does not answer itself is the same as with a virtual machine. So a new method of `host` that touches the virtual machine needs one in `whole` too.
+- `install.sh` cannot know which way it runs, and must not: what it changes on a computer that has things of others needs a look before, as for the cache of ZFS. A new file of it also has to get into `wholeFiles`, or a removal leaves it.
+- In Incus and ZFS only what VPS Control made may be touched: `internal/project/whole.go` tells it from the rest.
+- The account of the dashboard is `vps`, or `vps-control-owner` when somebody has that name already.
 
 **The SSH key**
 

@@ -15,9 +15,8 @@ import (
 	"sync/atomic"
 	"syscall"
 
-	"golang.org/x/term"
-
 	"vps-control/internal/elevate"
+	"vps-control/internal/release"
 	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
 )
@@ -43,6 +42,7 @@ const (
 	exitWrongUse       = 2
 	exitSomethingThere = 3 // only for uninstall --check
 	exitGone           = 10
+	exitUnchanged      = 11 // somebody went back, and nothing was changed
 	exitInterrupted    = 130
 )
 
@@ -54,25 +54,20 @@ func main() {
 	screen.LeaveInterrupts() // what a removal has changed is put back below
 	a := &app{
 		screen: screen, machine: newMachine(screen), dashboard: "http://" + tunnel.LocalHost,
-		lacksRights: elevate.IsNeeded, withRights: elevate.AndWait, runConnect: runConnect, askPassword: askPassword,
+		lacksRights: elevate.IsNeeded, withRights: withRights, runConnect: runConnect, askPassword: askPassword, newest: newest,
 	}
-	keyboard := int(os.Stdin.Fd())
-	before, noKeyboard := term.GetState(keyboard)
 	ctx := context.Background()
 	if isForSystem(os.Args[1:]) {
 		ctx = untilInterrupted(ctx)
 	} else {
 		go func() {
 			interrupts := make(chan os.Signal, 1)
-			signal.Notify(interrupts, os.Interrupt, syscall.SIGTERM) // Go calls it SIGTERM when somebody closes the window
+			signal.Notify(interrupts, endings()...)
 			for why := range interrupts {
 				if why != os.Interrupt || !isChildRunning.Load() { // it got Ctrl+C as well, and ends by itself
 					screen.Freeze()
 					a.undo.stop() // before Close, because it can write to the window
 					screen.Close()
-					if noKeyboard == nil { // it shows nothing while somebody types a password
-						_ = term.Restore(keyboard, before)
-					}
 					os.Exit(exitInterrupted)
 				}
 			}
@@ -87,6 +82,16 @@ func main() {
 	}
 	screen.Close()
 	os.Exit(code)
+}
+
+// endings are the signals that end the program. When somebody closes the window, Windows sends what Go calls SIGTERM, and the
+// others send SIGHUP. nohup turns that one off, and then it has to stay off.
+func endings() []os.Signal {
+	list := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) {
+		list = append(list, syscall.SIGHUP)
+	}
+	return list
 }
 
 // isForSystem is true for what Windows or systemd starts, or the updater. Nobody sees that.
@@ -108,6 +113,8 @@ func failed(err error) (int, error) {
 		return exitDone, nil
 	case errors.Is(err, terminal.ErrStopped):
 		return exitInterrupted, nil
+	case errors.Is(err, terminal.ErrBack):
+		return exitUnchanged, nil
 	}
 	return exitFailed, err
 }
@@ -116,6 +123,21 @@ func failed(err error) (int, error) {
 const temporary = "vps-control-"
 
 var isChildRunning atomic.Bool
+
+// withRights runs this program with administrator rights. With sudo it is in this window, and gets Ctrl+C too.
+func withRights(args ...string) (int, error) {
+	if runtime.GOOS != "windows" {
+		isChildRunning.Store(true)
+		defer isChildRunning.Store(false)
+	}
+	return elevate.AndWait(args...)
+}
+
+// newest is the newest version at GitHub, or an error.
+func newest(ctx context.Context) (string, error) {
+	r, err := release.Latest(ctx)
+	return r.Version, err
+}
 
 // runConnect runs vps-connect in this window, with the rights of this program.
 func runConnect(args ...string) (int, error) {

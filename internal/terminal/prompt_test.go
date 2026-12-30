@@ -9,42 +9,6 @@ import (
 	"time"
 )
 
-var someNames = []string{"/add", "/start", "/status", "/stop", "/uninstall"}
-
-func TestPrompt(t *testing.T) {
-	s, _, _ := window("/un\t\r/add web\r\x1b[A\r/sta\ttus\r  \r/add w\x7fx\r\x03", true)
-	for _, want := range []string{"/uninstall", "/add web", "/add web", "/status", "", "/add x"} {
-		if got, err := s.Prompt(someNames); got != want || err != nil {
-			t.Errorf("%q, %v; want %q", got, err, want)
-		}
-	}
-	if got, err := s.Prompt(someNames); !errors.Is(err, ErrStopped) {
-		t.Errorf("Ctrl+C: %q, %v", got, err)
-	}
-	s, _, _ = window("", true)
-	if _, err := s.Prompt(someNames); !errors.Is(err, ErrStopped) {
-		t.Errorf("nobody there: %v", err)
-	}
-	s, _, _ = window("status\n", false)
-	if got, err := s.Prompt(someNames); got != "status" || err != nil {
-		t.Errorf("without a window: %q, %v", got, err)
-	}
-}
-
-func TestComplete(t *testing.T) {
-	for line, want := range map[string]string{"/a": "/add ", "/s": "/st", "/st": "/st", "/sta": "/sta", "/stat": "/status ", "/x": "", "": ""} {
-		if got, at, ok := complete(someNames, line, len(line), '\t'); got != want || at != len(want) || ok != (want != "") {
-			t.Errorf("%q: %q, %d, %v", line, got, at, ok)
-		}
-	}
-	if _, _, ok := complete(someNames, "/add", 2, '\t'); ok {
-		t.Error("completed in the middle")
-	}
-	if _, _, ok := complete(someNames, "/a", 2, 'a'); ok {
-		t.Error("completed without Tab")
-	}
-}
-
 // console gives one part for each read, after a pause.
 type console struct {
 	parts  []string
@@ -79,17 +43,14 @@ func TestAPasteDoesNotConfirm(t *testing.T) {
 		{"in two parts, and then a real answer", console{[]string{"/uninstall\n", "delete\n", "no\n"}, []time.Duration{0, 0, thinking}}, "no", nil},
 		{"a real answer", console{[]string{"/uninstall\n", "delete\n"}, []time.Duration{0, thinking}}, "delete", nil},
 	} {
-		for _, isLive := range []bool{true, false} { // with the prompt, and with a question in its place
+		for _, isLive := range []bool{true, false} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 				c := console{append([]string(nil), tc.c.parts...), append([]time.Duration(nil), tc.c.pauses...)}
 				s, _, _ := window("", isLive)
-				if isLive { // the keyboard sends another sign there
-					c.parts[0] = strings.ReplaceAll(c.parts[0], "\n", "\r")
-				}
 				s.in = bufio.NewReader(&c)
-				if got, err := s.Prompt(someNames); got != "/uninstall" || err != nil {
-					t.Fatalf("the prompt: %q, %v", got, err)
+				if got, err := s.Ask("Command"); got != "/uninstall" || err != nil {
+					t.Fatalf("the first question: %q, %v", got, err)
 				}
 				if got, err := s.AskNow("Type delete"); got != tc.want || !errors.Is(err, tc.err) {
 					t.Errorf("%q, %v", got, err)

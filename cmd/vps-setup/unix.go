@@ -24,6 +24,7 @@ import (
 
 	"vps-control/internal/agent"
 	"vps-control/internal/elevate"
+	wire "vps-control/internal/host"
 	"vps-control/internal/hostkey"
 	"vps-control/internal/hostupdate"
 	vm "vps-control/internal/machine"
@@ -261,6 +262,12 @@ func (h host) hasHost() bool {
 	return h.hasCommand() || exists(h.programs) || exists(h.settings) || exists(h.data) || slices.ContainsFunc(h.system.serviceFiles(), exists)
 }
 
+// nowFile is next to the trigger, see cmd/vps-agent.
+func nowFile(trigger string) string { return filepath.Join(filepath.Dir(trigger), wire.NowFile) }
+
+func (g guest) now() (wire.Now, bool) { return wire.Now{}, false }
+func (h host) now() (wire.Now, bool)  { return wire.ReadNow(nowFile(h.trigger)), h.hasHost() }
+
 func (h host) isHere() bool       { return h.hasHost() || h.guest.isHere() }
 func (h host) isUnfinished() bool { return exists(h.key(usualName, "")) }
 
@@ -385,7 +392,7 @@ func (h host) resume(ctx context.Context, atStop func(putBack func())) error {
 	if s, err := vm.Load(h.settingsOf(usualName)); err == nil { // the VPS is made
 		return inSetup(h.screen, setupParts, h.openDashboard, func(at func(int)) (*ready, error) {
 			at(len(setupParts) - 1)
-			steps := h.screen.Work(installing(s.Name), stepInside, stepComputer, stepCommand, stepConnect)
+			steps := h.screen.Work(installPage(s.Name), stepInside, stepComputer, stepCommand, stepConnect)
 			defer steps.End()
 			return h.finish(ctx, s, steps)
 		})
@@ -752,7 +759,7 @@ func (h host) install(ctx context.Context, p plan, f facts) (*ready, error) {
 	if !f.hasHypervisor {
 		names = append([]string{stepHypervisor}, names...)
 	}
-	steps := h.screen.Work(installing(p.Name), names...)
+	steps := h.screen.Work(installPage(p.Name), names...)
 	defer steps.End()
 	if !f.hasHypervisor {
 		err := steps.Run(stepHypervisor, func(step *terminal.Step) error {

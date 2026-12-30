@@ -184,7 +184,7 @@ func TestPlacesForTheSpareKey(t *testing.T) {
 		reply{title: pageSpare, do: stick}, reply{title: pageNotSaved}, // there is none
 		reply{title: pageSpare, do: "Drive E:"}, reply{title: pageNotSaved, err: terminal.ErrBack}, // it has a file already
 		reply{title: pageSpare, do: anotherFolder}, reply{title: pageFolder, do: "Backup"}, reply{title: pageFolder, do: filepath.Join(good, "missing")},
-		reply{title: pageFolder, do: full}, reply{title: pageFolder, do: ` "` + good + `" `},
+		reply{title: pageFolder, do: full}, reply{title: pageFolder, do: " " + good + " "},
 		reply{title: pageReady})
 	wantError(t, err, "download is damaged")
 	for i, want := range []string{"Type the whole path", "There is no folder", "already"} {

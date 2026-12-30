@@ -200,6 +200,17 @@ func TestWritePrivate(t *testing.T) {
 		t.Errorf("who may use it: %s, want %s", got, want)
 	}
 
+	shared := filepath.Join(t.TempDir(), "now.json")
+	if err := writeFor(shared, nil, everybodyReads+allow("FRFW", user.User.Sid)); err != nil {
+		t.Fatal(err)
+	}
+	if security, err = windows.GetNamedSecurityInfo(shared, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION); err != nil || !strings.Contains(security.String(), "(A;;FR;;;BU)") {
+		t.Errorf("not everybody may read it: %s, %v", security, err)
+	}
+	if err := host.SaveNow(shared, host.Now{Name: "vps"}); err != nil || host.ReadNow(shared).Name != "vps" {
+		t.Errorf("the service cannot write it: %v", err)
+	}
+
 	// Writing the same key again would only risk it.
 	old := time.Now().Add(-time.Hour).Truncate(time.Second)
 	if err := os.Chtimes(path, old, old); err != nil {

@@ -38,7 +38,7 @@ func (s Store) Remove() error {
 	if err != nil {
 		return err
 	}
-	err = remove(s.own(keyFile))
+	err = errors.Join(remove(s.own(keyFile)), remove(s.own(spareSaved)))
 	unlock()
 	for _, name := range []string{keyLock, triesLock, ordersLock} {
 		err = errors.Join(err, remove(s.own(name)))

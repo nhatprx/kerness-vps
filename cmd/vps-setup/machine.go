@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	wire "vps-control/internal/host"
 	"vps-control/internal/hostkey"
 	"vps-control/internal/hostupdate"
 	"vps-control/internal/terminal"
@@ -31,7 +32,8 @@ type machine interface {
 	isHere() bool       // whether add has begun its work on this computer. Works without administrator rights
 	isUnfinished() bool // it did not get to its end. Works without them too
 	needsRights() bool
-	status() []terminal.Row // what everybody can see
+	now() (n wire.Now, hasVPS bool) // what everybody may see of the VPS. hasVPS is false where only VPS Connect is
+	status() []terminal.Row         // what everybody can see
 	list(context.Context) ([]vps, error)
 	keys(vps) (hostkey.Store, error)  // makes sure that only administrators can use the folder
 	spareNote() string                // the file that says that a spare key was saved. See hasSpare

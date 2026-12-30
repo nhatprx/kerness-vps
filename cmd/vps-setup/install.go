@@ -85,7 +85,7 @@ func (in installer) install(ctx context.Context, p plan, f facts, d drive) (*rea
 	if err := errors.Join(in.pc.privateDir(folder, "(A;OICI;GRGWGX;;;S-1-5-83-0)"), os.Mkdir(in.key(p, ""), 0o700)); err != nil {
 		return nil, err
 	}
-	steps := in.screen.Work(installing(p.Server.Name), stepDownload, stepCreate, stepInside, stepWindows, stepCommand, stepConnect)
+	steps := in.screen.Work(installPage(p.Server.Name), stepDownload, stepCreate, stepInside, stepWindows, stepCommand, stepConnect)
 	defer steps.End()
 	image := filepath.Join(in.dir, "ubuntu.img")
 	if err := steps.Run(stepDownload, func(step *terminal.Step) error { return setup.Download(ctx, image, step.Transfer) }); err != nil {

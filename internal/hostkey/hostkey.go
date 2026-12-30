@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -29,6 +30,7 @@ const (
 	keyFile    = "host-key"
 	keyBefore  = "host-key.before" // one that does not work, kept in case somebody still needs it
 	triesFile  = "tries.json"
+	spareSaved = "spare-saved" // the public key of which there was a spare one
 	keyLock    = "host-key.lock"
 	triesLock  = "tries.lock"
 	ordersLock = "orders.lock"
@@ -101,6 +103,7 @@ func (s Store) Find(places []string) (Found, error) {
 	key, err := s.fittingKey(owner)
 	switch {
 	case err == nil:
+		_ = s.TellSpare()
 		return Found{Public: publicOf(key)}, nil
 	case !errors.Is(err, ErrNoKey) && !errors.Is(err, ErrOtherKey) && !errors.Is(err, errDamaged):
 		return Found{}, err
@@ -116,7 +119,36 @@ func (s Store) Find(places []string) (Found, error) {
 		return Found{}, err
 	}
 	defer unlock()
-	return Found{publicOf(spare), from}, s.keep(spare)
+	err = s.keep(spare)
+	if err == nil {
+		s.noteSpare(publicOf(spare))
+	}
+	return Found{publicOf(spare), from}, err
+}
+
+// noteSpare remembers that there is a spare key. Without that, the home screen only goes on asking for one, so it is no failure.
+func (s Store) noteSpare(public string) {
+	_ = s.replace(s.own(spareSaved), []byte(public), forAdministrators)
+	_ = s.TellSpare()
+}
+
+// TellSpare lets the agent know whether there is a spare key, for the home screen. The key can be older than the agent, so this has
+// to come once after an installation. It does nothing without an agent.
+func (s Store) TellSpare() error {
+	public, err := readSmall(s.own(spareSaved), maxBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if told, err := readSmall(s.ofAgent(host.SpareFile), maxBytes); err == nil && string(told) == string(public) {
+		return nil
+	}
+	if _, err := os.Lstat(s.Agent); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return s.replace(s.ofAgent(host.SpareFile), public, agentTakes)
 }
 
 // withoutKey says the whole of it. other is a spare key of another VPS.
@@ -159,6 +191,7 @@ func (s Store) SaveSpare(file string) error {
 		_ = remove(file)
 		return fmt.Errorf("The spare key in %s was not the same when it was read again, so it was deleted. Choose another drive, then try again", file)
 	}
+	s.noteSpare(publicOf(key))
 	return nil
 }
 

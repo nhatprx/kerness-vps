@@ -87,6 +87,18 @@ var ErrLeave = errors.New("Leave")
 
 const lookAgain = time.Second
 
+// ShowVPS is the same boxes, to stay in the window. Without a window it writes nothing, and is false.
+func (s *Screen) ShowVPS(list []VPS) bool {
+	if !s.isLive {
+		return false
+	}
+	s.print("")
+	for _, one := range list {
+		s.print(s.rack(one, s.pageWidth(), false)...)
+	}
+	return true
+}
+
 // view is what the home screen knows.
 type view struct {
 	list     []VPS

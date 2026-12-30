@@ -114,7 +114,7 @@ func readyToInstall(canGoBack bool) terminal.Page {
 	return terminal.Page{Title: "Ready to install", Text: "It takes 5 to 15 minutes, and you can use the computer meanwhile.", CanGoBack: canGoBack}
 }
 
-func installing(name string) terminal.Page {
+func installPage(name string) terminal.Page {
 	return terminal.Page{Title: "Installing " + name, HasClock: true}
 }
 

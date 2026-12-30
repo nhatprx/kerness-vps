@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"vps-control/internal/agent"
+	wire "vps-control/internal/host"
 	"vps-control/internal/hostkey"
 	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
@@ -67,6 +68,11 @@ func (in installer) isHere() bool {
 }
 
 func (in installer) needsRights() bool { return true }
+
+func (in installer) now() (n wire.Now, hasVPS bool) {
+	hasEntry, _ := in.pc.machine.has(appsKey)
+	return wire.ReadNow(filepath.Join(in.agentDir(), wire.NowFile)), hasEntry || exists(in.dir) || exists(in.agentDir())
+}
 
 func (in installer) hasConnect() bool {
 	folder, err := connectDir()
@@ -441,7 +447,7 @@ func (in installer) goOn(ctx context.Context, p plan) (*ready, error) {
 	if err := in.do(ctx, request{Action: "start", Name: p.Name}, nil); err != nil {
 		return nil, err
 	}
-	steps := in.screen.Work(installing(p.Name), stepInside, stepWindows, stepCommand, stepConnect)
+	steps := in.screen.Work(installPage(p.Name), stepInside, stepWindows, stepCommand, stepConnect)
 	defer steps.End()
 	return in.finish(ctx, p, steps)
 }

@@ -284,6 +284,9 @@ func replaceService(manager *mgr.Mgr, dir string, program *os.File, key []byte, 
 			return fail(err)
 		}
 	}
+	if err := writeFor(filepath.Join(dir, host.NowFile), nil, everybodyReads+allow("FRFW", sid)); err != nil {
+		return fail(err)
+	}
 	if err := writePrivate(filepath.Join(dir, logFile), nil, sid, "FRFW"); err != nil {
 		return fail(err)
 	}
@@ -656,8 +659,17 @@ func changeGroup(call *windows.LazyProc, id windows.WELL_KNOWN_SID_TYPE, member 
 	return nil
 }
 
-// writePrivate locks the file before putting anything in it. A file that has this content already is not written again.
+const everybodyReads = "(A;;FR;;;BU)"
+
+func allow(rights string, who *windows.SID) string { return fmt.Sprintf("(A;;%s;;;%s)", rights, who) }
+
 func writePrivate(path string, content []byte, service *windows.SID, rights string) error {
+	return writeFor(path, content, allow(rights, service))
+}
+
+// writeFor locks the file before putting anything in it: only administrators can use it, and who is in more. A file that has this
+// content already is not written again.
+func writeFor(path string, content []byte, more string) error {
 	now, err := os.ReadFile(path)
 	isSame := err == nil && bytes.Equal(now, content)
 	if !isSame {
@@ -665,7 +677,7 @@ func writePrivate(path string, content []byte, service *windows.SID, rights stri
 			return err
 		}
 	}
-	acl, err := windows.SecurityDescriptorFromString(fmt.Sprintf("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;%s;;;%s)", rights, service))
+	acl, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;SY)(A;;FA;;;BA)" + more)
 	if err != nil {
 		return err
 	}

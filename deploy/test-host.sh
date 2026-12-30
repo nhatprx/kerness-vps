@@ -314,7 +314,8 @@ if [ "$command" = whole ]; then
   isQuiet() { ! pgrep -x apt-get; }
   within 600 isQuiet
   echo | killAt "Make accounts and folders" sleep 1
-  echo | killAt "Install the software" sleep 20
+  # Not after some seconds: a fast computer is done with all of it by then.
+  echo | killAt "Install the software" whileRuns 600 grep -F 'Downloading cloudflared' "$log"
   within 600 isQuiet
   say "And now to the end"
   echo | setup 0 add

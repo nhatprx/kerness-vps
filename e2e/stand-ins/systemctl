@@ -1,0 +1,43 @@
+#!/bin/sh
+# What the dashboard needs of systemd, which cannot run in this container: it starts and stops the real units of deploy/.
+# Not in here: the conditions of a unit, and everything that keeps it from the rest of the VPS. deploy/test-vps.sh has those.
+set -eu
+verb=$1
+for unit; do :; done # the last one
+file=/out/units/$unit state=/run/stand-in/$unit
+mkdir -p /run/stand-in
+
+of() { sed -n "s/^$1=//p" "$file"; }
+is_running() { [ -f "$state.pid" ] && kill -0 "$(cat "$state.pid")" 2>/dev/null; }
+
+start() {
+  user=$(of User)
+  for folder in "/var/lib/$(of StateDirectory)" $(of RuntimeDirectory | sed 's|^|/run/|'); do install -d -o "$user" -g "$user" "$folder"; done
+  chmod 0700 "/var/lib/$(of StateDirectory)"
+  before=$(of ExecStartPre)
+  [ -z "$before" ] || eval "${before#+}"
+  umask 0077
+  # The quotes are left out on purpose: these are lists of words.
+  # shellcheck disable=SC2046
+  set -- setpriv --reuid="$user" --regid="$user" --clear-groups env -i PATH="$PATH" $(of Environment) $(of ExecStart)
+  if [ "$(of Type)" = oneshot ]; then "$@"; return; fi
+  setsid "$@" >>"$state.log" 2>&1 </dev/null &
+  echo $! >"$state.pid"
+}
+
+case $verb in
+  start) is_running || start ;;
+  stop)
+    is_running || exit 0
+    kill -TERM -- "-$(cat "$state.pid")" # as systemd does: all programs of the unit
+    while is_running; do sleep 0.1; done
+    rm "$state.pid"
+    ;;
+  show)
+    # One that has ended is "failed": there is nobody here to start it again.
+    if is_running; then active=active; elif [ -f "$state.pid" ]; then active=failed; else active=inactive; fi
+    printf 'ActiveState=%s\nNRestarts=0\n' $active
+    ;;
+  restart) ;; # the tunnel to Cloudflare, which leads nowhere here
+  *) echo "The stand-in for systemctl does not know $verb" >&2; exit 1 ;;
+esac

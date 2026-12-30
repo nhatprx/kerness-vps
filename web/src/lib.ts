@@ -12,7 +12,7 @@ const GET_TIMEOUT = 100_000
 /** What the browser keeps for this address. Where it forbids that, this page keeps it until it is closed. */
 const kept = new Map<string, string>()
 export function recall(name: string): string | null {
-  try { return localStorage.getItem(name) ?? kept.get(name) ?? null } catch { return kept.get(name) ?? null }
+  try { return kept.get(name) ?? localStorage.getItem(name) } catch { return null }
 }
 export function remember(name: string, value: string | null) {
   kept.delete(name)

@@ -1,0 +1,12 @@
+#!/bin/sh
+# GitHub, for a computer without a network: every repository has one commit, with the files in /srv/repository.
+set -eu
+commit=0123456789abcdef0123456789abcdef01234567
+for last; do case $last in --output=*) output=${last#--output=} ;; esac; done
+case " $* " in
+  *" ls-remote "*) printf '%s\t%s\n' $commit "$last" ;;
+  *" init "* | *" fetch "*) ;;
+  *" log "*) echo "$commit A small website" ;;
+  *" archive "*) tar -C /srv/repository -cf "$output" . ;;
+  *) echo "The stand-in for git does not know $*" >&2; exit 1 ;;
+esac

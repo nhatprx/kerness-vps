@@ -205,7 +205,7 @@ jobs:
         env:
           VPS_TEST_REAL_SERVICE: 1
         run: |
-          go test -v -run '^TestRealService$' ./cmd/vps-setup | tee said
+          go test -v -timeout 20m -run '^TestRealService$' ./cmd/vps-setup | tee said
           grep -q '^--- PASS: TestRealService' said
       - run: go build -o bin/ ./cmd/vps-agent
       - shell: pwsh

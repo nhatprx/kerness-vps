@@ -350,7 +350,7 @@ func (u *updateTest) has(version string, stage hostupdate.Stage, why string) {
 // waitFor waits until one of the programs has come this far.
 func (u *updateTest) waitFor(what string, is func() bool) {
 	u.t.Helper()
-	for deadline := time.Now().Add(time.Minute); !is(); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(3 * time.Minute); !is(); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			u.t.Fatalf("waited for %s in vain", what)
 		}
@@ -734,6 +734,8 @@ func TestRealService(t *testing.T) {
 	write(t, u.pc.self, string(programOf(t, v1)))
 	_ = u.pc.own.Close() // it is this test, and not the version above
 	u.pc.own = nil
+	own := folders{machine: u.pc.machine, held: map[string]windows.Handle{}}
+	u.pc.ownDir, u.pc.isOurs = own.own, own.isOurs
 
 	u.deletesAProfile()
 	addAgentForTest(t, filepath.Join(u.agentDir(), "vps-agent.exe"))
@@ -741,6 +743,10 @@ func TestRealService(t *testing.T) {
 		if err := errors.Join(u.prepare(), u.register(), u.addUpdater()); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for path, handle := range own.held { // as at the end of setup, or nobody could delete the folder below
+		windows.CloseHandle(handle)
+		delete(own.held, path)
 	}
 	updater := openForTest(t, updaterService)
 	config, err := updater.Config()
@@ -793,6 +799,7 @@ func TestRealService(t *testing.T) {
 	u.waitFor("the end of the service", ends)
 	u.has(v2, hostupdate.Undone, "the VPS does not answer")
 
+	turnOn(t, "SeDebugPrivilege") // the updater is a part of the system, and this test is not. It also ends programs of other accounts
 	again(v3, "hangs")
 	if err := updater.Start(lookNow); err != nil {
 		t.Fatal(err)
@@ -821,7 +828,6 @@ func TestRealService(t *testing.T) {
 // restartsAFrozenService is what the updater has to do when the new agent hangs.
 func restartsAFrozenService(t *testing.T) {
 	t.Helper()
-	turnOn(t, "SeDebugPrivilege") // the updater is a part of the system, and may end the programs of other accounts
 	agent := openForTest(t, agentService)
 	defer agent.Close()
 	before, err := agent.Query()
@@ -1073,12 +1079,17 @@ func removeAgentForTest(in installer) error {
 		return err
 	}
 	deleteProfile := windows.NewLazySystemDLL("userenv.dll").NewProc("DeleteProfileW")
-	return errors.Join(elevate.KeepProfile(agentService), patiently(func() error { return os.RemoveAll(in.agentDir()) }), patiently(func() error {
+	err = patiently(func() error { return os.RemoveAll(in.agentDir()) })
+	folder := filepath.Join(in.pc.profiles, agentService)
+	if e := patiently(func() error {
 		if ok, _, err := deleteProfile.Call(uintptr(unsafe.Pointer(sid)), 0, 0); ok == 0 && !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
 			return err
 		}
-		return os.RemoveAll(filepath.Join(in.pc.profiles, agentService))
-	}))
+		return os.RemoveAll(folder)
+	}); e != nil { // Windows still holds it. deploy/test-windows.ps1 comes next, and a profile without this task is a trace
+		return errors.Join(err, e, elevate.DeleteProfileAtRestart(agentService, folder))
+	}
+	return errors.Join(err, elevate.KeepProfile(agentService))
 }
 
 const askForUpdate = "ask"

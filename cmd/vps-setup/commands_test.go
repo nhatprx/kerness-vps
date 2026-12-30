@@ -610,13 +610,15 @@ func TestAnUnfinishedInstallation(t *testing.T) {
 		{name: "remove, but not really", talk: []exchange{{asked, "2\n"}, {agree, "no\n"}}, code: exitFailed, did: "obstacles "},
 		{name: "nothing, with add", args: "add", talk: []exchange{{asked, "3\n"}}},
 		{name: "nobody answers", args: "add", talk: []exchange{{asked, ""}}, code: exitFailed},
-		{name: "another command", args: "stop", did: "stop 1"},
+		{name: "another command", args: "stop", talk: []exchange{{"", ownPassword + "\n"}}, did: "stop 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			c := &computerOf{there: []string{"Task", "Apps"}, isHalf: true}
 			if tc.args == "stop" {
 				c.vpss = []vps{{Name: "vps", ID: "1"}}
+				c.store = storeFor(t)
+				isKnown(t, c.store)
 			}
 			s, shown := talk(t, tc.talk...)
 			a, args := appOn(c, s), strings.Fields(tc.args)

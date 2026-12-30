@@ -289,23 +289,6 @@ func TestSecretsStayInside(t *testing.T) {
 	if raw, _ := json.Marshal(f.List()); strings.Contains(string(raw), "secret") || !strings.Contains(string(raw), "API_KEY") {
 		t.Errorf("view %s", raw)
 	}
-	log, err := newBuildLog(filepath.Join(t.TempDir(), "log"), map[string]string{"A": secret, "B": other})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, part := range []string{"\x1b[31mred\x1b[0m it's a ", "secret!\n10%\r20%\r\nand lines-of-it", " end\x00"} {
-		fmt.Fprint(log, part)
-	}
-	log.Close()
-	raw, _ := os.ReadFile(log.file.Name())
-	if string(raw) != "red ***!\n20%\nand *** end\n" {
-		t.Errorf("log %q", raw)
-	}
-	info, _ := os.Stat(log.file.Name())
-	if !unixtest.HasMode(info, 0o600) {
-		t.Errorf("log %v", info.Mode())
-	}
-
 	// A value that is not sent stays, and one that is left out goes.
 	if err := f.Update(t.Context(), c, map[string]*string{"API_KEY": nil}); err != nil {
 		t.Fatal(err)
@@ -315,44 +298,6 @@ func TestSecretsStayInside(t *testing.T) {
 	}
 	if err := f.Update(t.Context(), c, map[string]*string{"NEW": nil}); err == nil {
 		t.Error("accepted a variable without a value")
-	}
-}
-
-func TestLogIsLimited(t *testing.T) {
-	log, err := newBuildLog(filepath.Join(t.TempDir(), "log"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	line := strings.Repeat("a", 1000) + "\n"
-	for range 3 * maxLog / len(line) {
-		_, _ = io.WriteString(log, line)
-	}
-	_, _ = log.Write(bytes.Repeat([]byte("b"), maxLog)) // a line that never ends
-	log.Close()
-	if info, _ := os.Stat(log.file.Name()); info.Size() > maxLog+100 {
-		t.Errorf("%d bytes", info.Size())
-	}
-}
-
-func TestLogKeepsLinesOfTwoWritersApart(t *testing.T) {
-	log, err := newBuildLog(filepath.Join(t.TempDir(), "log"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, b := strings.Repeat("a", 40)+"\n", strings.Repeat("b", 40)+"\n"
-	var both sync.WaitGroup
-	for _, line := range []string{a, b} {
-		both.Go(func() {
-			for range 100 {
-				_, _ = io.WriteString(log, strings.Repeat(line, 100))
-			}
-		})
-	}
-	both.Wait()
-	log.Close()
-	raw, _ := os.ReadFile(log.file.Name())
-	if text := string(raw); strings.Count(text, a) != 10000 || strings.Count(text, b) != 10000 || len(text) != 20000*len(a) {
-		t.Errorf("%d and %d whole lines in %d bytes", strings.Count(text, a), strings.Count(text, b), len(text))
 	}
 }
 

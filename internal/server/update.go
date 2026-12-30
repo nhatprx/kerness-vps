@@ -80,6 +80,7 @@ func (s *server) beginUpdate(ctx context.Context, version string) error {
 	if s.StaticSites.IsBuilding() {
 		return failure{http.StatusConflict, "The VPS is building a site. Wait until it is done, then update"}
 	}
+	// Not for the apps of projects, which anybody could keep busy who may push there: their deployment begins again.
 	if s.Backups.IsBusy() {
 		return failure{http.StatusConflict, "A backup or restore is running. Wait until it is done, then update"}
 	}

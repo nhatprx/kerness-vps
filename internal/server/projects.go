@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"vps-control/internal/accounts"
@@ -109,6 +110,9 @@ func (s *server) deleteProject(_ http.ResponseWriter, r *http.Request) (any, err
 	if err := s.Accounts.ForgetProject(name); err != nil {
 		s.event(r, store.Alert, "Permissions on "+name+": "+err.Error(), false)
 	}
+	if err := s.Apps.Forget(name); err != nil {
+		s.event(r, store.Alert, "The app of "+name+": "+err.Error(), false)
+	}
 	s.requests.checkAgain()
 	// The project is gone either way, so these are reported on their own.
 	if err := s.PoolAccess.Gone(context.WithoutCancel(r.Context()), name); err != nil {
@@ -147,12 +151,12 @@ func (s *server) setProjectPool(_ http.ResponseWriter, r *http.Request) (any, er
 	return map[string]string{"key": key}, nil
 }
 
-// forgetMissing makes sure that a new project does not start with the rights on a former one of the same name, for
+// forgetMissing makes sure that a new project does not start with the rights on a former one or its app of the same name, for
 // example one that was deleted outside of the dashboard.
 func (s *server) forgetMissing(ctx context.Context, name string) error {
 	list, err := s.Projects.List(ctx)
 	if err != nil || list.Has(name) {
 		return err
 	}
-	return s.Accounts.ForgetProject(name)
+	return errors.Join(s.Accounts.ForgetProject(name), s.Apps.Forget(name))
 }

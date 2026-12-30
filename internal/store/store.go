@@ -62,6 +62,7 @@ const (
 	keyBackups       = "backups"
 	keyBackupResults = "backupResults"
 	keyStaticSites   = "staticSites"
+	keyApps          = "apps"
 	keyHostPrograms  = "hostPrograms"
 	keyPoolAccess    = "poolAccess"
 	keySecondSteps   = "secondSteps"
@@ -309,6 +310,10 @@ func (s *Store) SetFirstRun(value bool) error { return s.save(keyFirstRun, value
 // StaticSites holds the websites that are published from GitHub, with the variables for their builds.
 func (s *Store) StaticSites(value any) error    { return s.load(keyStaticSites, value) }
 func (s *Store) SetStaticSites(value any) error { return s.save(keyStaticSites, value) }
+
+// Apps holds what projects run from GitHub, with the variables of the apps and the passwords of their databases.
+func (s *Store) Apps(value any) error    { return s.load(keyApps, value) }
+func (s *Store) SetApps(value any) error { return s.save(keyApps, value) }
 
 func (s *Store) load(key string, value any) error {
 	raw, err := s.get(key)

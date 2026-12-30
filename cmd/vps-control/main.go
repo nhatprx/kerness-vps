@@ -22,6 +22,7 @@ import (
 
 	"vps-control/internal/accounts"
 	"vps-control/internal/allowed"
+	"vps-control/internal/apps"
 	"vps-control/internal/backups"
 	"vps-control/internal/cloudflare"
 	"vps-control/internal/config"
@@ -240,6 +241,11 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	// Those who may push to a project write no alerts: these are for the owner, and reach a phone.
+	running, err := apps.New(st, projects, filepath.Join(dir, "apps"), func(message string, ok bool) { mon.Event(store.Action, message, ok) })
+	if err != nil {
+		return err
+	}
 	mon = monitor.New(name, st, machine, windows)
 	agentPool := pool.New(dir, machine)
 	poolFiles := poolFolder(dir, agentPool)
@@ -261,7 +267,9 @@ func serve(ctx context.Context, dir string) error {
 			{Name: "storage", Label: "Storage", Path: storage.Dir, InUse: files.InUse, Prepare: files.Prepare, Restore: files.Restore},
 			withoutOldKeys(poolFiles, poolAccess),
 		},
-		Export: func(dir string) error { return static.Save(filepath.Join(dir, "sites")) },
+		Export: func(dir string) error {
+			return errors.Join(static.Save(filepath.Join(dir, "sites")), running.Export(filepath.Join(dir, "apps")))
+		},
 		Import: func(saved string) error {
 			old, err := store.Open(filepath.Join(saved, "dashboard.db"))
 			if err != nil {
@@ -273,8 +281,12 @@ func serve(ctx context.Context, dir string) error {
 			if err := steps.Restore(old, isHere); err != nil {
 				return err
 			}
+			list, err := projects.List(ctx)
+			if err != nil {
+				return err
+			}
 			// The names of now are only in memory after the import, so they are saved before all that takes longer.
-			if err := errors.Join(st.Import(filepath.Join(saved, "dashboard.db")), names.Reload(), webs.Reload(), people.Restore(old), poolAccess.Import(ctx, old), static.Restore(old, filepath.Join(saved, "sites"))); err != nil {
+			if err := errors.Join(st.Import(filepath.Join(saved, "dashboard.db")), names.Reload(), webs.Reload(), people.Restore(old), poolAccess.Import(ctx, old), static.Restore(old, filepath.Join(saved, "sites")), running.Restore(old, filepath.Join(saved, "apps"), list.Has)); err != nil {
 				return err
 			}
 			missingCloudflare(cloud.State(), names.State(), webs.State(), notice)
@@ -285,7 +297,7 @@ func serve(ctx context.Context, dir string) error {
 		return err
 	}
 	handlers := server.New(ctx, server.Parts{
-		Network: tun, Machine: machine, Projects: projects, Windows: programs, Cloudflare: cloud, DynDNS: names, Domains: webs, StaticSites: static, Storage: files, Backups: saver, Updates: updates,
+		Network: tun, Machine: machine, Projects: projects, Windows: programs, Cloudflare: cloud, DynDNS: names, Domains: webs, StaticSites: static, Apps: running, Storage: files, Backups: saver, Updates: updates,
 		Pool: agentPool, PoolAccess: poolAccess, Store: st, Monitor: mon, Accounts: people, HostKey: settings, UI: ui,
 		SecondSteps: steps, Allowed: addresses, PublicAddresses: dyndns.PublicAddresses,
 	})
@@ -305,6 +317,7 @@ func serve(ctx context.Context, dir string) error {
 		go names.Run(ctx)
 		go webs.Run(ctx)
 		go static.Run(ctx)
+		go running.Run(ctx)
 		go files.Run(ctx)
 		go programs.Run(ctx)
 		go poolAccess.Run(ctx)

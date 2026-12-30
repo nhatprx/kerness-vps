@@ -1,6 +1,6 @@
 #!/bin/bash
 # Turns this computer into a VPS, and tries what an owner does with it: install, install again, Agent Pool on and off,
-# update, a broken update, an exchanged one, an older one, and one that is cut off.
+# update, a broken update, an exchanged one, an older one, one that is cut off, and an app in a project.
 #
 #   deploy/test-vps.sh make FOLDER   builds the versions for that. Needs web/dist and node_modules, and changes nothing else
 #   deploy/test-vps.sh try FOLDER    installs them. Only for a computer that is thrown away afterwards, with Ubuntu 26.04
@@ -50,6 +50,7 @@ if [ "$command" = make ]; then
       printf x | dd of="$out/$file" bs=1 seek=100 conv=notrunc status=none
     fi
   done
+  go test -c -o "$work/apps.test" ./internal/apps
   mkdir "$work/first"
   tar -xzf "$releases/download/v0.0.1/$file" -C "$work/first"
   exit
@@ -230,4 +231,10 @@ if [ -e "$work/first/agent-pool.tar" ]; then
   sudo systemctl start vps-control-pool
   ! systemctl is-active --quiet vps-control-pool || fail "Agent Pool runs although it is off"
 fi
+# Each system for projects on one kind of computer.
+system=ubuntu/26.04
+[ "$(uname -m)" = x86_64 ] || system=debian/13
+say "An app from a repository, and databases, in a project with $system"
+sudo env HOME=/root APPS_PROJECT=$system APPS_DATABASES="postgres mysql redis" "$work/apps.test" -test.run '^TestReal$' -test.v -test.timeout 25m
+
 say "All of it works"

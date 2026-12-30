@@ -202,7 +202,7 @@ func (s *server) reserveNew(r *http.Request, name string, limits project.Limits)
 		return nil, err
 	}
 	isTaken := func(name string) bool {
-		return list.Has(name) || s.hasNames(name) || s.PoolAccess.mayHaveKeys(name) ||
+		return list.Has(name) || s.hasNames(name) || s.Apps.Exists(name) || s.PoolAccess.mayHaveKeys(name) ||
 			slices.ContainsFunc(saved.Items, func(i backups.Item) bool { return i.Kind == "project" && i.Name == name })
 	}
 	if !isTaken(name) {

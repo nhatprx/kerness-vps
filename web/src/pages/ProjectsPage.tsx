@@ -73,15 +73,17 @@ export function ProjectsPage({ me: { name: myName, isOwner, rights, limits: allo
     const domains = { name: 'Domains', onSelect: () => setNaming(name) }
     const changePool = { name: project.pool ? 'Stop using Agent Pool' : 'Use Agent Pool', onSelect: () => askPool(project) }
     const publish = project.canPublish && (isOwner || project.address) ? [{ name: 'Publish', onSelect: () => setPublishing(name) }] : []
+    const app = { name: 'App and databases', onSelect: () => { location.hash = `projects/${name}` } }
     const isOwn = isOwner || isMine(project)
     const settings = [...publish, ...(isOwn ? [limits] : []), ...(isOwner ? [domains, ...(project.pool || hasPool ? [changePool] : [])] : [])]
     const remove = { name: 'Delete', onSelect: () => ask({
       title: `Delete project ${name}?`, button: 'Delete', isDanger: true, typeName: name,
       text: 'This Linux machine and all data in it are deleted for good. This cannot be undone.',
     }, () => start(`/projects/${name}`, 'DELETE', { confirm: name })) }
-    if (state === 'stopped') return [...settings, { name: 'Start', onSelect: () => setState(name, 'start') }, ...(isOwn ? [remove] : [])]
+    if (state === 'stopped') return [app, ...settings, { name: 'Start', onSelect: () => setState(name, 'start') }, ...(isOwn ? [remove] : [])]
     return [
       ...(state === 'running' ? [{ name: 'Terminal', onSelect: () => { location.hash = `terminal/${name}` } }] : []),
+      app,
       ...settings,
       { name: 'Restart', onSelect: () => ask({ title: `Restart ${name}?`, text: 'All apps in this project are interrupted for a moment.', button: 'Restart' }, () => setState(name, 'restart')) },
       { name: 'Stop', onSelect: () => ask({ title: `Stop ${name}?`, text: 'All apps in this project stop until you start it again. The data is kept.', button: 'Stop' }, () => setState(name, 'stop')) },

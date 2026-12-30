@@ -76,6 +76,7 @@ type Parts struct {
 	PoolAccess  *PoolAccess
 	Domains     Domains
 	StaticSites StaticSites
+	Apps        Apps
 	Storage     Storage
 	Backups     Backups
 	Updates     Updates
@@ -191,6 +192,15 @@ func (s *server) routes() *router {
 	private.handle("DELETE /api/projects/{project}", ownProject, api(s.deleteProject))
 	private.handle("PUT /api/projects/{project}/public/{port}", publisher, api(s.publishProject))
 	private.handle("DELETE /api/projects/{project}/public/{port}", publisher, api(s.unpublishProject))
+	private.handle("GET /api/projects/{project}/app", manager, api(s.app))
+	private.handle("PUT /api/projects/{project}/app", manager, api(s.saveApp))
+	private.handle("DELETE /api/projects/{project}/app", manager, api(s.disconnectApp))
+	private.handle("POST /api/projects/{project}/app/deploy", manager, api(s.deployApp))
+	private.handle("POST /api/projects/{project}/app/version", manager, api(s.goToVersion))
+	private.handle("GET /api/projects/{project}/app/log", manager, api(s.appLog))
+	private.handle("GET /api/projects/{project}/app/output", manager, api(s.appOutput))
+	private.handle("PUT /api/projects/{project}/app/databases/{database}", manager, api(s.addDatabase))
+	private.handle("DELETE /api/projects/{project}/app/databases/{database}", manager, api(s.dropDatabase))
 	private.handle("GET /api/domains", anyMember, api(s.domains))
 	private.handle("PUT /api/projects/{project}/domains/{domain}", ownerOnly, api(s.setDomain)) // a name of the owner's in wrong hands could host a fake page
 	private.handle("DELETE /api/projects/{project}/domains/{domain}", ownerOnly, api(s.removeDomain))

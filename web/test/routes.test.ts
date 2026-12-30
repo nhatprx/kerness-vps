@@ -41,6 +41,17 @@ test('a member gets to the terminal of a project, and to nothing of the VPS', ()
   for (const hash of ['', '#overview', '#terminal', '#terminal/..', '#settings', '#sites/docs', '#people']) expect(routeAt(hash, false), hash).toEqual(['projects', null, null])
 })
 
+test('the app of a project, also for a member', () => {
+  for (const isOwner of [true, false]) {
+    location.hash = '#projects/shop'
+    const { result, unmount } = renderHook(() => useRoute(isOwner))
+    expect([result.current.page.id, result.current.app]).toEqual(['projects', 'shop'])
+    act(() => { location.hash = '#projects/..'; window.dispatchEvent(new HashChangeEvent('hashchange')) })
+    expect(result.current.app).toBeNull()
+    unmount()
+  }
+})
+
 test('names go into addresses of the server, so only good ones are taken', () => {
   for (const name of ['a', 'shop', 'shop-2', 'a'.repeat(30)]) expect(PROJECT_NAME.test(name), name).toBe(true)
   for (const name of ['', '2shop', '-shop', 'shop-', 'Shop', 'sh op', 'shop\n', '..', 'a%2fb', 'a'.repeat(31)]) expect(PROJECT_NAME.test(name), name).toBe(false)

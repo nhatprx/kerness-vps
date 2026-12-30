@@ -33,7 +33,7 @@ if $isMac; then
 else
   data=/var/lib/vps-host run=/run/vps-host/vps
   limited() { sudo timeout "$@"; }
-  hasVirtualization() { sudo sh -c ': <>/dev/kvm'; }
+  hasVirtualization() { [ -c /dev/kvm ] && sudo sh -c ': <>/dev/kvm'; } # without the first part, it would make a file
 fi
 if [ "$command" = logs ]; then
   if $isMac; then

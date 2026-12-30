@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path"
@@ -899,16 +900,22 @@ func (l linux) firewallTrace(h host) trace {
 
 // --- People
 
+// parseID refuses a number of more than 32 bits, which would become that of somebody else, or of root.
+func parseID(text string) (id int, isID bool) {
+	n, err := strconv.Atoi(text)
+	return n, err == nil && n >= 0 && int64(n) <= math.MaxUint32
+}
+
 func parsePeople(passwd string) (list []person) {
 	for line := range strings.Lines(passwd) {
 		fields := strings.Split(strings.TrimSpace(line), ":")
 		if len(fields) < 7 || !filepath.IsAbs(fields[5]) {
 			continue
 		}
-		uid, err1 := strconv.ParseUint(fields[2], 10, 32) // a larger number would become that of somebody else, or of root
-		gid, err2 := strconv.ParseUint(fields[3], 10, 32)
-		if err1 == nil && err2 == nil {
-			list = append(list, person{name: fields[0], home: filepath.Clean(fields[5]), uid: int(uid), gid: int(gid)})
+		uid, isID := parseID(fields[2])
+		gid, isID2 := parseID(fields[3])
+		if isID && isID2 {
+			list = append(list, person{name: fields[0], home: filepath.Clean(fields[5]), uid: uid, gid: gid})
 		}
 	}
 	return list

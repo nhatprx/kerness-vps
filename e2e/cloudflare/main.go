@@ -59,6 +59,7 @@ func run(file string) error {
 	mux.HandleFunc(trace+"/cdn-cgi/trace", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ip="+home+"\n") })
 	// What the tests ask, because it has no pages: the owner who agrees, the owner who makes a token, and what is there.
 	mux.HandleFunc("POST localhost/authorize", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		io.WriteString(w, cloud.Authorize(r.FormValue("address")))
 	})
 	mux.HandleFunc("POST localhost/token", func(w http.ResponseWriter, _ *http.Request) {

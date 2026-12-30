@@ -324,13 +324,14 @@ var readSpare = readKey // a test can change it
 // does not obey.
 func findSpare(places []string, hostKey string) (key ed25519.PrivateKey, from, other string) {
 	quiet()
+	read := readSpare // one that never answers may still be at it when a test puts the old one back
 	answers := make([]chan ed25519.PrivateKey, len(places))
 	for i, place := range places {
 		answers[i] = make(chan ed25519.PrivateKey, 1)
 		go func() {
 			var key ed25519.PrivateKey
 			if isLocal(place) {
-				key, _ = readSpare(filepath.Join(place, SpareName))
+				key, _ = read(filepath.Join(place, SpareName))
 			}
 			answers[i] <- key
 		}()

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf16"
 	"unsafe"
+	"vps-control/internal/hostkey"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -316,4 +317,8 @@ func (in installer) commandTrace() trace {
 			return err
 		},
 	}
+}
+
+func (in installer) keys(vps) (hostkey.Store, error) {
+	return hostkey.Store{Folder: in.dir, Agent: in.agentDir()}, in.prepare()
 }

@@ -1,0 +1,57 @@
+package main
+
+import (
+	"context"
+	"errors"
+
+	"vps-control/internal/hostkey"
+	"vps-control/internal/terminal"
+)
+
+// Turning a VPS on or off, a new password, an update and the autostart need the SSH key of this computer. The first two also
+// need the password of the dashboard.
+
+const lookingForKey = "Looking for the SSH key"
+
+// errNoHostKey says what to do, because nothing else helps.
+var errNoHostKey = errors.New("No SSH key detected on this computer, so this cannot be done here. Plug in the USB stick with " + hostkey.SpareName + " and try again")
+
+// findKey is the first part of everything that needs the key. The line is for the pages that follow. A VPS that is still of
+// version 1.0.0 knows no key, and then err is hostkey.ErrNotYet.
+func (a *app) findKey(ctx context.Context, v vps, title string) (store hostkey.Store, line terminal.Line, err error) {
+	var found hostkey.Found
+	err = a.screen.Busy(terminal.Page{Title: title}, lookingForKey, func() (err error) {
+		if store, err = a.machine.keys(v); err != nil {
+			return err
+		}
+		if _, err = store.Owner(); err != nil {
+			return err
+		}
+		found, err = store.Find(hostkey.Spares())
+		return err
+	})
+	if errors.Is(err, hostkey.ErrNoKey) || errors.Is(err, hostkey.ErrOtherKey) {
+		err = errNoHostKey
+	}
+	line = terminal.Line{Light: terminal.On, Text: "SSH key detected", Detail: "on this computer"}
+	if found.From != "" {
+		line.Detail = "put back from " + found.From
+	}
+	return store, line, err
+}
+
+// askOwner asks for the password of the dashboard until it is right. why is what it is needed for.
+func (a *app) askOwner(v vps, store hostkey.Store, key terminal.Line, why string) error {
+	page := terminal.Page{Title: "Password of " + v.Name, Text: why, Top: []terminal.Line{key}}
+	field := terminal.Field{Name: "Password", IsSecret: true, Hint: "the one of the dashboard"}
+	_, err := a.screen.Fill(page, []terminal.Field{field}, func(values []string, _ int) string {
+		if values[0] == "" {
+			return "Type the password of the dashboard."
+		}
+		if err := store.CheckPassword(values[0]); err != nil {
+			return err.Error()
+		}
+		return ""
+	})
+	return err
+}

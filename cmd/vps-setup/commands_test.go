@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"vps-control/internal/hostkey"
 	"vps-control/internal/terminal"
 )
 
@@ -117,6 +118,7 @@ func TestSplit(t *testing.T) {
 
 // computerOf is a computer on which each trace is the name of something that is there.
 type computerOf struct {
+	store hostkey.Store
 	guestless
 	there      []string
 	locked     map[string]error // what cannot be removed, and why
@@ -186,6 +188,7 @@ func (c *computerOf) stop(_ context.Context, v vps) error {
 func (c *computerOf) autostart(_ context.Context, v vps) (bool, error) {
 	return c.starts[v.ID], c.problem
 }
+func (c *computerOf) keys(vps) (hostkey.Store, error) { return c.store, nil }
 func (c *computerOf) setAutostart(_ context.Context, v vps, isOn bool) error {
 	c.did = append(c.did, fmt.Sprintf("autostart %s %v", v.ID, isOn))
 	if c.starts == nil {

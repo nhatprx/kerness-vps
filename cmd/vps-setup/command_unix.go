@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"vps-control/internal/hostkey"
 
 	"vps-control/internal/terminal"
 )
@@ -126,4 +127,10 @@ func (h host) lastSteps(ctx context.Context, warn func(string)) {
 	} else if hasChanged {
 		warn(autostartIsOff)
 	}
+}
+
+func (g guest) keys(vps) (hostkey.Store, error) { return hostkey.Store{}, errNone }
+
+func (h host) keys(vps) (hostkey.Store, error) {
+	return hostkey.Store{Folder: h.data, Agent: filepath.Dir(h.trigger)}, nil
 }

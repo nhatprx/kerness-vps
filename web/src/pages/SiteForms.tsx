@@ -1,15 +1,14 @@
-import { Trash2 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { PROJECT_NAME } from '../app/routes.ts'
 import { api } from '../lib.ts'
 import type { Site, SiteConfig } from '../types.ts'
 import { Button } from '../ui/Button.tsx'
-import { IconButton } from '../ui/IconButton.tsx'
 import { LabelledField, LabelledSelect } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
 import { useToast } from '../ui/toast.tsx'
 import { useAction, useCopy, useWhileShown } from '../ui/useAction.ts'
 import { otherName, type Given } from './Publish.tsx'
+import { useVariables, VariableRows } from './Variables.tsx'
 
 /** Where the tools put their result unless told otherwise. */
 const KINDS = [
@@ -27,25 +26,20 @@ const kindOf = ({ command, output, singlePage }: SiteConfig) =>
 const NEW: SiteConfig = { name: '', repository: '', branch: 'main', private: false, command: 'npm run build', output: 'dist', singlePage: true }
 
 /** People paste the whole address, or the one for SSH. */
-const repositoryOf = (typed: string) => typed.trim().replace(/^(https?:\/\/)?(www\.)?github\.com\//, '').replace(/^git@github\.com:/, '').replace(/[?#].*$/, '')
+export const repositoryOf = (typed: string) => typed.trim().replace(/^(https?:\/\/)?(www\.)?github\.com\//, '').replace(/^git@github\.com:/, '').replace(/[?#].*$/, '')
   .split('/').slice(0, 2).join('/').replace(/\.git$/, '')
 const outputOf = (typed: string) => typed.trim().replace(/^(\.?\/)+/, '').replace(/\/+$/, '') || '.'
-
-/** `value` is null for a stored one that stays as it is. */
-interface Variable { id: number; name: string; value: string | null }
 
 interface Props { site?: Site; onSaved: (name: string) => Promise<void>; onClose: () => void }
 
 export function SiteModal({ site, onSaved, onClose }: Props) {
   const [config, setConfig] = useState<SiteConfig>(() => site ? configOf(site) : NEW)
   const [kind, setKind] = useState(() => kindOf(config))
-  const [env, setEnv] = useState<Variable[]>(() => site?.env.map((name, id) => ({ id, name, value: null })) ?? [])
-  const nextId = useRef(env.length)
+  const variables = useVariables(site?.env)
   const { isPending, run } = useAction()
   const close = useWhileShown(onClose)
   const toast = useToast()
   const set = (part: Partial<SiteConfig>) => setConfig(old => ({ ...old, ...part }))
-  const setVariable = (id: number, part: Partial<Variable>) => setEnv(all => all.map(one => one.id === id ? { ...one, ...part } : one))
   const choose = (value: string) => {
     setKind(value)
     const found = KINDS.find(one => one.value === value)
@@ -53,10 +47,10 @@ export function SiteModal({ site, onSaved, onClose }: Props) {
   }
   const submit = async () => {
     const typed = { ...config, repository: repositoryOf(config.repository), branch: config.branch.trim(), command: config.command.trim(), output: outputOf(config.output) }
-    const names = env.map(({ name }) => name.trim())
     if (!PROJECT_NAME.test(typed.name)) return toast('The name must start with a lowercase letter, use only lowercase letters, digits and hyphens, and not end with a hyphen.', true)
-    if (new Set(names).size < names.length) return toast('Two variables have the same name.', true)
-    const body = { ...typed, env: Object.fromEntries(env.map(({ name, value }) => [name.trim(), value])) }
+    const env = variables.read()
+    if (!env) return toast('Two variables have the same name.', true)
+    const body = { ...typed, env }
     const isDone = await run(async () => {
       if (site) return api(`/sites/${site.name}`, 'PUT', body)
       // The site is there also when its address is not.
@@ -90,16 +84,7 @@ export function SiteModal({ site, onSaved, onClose }: Props) {
         value={config.singlePage ? 'first' : 'missing'} onChange={value => { set({ singlePage: value === 'first' }); setKind(OTHER) }} />
       <fieldset className="flex min-w-0 flex-col gap-2">
         <legend className="mb-1.5 text-mini leading-4.5 text-text-secondary">Variables for the build</legend>
-        {env.map(({ id, name, value }) => (
-          <div key={id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2rem] gap-2">
-            <input aria-label="Name of the variable" placeholder="VITE_API_URL" required autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={value === null}
-              className="field h-8 w-full px-3 text-mini" value={name} onChange={e => setVariable(id, { name: e.target.value })} />
-            <input aria-label={`Value of ${name || 'the variable'}`} placeholder={value === null ? 'Saved. Type to replace it.' : 'Value'} autoComplete="off" autoCapitalize="none" spellCheck={false}
-              className="field h-8 w-full px-3 text-mini" value={value ?? ''} onChange={e => setVariable(id, { value: e.target.value || (site?.env.includes(name) ? null : '') })} />
-            <IconButton label={`Remove ${name || 'the variable'}`} icon={Trash2} onClick={() => setEnv(all => all.filter(one => one.id !== id))} />
-          </div>
-        ))}
-        <div><Button onClick={() => setEnv(all => [...all, { id: nextId.current++, name: '', value: '' }])}>Add variable</Button></div>
+        <VariableRows variables={variables} placeholder="VITE_API_URL" />
         <p className="text-micro text-text-muted">The build puts some of them into the website, for example those that start with VITE_. Everybody can read those, so never use them for a password.</p>
       </fieldset>
       {site && <p>If the result can change, the site is built again within a minute.</p>}
@@ -111,12 +96,12 @@ const configOf = ({ name, repository, branch, private: isPrivate, command, outpu
   ({ name, repository, branch, private: isPrivate, command, output, singlePage })
 
 /** Shows the owner how to let the VPS read a private repository. */
-export function DeployKeyModal({ site: { name, repository, key }, onReload, onClose }: { site: Site; onReload: () => Promise<void>; onClose: () => void }) {
+export function DeployKeyModal({ site: { name, repository, key }, path = `/sites/${name}/deploy`, what = 'site', onReload, onClose }: { site: Pick<Site, 'name' | 'repository' | 'key'>; path?: string; what?: string; onReload: () => Promise<void>; onClose: () => void }) {
   const { isPending, run } = useAction()
   const close = useWhileShown(onClose)
   const copy = useCopy()
   const check = async () => {
-    const isDone = await run(() => api(`/sites/${name}/deploy`, 'POST'), 'GitHub accepts the key. The site is being built.')
+    const isDone = await run(() => api(path, 'POST'), `GitHub accepts the key. The ${what} is being built.`)
     await onReload()
     if (isDone) close()
   }

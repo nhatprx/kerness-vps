@@ -96,22 +96,22 @@ test('a project is deleted only after its name is typed', async () => {
 
 test('members are offered what their right allows', async () => {
   const { actions } = await openProjects(member, { ...projects, projects: projects.projects.map(one => ({ ...one, canPublish: false })) })
-  expect(actions('shop')).toEqual(['Terminal', 'Restart', 'Stop'])
+  expect(actions('shop')).toEqual(['Terminal', 'App and databases', 'Restart', 'Stop'])
   expect(actions('blog')).toEqual([])
   expect(screen.queryByRole('button', { name: 'Create project' })).toBeNull()
 })
 
 test('the owner is offered everything, but nothing while a project is busy', async () => {
   const { actions } = await openProjects()
-  expect(actions('shop')).toEqual(['Terminal', 'Publish', 'Change resources', 'Domains', 'Stop using Agent Pool', 'Restart', 'Stop', 'Delete'])
-  expect(actions('blog')).toEqual(['Publish', 'Change resources', 'Domains', 'Start', 'Delete'])
+  expect(actions('shop')).toEqual(['Terminal', 'App and databases', 'Publish', 'Change resources', 'Domains', 'Stop using Agent Pool', 'Restart', 'Stop', 'Delete'])
+  expect(actions('blog')).toEqual(['App and databases', 'Publish', 'Change resources', 'Domains', 'Start', 'Delete'])
   expect(actions('new')).toEqual([])
 })
 
 test('a developer changes and deletes only their own projects, within what is left', async () => {
   const { actions, row, sent } = await openProjects(developer, ownProjects)
-  expect(actions('api')).toEqual(['Terminal', 'Publish', 'Change resources', 'Restart', 'Stop', 'Delete'])
-  expect(actions('shop')).toEqual(['Publish', 'Start'])
+  expect(actions('api')).toEqual(['Terminal', 'App and databases', 'Publish', 'Change resources', 'Restart', 'Stop', 'Delete'])
+  expect(actions('shop')).toEqual(['App and databases', 'Publish', 'Start'])
   within(screen.getByLabelText('What you may use')).getByText('1 / 3')
   // The own limit of the project counts as free for itself.
   fireEvent.click(row('api').getByRole('button', { name: 'Change resources' }))

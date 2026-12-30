@@ -1,6 +1,7 @@
 import { Menu, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { usePoll } from '../lib.ts'
+import { AppPage } from '../pages/AppPage.tsx'
 import { BackupsPage } from '../pages/BackupsPage.tsx'
 import { CloudflarePage } from '../pages/CloudflarePage.tsx'
 import { DevicesPage } from '../pages/DevicesPage.tsx'
@@ -35,10 +36,10 @@ function statusOf(snap: Snapshot | null, isOnline: boolean): { tone: Tone; text:
   return snap.guest ? { tone: 'success', text: 'Running' } : { tone: 'warning', text: 'Loading figures' }
 }
 
-function pageOf({ page, project, site }: Route, snap: Snapshot, me: Me, hasPool: boolean): ReactNode {
+function pageOf({ page, project, site, app }: Route, snap: Snapshot, me: Me, hasPool: boolean): ReactNode {
   switch (page.id) {
     case 'overview': return <OverviewPage snap={snap} />
-    case 'projects': return <ProjectsPage me={me} hasPool={hasPool} />
+    case 'projects': return app ? <AppPage key={app} project={app} /> : <ProjectsPage me={me} hasPool={hasPool} />
     case 'sites': return site ? <SitePage key={site} name={site} /> : <SitesPage />
     case 'storage': return <StoragePage />
     case 'backups': return <BackupsPage />
@@ -82,7 +83,7 @@ function MembersShell({ me: before, onSignOut }: ShellProps) {
   const me = data ?? before
   return (
     <Frame me={me} route={route} vpsName="VPS Control" status={error ? { tone: 'danger', text: 'Connection lost' } : { tone: 'success', text: 'Connected' }} isOnline={!error} onSignOut={onSignOut}>
-      {route.project ? <TerminalPage key={route.project} project={route.project} /> : <ProjectsPage me={me} />}
+      {route.project ? <TerminalPage key={route.project} project={route.project} /> : route.app ? <AppPage key={route.app} project={route.app} /> : <ProjectsPage me={me} />}
     </Frame>
   )
 }
@@ -90,13 +91,14 @@ function MembersShell({ me: before, onSignOut }: ShellProps) {
 interface FrameProps extends ShellProps { route: Route; vpsName: string; status: { tone: Tone; text: string }; isOnline: boolean; hasPool?: boolean; newVersion?: string; children: ReactNode }
 
 /** The frame of every page after signing in. On a wide screen a page fits the window, and only frames scroll. */
-function Frame({ me, route: { page, project, site }, vpsName, status, isOnline, hasPool, newVersion, onSignOut, children }: FrameProps) {
+function Frame({ me, route: { page, project, site, app }, vpsName, status, isOnline, hasPool, newVersion, onSignOut, children }: FrameProps) {
   const drawer = useRef<HTMLDialogElement>(null)
   const [isChanging, setIsChanging] = useState(false)
   const trail = project ? <><a href="#projects" className="hover:text-text">Projects</a><span aria-hidden className="mx-2 text-text-faint">/</span>{project}
     <span aria-hidden className="mx-2 text-text-faint">/</span></>
-    : site ? <><a href="#sites" className="hover:text-text">Sites</a><span aria-hidden className="mx-2 text-text-faint">/</span></> : null
-  const part = project ?? site
+    : site ? <><a href="#sites" className="hover:text-text">Sites</a><span aria-hidden className="mx-2 text-text-faint">/</span></>
+    : app ? <><a href="#projects" className="hover:text-text">Projects</a><span aria-hidden className="mx-2 text-text-faint">/</span></> : null
+  const part = project ?? site ?? app
   useEffect(() => { document.title = `${part ? `${part}: ` : ''}${page.name} | VPS Control` }, [page, part])
 
   // On a wide screen the menu is hidden, but as an open modal it would still block the page. The width is that of `lg:hidden`.
@@ -119,7 +121,7 @@ function Frame({ me, route: { page, project, site }, vpsName, status, isOnline, 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-4 lg:px-6">
           <IconButton label="Open menu" icon={Menu} onClick={() => drawer.current?.showModal()} className="-ml-1 lg:hidden" />
-          <h1 className="flex min-w-0 items-center text-small whitespace-nowrap text-text-muted">{trail}<span className="truncate text-text">{site ?? page.name}</span></h1>
+          <h1 className="flex min-w-0 items-center text-small whitespace-nowrap text-text-muted">{trail}<span className="truncate text-text">{site ?? app ?? page.name}</span></h1>
         </header>
         <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 lg:p-6">
           {!isOnline && <Notice tone="danger">Connection to the dashboard lost. Trying again. The figures below may be old.</Notice>}

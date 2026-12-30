@@ -1,5 +1,5 @@
 import type {
-  Addresses, BackupState, BackupVersions, Bucket, CloudflareState, Container, Device, DomainState, DynDNS, EventRow, HistoryPoint, Host, Me, Person, PoolState, Process, Project, ProjectList, Service,
+  Addresses, App, BackupState, BackupVersions, Bucket, CloudflareState, Container, Device, DomainState, DynDNS, EventRow, HistoryPoint, Host, Me, Person, PoolState, Process, Project, ProjectList, Service,
   SettingsView, Site, Snapshot, StorageState, UpdateState,
 } from '../src/types.ts'
 import type { Answers } from './server.ts'
@@ -102,6 +102,17 @@ const sites: Site[] = [
   { name: 'plain', repository: 'someone/plain', branch: 'main', private: false, command: '', output: '.', singlePage: true, env: [], key: '', live: 0, error: 'GitHub did not answer', address: 'plain.example.com', isPublic: false, deployments: [] },
 ]
 
+const appDeployment = { commit: 'fedcba9876543210', message: 'Show the price', createdAt: NOW, startedAt: NOW, finishedAt: NOW + 40_000, error: '', kept: true, state: 'ready' as const, waitedMs: 0 }
+export const app: App = {
+  repository: 'someone/shop', branch: 'main', private: true, folder: '.', kind: 'auto', port: 3000, follow: true, env: ['API_KEY'], added: ['DATABASE_URL', 'POSTGRES_URL'], key: 'ssh-ed25519 AAAA shop', live: 1, error: '',
+  deployments: [
+    { ...appDeployment, number: 4, version: 4, state: 'failed', error: 'The new version did not answer on its port within 90 seconds', kept: false, waitedMs: null },
+    { ...appDeployment, number: 3, version: 1 }, { ...appDeployment, number: 2, version: 2, waitedMs: 2300 }, { ...appDeployment, number: 1, version: 1, message: '', waitedMs: null },
+  ],
+  databases: [{ kind: 'postgres', state: 'running', error: '', createdAt: NOW }],
+}
+export const noApp: App = { ...app, repository: '', branch: '', private: false, port: 0, follow: false, env: [], added: [], key: '', live: 0, deployments: [], databases: [] }
+
 const bucket: Bucket = { name: 'photos', createdAt: NOW, bytes: 5 * GB, objects: 1200, limitGB: 10, origins: ['https://shop.example.com'] }
 const storage: StorageState = {
   buckets: [bucket, { ...bucket, name: 'empty', bytes: 0, objects: 0, origins: [] }], roomGB: 30, paused: false, region: 'garage',
@@ -174,6 +185,7 @@ export const answers: Answers = {
   'GET /history?range=1h': history, 'GET /history?range=24h': history, 'GET /history?range=7d': [],
   'GET /projects/shop/backups': versions, 'GET /backups/folders/dashboard': versions, 'GET /backups/folders/pool': { ...versions, snapshots: [] } satisfies BackupVersions,
   'GET /services/logs?name=broken.service': log, 'GET /services/logs?name=vps-control-pool.service': log, 'GET /containers/logs?name=cache': log, 'GET /sites/docs/log?deployment=3': log,
+  'GET /projects/shop/app': app, 'GET /projects/shop/app/log?deployment=4': log, 'GET /projects/shop/app/output': log,
   'POST /backups/place/password': { password: 'seven-words' }, 'POST /pool/open': { url: 'http://localhost:8788/?pass=once' },
 }
 

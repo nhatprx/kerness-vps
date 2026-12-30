@@ -187,6 +187,45 @@ export interface Site extends SiteConfig {
   /** The newest first. */
   deployments: Deployment[]
 }
+/** What a project runs from GitHub. */
+export interface AppConfig {
+  repository: string
+  branch: string
+  private: boolean
+  folder: string
+  kind: 'auto' | 'docker' | 'compose'
+  port: number
+  follow: boolean
+}
+/** Without a repository there is no app, but there can be databases. */
+export interface App extends AppConfig {
+  /** Only the names. The values never leave the VPS. */
+  env: string[]
+  /** The names of those that come from databases. */
+  added: string[]
+  key: string
+  /** The version that visitors see, or 0. */
+  live: number
+  error: string
+  deployments: AppDeployment[]
+  databases: Database[]
+}
+export interface AppDeployment {
+  number: number
+  /** Its own number, or that of an earlier one that starts again. */
+  version: number
+  state: 'waiting' | 'building' | 'starting' | 'ready' | 'failed'
+  commit: string
+  message: string
+  createdAt: number
+  startedAt: number
+  finishedAt: number
+  error: string
+  kept: boolean
+  /** How long visitors got no answer. null when nothing ran before. */
+  waitedMs: number | null
+}
+export interface Database { kind: 'postgres' | 'mysql' | 'redis'; state: 'making' | 'running' | 'failed' | 'deleting'; error: string; createdAt: number }
 export interface Deployment {
   number: number
   state: 'waiting' | 'building' | 'ready' | 'failed'

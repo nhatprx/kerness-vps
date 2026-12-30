@@ -213,7 +213,11 @@ func background(ctx context.Context, keyFile string) error {
 // foreground reconnects too, but not when it never had a connection: then the person at the window has to do something.
 func foreground(ctx context.Context, keyFile string, ready func()) error {
 	connected, look := false, &lookout{}
-	err := connect(ctx, keyFile, func() { connected = true; ready() }, look)
+	begin := func() error { return connect(ctx, keyFile, func() { connected = true; ready() }, look) }
+	err := begin()
+	if errors.Is(err, tunnel.ErrNoAnswer) && ctx.Err() == nil {
+		err = begin() // the VPS ignores a device that calls twice at the same moment, such as right after a connection has ended
+	}
 	if err == nil || !connected {
 		return err
 	}

@@ -492,6 +492,9 @@ func TestEachTraceAlone(t *testing.T) {
 			if code != exitSomethingThere || err != nil || !strings.Contains(shown, p.trace+"  ") {
 				t.Errorf("the look: %d, %v\n%s", code, err, shown)
 			}
+			if strings.Contains(shown, notOurs) {
+				t.Errorf("it does not know its own files:\n%s", shown)
+			}
 			if code, err, shown = w.uninstall("--yes"); code != exitGone || err != nil {
 				t.Errorf("%d, %v\n%s", code, err, shown)
 			}

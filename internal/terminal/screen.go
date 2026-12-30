@@ -1,5 +1,10 @@
 // Package terminal is how the programs for the owner's computers look in a terminal window. Without a window, such as
 // when one program runs another, it writes plain lines: progress to stdout, and warnings and errors to stderr.
+//
+// Say, Card, Steps, Ask, Choose, Success and Fail write one below the other. Pages do not stay: Pick, Fill, AskNewPassword and
+// Confirm ask on one, Busy and Work show what goes on, and Done is the result. They work in the window of the shell, and inside
+// Full, Setup and Home on a screen of its own. Esc is ErrBack and Ctrl+C is ErrStopped. Without a window, a question is
+// answered line by line, and Home is ErrNoWindow.
 package terminal
 
 import (

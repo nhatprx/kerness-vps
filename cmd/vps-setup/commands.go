@@ -76,7 +76,6 @@ func commands() []command {
 
 // run is the whole program.
 func (a *app) run(ctx context.Context, args []string) (int, error) {
-	defer a.letGo()
 	switch {
 	case len(args) > 0:
 		return a.do(ctx, args)

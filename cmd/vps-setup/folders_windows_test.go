@@ -545,7 +545,9 @@ func TestACommandLetsGo(t *testing.T) {
 	w, _ := newWorldToInstall(t)
 	w.state.Feature = "Enabled"
 	w.save()
-	_, err, _ := w.run("add", newAnswers...)
+	s, _ := talk(t, newAnswers...)
+	w.screen = s
+	_, err := appOn(w.installer, s).do(t.Context(), []string{"/add"}) // as the prompt does it
 	if wantError(t, err, "download is damaged"); len(w.held) > 0 {
 		t.Error("it still holds the folder")
 	}

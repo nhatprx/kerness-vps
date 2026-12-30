@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -566,14 +567,20 @@ func (m mac) firewallTrace(h host) trace {
 
 // --- People
 
+// parseID refuses a number of more than 32 bits, which would become that of somebody else, or of root.
+func parseID(text string) (id int, isID bool) {
+	n, err := strconv.Atoi(text)
+	return n, err == nil && n >= 0 && int64(n) <= math.MaxUint32
+}
+
 // parseMacPeople reads the answer of dscacheutil: a line for each value, and an empty one after each person. The real name comes
 // last. It can have anything in it, so the first of several values counts.
 func parseMacPeople(said string) (list []person) {
 	values := map[string]string{}
 	add := func() {
-		uid, err1 := strconv.Atoi(values["uid"])
-		gid, err2 := strconv.Atoi(values["gid"])
-		if err1 == nil && err2 == nil && values["name"] != "" && filepath.IsAbs(values["dir"]) {
+		uid, isID := parseID(values["uid"])
+		gid, isID2 := parseID(values["gid"])
+		if isID && isID2 && values["name"] != "" && filepath.IsAbs(values["dir"]) {
 			list = append(list, person{name: values["name"], home: filepath.Clean(values["dir"]), uid: uid, gid: gid})
 		}
 		clear(values)

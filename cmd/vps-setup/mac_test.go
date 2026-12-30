@@ -663,7 +663,8 @@ func TestMacKillsWhatDoesNotEnd(t *testing.T) {
 func TestMacPeople(t *testing.T) {
 	const said = "name: root\npassword: *\nuid: 0\ngid: 0\ndir: /var/root\nshell: /bin/sh\ngecos: System Administrator\n\n" +
 		"name: me\npassword: ********\nuid: 501\ngid: 20\ndir: /Users/my home\nshell: /bin/zsh\ngecos: Me\nuid: 0\ndir: /elsewhere\n\n" +
-		"name: _x\nuid: 83\ngid: 83\n\nname: bad\nuid: -2x\ngid: 1\ndir: /\n"
+		"name: _x\nuid: 83\ngid: 83\n\nname: bad\nuid: -2x\ngid: 1\ndir: /\n\n" +
+		"name: large\nuid: 4294967296\ngid: 20\ndir: /Users/large\n\nname: group\nuid: 502\ngid: 4294967296\ndir: /Users/group\n\nname: nobody\nuid: -2\ngid: -2\ndir: /var/empty\n"
 	want := []person{{name: "root", home: "/var/root"}, {name: "me", home: "/Users/my home", uid: 501, gid: 20}}
 	if got := parseMacPeople(said); !slices.Equal(got, want) {
 		t.Errorf("%+v", got)

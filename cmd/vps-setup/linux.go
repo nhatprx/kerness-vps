@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math"
 	"os"
 	"os/exec"
 	"path"
@@ -938,12 +937,6 @@ func (l linux) firewallTrace(h host) trace {
 }
 
 // --- People
-
-// parseID refuses a number of more than 32 bits, which would become that of somebody else, or of root.
-func parseID(text string) (id int, isID bool) {
-	n, err := strconv.Atoi(text)
-	return n, err == nil && n >= 0 && int64(n) <= math.MaxUint32
-}
 
 func parsePeople(passwd string) (list []person) {
 	for line := range strings.Lines(passwd) {

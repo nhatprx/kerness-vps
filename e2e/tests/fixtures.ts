@@ -124,6 +124,7 @@ export async function lookLike(page: Page, name: string, topic: string) {
 export async function leaveFirstRun(page: Page) {
   const overview = page.getByRole('heading', { name: 'Overview' }), later = page.getByRole('button', { name: 'Do this later' })
   await expect(overview.or(later)).toBeVisible()
+  await expect(page.getByRole('main').getByText('Loading…')).toHaveCount(0) // before that, the heading is there also when the first run comes
   if (await later.isVisible()) await later.click()
   await expect(overview).toBeVisible()
 }

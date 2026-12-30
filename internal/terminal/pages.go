@@ -36,7 +36,7 @@ const (
 	Bad
 )
 
-// Line is a line above a question, such as {On, "SSH key detected", "on this computer"}.
+// Line is a line above a question, such as {On, "SSH key detected", `C:\ProgramData\VPS Control\host-key`}.
 type Line struct {
 	Light        Light
 	Text, Detail string

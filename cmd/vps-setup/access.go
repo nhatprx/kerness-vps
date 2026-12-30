@@ -48,9 +48,9 @@ func (a *app) findKey(ctx context.Context, v vps, title string) (store hostkey.S
 	if err == nil && found.From != "" { // so there is a spare one
 		_ = noteSpare(a.machine)
 	}
-	line = terminal.Line{Light: terminal.On, Text: "SSH key detected", Detail: "on this computer"}
+	line = terminal.Line{Light: terminal.On, Text: "SSH key detected", Detail: store.KeyFile()}
 	if found.From != "" {
-		line.Detail = "put back from " + found.From
+		line.Detail += ", put back from " + found.From
 	}
 	return store, line, err
 }

@@ -65,6 +65,9 @@ type Store struct {
 func (s Store) own(name string) string     { return filepath.Join(s.Folder, name) }
 func (s Store) ofAgent(name string) string { return filepath.Join(s.Agent, name) }
 
+// KeyFile is where the hidden key is, for whoever wants to know. Only administrators can open it.
+func (s Store) KeyFile() string { return s.own(keyFile) }
+
 // Found is the key of this computer.
 type Found struct {
 	Public string // as a line of authorized_keys

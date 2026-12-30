@@ -177,7 +177,7 @@ func TestPowerNeedsKeyAndPassword(t *testing.T) {
 			t.Parallel()
 			l := live(t, tc.state, orders.Owner{})
 			l.owner = isKnown(t, l.store)
-			l.does(tc.command, ownPassword+"\n", exitDone, tc.did, "SSH key detected on this computer")
+			l.does(tc.command, ownPassword+"\n", exitDone, tc.did, "SSH key detected "+l.store.KeyFile())
 			l.does(tc.command, "wrong\n"+ownPassword+"\n", exitDone, tc.did, tc.says)
 
 			// Nothing happens without the right password, and after some tries nobody looks at it any more.

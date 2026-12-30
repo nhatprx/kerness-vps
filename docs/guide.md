@@ -85,7 +85,7 @@ You have to type `delete` before anything is deleted. Then you are asked for the
 
 ## SSH key and password
 
-The computer that runs the VPS has a hidden SSH key, and the VPS obeys only that one. No SSH port is opened for it. The commands look for the key first, and say `SSH key detected`.
+The computer that runs the VPS has a hidden SSH key, and the VPS obeys only that one. No SSH port is opened for it. The commands look for the key first, and say `SSH key detected` and in which file. Only administrators can open it, and a copy of it is of no use on another Windows computer.
 
 | To | You need |
 |---|---|

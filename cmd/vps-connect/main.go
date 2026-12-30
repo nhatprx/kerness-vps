@@ -146,15 +146,19 @@ func doubleClick(ctx context.Context, screen *terminal.Screen) error {
 	if err != nil {
 		return err
 	}
+	return installFrom(ctx, screen, filepath.Dir(self))
+}
+
+func installFrom(ctx context.Context, screen *terminal.Screen, folder string) error {
 	var newer whenNewer
-	if file := filepath.Join(filepath.Dir(self), staysFile); exists(file) {
+	if file := filepath.Join(folder, staysFile); exists(file) {
 		newer = whenNewer{stays: true, tell: file}
 	}
-	key := filepath.Join(filepath.Dir(self), "windows.conf")
+	key := filepath.Join(folder, "windows.conf")
 	if _, err := os.Stat(key); errors.Is(err, os.ErrNotExist) {
 		return reinstall(ctx, screen, newer)
 	}
-	name, _ := os.ReadFile(filepath.Join(filepath.Dir(self), nameFile))
+	name, _ := os.ReadFile(filepath.Join(folder, nameFile))
 	return installAndOpen(ctx, screen, key, cmp.Or(string(name), firstKey), newer)
 }
 

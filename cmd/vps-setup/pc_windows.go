@@ -53,6 +53,7 @@ type pc struct {
 	openConnect   func(ctx context.Context, key, name string, step *terminal.Step) error
 	follow        func(pipe string, wait time.Duration, step *terminal.Step) (netip.Addr, error)
 
+	programsForVPS  func() (map[string][]byte, error)
 	agentProgram    func(folder string) (string, error) // unpacks vps-agent into folder, and returns its path
 	restartAgent    func(context.Context) error
 	registerUpdater func(program string) error // see service_windows.go
@@ -172,6 +173,7 @@ func newPC() (pc, error) {
 	p.runOwn, p.hasOwn = p.runUnpacked, isUnpackable
 	p.profileGoes = func() (bool, error) { return elevate.GoesAtRestart(agentService) }
 	p.agentProgram = func(folder string) (string, error) { return unpack("vps-agent.exe", folder) }
+	p.programsForVPS = programsForVPS
 	p.restartAgent, p.registerUpdater, p.removeUpdater = restartAgent, registerUpdater, removeUpdater
 	// With administrator rights it copies itself to Program Files, also after a long download. Until then others must not change
 	// it. In Program Files they cannot do that anyway, and there the updater has to replace it.

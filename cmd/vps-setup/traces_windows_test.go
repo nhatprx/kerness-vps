@@ -63,7 +63,14 @@ func answerFrom(file string, r request) string {
 		s.Feature = "EnablePending"
 	case "resume":
 		s.Task = true
-	case "ready", "start":
+	case "ready", "start", "eject", "awake":
+	case "join":
+		result = ""
+	case "create":
+		s.Machines = append(s.Machines, fakeMachine{ID: "id-" + r.Name, Name: r.Name, State: "Off", Path: filepath.Join(r.Folder, r.Name)})
+		if err := os.WriteFile(filepath.Join(r.Folder, "disk.vhdx"), []byte("x"), 0o600); err != nil {
+			return `{"error":"no disk"}`
+		}
 	case "shared":
 		result = false
 	case "exists":
@@ -154,6 +161,8 @@ func installerIn(t *testing.T, dir string) installer {
 		openProgram: func(string) error { return errors.New("not expected") },
 		openConnect: openConnect, follow: follow,
 		restart: func() error { return errors.New("not expected") },
+
+		programsForVPS: func() (map[string][]byte, error) { return map[string][]byte{"install.sh": []byte("x")}, nil },
 
 		agentProgram:    func(string) (string, error) { return "", errors.New("not expected") },
 		restartAgent:    func(context.Context) error { return errors.New("not expected") },

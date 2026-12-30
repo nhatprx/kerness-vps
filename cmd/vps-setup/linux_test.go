@@ -5,7 +5,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,20 +48,6 @@ type pretend struct {
 }
 
 var errCut = errors.New("the power is gone")
-
-// image is a disk of 1 MB in the format of Ubuntu's downloads, with one word on it.
-func image() []byte {
-	const cluster = 1 << 16
-	raw := make([]byte, 4*cluster)
-	for at, value := range map[int]uint32{0: 0x514649fb, 4: 2, 20: 16, 36: 1} {
-		binary.BigEndian.PutUint32(raw[at:], value)
-	}
-	for at, value := range map[int]uint64{24: 1 << 20, 40: cluster, cluster: 2 * cluster, 2 * cluster: 3 * cluster} {
-		binary.BigEndian.PutUint64(raw[at:], value)
-	}
-	copy(raw[3*cluster:], "Ubuntu")
-	return raw
-}
 
 const fakeConnect = `#!/bin/sh
 echo "$@" >>"$HOME/did"

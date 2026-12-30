@@ -103,7 +103,7 @@ func (in installer) create(ctx context.Context, p plan, f facts, d drive, image 
 		return err
 	}
 	step.Detail("Making the virtual machine")
-	programs, err := programsForVPS()
+	programs, err := in.pc.programsForVPS()
 	if err != nil {
 		return err
 	}

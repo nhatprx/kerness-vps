@@ -1,0 +1,365 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"vps-control/internal/terminal"
+	"vps-control/internal/tunnel"
+)
+
+// ubuntu answers in place of the internet, with a small image and its right checksum.
+func ubuntu(t *testing.T) {
+	before, disk := http.DefaultClient, image()
+	t.Cleanup(func() { http.DefaultClient = before })
+	http.DefaultClient = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if !strings.HasPrefix(r.URL.Host, "cloud-images.") {
+			return nil, errors.New("nobody answers")
+		}
+		content := disk
+		if strings.HasSuffix(r.URL.Path, "SHA256SUMS") {
+			content = fmt.Appendf(nil, "%x *ubuntu-26.04-server-cloudimg-amd64.img\n", sha256.Sum256(disk))
+		}
+		return &http.Response{StatusCode: http.StatusOK, ContentLength: int64(len(content)), Body: io.NopCloser(bytes.NewReader(content)), Request: r}, nil
+	})}
+}
+
+// newWorldWithVPS has the main VPS on the drive of Windows, with all that belongs to it. The only drive with room for another
+// one is V. mainStays looks whether anything of the main one is different, apart from the key that VPS Connect uses.
+func newWorldWithVPS(t *testing.T) (w *world, mainStays func(when string)) {
+	t.Helper()
+	quick(t)
+	ubuntu(t)
+	w, _ = newWorldToInstall(t)
+	w.own(w.dir)
+	w.state.Feature, w.state.HasSwitch, w.service, w.updater = "Enabled", true, "running", "stopped"
+	folder := filepath.Join(w.dir, usualName)
+	w.put(filepath.Join(folder, "disk.vhdx"), w.computerFile())
+	w.state.Machines = []fakeMachine{{ID: "main", Name: usualName, State: "Running", Path: filepath.Join(folder, usualName)}}
+	w.save()
+	me := w.person(mySID)
+	t.Setenv("AppData", filepath.Dir(me.roaming))
+	agentFile, device := filepath.Join(w.agentDir(), agentKey), filepath.Join(me.roaming, firstKey)
+	write(t, agentFile, keyOf("main"))
+	write(t, device, ownKeyOf("me", "main"))
+	w.put(filepath.Join(me.roaming, "vps-connect.exe"))
+	if err := w.register(); err != nil {
+		t.Fatal(err)
+	}
+	w.pc.follow = func(string, time.Duration, *terminal.Step) (netip.Addr, error) {
+		return netip.MustParseAddr("192.0.2.8"), nil
+	}
+	w.pc.openConnect = func(_ context.Context, key, name string, _ *terminal.Step) error { // as cmd/vps-connect does it
+		for _, k := range me.keysOf(append(w.clientsOf(vps{Folder: "web"}), w.clientsOf(vps{Folder: usualName, IsMain: true})...)) {
+			if string(k.key) == key {
+				name = k.name
+			}
+		}
+		write(t, filepath.Join(me.roaming, name), key)
+		write(t, filepath.Join(me.roaming, currentKey), name+"\n")
+		return nil
+	}
+	return w, func(when string) {
+		t.Helper()
+		s := w.saved()
+		if !slices.ContainsFunc(s.Machines, func(m fakeMachine) bool { return m.ID == "main" }) || !s.HasSwitch || w.service != "running" || w.updater != "stopped" || !exists(filepath.Join(folder, "disk.vhdx")) {
+			t.Errorf("%s: a part of the main VPS is gone: %+v, agent %q, updater %q", when, s, w.service, w.updater)
+		}
+		for file, want := range map[string]string{agentFile: keyOf("main"), device: ownKeyOf("me", "main"), w.computerFile(): "x"} {
+			if got, _ := os.ReadFile(file); string(got) != want {
+				t.Errorf("%s: %s is %q", when, file, got)
+			}
+		}
+		if _, isThere := w.recordedKey(usualName); !isThere {
+			t.Errorf("%s: nobody knows the key of the main VPS", when)
+		}
+	}
+}
+
+var webAnswers = []exchange{{"Password of the dashboard", "long enough\nlong enough\n"}, {"Password of root", "\n"}, {"Press Enter to install", "\n"}}
+
+// nothingOfWeb looks for what a deletion of web has to take.
+func (w *world) nothingOfWeb(when string) {
+	w.t.Helper()
+	names, _ := os.ReadDir(w.dir)
+	for _, entry := range names {
+		if strings.Contains(entry.Name(), "web") || strings.HasPrefix(entry.Name(), "seed-") || entry.Name() == "plan.json" {
+			w.t.Errorf("%s: %s is still there", when, entry.Name())
+		}
+	}
+	if _, isThere := w.recordedKey("web"); isThere || exists(w.drive("V")) || exists(filepath.Join(w.person(mySID).roaming, "web.conf")) || w.unfinished() != "" || len(w.saved().Machines) != 1 {
+		w.t.Errorf("%s: something of web is left: %q, %+v", when, w.unfinished(), w.saved().Machines)
+	}
+}
+
+// The whole way of a second VPS, on another drive than the first one.
+func TestSecondVPS(t *testing.T) {
+	w, mainStays := newWorldWithVPS(t)
+	code, err, shown := w.run("add web", webAnswers...)
+	if code != exitDone || err != nil || !strings.Contains(shown, "The VPS web is ready") || strings.Contains(shown, "Name your server") {
+		t.Fatalf("%d, %v\n%s", code, err, shown)
+	}
+	mainStays("after add")
+	asked, _ := os.ReadFile(os.Getenv(fakeRequests))
+	if !strings.Contains(string(asked), `"action":"create","name":"web"`) || strings.Contains(string(asked), usualMAC) || strings.Contains(string(asked), `"awake"`) {
+		t.Errorf("Windows was asked for\n%s", asked)
+	}
+	list, err := w.list(t.Context())
+	if err != nil || len(list) != 2 || list[1].Name != "web" || list[1].IsMain || list[1].Folder != w.drive("V", "web") || !isPrivateNow(t, w.drive("V")) {
+		t.Errorf("%+v, %v", list, err)
+	}
+	if w.unfinished() != "" || exists(w.key(plan{Name: "web"}, "")) || exists(w.planFile()) {
+		t.Error("its keys are still there, or its plan")
+	}
+	me := w.person(mySID)
+	device, web := filepath.Join(me.roaming, firstKey), filepath.Join(me.roaming, "web.conf")
+	uses := func(name, want string) {
+		t.Helper()
+		file, isInUse, err := w.keyOf(t.Context(), name)
+		if raw, _ := os.ReadFile(filepath.Join(me.roaming, currentKey)); err != nil || file != want || !isInUse || string(raw) != filepath.Base(want)+"\n" {
+			t.Errorf("%s: %s, %v, %v, in use %q", name, file, isInUse, err, raw)
+		}
+	}
+	uses("web", web)
+	for name, file := range map[string]string{usualName: device, "web": web} { // there and back
+		if code, err, shown := w.run("open " + name); code != exitDone || err != nil {
+			t.Errorf("open %s: %d, %v\n%s", name, code, err, shown)
+		}
+		uses(name, file)
+		mainStays("after open " + name)
+	}
+	if _, err, _ := w.run("open shop"); err == nil || !strings.Contains(err.Error(), "There is no VPS called shop") {
+		t.Error(err)
+	}
+	if _, err, _ := w.run("add web"); err == nil || !strings.Contains(err.Error(), "There is a VPS called web already") {
+		t.Error(err)
+	}
+	if code, err, shown := w.run("open web"); code != exitDone || err != nil {
+		t.Fatalf("%d, %v\n%s", code, err, shown)
+	}
+	code, err, shown = w.delete("web")
+	if code != exitDone || err != nil || strings.Contains(shown, "another computer") || strings.Contains(shown, "last VPS") {
+		t.Errorf("%d, %v\n%s", code, err, shown)
+	}
+	w.letGo()
+	mainStays("after delete")
+	w.nothingOfWeb("after delete")
+	uses(usualName, device)
+	if !exists(filepath.Join(me.roaming, "vps-connect.exe")) {
+		t.Error("VPS Connect is gone")
+	}
+}
+
+// Whatever stops a second VPS, it can go on or go, and the main one does not notice.
+func TestSecondVPSCutOff(t *testing.T) {
+	stop := errors.New("the power is gone")
+	for _, tc := range []struct {
+		name  string
+		until func(w *world) (goesOn func())
+	}{
+		{"right at the beginning", func(w *world) func() {
+			if err := w.markUnfinished("web"); err != nil {
+				w.t.Fatal(err)
+			}
+			return func() {}
+		}},
+		{"in the download", func(w *world) func() {
+			works := http.DefaultClient
+			noUbuntu(w.t)
+			return func() { http.DefaultClient = works }
+		}},
+		{"while the machine was made", func(w *world) func() {
+			w.pc.programsForVPS = func() (map[string][]byte, error) { return nil, stop }
+			return func() {
+				w.pc.programsForVPS = func() (map[string][]byte, error) { return nil, nil }
+				w.put(filepath.Join(w.dir, "seed-1", "tunnel.json"))
+			}
+		}},
+		{"inside the VPS", func(w *world) func() {
+			works := w.pc.follow
+			w.pc.follow = func(string, time.Duration, *terminal.Step) (netip.Addr, error) { return netip.Addr{}, stop }
+			return func() { w.pc.follow = works }
+		}},
+		{"at VPS Connect", func(w *world) func() {
+			works := w.pc.openConnect
+			w.pc.openConnect = func(context.Context, string, string, *terminal.Step) error { return stop }
+			return func() { w.pc.openConnect = works }
+		}},
+	} {
+		for _, then := range []string{"goes on", "is removed", "everything goes"} {
+			t.Run(tc.name+", "+then, func(t *testing.T) {
+				w, mainStays := newWorldWithVPS(t)
+				goesOn := tc.until(w)
+				if w.unfinished() == "" {
+					if code, _, shown := w.run("add web", webAnswers...); code != exitFailed {
+						t.Fatalf("%d\n%s", code, shown)
+					}
+				}
+				goesOn()
+				if w.unfinished() != "web" || !strings.Contains(w.status()[0].Text, "the installation of web did not get to its end") {
+					t.Fatalf("%q, %+v", w.unfinished(), w.status())
+				}
+				mainStays("cut off")
+				// An update of the programs is for the main one, which is complete. Here it gets as far as the agent.
+				if _, err, _ := w.run("programs"); err == nil || !strings.Contains(err.Error(), "not expected") {
+					t.Errorf("no update meanwhile: %v", err)
+				}
+				switch then {
+				case "goes on":
+					answers := []exchange{{"The installation of web", "1\n"}}
+					if tc.name == "right at the beginning" { // there is no plan yet
+						_, err, shown := w.run("add", answers...)
+						if wantError(t, err, "no installation to go on with"); w.unfinished() != "" {
+							t.Errorf("it asks again and again\n%s", shown)
+						}
+						return
+					}
+					if code, err, shown := w.run("add", answers...); code != exitDone || err != nil || strings.Contains(shown, "Password") || w.unfinished() != "" {
+						t.Fatalf("%d, %v\n%s", code, err, shown)
+					}
+					mainStays("after it went on")
+					if file, isInUse, err := w.keyOf(t.Context(), "web"); filepath.Base(file) != "web.conf" || !isInUse || err != nil {
+						t.Error(file, isInUse, err)
+					}
+				case "is removed":
+					if code, err, shown := w.run("add", exchange{"The installation of web", "2\n"}, exchange{agree, "delete\n"}); code != exitDone || err != nil {
+						t.Fatalf("%d, %v\n%s", code, err, shown)
+					}
+					w.nothingOfWeb("after the removal")
+					mainStays("after the removal")
+				default:
+					code, err, shown := w.uninstall("--yes")
+					w.letGo()
+					if code != exitGone || err != nil || exists(w.dir) || exists(w.drive("V")) || len(w.saved().Machines) > 0 || w.service != "" {
+						t.Errorf("%d, %v\n%s", code, err, shown)
+					}
+				}
+			})
+		}
+	}
+}
+
+// uninstall takes all of them, and delete offers it with the last one.
+func TestUninstallSeveral(t *testing.T) {
+	for _, one := range []bool{false, true} {
+		w, _ := newWorldWithVPS(t)
+		if code, err, shown := w.run("add web", webAnswers...); code != exitDone || err != nil {
+			t.Fatalf("%d, %v\n%s", code, err, shown)
+		}
+		var code int
+		var err error
+		var shown string
+		if one {
+			if code, err, shown = w.delete(usualName); code != exitDone || err != nil || strings.Contains(shown, "last VPS") {
+				t.Fatalf("%d, %v\n%s", code, err, shown)
+			}
+			if file, isInUse, err := w.keyOf(t.Context(), "web"); !isInUse || err != nil || w.service != "" || exists(filepath.Join(w.person(mySID).roaming, firstKey)) {
+				t.Errorf("web does not go on alone: %s, %v, agent %q", file, err, w.service)
+			}
+			_, err, _ = w.run("update")
+			wantError(t, err, "The main VPS is not on this PC")
+			_, err, _ = w.run("add shop")
+			wantError(t, err, "Make it with add alone")
+			code, err, shown = w.delete("web", exchange{"last VPS", "2\n"}, exchange{"Hyper-V", "1\n"})
+		} else {
+			code, err, shown = w.uninstall("--yes")
+		}
+		w.letGo()
+		if has, _ := w.pc.machine.has(appsKey); has || code != exitGone || err != nil || exists(w.dir) || exists(w.drive("V")) || exists(w.person(mySID).roaming) || len(w.saved().Machines) > 0 {
+			t.Errorf("one by one %v: %d, %v\n%s", one, code, err, shown)
+		}
+	}
+}
+
+// The folder at the top of a drive can be from somebody else, who would then see the disk and the keys.
+func TestSecondVPSInAFolderOfSomebodyElse(t *testing.T) {
+	w, mainStays := newWorldWithVPS(t)
+	his := w.drive("V", "his.txt")
+	w.put(his)
+	_, err, _ := w.run("add web", webAnswers...)
+	wantError(t, err, "did not make the folder")
+	if exists(w.drive("V", "web")) || !exists(his) {
+		t.Error("it used the folder")
+	}
+	mainStays("after that")
+	if code, err, shown := w.delete("web"); code != exitDone || err != nil || !exists(his) || w.unfinished() != "" {
+		t.Errorf("%d, %v\n%s", code, err, shown)
+	}
+}
+
+// A machine that somebody else has made can have the name already.
+func TestSecondVPSWithATakenName(t *testing.T) {
+	w, mainStays := newWorldWithVPS(t)
+	w.state = w.saved()
+	w.state.Machines = append(w.state.Machines, fakeMachine{ID: "his", Name: "web", State: "Off", Path: `D:\Machines\web`})
+	w.save()
+	_, err, _ := w.run("add web")
+	wantError(t, err, "Hyper-V has a virtual machine called web already")
+	if len(w.saved().Machines) != 2 || w.unfinished() != "" {
+		t.Errorf("%+v, %q", w.saved().Machines, w.unfinished())
+	}
+	mainStays("after that")
+}
+
+func TestMachineOfASecondVPS(t *testing.T) {
+	in := installer{dir: `C:\ProgramData\VPS Control`}
+	f := facts{Memory: 32 * gigabyte, Threads: 20}
+	r := in.machine(plan{Name: "web"}, f, drive{Free: 500 * gigabyte}, "ubuntu.vhd")
+	if r.MAC != "" || r.Pipe != `\\.\pipe\vps-setup-web` || r.Name != "web" || r.CPU != 2 || r.StartupGB != 4 || r.MaxGB != 4 || r.DiskGB != 40 {
+		t.Errorf("%+v", r)
+	}
+	small := []drive{{Letter: "C", IsSystem: true, Free: 55 * gigabyte, Size: 99 * gigabyte}}
+	in.screen = screen(t, "")
+	if _, err := in.chooseDrive(small, plan{Name: "web"}); err != nil {
+		t.Error(err)
+	}
+	if _, err := in.chooseDrive(small, plan{Name: usualName}); err == nil {
+		t.Error("the main one needs more")
+	}
+}
+
+func TestRecordOfTheKey(t *testing.T) {
+	w, _ := newWorldWithVPS(t) // register wrote it down, because an older version did not
+	want, _ := tunnel.ParseClient(keyOf("main"))
+	if got, isThere := w.recordedKey(usualName); !isThere || got.ServerKey != want.ServerKey {
+		t.Error("the main one")
+	}
+	// The agent can still be for the VPS before the one that is only half there.
+	w.put(w.key(plan{Name: usualName}, windowsKey))
+	if err := errors.Join(w.pc.machine.deleteValue(appsKey, keyValue+usualName), w.register()); err != nil {
+		t.Fatal(err)
+	}
+	if _, isThere := w.recordedKey(usualName); isThere {
+		t.Error("it is from the agent of another VPS")
+	}
+}
+
+// Port 8787 answers all the time, also with the VPS from before.
+func TestIsUsing(t *testing.T) {
+	folder := t.TempDir()
+	key := []byte(keyOf("web"))
+	if isUsing(folder, key) || isUsing(filepath.Join(folder, "missing"), key) {
+		t.Error("there is no key")
+	}
+	write(t, filepath.Join(folder, firstKey), keyOf("main"))
+	write(t, filepath.Join(folder, "web.conf"), string(key))
+	if isUsing(folder, key) || !isUsing(folder, []byte(keyOf("main"))) {
+		t.Error("without the file current, it is device.conf")
+	}
+	write(t, filepath.Join(folder, currentKey), "web.conf\n")
+	if !isUsing(folder, key) || isUsing(folder, []byte(keyOf("main"))) {
+		t.Error("it is web.conf now")
+	}
+}

@@ -637,7 +637,7 @@ is "The start of the first VPS" "$(boot)" "$before"
 allowed || fail "The firewall keeps other devices away from the first VPS"
 same "$work/with-one"
 
-type_more | name=shop killAt "Install the software in the VPS" sleep 30
+type_more | name=shop killAt "Install the software" sleep 30
 sudo test -e "$data/shop/disk.raw" && sudo test -e "$data/vps/disk.raw" || fail "There are not two VPSs, so the end shows less than it should"
 is "The start of the first VPS" "$(boot)" "$before"
 

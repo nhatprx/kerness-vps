@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -23,6 +22,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"vps-control/internal/agent"
+	"vps-control/internal/hostupdate"
 	"vps-control/internal/release"
 	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
@@ -191,8 +191,14 @@ func (in installer) finish(ctx context.Context, p plan, steps *terminal.Steps) e
 		if err := in.register(); err != nil {
 			step.Warn(notRegistered + err.Error())
 		}
+		err := in.runAgent(p, agentClient.String(), step)
+		if err == nil {
+			if e := in.addUpdater(); e != nil {
+				step.Warn("The dashboard cannot update the programs on this PC. To do it here, use the command update: " + e.Error())
+			}
+		}
 		// One failing is no reason to leave out the other.
-		return errors.Join(in.runAgent(p, agentClient.String(), step), openConnect(ctx, windowsClient.String(), step))
+		return errors.Join(err, openConnect(ctx, windowsClient.String(), step))
 	})
 	if err != nil {
 		return fmt.Errorf("%w\n\nThe VPS itself is ready, and its keys are safe. Open this setup again to go on", err)
@@ -304,14 +310,14 @@ func follow(pipe string, wait time.Duration, step *terminal.Step) (netip.Addr, e
 	}
 }
 
-// runAgent runs the agent's own installer. Without a key it updates the agent that is there.
-func (in installer) runAgent(p plan, key string, step *terminal.Step) error {
+// runAgent runs the agent's own installer. Without a key it updates the agent that is there. more are options for it.
+func (in installer) runAgent(p plan, key string, step *terminal.Step, more ...string) error {
 	dir, err := os.MkdirTemp(in.dir, setup.AgentFolder)
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	program, err := unpack("vps-agent.exe", dir)
+	program, err := in.pc.agentProgram(dir)
 	if err != nil {
 		return err
 	}
@@ -320,26 +326,18 @@ func (in installer) runAgent(p plan, key string, step *terminal.Step) error {
 			return err
 		}
 	}
-	return quietly(exec.Command(program, "-no-wait", "-vm", p.Name), step)
+	return quietly(exec.Command(program, append([]string{"-no-wait", "-vm", p.Name}, more...)...), step)
 }
 
 // quietly runs one of our own programs without its window: what it does is the detail of the step.
 func quietly(cmd *exec.Cmd, step *terminal.Step) error {
 	var problems bytes.Buffer
-	cmd.Stderr = &problems
-	progress, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
+	cmd.Stdout, cmd.Stderr = &details{step: step}, &problems
+	cmd.WaitDelay = endsWithin // what it leaves running can hold its output
+	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) { // only without another error
+		err = nil
 	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	for lines := bufio.NewScanner(progress); lines.Scan(); {
-		if text := strings.TrimSpace(lines.Text()); text != "" {
-			step.Detail(text)
-		}
-	}
-	err = cmd.Wait()
 	text := strings.TrimSpace(problems.String())
 	switch {
 	case err != nil && text != "":
@@ -350,6 +348,26 @@ func quietly(cmd *exec.Cmd, step *terminal.Step) error {
 		step.Warn(text)
 	}
 	return nil
+}
+
+// details shows each line as the detail of a step.
+type details struct {
+	step *terminal.Step
+	rest []byte
+}
+
+func (d *details) Write(more []byte) (int, error) {
+	d.rest = append(d.rest, more...)
+	for {
+		line, rest, isWhole := bytes.Cut(d.rest, []byte("\n"))
+		if !isWhole {
+			return len(more), nil
+		}
+		if text := strings.TrimSpace(string(line)); text != "" {
+			d.step.Detail(text)
+		}
+		d.rest = rest
+	}
 }
 
 // openConnect installs vps-connect for the user at the screen. Going through Explorer sheds the administrator rights.
@@ -414,11 +432,10 @@ func (in installer) register() error {
 	folder := in.programDir()
 	program := filepath.Join(folder, setupFile)
 	if !strings.EqualFold(in.pc.self, program) {
-		raw, err := os.ReadFile(in.pc.self)
-		if err != nil {
+		if err := os.MkdirAll(folder, 0o755); err != nil {
 			return err
 		}
-		if err := errors.Join(os.MkdirAll(folder, 0o755), os.WriteFile(program, raw, 0o755)); err != nil {
+		if err := hostupdate.Replace(in.pc.self, program); err != nil { // the updater can run there right now
 			return err
 		}
 	}
@@ -449,7 +466,19 @@ func (in installer) update(ctx context.Context) error {
 	case !facts.HyperV || !isThere:
 		return errors.New("There is no VPS on this PC, so there is nothing to update. The command add makes one")
 	}
-	if err := in.replacePrograms(p, func(step *terminal.Step) error { return openConnect(ctx, "", step) }); err != nil {
+	if err := in.canReplace(p); err != nil {
+		return err
+	}
+	done, err := in.takeOver()
+	if err != nil {
+		return err
+	}
+	defer done()
+	err = in.replacePrograms(func(step *terminal.Step) error {
+		// One failing is no reason to leave out the others. The agent for example fails while the VPS is off.
+		return errors.Join(in.runAgent(p, "", step), in.register(), in.addUpdater(), openConnect(ctx, "", step))
+	})
+	if err != nil {
 		return err
 	}
 	in.screen.Success("Everything is up to date", terminal.Row{Name: "Dashboard", Text: "http://" + tunnel.LocalHost},
@@ -457,29 +486,42 @@ func (in installer) update(ctx context.Context) error {
 	return nil
 }
 
-// installPrograms leaves VPS Connect out: it is in the folder of a person, who may not be the one that runs this.
+// installPrograms is what the updater runs, out of the version that it has downloaded. It leaves VPS Connect out, which is in
+// the folder of a person and updates itself. When it fails, the updater puts everything back, so it stops at once then.
 func (in installer) installPrograms(context.Context) error {
-	return in.replacePrograms(plan{Name: usualName}, func(*terminal.Step) error { return nil })
+	p := plan{Name: usualName}
+	if err := in.canReplace(p); err != nil {
+		return err
+	}
+	return in.replacePrograms(func(step *terminal.Step) error {
+		// The agent first. It is certain that it works when it has reached the VPS.
+		if err := in.runAgent(p, "", step, "-update"); err != nil {
+			return err
+		}
+		if err := in.register(); err != nil {
+			return err
+		}
+		return in.addUpdater()
+	})
 }
 
-// replacePrograms is for an installation that got to its end. more is what comes after the programs for all people.
-func (in installer) replacePrograms(p plan, more func(*terminal.Step) error) error {
+// canReplace is for an installation that got to its end.
+func (in installer) canReplace(p plan) error {
 	if in.isUnfinished() {
 		return errors.New("The installation did not get to its end. The command add goes on with it")
 	}
 	if _, err := os.Stat(filepath.Join(in.agentDir(), agentKey)); errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("There is a virtual machine called %s already, but this PC has no key for it. To start over, delete it in PowerShell:\n%s", p.Name, in.removeCommand())
 	}
+	return nil
+}
+
+func (in installer) replacePrograms(replace func(*terminal.Step) error) error {
 	if err := in.prepare(); err != nil {
 		return err
 	}
 	const updating = "Update the programs on this PC"
 	steps := in.screen.Steps(updating)
 	defer steps.End()
-	return steps.Run(updating, func(step *terminal.Step) error {
-		if err := in.register(); err != nil {
-			step.Warn(notRegistered + err.Error())
-		}
-		return errors.Join(in.runAgent(p, "", step), more(step))
-	})
+	return steps.Run(updating, replace)
 }

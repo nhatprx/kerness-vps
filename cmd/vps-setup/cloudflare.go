@@ -90,14 +90,9 @@ func (u *undo) forget() {
 
 // leaveCloudflare asks all of these VPSs. rows are for the last box, and an error means that nothing shall be deleted.
 func (a *app) leaveCloudflare(ctx context.Context, isQuiet bool, vpss ...vps) (rows []terminal.Row, err error) {
-	var gone []string
 	defer func() {
-		if err == nil {
-			return
-		}
-		a.undo.run()
-		if len(gone) > 0 {
-			a.screen.Warn("At Cloudflare, the domains and the tunnel of " + strings.Join(gone, " and ") + " are gone already")
+		if err != nil {
+			a.undo.run()
 		}
 	}()
 	for _, v := range vpss {
@@ -112,11 +107,9 @@ func (a *app) leaveCloudflare(ctx context.Context, isQuiet bool, vpss ...vps) (r
 		left, err := a.askToLeave(ctx, v)
 		switch {
 		case err == nil && left == "":
-			gone = append(gone, v.Name)
 			rows = append(rows, terminal.Row{Name: "Cloudflare", Text: "The domains, the tunnel and the connection of " + v.Name + " are gone there."})
 			continue
 		case err == nil:
-			gone = append(gone, v.Name)
 			rows = append(rows, terminal.Row{Name: "Cloudflare", Text: "This is left of " + v.Name + ". " + left})
 			continue
 		case errors.Is(err, errSkipped), errors.Is(err, errNoKey):
@@ -185,6 +178,10 @@ func (a *app) askToLeave(ctx context.Context, v vps) (left string, err error) {
 	steps = a.screen.Steps(leaving)
 	defer steps.End()
 	err = steps.Run(leaving, func(*terminal.Step) (err error) { left, err = d.leaveCloudflare(ctx); return err })
+	if err == nil {
+		// Nobody can put this back, but whoever stops now has to hear it. After Ctrl+C, undo is the last thing that runs.
+		a.undo.add(func() { a.screen.Warn("At Cloudflare, the domains and the tunnel of " + v.Name + " are gone already") })
+	}
 	return left, err
 }
 

@@ -21,6 +21,7 @@ import (
 
 	"vps-control/internal/agent"
 	"vps-control/internal/elevate"
+	"vps-control/internal/hostupdate"
 	"vps-control/internal/release"
 	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
@@ -32,6 +33,7 @@ type options struct {
 	vm                string
 	cpu, memoryGB     int // 0 leaves the choice to chooseSettings
 	uninstall, noWait bool
+	update            bool // by the updater, see cmd/vps-setup
 }
 
 func readOptions(args []string) (options, error) {
@@ -42,6 +44,7 @@ func readOptions(args []string) (options, error) {
 	flags.IntVar(&o.memoryGB, "max-memory", 0, "most GB of memory that the dashboard may set")
 	flags.BoolVar(&o.uninstall, "uninstall", false, "remove the agent from this PC")
 	flags.BoolVar(&o.noWait, "no-wait", false, "close at the end, for the installer")
+	flags.BoolVar(&o.update, "update", false, "only replace the program, and leave the limits and the network of the VPS as they are")
 	if err := flags.Parse(args); err != nil {
 		return o, err // it has said why
 	}
@@ -120,7 +123,11 @@ func install(screen *terminal.Screen, o options) error {
 	}
 
 	const installing, connecting, joining = "Install VPS Agent", "Connect to the VPS", "Bring the VPS into your home network"
-	steps := screen.Steps(installing, connecting, joining)
+	names := []string{installing, connecting, joining}
+	if o.update {
+		names = names[:2]
+	}
+	steps := screen.Steps(names...)
 	defer steps.End()
 	manager, err := mgr.Connect()
 	if err != nil {
@@ -140,6 +147,9 @@ func install(screen *terminal.Screen, o options) error {
 	logPath := filepath.Join(dir, logFile)
 	if err := steps.Run(connecting, func(*terminal.Step) error { return waitForConnection(logPath) }); err != nil {
 		return err
+	}
+	if o.update {
+		return nil
 	}
 	vm, err := hyperV(dir, settings.VMName)
 	if err != nil {
@@ -183,8 +193,13 @@ func replaceService(manager *mgr.Mgr, dir, self string, key []byte, o options) (
 	if err := os.MkdirAll(dir, 0o755); err != nil { // Program Files: only administrators can write here
 		return fail(err)
 	}
+	removeLeftovers(dir)
 	// Before the old service stops, because this is where a wrong option shows.
-	settings, err = newSettings(dir, o)
+	if o.update {
+		settings, err = savedSettings(dir)
+	} else {
+		settings, err = newSettings(dir, o)
+	}
 	if err != nil {
 		return fail(err)
 	}
@@ -199,20 +214,18 @@ func replaceService(manager *mgr.Mgr, dir, self string, key []byte, o options) (
 	if err := stopService(manager); err != nil {
 		return fail(err)
 	}
-	program, err := os.ReadFile(self)
-	if err != nil {
-		return fail(err)
-	}
 	exe := filepath.Join(dir, "vps-agent.exe")
-	if err := errors.Join(os.WriteFile(exe, program, 0o755), os.WriteFile(filepath.Join(dir, scriptFile), agent.Script, 0o644)); err != nil {
+	if err := errors.Join(hostupdate.Replace(self, exe), replaceWith(filepath.Join(dir, scriptFile), agent.Script)); err != nil {
 		return fail(err)
 	}
-	raw, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return fail(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, settingsFile), raw, 0o644); err != nil {
-		return fail(err)
+	if !o.update {
+		raw, err := json.MarshalIndent(settings, "", "  ")
+		if err != nil {
+			return fail(err)
+		}
+		if err := replaceWith(filepath.Join(dir, settingsFile), raw); err != nil {
+			return fail(err)
+		}
 	}
 
 	service, err = registerService(manager, exe)
@@ -249,6 +262,30 @@ func replaceService(manager *mgr.Mgr, dir, self string, key []byte, o options) (
 	return settings, service, nil
 }
 
+const temporary = "new-" // the beginning of what is in dir only for a moment
+
+// removeLeftovers is for what a power cut left there.
+func removeLeftovers(dir string) {
+	old, _ := filepath.Glob(filepath.Join(dir, temporary+"*"))
+	for _, path := range old {
+		_ = os.RemoveAll(path)
+	}
+}
+
+// replaceWith is hostupdate.Replace for something that is not in a file yet. A power cut leaves the old or the new one.
+func replaceWith(path string, content []byte) error {
+	file, err := os.CreateTemp(filepath.Dir(path), temporary)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, err = file.Write(content)
+	if err := errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	return hostupdate.Replace(file.Name(), path)
+}
+
 // learnedAddresses are where the VPS has been since the installation. The key file only has its first address, so an update
 // must not lose them. A new key file has the address of today.
 func learnedAddresses(keyPath string, key []byte) []byte {
@@ -283,7 +320,7 @@ func joinHomeNetwork(vm agent.HyperV, manager *mgr.Mgr, service *mgr.Service, lo
 
 // newSettings asks Hyper-V with a script of its own, because the old service still uses the installed one.
 func newSettings(dir string, o options) (agent.Settings, error) {
-	work, err := os.MkdirTemp(dir, "new-")
+	work, err := os.MkdirTemp(dir, temporary)
 	if err != nil {
 		return agent.Settings{}, err
 	}
@@ -301,12 +338,18 @@ func newSettings(dir string, o options) (agent.Settings, error) {
 	return chooseSettings(work, o)
 }
 
+func savedSettings(dir string) (s agent.Settings, err error) {
+	raw, err := os.ReadFile(filepath.Join(dir, settingsFile))
+	if err == nil {
+		err = json.Unmarshal(raw, &s)
+	}
+	return s, err
+}
+
 func chooseSettings(dir string, o options) (agent.Settings, error) {
-	var s agent.Settings
-	if raw, err := os.ReadFile(filepath.Join(dir, settingsFile)); err == nil {
-		if err := json.Unmarshal(raw, &s); err != nil {
-			return s, err
-		}
+	s, err := savedSettings(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return s, err
 	}
 	ctx := context.Background()
 	if o.vm != "" {

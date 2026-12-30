@@ -50,6 +50,9 @@ func TestOptions(t *testing.T) {
 	if got, err := readOptions(strings.Fields("-no-wait -uninstall")); err != nil || !got.uninstall {
 		t.Errorf("%+v, %v", got, err)
 	}
+	if got, err := readOptions(strings.Fields("-no-wait -vm vps -update")); err != nil || got != (options{vm: "vps", noWait: true, update: true}) { // from cmd/vps-setup
+		t.Errorf("%+v, %v", got, err)
+	}
 	for _, args := range []string{"uninstall", "-max-cpu many", "-vm vps extra"} {
 		if _, err := readOptions(strings.Fields(args)); err == nil {
 			t.Errorf("%s: no error", args)

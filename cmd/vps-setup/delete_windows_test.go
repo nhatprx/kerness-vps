@@ -223,7 +223,7 @@ func TestDeleteAgain(t *testing.T) {
 		} else {
 			more = []exchange{{"last VPS", "1\n"}}
 		}
-		w.service, w.state.HasSwitch = "running", true
+		w.service, w.updater, w.state.HasSwitch = "running", "stopped", true
 		w.put(filepath.Join(w.person(mySID).roaming, "device.conf"))
 		w.save()
 		works := w.pc.runOwn
@@ -239,7 +239,7 @@ func TestDeleteAgain(t *testing.T) {
 		}
 		w.pc.runOwn = works
 		code, err, shown := w.delete("vps", more...)
-		if code != exitDone || err != nil || w.service != "" || w.saved().HasSwitch || !strings.Contains(shown, "the service vps-agent, running") {
+		if code != exitDone || err != nil || w.service+w.updater != "" || w.saved().HasSwitch || !strings.Contains(shown, "the service vps-agent, running") {
 			t.Errorf("%d, %v, service %q\n%s", code, err, w.service, shown)
 		}
 		if hasOther != exists(w.drive("V", "vps-test", "disk.vhdx")) {
@@ -298,6 +298,42 @@ func TestDeleteOneOfTwins(t *testing.T) {
 		if code, err, shown = w.uninstall("--yes"); code != exitGone || err != nil || exists(key) {
 			t.Errorf("%d, %v\n%s", code, err, shown)
 		}
+	}
+}
+
+// The command with the name of the folder would delete the other one, so nobody may hear that he should run it.
+func TestAdviceForOneOfTwins(t *testing.T) {
+	quick(t)
+	w := newWorld(t)
+	w.machine("W", usualName)
+	w.state.Machines[0].Name = "old one"
+	w.machine("V", usualName)
+	w.state.Fails = "remove"
+	w.save()
+	code, err, _ := w.delete("old one") // its machine is still there, and has its own name
+	wantError(t, err, `Run delete "old one" again`)
+	if code != exitFailed || strings.Contains(err.Error(), "yourself") {
+		t.Errorf("%d, %v", code, err)
+	}
+
+	w.state.Fails = ""
+	w.save()
+	lock, err := os.Open(w.drive("W", usualName, "disk.vhdx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err, _ = w.delete("old one")
+	lock.Close()
+	wantError(t, err, "Delete the folder "+w.drive("W", usualName)+" yourself")
+	if code != exitFailed || strings.Contains(err.Error(), "Run ") || len(w.saved().Machines) != 1 || !exists(w.drive("V", usualName, "disk.vhdx")) {
+		t.Errorf("%d, %v", code, err)
+	}
+	// As it says. Then the other one is alone, and everything of it can go.
+	if err := os.RemoveAll(w.drive("W", usualName)); err != nil {
+		t.Fatal(err)
+	}
+	if code, err, shown := w.delete(usualName, exchange{"last VPS", "1\n"}); code != exitDone || err != nil || exists(w.drive("V", usualName)) {
+		t.Errorf("%d, %v\n%s", code, err, shown)
 	}
 }
 

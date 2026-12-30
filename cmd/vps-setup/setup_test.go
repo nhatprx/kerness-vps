@@ -26,6 +26,7 @@ import (
 // This program also stands for PowerShell and for the programs that setup runs, so that nothing here changes the computer.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
+		playProgram(os.Args[1:])
 		switch os.Args[1] {
 		case "-NoProfile":
 			fakePowerShell()

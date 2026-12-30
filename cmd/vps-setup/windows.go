@@ -175,6 +175,10 @@ func (in installer) run(ctx context.Context, resume bool) error {
 		_ = os.Remove(in.planFile())
 		return in.goOn(ctx, p)
 	}
+	if resume && !hasPlan && exists(in.key(p, windowsKey)) && !facts.HyperV { // so nobody knows whether the machine is there
+		screen.Say("Hyper-V is off", "Without it, the VPS cannot run. Setup turns it on again. After the restart it goes on where it stopped.")
+		return in.enableHyperV(ctx)
+	}
 	if resume && !hasPlan && exists(in.key(p, windowsKey)) { // the machine was deleted by hand, or a removal was cut off
 		screen.Say("The virtual machine of the last try is gone", "So the installation begins again. If you gave the machine another name in Hyper-V Manager, close this window and give it its old name back.")
 	} else if resume && !hasPlan { // somebody has removed it, and the task was still there
@@ -202,6 +206,11 @@ func (in installer) run(ctx context.Context, resume bool) error {
 			terminal.Row{Name: "Passwords", Text: passwords})
 		screen.Wait("Press Enter to install, or close this window to stop.")
 	}
+	done, err := in.takeOver()
+	if err != nil {
+		return err
+	}
+	defer done()
 	if err := in.begin(ctx, p, facts); err != nil {
 		return err
 	}
@@ -367,6 +376,11 @@ func (in installer) goOn(ctx context.Context, p plan) error {
 	if !exists(in.key(p, windowsKey)) {
 		return cmp.Or(in.markFinished(), errors.New("This PC has a VPS already, and cannot have several yet. To bring its programs up to date, use the command update"))
 	}
+	done, err := in.takeOver()
+	if err != nil {
+		return err
+	}
+	defer done()
 	if err := in.do(ctx, request{Action: "start", Name: p.Name}, nil); err != nil {
 		return err
 	}

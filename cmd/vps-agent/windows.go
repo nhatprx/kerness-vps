@@ -61,7 +61,7 @@ func runService([]string) (isService bool, err error) {
 	if err != nil {
 		return true, err
 	}
-	if f, err := os.OpenFile(filepath.Join(dir, logFile), os.O_APPEND|os.O_WRONLY, 0); err == nil {
+	if f, err := openLog(filepath.Join(dir, logFile)); err == nil {
 		log.SetOutput(f)
 	}
 	log.Printf("%s %s starts", product, cmp.Or(release.Version, "development"))
@@ -70,6 +70,15 @@ func runService([]string) (isService bool, err error) {
 		return true, err
 	}
 	return true, svc.Run(serviceName, service{a, key})
+}
+
+// openLog begins again when the file is long. It empties it, because the service may make no files in this folder.
+func openLog(path string) (*os.File, error) {
+	const longest = 1 << 20
+	if info, err := os.Stat(path); err == nil && info.Size() > longest {
+		_ = os.Truncate(path, 0)
+	}
+	return os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 }
 
 func ownDir() (string, error) {

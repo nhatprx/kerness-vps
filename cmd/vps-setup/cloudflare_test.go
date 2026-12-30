@@ -259,6 +259,29 @@ func TestStopAtTheSecondVPS(t *testing.T) {
 	}
 }
 
+// A real Ctrl+C does not wait for the question to end: another goroutine runs undo.stop, and then the program is gone.
+func TestCtrlCAtTheSecondVPS(t *testing.T) {
+	c := &reachable{computerOf: &computerOf{}, conn: connectionTo(t, &standIn{})}
+	s, shown := talk(t)
+	a := appOn(c, s)
+	asked := 0
+	a.askPassword = func() (string, error) {
+		if asked++; asked == 1 {
+			return rightPassword, nil
+		}
+		a.undo.stop()
+		if text := "the domains and the tunnel of one are gone already"; !strings.Contains(shown(), text) || !c.wentOn {
+			t.Errorf("this is all that somebody sees:\n%s", shown())
+		}
+		a.undo.lock.Unlock() // in reality the program has ended here
+		return "", terminal.ErrStopped
+	}
+	_, err := a.leaveCloudflare(t.Context(), false, vps{Name: "one", ID: "1"}, vps{Name: "two", ID: "2"})
+	if !errors.Is(err, terminal.ErrStopped) || strings.Count(shown(), "are gone already") != 1 {
+		t.Errorf("%v\n%s", err, shown())
+	}
+}
+
 // Each VPS has its own domains, and one that says stop leaves all of them there.
 func TestLeaveCloudflareWithSeveral(t *testing.T) {
 	c := &reachable{computerOf: &computerOf{}, problem: tunnel.ErrNoAnswer}

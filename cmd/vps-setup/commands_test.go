@@ -719,12 +719,14 @@ func TestAnUnfinishedInstallation(t *testing.T) {
 
 // Somebody reads what goes, and another window makes a VPS meanwhile. Nobody has agreed to lose that one.
 func TestAVPSSinceTheQuestion(t *testing.T) {
-	c := &computerOf{there: []string{"Task", "Apps"}}
-	s, _ := talk(t, exchange{agree, "delete\n"})
-	c.asked = func() { c.vpss = []vps{{Name: "web", ID: "2", Folder: "x"}} }
-	code, err := appOn(c, s).run(t.Context(), []string{"uninstall"})
-	if wantError(t, err, "Another window has made a VPS"); code != exitFailed || len(c.there) != 2 || c.isBusy {
-		t.Errorf("%d, %q", code, c.there)
+	for _, before := range [][]vps{nil, {{Name: usualName, ID: "1", Folder: "y", IsMain: true}}} {
+		c := &computerOf{there: []string{"Task", "Apps"}, vpss: before}
+		s, _ := talk(t, exchange{agree, "delete\n"}, exchange{"did not take back", "2\n"})
+		c.asked = func() { c.vpss = append(before, vps{Name: "web", ID: "2", Folder: "x"}) }
+		code, err := appOn(c, s).run(t.Context(), []string{"uninstall"})
+		if wantError(t, err, "Another window has made a VPS"); code != exitFailed || len(c.there) != 2 || c.isBusy {
+			t.Errorf("%d, %q", code, c.there)
+		}
 	}
 }
 

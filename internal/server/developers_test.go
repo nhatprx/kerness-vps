@@ -89,7 +89,9 @@ func TestADeveloperAndTheirProject(t *testing.T) {
 
 	// All routes about it, for its developer and for another one. What is not in the list belongs to the owner of the VPS.
 	own := []string{"PUT /api/projects/{project}", "POST /api/projects/{project}/state", "DELETE /api/projects/{project}",
-		"PUT /api/projects/{project}/public/{port}", "DELETE /api/projects/{project}/public/{port}", "GET /ws/projects/{project}/terminal"}
+		"PUT /api/projects/{project}/public/{port}", "DELETE /api/projects/{project}/public/{port}", "GET /ws/projects/{project}/terminal",
+		"GET /api/projects/{project}/app", "PUT /api/projects/{project}/app", "DELETE /api/projects/{project}/app", "POST /api/projects/{project}/app/deploy", "POST /api/projects/{project}/app/version",
+		"GET /api/projects/{project}/app/log", "GET /api/projects/{project}/app/output", "PUT /api/projects/{project}/app/databases/{database}", "DELETE /api/projects/{project}/app/databases/{database}"}
 	for _, r := range f.routes() {
 		if !strings.Contains(r.pattern, "{project}") {
 			continue

@@ -53,7 +53,7 @@ test('the forms fit on a phone', async ({ owner, vps }) => {
     await form.getByRole('button', { name: 'Close' }).click()
     await expect(form).toBeHidden()
   }
-  const forms = [['overview', 'Shut down'], ['projects', 'Create project'], ['sites', 'Add site'], ['people', 'Add person'],
+  const forms = [['projects', 'Create project'], ['sites', 'Add site'], ['people', 'Add person'],
     ['devices', 'Add device'], ['devices', 'VPS address'], ['devices', 'Auto-update IP'], ['cloudflare', 'Use your own OAuth client']] as const
   for (const [id, button] of forms) {
     await open(owner, id)

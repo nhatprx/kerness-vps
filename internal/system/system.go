@@ -17,13 +17,6 @@ type Verb string
 
 func (v Verb) Valid() bool { return v == "start" || v == "stop" || v == "restart" }
 
-type PowerAction string
-
-const (
-	Restart  PowerAction = "restart"
-	Shutdown PowerAction = "shutdown"
-)
-
 type Machine struct {
 	// ceiling is the memory that the VPS can grow to, or 0. What Windows hands over on demand is not missing
 	// memory, so usage is measured against the ceiling.
@@ -34,16 +27,6 @@ type Machine struct {
 }
 
 func New(ceiling func() uint64) *Machine { return &Machine{ceiling: ceiling} }
-
-// Power needs the sudoers rule installed by deploy/install.sh.
-func (*Machine) Power(ctx context.Context, action PowerAction) error {
-	verb, ok := map[PowerAction]string{Restart: "reboot", Shutdown: "poweroff"}[action]
-	if !ok {
-		return errors.New("This power action is not valid")
-	}
-	_, err := run(ctx, 30*time.Second, "sudo", "-n", "/usr/bin/systemctl", verb)
-	return err
-}
 
 // run executes a program directly, never through a shell, and returns its stdout.
 func run(ctx context.Context, timeout time.Duration, name string, args ...string) (string, error) {

@@ -280,7 +280,7 @@ fi
 rule=$(mktemp)
 trap 'rm -f "$rule"' EXIT
 cat >"$rule" <<RULE
-$user ALL=(root) NOPASSWD: /usr/bin/systemctl start *, /usr/bin/systemctl stop *, /usr/bin/systemctl restart *, /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff
+$user ALL=(root) NOPASSWD: /usr/bin/systemctl start *, /usr/bin/systemctl stop *, /usr/bin/systemctl restart *
 RULE
 visudo -cqf "$rule" >/dev/null
 cp "$rule" /etc/sudoers.d/vps-control.new # sudo ignores names with a dot

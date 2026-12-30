@@ -115,8 +115,6 @@ describe('a new version', () => {
 
 /** The page, the button, the row that the button is in or null, and the title of what it opens. */
 const DIALOGS: [hash: string, button: string, row: string | null, title: string][] = [
-  ['overview', 'Restart', null, 'Restart the VPS?'],
-  ['overview', 'Shut down', null, 'Shut down the VPS?'],
   ['projects', 'Create project', null, 'Create project'],
   ['projects', 'Change resources', 'shop', 'Resources of shop'],
   ['projects', 'Domains', 'shop', 'Domains of shop'],

@@ -49,7 +49,6 @@ type DynDNS interface {
 
 type Machine interface {
 	monitor.Machine
-	Power(ctx context.Context, action system.PowerAction) error
 	ContainerAction(ctx context.Context, name string, verb system.Verb) error
 	ContainerLogs(ctx context.Context, name string) (string, error)
 	Services(ctx context.Context) ([]system.Service, error)
@@ -155,7 +154,6 @@ func (s *server) routes() *router {
 	private.handle("PUT /api/endpoint", ownerOnly, api(s.setEndpoint))
 	private.handle("GET /api/dyndns", ownerOnly, api(s.dynDNS))
 	private.handle("PUT /api/dyndns", ownerOnly, api(s.setDynDNS))
-	private.handle("POST /api/vm/power", ownerOnly, api(s.power))
 	private.handle("GET /api/projects", anyMember, api(s.listProjects))
 	private.handle("POST /api/projects", ownerOnly, api(s.createProject))
 	private.handle("PUT /api/projects/{project}", ownerOnly, api(s.configureProject))

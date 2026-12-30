@@ -221,9 +221,6 @@ func (*fakeMachine) Metrics() (system.Metrics, error) { return system.Metrics{},
 func (*fakeMachine) Containers(context.Context, bool) ([]system.Container, error) {
 	return []system.Container{}, nil
 }
-func (f *fakeMachine) Power(_ context.Context, action system.PowerAction) error {
-	return f.record("power", action)
-}
 func (f *fakeMachine) ContainerAction(_ context.Context, name string, verb system.Verb) error {
 	return f.record("container", name, verb)
 }
@@ -563,7 +560,7 @@ func TestUnknownHostsAndDevicesAreRefused(t *testing.T) {
 func TestCrossOriginIsRefused(t *testing.T) {
 	f := newLoggedInServer(t)
 	for _, header := range [][2]string{{"Origin", "https://evil.example"}, {"Sec-Fetch-Site", "cross-site"}} {
-		req := f.request("POST", "/api/vm/power", `{"action":"restart"}`)
+		req := f.request("POST", "/api/services", `{"name":"nginx.service","verb":"restart"}`)
 		req.Header.Set(header[0], header[1])
 		if res, _ := f.send(req); res.StatusCode != 403 {
 			t.Errorf("POST with %s = %d, want 403", header, res.StatusCode)
@@ -686,20 +683,12 @@ func TestLogoutEndsSessionAndSockets(t *testing.T) {
 	}
 }
 
-func TestPower(t *testing.T) {
+// The VPS goes off and on with the command vps on its host. From inside, nobody could turn it on again.
+func TestDashboardCannotTurnTheVPSOff(t *testing.T) {
 	f := newLoggedInServer(t)
-	for _, body := range []string{
-		`{"action":"shutdown"}`, `{"action":"shutdown","confirm":""}`, `{"action":"shutdown","confirm":"MY-VPS"}`, `{"action":"explode"}`, `{}`, `not json`,
-	} {
-		f.expect(400, "POST", "/api/vm/power", body)
-	}
+	f.expect(404, "POST", "/api/vm/power", `{"action":"restart"}`)
 	if got := f.machine.recorded(); len(got) != 0 {
-		t.Fatalf("invalid requests ran %q", got)
-	}
-	f.expect(200, "POST", "/api/vm/power", `{"action":"shutdown","confirm":"`+vpsName+`"}`)
-	f.expect(200, "POST", "/api/vm/power", `{"action":"restart"}`)
-	if got, want := f.machine.recorded(), []string{"power shutdown\n", "power restart\n"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("ran %q, want %q", got, want)
+		t.Errorf("ran %q", got)
 	}
 }
 

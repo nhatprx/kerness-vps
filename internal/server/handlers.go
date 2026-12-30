@@ -192,25 +192,6 @@ func (s *server) logged(r *http.Request, label string, work func(context.Context
 	return err
 }
 
-func (s *server) power(_ http.ResponseWriter, r *http.Request) (any, error) {
-	var in struct {
-		Action  system.PowerAction `json:"action"`
-		Confirm string             `json:"confirm"`
-	}
-	if err := decode(r, &in); err != nil {
-		return nil, err
-	}
-	label, ok := map[system.PowerAction]string{system.Restart: "Restart VPS", system.Shutdown: "Shut down VPS"}[in.Action]
-	if !ok {
-		return nil, badRequest("This action is not valid")
-	}
-	// Nothing on the VPS can turn it back on, so shutting down needs its name, checked here and not only in the UI.
-	if in.Action == system.Shutdown && in.Confirm != s.Monitor.Name() {
-		return nil, badRequest("The VPS name you typed does not match")
-	}
-	return nil, s.logged(r, label, func(ctx context.Context) error { return s.Machine.Power(ctx, in.Action) })
-}
-
 type target struct {
 	Name string      `json:"name"`
 	Verb system.Verb `json:"verb"`

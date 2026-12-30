@@ -480,8 +480,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
+      # Only what is known to be good passes: a job that never got a computer is "abandoned", which no list of GitHub names.
+      # Those three are skipped when a change does not touch their part.
       - env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo "$RESULTS"
-          case " $RESULTS " in *failure* | *cancelled*) exit 1 ;; esac
+          jq -r 'to_entries[] | "\(.value.result) \(.key)"' <<<"$NEEDS"
+          jq -e 'length > 0 and all(to_entries[]; .value.result == "success"
+            or (.value.result == "skipped" and (.key | IN("windows-removal", "host", "pool"))))' <<<"$NEEDS"

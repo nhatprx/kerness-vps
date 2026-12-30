@@ -2,19 +2,11 @@ package host
 
 import (
 	"crypto/ed25519"
+	"errors"
 	"strings"
-)
 
-// These files are next to the settings of the agent. The programs of the administrator on that computer talk with the VPS
-// through them, because only the agent has a connection.
-const (
-	OwnerFile  = "vps.json"    // an Owner. The agent writes it
-	OrderFile  = "order.json"  // an Order. The administrator writes it, and the agent takes it away
-	AnswerFile = "answer.json" // an OrderDone. The agent writes it
+	"golang.org/x/crypto/ssh"
 )
-
-// MaxOrderBytes is more than any order needs.
-const MaxOrderBytes = 8 << 10
 
 // Owner is what the host has to know while the VPS is off: how to check the password of the dashboard, and which key the
 // VPS obeys. The agent only stores it.
@@ -23,6 +15,9 @@ type Owner struct {
 	HostKey      string `json:"hostKey"`      // public, as a line of authorized_keys. "" when the VPS has none yet
 	Challenge    string `json:"challenge"`    // the next order has to be signed with it. Each one works once
 	Version      string `json:"version"`      // of the VPS
+	// Update is how the last update of the VPS went, or how far the one is that goes on. While that is not at its end, Version
+	// can still go back.
+	Update *UpdateStatus `json:"update,omitempty"`
 }
 
 // What an Order can ask for.
@@ -57,4 +52,30 @@ func (o Order) SignedText() []byte {
 // IsSignedBy says whether the order comes from who has the private part of key.
 func (o Order) IsSignedBy(key ed25519.PublicKey) bool {
 	return len(key) == ed25519.PublicKeySize && ed25519.Verify(key, o.SignedText(), o.Signature)
+}
+
+// maxKeyLine is far more than an ed25519 key needs.
+const maxKeyLine = 400
+
+// ErrBadKey is for a key that is not one of the kind that all of this uses.
+var ErrBadKey = errors.New("This is not a public ed25519 key of SSH")
+
+// ParseKey reads a public key as it is in authorized_keys: one line, without options, and of the kind ed25519.
+func ParseKey(line string) (ed25519.PublicKey, error) {
+	if len(line) > maxKeyLine || line != oneLine(line) || !strings.HasPrefix(line, ssh.KeyAlgoED25519+" ") {
+		return nil, ErrBadKey
+	}
+	parsed, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
+	if err != nil {
+		return nil, ErrBadKey
+	}
+	key, ok := parsed.(ssh.CryptoPublicKey)
+	if !ok {
+		return nil, ErrBadKey
+	}
+	public, ok := key.CryptoPublicKey().(ed25519.PublicKey)
+	if !ok {
+		return nil, ErrBadKey
+	}
+	return public, nil
 }

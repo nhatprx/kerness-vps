@@ -41,7 +41,7 @@ var ErrBusy = errors.New("The programs on this computer are being updated or ins
 // Host is a computer with an installation. All its files must be of the kind that Replace is for.
 type Host struct {
 	Folder    string   // for the status, which everybody may read. Only administrators may write there
-	Work      string   // is there already, and private: a program in it runs with all rights
+	Work      string   // is there already. Only administrators may write there too: a program in it runs with all rights
 	Installed string   // the version of this program
 	Keep      []string // the files to put back, with their whole paths. Those that are not there yet are deleted instead
 

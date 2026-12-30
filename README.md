@@ -41,7 +41,7 @@ Installing the software takes 5 to 15 minutes. Then the dashboard opens at http:
 - The programs have no paid code signature. If Windows warns about an unknown program, choose *More info*, *Run anyway*. *Smart App Control*, if it is on, blocks them.
 - Without Node.js: download the file that begins with `vps-setup` for your system from [Releases](https://github.com/nhatprx/vps-controller/releases/latest) and start it. Nothing checks its signature then.
 - Was setup cut off? Run the same command again. It offers to continue, or to remove everything.
-- Setup says that it did not make a folder called *VPS Control*? Somebody else may have put it there. Look into it, then rename or delete it, and try again.
+- Setup says that it did not make a folder called *VPS Control*? Somebody else may have put it there. Look into it, then rename or delete it, and try again. Do not delete it when it has the disk of a VPS that you still need.
 - Does another program on a Linux computer use UDP port 51820? Choose another port: `npx @nhatprx/vps-controller add --port 51821`
 
 ## Commands
@@ -111,7 +111,7 @@ The VPS looks for a new version every 6 hours, and never installs one by itself.
 
 An older version does not replace a newer one: `add`, `update` and `connect` change nothing then, and name both. If you want the older one, add `--older`. Installing the same version again repairs its programs.
 
-**There is no update from a version before 1.0.0.** Copy your data out of the old VPS, run `uninstall`, and install again.
+**There is no update from a version before 1.0.0.** Copy your data out of the old VPS, run `uninstall` with that old version, and install again. On Windows, a newer version does not touch the folders of these versions.
 
 ## Operate the VPS
 
@@ -120,7 +120,7 @@ An older version does not replace a newer one: `add`, `update` and `connect` cha
 | See the log of the dashboard | In the terminal of the VPS: `sudo journalctl -u vps-control -n 50` |
 | See the log of an update of the VPS | There too: `sudo journalctl -u "vps-control-update@*" -u vps-control-recover` |
 | See the log of the installation in the VPS | `/var/log/vps-setup.log` |
-| See the logs on a Windows host, as administrator | `C:\Program Files\VPS Agent\agent.log`, and for updates `C:\ProgramData\VPS Control\update\update.log` |
+| See the logs on a Windows host, as administrator | `C:\Program Files\VPS Agent\agent.log`, and for updates `C:\Program Files\VPS Control\update\update.log` |
 | See the logs on a Linux host | `sudo journalctl -u vps-agent -u vps-machine@vps -u vps-host-update` |
 | See the log of a device that connects | Windows: `%APPDATA%\VPS Control\vps-connect.log`. macOS: `~/Library/Application Support/VPS Control/vps-connect.log`. Linux: `journalctl --user -u vps-connect` |
 

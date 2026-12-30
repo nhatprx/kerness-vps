@@ -64,9 +64,6 @@ func connect(ctx context.Context, keyFile string, ready func(), look *lookout) e
 	srv := &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
 	defer srv.Close()
 	served := make(chan error, len(listeners))
-	for _, listener := range listeners {
-		go func() { served <- srv.Serve(listener) }()
-	}
 	for _, f := range tunnel.Forwards {
 		listeners, err := listen(f.Local)
 		if err != nil {
@@ -77,6 +74,10 @@ func connect(ctx context.Context, keyFile string, ready func(), look *lookout) e
 		for _, listener := range listeners {
 			go forward(ctx, listener, conn, f)
 		}
+	}
+	// Last, so that the other ports are open for whoever sees the dashboard.
+	for _, listener := range listeners {
+		go func() { served <- srv.Serve(listener) }()
 	}
 	log.Printf("Connected to the VPS through %s", conn.Endpoint)
 	ready()

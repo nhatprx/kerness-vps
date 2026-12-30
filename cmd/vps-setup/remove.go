@@ -315,9 +315,15 @@ func isInside(path, folder string) bool {
 	return err == nil && rel != "." && filepath.IsLocal(rel)
 }
 
+// realPath is behind all links, and without the short names of Windows, such as RUNNER~1. The end of path may be gone already:
+// a rule of the firewall still has it.
 func realPath(path string) string {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		return real
 	}
-	return path
+	folder := filepath.Dir(path)
+	if folder == path {
+		return path
+	}
+	return filepath.Join(realPath(folder), filepath.Base(path))
 }

@@ -49,12 +49,13 @@ async function github(t) {
   gh.options = { keys: [ours.pub], base, cache: gh.cache }
   gh.exit = code => main(['-e', `process.exit(${code})`], gh.options)
   gh.file = version => path.join(gh.cache, version, name)
-  // start runs the package as npx does, only with a key of ours.
+  // start runs the package as npx does, only with a key of ours. All of them run the same files, so nothing may write these
+  // again: an empty bin.js, in the middle of a copy, ends with 0.
+  const own = path.join(folder, 'package')
+  fs.mkdirSync(own)
+  for (const file of ['package.json', 'bin.js', 'launcher.js']) fs.copyFileSync(path.join(here, file), path.join(own, file))
+  fs.writeFileSync(path.join(own, 'release.pub'), `${newKey().pub}\n${ours.pub}\n`)
   gh.start = script => {
-    const own = path.join(folder, 'package')
-    fs.mkdirSync(own, { recursive: true })
-    for (const file of ['package.json', 'bin.js', 'launcher.js']) fs.copyFileSync(path.join(here, file), path.join(own, file))
-    fs.writeFileSync(path.join(own, 'release.pub'), `${newKey().pub}\n${ours.pub}\n`)
     const child = spawn(process.execPath, [path.join(own, 'bin.js'), '-e', script], { env, cwd: folder })
     child.text = ''
     for (const out of [child.stdout, child.stderr]) out.on('data', data => { child.text += data })

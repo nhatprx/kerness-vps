@@ -774,7 +774,7 @@ func TestMacDelete(t *testing.T) {
 	if err := p.do(exitDone, "delete"); err != nil {
 		t.Fatalf("%v\n%s", err, shown())
 	}
-	if !exists(other) || exists(p.folder(usualName)) || exists(p.settingsOf(usualName)) || len(p.loaded) > 0 || !exists(p.program(vfkitFile)) {
+	if !exists(other) || exists(p.folder(usualName)) || exists(p.settingsOf(usualName)) || exists(p.path(plistOf(labelOf(usualName)))) || len(p.loaded) > 0 || !exists(p.program(vfkitFile)) {
 		t.Errorf("%v\n%s", p.loaded, p.tree())
 	}
 }

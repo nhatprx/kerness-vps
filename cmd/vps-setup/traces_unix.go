@@ -31,6 +31,7 @@ func (h host) elsewhere() []terminal.Row {
 	}
 	return []terminal.Row{
 		{Name: "In the router", Text: "Remove the forwarded UDP port, and the reserved address if this computer does not need it."},
+		aboutSpareKey,
 		{Name: "Elsewhere", Text: "Look for what you do not need any more: domains and the tunnel at Cloudflare, deploy keys at GitHub, copies in a bucket, WireGuard on phones. On other computers: " + npx + " disconnect"},
 	}
 }
@@ -73,7 +74,11 @@ func (h host) tracesOf(v vps) [][]trace {
 		found: func(ctx context.Context) ([]finding, error) {
 			awake, err := h.system.awakeVPSs(ctx)
 			list, e := h.leftOf(v.Name, awake)
-			keys, e2 := findAll(h.key(v.Name, ""))
+			own := []string{h.key(v.Name, "")}
+			if v.IsMain {
+				own = append(own, hostKeyIn(h.data)...)
+			}
+			keys, e2 := findAll(own...)
 			return append(list, keys...), errors.Join(err, e, e2)
 		},
 		remove: func(ctx context.Context, _ *terminal.Step) error { return h.removeVPS(ctx, v.Name) },
@@ -139,7 +144,13 @@ func (h host) removeVPS(ctx context.Context, name string) error {
 	if err := h.system.killVPS(ctx, name); err != nil {
 		return err
 	}
-	return cmp.Or(removeFolder(h.folder(name)), os.RemoveAll(h.key(name, "")), removeFile(h.settingsOf(name)))
+	err := cmp.Or(removeFolder(h.folder(name)), os.RemoveAll(h.key(name, "")))
+	if name == usualName {
+		for _, path := range hostKeyIn(h.data) {
+			err = cmp.Or(err, removeFile(path))
+		}
+	}
+	return cmp.Or(err, removeFile(h.settingsOf(name)))
 }
 
 // removeFolder does not take a link for a folder of ours. os.RemoveAll follows none below it.
@@ -172,7 +183,7 @@ func (h host) ownFiles() (ours []string, others int, err error) {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		isOurs := name == imageFile || slices.ContainsFunc([]string{keysFolder, "seed-", "agent-"}, func(own string) bool { return strings.HasPrefix(name, own) })
+		isOurs := name == imageFile || isHostKeyFile(name) || slices.ContainsFunc([]string{keysFolder, "seed-", "agent-"}, func(own string) bool { return strings.HasPrefix(name, own) })
 		switch {
 		case isOurs:
 			ours = append(ours, filepath.Join(h.data, name))

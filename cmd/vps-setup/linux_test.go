@@ -668,8 +668,14 @@ func TestLinuxTraces(t *testing.T) {
 		"disk":      func(p *pretend) { write(t, filepath.Join(p.folder(usualName), diskFile), "x") },
 		"other VPS": func(p *pretend) { write(t, filepath.Join(p.folder("web"), diskFile), "x") },
 		"keys":      func(p *pretend) { write(t, p.key(usualName, agentKey), "x") },
-		"image":     func(p *pretend) { write(t, filepath.Join(p.data, imageFile), "x") },
-		"unit":      func(p *pretend) { write(t, filepath.Join(p.root, unitFolder, "vps-machine@.service"), "x") },
+		"host key": func(p *pretend) {
+			for _, name := range append(slices.Clone(hostKeyFiles), "host-key.new") {
+				write(t, filepath.Join(p.data, name), "x")
+			}
+		},
+		"order": func(p *pretend) { write(t, filepath.Join(filepath.Dir(p.trigger), "order.json"), "x") },
+		"image": func(p *pretend) { write(t, filepath.Join(p.data, imageFile), "x") },
+		"unit":  func(p *pretend) { write(t, filepath.Join(p.root, unitFolder, "vps-machine@.service"), "x") },
 		"link": func(p *pretend) {
 			write(t, filepath.Join(p.root, unitFolder, "multi-user.target.wants", agentService), "x")
 		},
@@ -725,7 +731,7 @@ func TestLinuxStays(t *testing.T) {
 			t.Errorf("%s is gone", path)
 		}
 	}
-	for _, text := range []string{"libvirt-daemon", "did not make", "not a key of the VPS"} {
+	for _, text := range []string{"vps-spare-key.txt", "libvirt-daemon", "did not make", "not a key of the VPS"} {
 		if !strings.Contains(strings.Join(strings.Fields(shown()), " "), text) {
 			t.Errorf("nobody hears about %q:\n%s", text, shown())
 		}
@@ -756,6 +762,7 @@ func TestLinuxDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(p.root, "home/me/vps-key.conf.addresses"), "x")
+	write(t, filepath.Join(p.data, "host-key"), "x")
 	other := filepath.Join(p.guest.config, "device.conf")
 	c, err := readKey(filepath.Join(p.settings, agentKey))
 	if err != nil {
@@ -766,7 +773,7 @@ func TestLinuxDelete(t *testing.T) {
 	if err := p.do(exitDone, "delete"); err != nil {
 		t.Fatalf("%v\n%s", err, shown())
 	}
-	if p.has("home/me/vps-key.conf") || p.has("home/me/vps-key.conf.addresses") || !exists(other) || exists(p.folder(usualName)) || exists(p.settingsOf(usualName)) || p.has("var/run-agent") || p.read("etc/ufw") != "" {
+	if len(hostKeyIn(p.data)) > 0 || p.has("home/me/vps-key.conf") || p.has("home/me/vps-key.conf.addresses") || !exists(other) || exists(p.folder(usualName)) || exists(p.settingsOf(usualName)) || p.has("var/run-agent") || p.read("etc/ufw") != "" {
 		t.Error(p.tree())
 	}
 	if p.isUnfinished() || !p.has(qemuHere) {

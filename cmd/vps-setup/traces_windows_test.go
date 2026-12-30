@@ -368,6 +368,11 @@ var plants = []struct {
 		}
 	}},
 	{"keys", "Virtual machines", func(w *world) { w.put(filepath.Join(w.dir, "keys-vps", agentKey)) }},
+	{"the SSH key of this computer", "Virtual machines", func(w *world) { w.putHostKey() }},
+	{"one of its locks", "Virtual machines", func(w *world) { w.put(filepath.Join(w.dir, "orders.lock")) }},
+	{"what the agent has of it", "VPS Agent", func(w *world) {
+		w.put(filepath.Join(w.agentDir(), "vps.json"), filepath.Join(w.agentDir(), "order.json"), filepath.Join(w.agentDir(), "answer.json"))
+	}},
 	{"the drive", "Virtual machines", func(w *world) { write(w.t, filepath.Join(w.dir, "drive-vps"), "C") }},
 	{"files of setup", "Files", func(w *world) {
 		for _, name := range []string{"setup.ps1", "hyperv.ps1", "ubuntu.img", "plan.json", "vps-setup.exe", `seed-1\tunnel.json`, `agent-2\agent.conf`} {
@@ -432,6 +437,13 @@ var plants = []struct {
 		w.put(filepath.Join(me.temp, setupFile), filepath.Join(me.temp, "vps-connect-1", "windows.conf"), filepath.Join(me.temp, "vps-control-1", "setup.ps1"))
 	}},
 	{"the cache of the launcher", "Files", func(w *world) { w.put(filepath.Join(w.person(otherSID).cache, "1.0.0", "vps-setup-windows-amd64.exe")) }},
+}
+
+// putHostKey is what internal/hostkey leaves in the folder of setup.
+func (w *world) putHostKey() {
+	for _, name := range []string{"host-key", "host-key.new", "host-key.before", "tries.json", "host-key.lock", "tries.lock", "orders.lock"} {
+		w.put(filepath.Join(w.dir, name))
+	}
 }
 
 // foreign puts things there that look similar. They have to stay.
@@ -643,7 +655,7 @@ func TestAFolderOfSomebodyElse(t *testing.T) {
 
 func TestUnknownFilesStay(t *testing.T) {
 	w := newWorld(t)
-	mine := []string{filepath.Join(w.dir, "notes.txt"), w.drive("V", "photos", "1.jpg"), filepath.Join(w.programDir(), "notes.txt")}
+	mine := []string{filepath.Join(w.dir, "notes.txt"), filepath.Join(w.dir, "vps-spare-key.txt"), filepath.Join(w.dir, "notes.lock"), w.drive("V", "photos", "1.jpg"), filepath.Join(w.programDir(), "notes.txt")}
 	w.put(append(mine, filepath.Join(w.dir, "ubuntu.img"), filepath.Join(w.programDir(), setupFile))...)
 	w.machine("V", usualName)
 	w.save()
@@ -882,6 +894,7 @@ func TestDeleteOneVPS(t *testing.T) {
 	write(t, filepath.Join(w.dir, "keys-vps", windowsKey), keyOf("this"))
 	write(t, filepath.Join(w.agentDir(), agentKey), keyOf("this"))
 	write(t, filepath.Join(w.person(mySID).roaming, "device.conf"), keyOf("this"))
+	w.putHostKey()
 	w.state.HasSwitch = true
 	w.save()
 	del := func(name string, more ...exchange) {
@@ -899,8 +912,11 @@ func TestDeleteOneVPS(t *testing.T) {
 	if w.service == "" || !w.saved().HasSwitch || !exists(w.drive("V", usualName, "disk.vhdx")) || !exists(filepath.Join(w.dir, "keys-vps", windowsKey)) || len(w.saved().Machines) != 1 {
 		t.Error("a part of the main VPS is gone")
 	}
+	if len(hostKeyIn(w.dir)) != 7 {
+		t.Errorf("the SSH key for the main VPS is gone: %q", hostKeyIn(w.dir))
+	}
 	del(usualName, exchange{"last VPS", "1\n"})
-	if w.service != "" || w.saved().HasSwitch || exists(w.drive("V")) || exists(w.person(mySID).roaming) || len(w.saved().Machines) > 0 {
+	if len(hostKeyIn(w.dir)) > 0 || w.service != "" || w.saved().HasSwitch || exists(w.drive("V")) || exists(w.person(mySID).roaming) || len(w.saved().Machines) > 0 {
 		t.Error("something of the main VPS is still there")
 	}
 	if !exists(filepath.Join(w.dir, "ubuntu.img")) {

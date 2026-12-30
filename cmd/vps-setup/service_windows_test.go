@@ -31,6 +31,7 @@ import (
 	"vps-control/internal/elevate"
 	"vps-control/internal/hostupdate"
 	"vps-control/internal/release"
+	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
 )
 
@@ -110,6 +111,7 @@ func (u updateWorld) installer() (installer, error) {
 			self: self, programFiles: u.file("Program Files"), machine: hive{registry.CURRENT_USER, u.Registry + `\machine\`},
 			isElevated: func() bool { return true },
 			privateDir: func(path, _ string) error { return os.MkdirAll(path, 0o700) },
+			isOurs:     statIsOurs,
 			service:    func(string) (string, error) { raw, err := os.ReadFile(u.file("state")); return string(raw), err },
 			restartAgent: func(context.Context) error {
 				if versionOf(filepath.Join(in.agentDir(), "vps-agent.exe")) == "" {
@@ -338,11 +340,11 @@ func (u *updateTest) serve() {
 // has checks which version of everything is there, and how the last update went.
 func (u *updateTest) has(version string, stage hostupdate.Stage, why string) {
 	u.t.Helper()
-	agent, setup := versionOf(filepath.Join(u.agentDir(), "vps-agent.exe")), versionOf(filepath.Join(u.programDir(), setupFile))
+	agent, installed := versionOf(filepath.Join(u.agentDir(), "vps-agent.exe")), versionOf(filepath.Join(u.programDir(), setupFile))
 	script, _ := os.ReadFile(filepath.Join(u.agentDir(), "hyperv.ps1"))
 	shown, _ := u.pc.machine.value(appsKey, "DisplayVersion")
-	if agent != version || setup != version || string(script) != "script of "+version || shown != version {
-		u.t.Errorf("agent %s, setup %s, %s, in Apps %s; want %s", agent, setup, script, shown, version)
+	if agent != version || installed != version || string(script) != "script of "+version || shown != version {
+		u.t.Errorf("agent %s, setup %s, %s, in Apps %s; want %s", agent, installed, script, shown, version)
 	}
 	s, err := hostupdate.ReadStatus(u.programDir())
 	if err != nil || s == nil || s.Stage != stage || !strings.Contains(s.Error, why) || len(s.Error) > 2*longestReason {
@@ -414,6 +416,9 @@ func TestUpdateOfThePrograms(t *testing.T) {
 			program, _ := os.ReadFile(u.file("updater"))
 			if isRegistered := string(program) == filepath.Join(u.programDir(), setupFile); isRegistered != tc.isRegistered {
 				t.Errorf("registered %q", program)
+			}
+			if left, _ := filepath.Glob(filepath.Join(u.dir, setup.AgentFolder+"*")); len(left) > 0 {
+				t.Errorf("left %s", left)
 			}
 			if tc.role == "something stays" {
 				u.nothingRuns()
@@ -502,6 +507,9 @@ func TestPowerCutInAnUpdate(t *testing.T) {
 			if out, err := exec.Command(program, "service").CombinedOutput(); err != nil {
 				t.Fatalf("%v %s", err, out)
 			}
+			if left, _ := filepath.Glob(filepath.Join(u.dir, setup.AgentFolder+"*")); len(left) > 0 { // each cut would add one more
+				t.Errorf("left %s", left)
+			}
 			// The new one has put another one in its own place, and says so in the list of apps.
 			u.has(v1, hostupdate.Undone, "The update was interrupted")
 		})
@@ -539,6 +547,77 @@ func TestTakeOver(t *testing.T) {
 	u.has(v2, hostupdate.Done, "")
 }
 
+// cutOffUpdate is what an update leaves in a power cut. isTakenOver is true while an installation by hand is at work, and then
+// nothing of that update is left.
+func (w *world) cutOffUpdate() (isTakenOver func() bool) {
+	previous, status := filepath.Join(w.updateDir(), "previous"), filepath.Join(w.programDir(), hostupdate.StatusFile)
+	write(w.t, filepath.Join(previous, "files.json"), `{"version":"1.10.0","from":"1.9.0","files":[]}`)
+	write(w.t, status, `{"stage":"installing"}`)
+	return func() bool {
+		done, err := hostupdate.TakeOver(w.updateDir())
+		if err == nil {
+			done()
+		}
+		return errors.Is(err, hostupdate.ErrBusy) && !exists(previous) && !exists(status)
+	}
+}
+
+// Otherwise the updater would put the old programs back over the new ones at the next start of Windows.
+func TestAnInstallationTakesOver(t *testing.T) {
+	w, _ := newWorldToInstall(t)
+	isTakenOver, asked := w.cutOffUpdate(), false
+	w.pc.restart = func() error {
+		if asked = true; !isTakenOver() {
+			t.Error("add leaves the update as it is")
+		}
+		return errRestart
+	}
+	if code, err, shown := w.run("add", append(newAnswers, exchange{"Press Enter to restart now", "\n"})...); !asked {
+		t.Fatalf("%d, %v\n%s", code, err, shown)
+	}
+
+	w, _ = newWorldToInstall(t)
+	w.state.Feature, w.state.Fails = "Enabled", "start" // which is the next thing after it
+	w.machine("V", usualName)
+	w.save()
+	for _, file := range []string{windowsKey, addressFile} {
+		w.put(w.key(plan{Name: usualName}, file))
+	}
+	w.cutOffUpdate()
+	code, err, shown := w.run("resume")
+	if code != exitFailed || err == nil || exists(filepath.Join(w.updateDir(), "previous")) || exists(filepath.Join(w.programDir(), hostupdate.StatusFile)) {
+		t.Errorf("resume leaves the update as it is: %d, %v\n%s", code, err, shown)
+	}
+}
+
+// When a program is frozen, Windows waits for half a minute and then gives up.
+func TestAFrozenServiceIsEnded(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answers []error // the last one stays
+		isEnded bool
+		fails   bool
+	}{
+		{"stops", []error{nil, windows.ERROR_SERVICE_NOT_ACTIVE}, false, false},
+		{"is still starting", []error{windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL, windows.ERROR_SERVICE_NOT_ACTIVE}, false, false},
+		{"frozen", []error{windows.ERROR_SERVICE_REQUEST_TIMEOUT}, true, false},
+		{"does not end", []error{windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL}, true, false},
+		{"not allowed", []error{windows.ERROR_ACCESS_DENIED}, false, true},
+	} {
+		isEnded := false
+		err := stopOrEnd(t.Context(), func(svc.Cmd) (svc.Status, error) {
+			err := tc.answers[0]
+			if len(tc.answers) > 1 {
+				tc.answers = tc.answers[1:]
+			}
+			return svc.Status{State: svc.StopPending}, err
+		}, func() error { isEnded = true; return nil }, time.Second)
+		if isEnded != tc.isEnded || (err != nil) != tc.fails {
+			t.Errorf("%s: ended %v, %v", tc.name, isEnded, err)
+		}
+	}
+}
+
 // The command update is for people, and also brings the updater to installations that had none.
 func TestUpdateByHand(t *testing.T) {
 	w, _ := newWorldToInstall(t)
@@ -554,7 +633,13 @@ func TestUpdateByHand(t *testing.T) {
 		t.Fatal(err)
 	}
 	registered := ""
-	w.pc.agentProgram, w.pc.registerUpdater = other.pc.agentProgram, func(program string) error { registered = program; return nil }
+	isTakenOver := w.cutOffUpdate()
+	w.pc.agentProgram, w.pc.registerUpdater = other.pc.agentProgram, func(program string) error {
+		if registered = program; !isTakenOver() {
+			t.Error("an update could start meanwhile, or put the old programs back later")
+		}
+		return nil
+	}
 	program := filepath.Join(w.programDir(), setupFile)
 	write(t, program, string(programOf(t, v1)))
 	runs := exec.Command(program, "stay") // as the updater can do there

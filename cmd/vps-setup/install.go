@@ -22,7 +22,6 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"vps-control/internal/agent"
-	"vps-control/internal/hostupdate"
 	"vps-control/internal/release"
 	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
@@ -310,8 +309,15 @@ func follow(pipe string, wait time.Duration, step *terminal.Step) (netip.Addr, e
 	}
 }
 
+// removeUnpacked deletes the vps-agent that an installation has unpacked before it was cut off. Nobody installs at the same time.
+func (in installer) removeUnpacked() error {
+	folders, _ := filepath.Glob(filepath.Join(literal(in.dir), setup.AgentFolder+"*"))
+	return patiently(func() error { return in.deleteOurs(folders...) }) // one that was ended only just now can still hold its file
+}
+
 // runAgent runs the agent's own installer. Without a key it updates the agent that is there. more are options for it.
 func (in installer) runAgent(p plan, key string, step *terminal.Step, more ...string) error {
+	_ = in.removeUnpacked() // it only takes up room
 	dir, err := os.MkdirTemp(in.dir, setup.AgentFolder)
 	if err != nil {
 		return err
@@ -435,7 +441,7 @@ func (in installer) register() error {
 		if err := os.MkdirAll(folder, 0o755); err != nil {
 			return err
 		}
-		if err := hostupdate.Replace(in.pc.self, program); err != nil { // the updater can run there right now
+		if err := in.pc.copySelf(program); err != nil { // the updater can run there right now
 			return err
 		}
 	}

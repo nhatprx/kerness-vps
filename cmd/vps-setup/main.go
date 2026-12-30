@@ -6,6 +6,7 @@ import (
 	"context"
 	"embed"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -114,6 +115,11 @@ func programName(name string) string {
 		return name + ".exe"
 	}
 	return name
+}
+
+func isUnpackable(name string) bool {
+	_, err := fs.Stat(payload, "payload/"+name)
+	return err == nil
 }
 
 func unpack(name, dir string) (string, error) {

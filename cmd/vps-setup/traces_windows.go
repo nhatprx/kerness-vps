@@ -122,6 +122,8 @@ func (in installer) updaterTrace() trace {
 	}
 }
 
+const goesAtRestart = "Windows still has it open, and deletes it when you restart Windows. To shut down is not always enough"
+
 func (in installer) agentTrace() trace {
 	sid := elevate.ServiceSID(agentService)
 	return trace{
@@ -131,21 +133,41 @@ func (in installer) agentTrace() trace {
 			if state != "" {
 				list = append(list, finding{text: "the service " + agentService + ", " + state})
 			}
+			// With the service there, somebody has installed it again since, and then the profile is not left over.
+			goes, err5 := in.pc.profileGoes()
+			goes = goes && state == ""
 			isMember, err2 := in.pc.isInGroups()
 			if isMember {
 				list = append(list, finding{text: "the rights of its account, in two groups of Windows"})
 			}
 			hasProfile, err3 := in.pc.machine.has(profileList + `\` + sid)
-			if hasProfile {
+			folder, err4 := findAll(filepath.Join(in.pc.profiles, agentService))
+			if goes {
+				folder = []finding{{text: "The profile of its account, " + filepath.Join(in.pc.profiles, agentService), stays: goesAtRestart}}
+			} else if hasProfile {
 				list = append(list, finding{text: `the profile of its account in the registry, ProfileList\` + sid})
 			}
-			files, err4 := findAll(in.agentDir(), filepath.Join(in.pc.profiles, agentService))
-			return append(list, files...), errors.Join(err1, err2, err3, err4)
+			files, err6 := findAll(in.agentDir())
+			return append(append(list, files...), folder...), errors.Join(err1, err2, err3, err4, err5, err6)
 		},
 		remove: func(context.Context, *terminal.Step) error {
-			return in.pc.runOwn("vps-agent.exe", "-no-wait", "-uninstall")
+			return in.pc.runOwn(agentProgram, "-no-wait", "-uninstall")
 		},
 	}
+}
+
+const agentProgram = "vps-agent.exe"
+
+// mayRemoveAgent is for a build for development. Without this, it would delete the VPS first and only then get stuck.
+func (in installer) mayRemoveAgent(ctx context.Context) error {
+	if in.pc.hasOwn(agentProgram) {
+		return nil
+	}
+	isLeft := func(f finding) bool { return f.stays == "" }
+	if list, err := in.agentTrace().found(ctx); err != nil || slices.ContainsFunc(list, isLeft) {
+		return errors.Join(errors.New("VPS Agent is on this PC, and this is a build for development without "+agentProgram+" in it, so it cannot remove it. Use a released version"), err)
+	}
+	return nil
 }
 
 // firewallTrace is about rules that Windows made, when somebody allowed one of our programs to use the network. VPS Connect
@@ -157,23 +179,29 @@ func (in installer) firewallTrace(mayStay bool) trace {
 			return nil, err
 		}
 		people, err := in.pc.people()
-		folders := []string{in.agentDir(), in.programDir(), in.dir}
+		// Each only once, because there can be many rules and a slow drive.
+		folders := []string{realPath(in.agentDir()), realPath(in.programDir()), realPath(in.dir)}
+		var temps, roaming []string
 		for _, p := range people {
-			folders = append(folders, p.roaming, p.cache)
+			temps, roaming = append(temps, realPath(p.temp)), append(roaming, realPath(p.roaming))
+			folders = append(folders, realPath(p.roaming), realPath(p.cache))
 		}
+		self := realPath(in.pc.self)
 		var ours []string
 		for _, program := range programs {
 			if !strings.Contains(strings.ToLower(program), "vps") { // there can be hundreds, and the rest is slow
 				continue
 			}
-			isFromUs := slices.ContainsFunc(folders, func(folder string) bool { return isBelow(program, folder) }) ||
-				slices.ContainsFunc(people, func(p person) bool {
-					rel, err := filepath.Rel(realPath(p.temp), realPath(program))
+			real := realPath(program)
+			isIn := func(folder string) bool { return isInside(real, folder) }
+			isFromUs := slices.ContainsFunc(folders, isIn) ||
+				slices.ContainsFunc(temps, func(temp string) bool {
+					rel, err := filepath.Rel(temp, real)
 					first, _, isFolder := strings.Cut(rel, `\`)
 					return err == nil && isFolder && strings.HasPrefix(strings.ToLower(first), "vps-connect-")
 				})
-			isFromUs = isFromUs || strings.EqualFold(realPath(program), realPath(in.pc.self)) // see leaveCloudflare
-			if mayStay && exists(program) && slices.ContainsFunc(people, func(p person) bool { return isBelow(program, p.roaming) }) {
+			isFromUs = isFromUs || strings.EqualFold(real, self) // see leaveCloudflare
+			if mayStay && exists(program) && slices.ContainsFunc(roaming, isIn) {
 				continue
 			}
 			if isFromUs && !slices.ContainsFunc(ours, func(known string) bool { return strings.EqualFold(known, program) }) {
@@ -375,6 +403,11 @@ func (in installer) obstacles(ctx context.Context, folder string) error {
 	folders := in.homes()
 	if folder != "" {
 		folders = []string{folder}
+	}
+	if folder == "" || strings.EqualFold(filepath.Base(folder), usualName) { // the agent is only for this one
+		if err := in.mayRemoveAgent(ctx); err != nil {
+			return err
+		}
 	}
 	m, err := in.machines(ctx, folders)
 	if err != nil {
@@ -628,12 +661,15 @@ func (in installer) removeFiles(context.Context, *terminal.Step) error {
 	return err
 }
 
-// removeRunning moves this program out of the way, and Windows deletes it when it starts the next time. Under its old
+// removeRunning moves a program out of the way that runs, such as this one, and Windows deletes it when it starts the next time. Under its old
 // name it would also delete the one of a new installation.
 func (in installer) removeRunning(program string) error {
 	folder := filepath.Dir(program)
 	if strings.EqualFold(folder, in.programDir()) || strings.EqualFold(folder, in.dir) { // these have to go now
 		folder = in.pc.programFiles
+	}
+	if strings.EqualFold(program, in.pc.self) {
+		_ = in.pc.own.Close() // nothing is installed any more, see newPC
 	}
 	path := filepath.Join(folder, strings.Replace(movedFiles, "*", strings.ToLower(rand.Text()), 1))
 	if err := os.Rename(program, path); err != nil {
@@ -681,8 +717,12 @@ func (in installer) folderFinding(folder string, entries []os.DirEntry, isOwn fu
 // still ran then. See internal/hostupdate.
 func isProgramPart(name string) bool {
 	name = strings.TrimSuffix(name, newFile)
+	return isOldProgram(name) || name == setupFile || name == hostupdate.StatusFile
+}
+
+func isOldProgram(name string) bool {
 	isOld, _ := filepath.Match(setupFile+"-*.old", name)
-	return isOld || name == setupFile || name == hostupdate.StatusFile
+	return isOld
 }
 
 func (in installer) removePrograms(context.Context, *terminal.Step) (err error) {
@@ -698,7 +738,11 @@ func (in installer) removePrograms(context.Context, *terminal.Step) (err error) 
 		case strings.EqualFold(path, in.pc.self):
 			err = errors.Join(err, in.removeRunning(path))
 		default:
-			err = errors.Join(err, patiently(func() error { return removeFile(path) })) // the updater ended only just now
+			problem := patiently(func() error { return removeFile(path) })           // the updater ended only just now
+			if problem != nil && (isOldProgram(e.Name()) || e.Name() == setupFile) { // it still runs in another window
+				problem = in.removeRunning(path)
+			}
+			err = errors.Join(err, problem)
 		}
 	}
 	_ = os.Remove(in.programDir()) // the same

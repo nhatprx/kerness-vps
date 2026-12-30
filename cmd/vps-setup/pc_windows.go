@@ -16,12 +16,15 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"vps-control/internal/elevate"
+	"vps-control/internal/hostupdate"
 )
 
 // pc is what exists only once on a computer, so tests put something else in its place.
 type pc struct {
-	self          string // this program
-	sid           string // of the person who runs this
+	self          string   // this program
+	own           *os.File // the same, held open so that nobody exchanges it. nil for the installed copy, see newPC
+	notOpen       error    // instead of own
+	sid           string   // of the person who runs this
 	programFiles  string
 	temp          string // of the person who runs this
 	profiles      string // the folder that Windows has for the accounts of services
@@ -36,6 +39,8 @@ type pc struct {
 	service       func(name string) (string, error) // its state, or "" without it
 	isInGroups    func() (bool, error)              // the account of vps-agent
 	runOwn        func(string, ...string) error     // one of our programs, see runUnpacked
+	hasOwn        func(string) bool                 // it is in this build
+	profileGoes   func() (bool, error)              // Windows deletes the profile of vps-agent at its next start
 	atRestart     func(file string) error           // deletes it then
 	goesAtRestart func(file string) (bool, error)
 	sleep         sleepSettings
@@ -159,10 +164,27 @@ func newPC() (pc, error) {
 		}
 		return people, err
 	}
-	p.runOwn = p.runUnpacked
+	p.runOwn, p.hasOwn = p.runUnpacked, isUnpackable
+	p.profileGoes = func() (bool, error) { return elevate.GoesAtRestart(agentService) }
 	p.agentProgram = func(folder string) (string, error) { return unpack("vps-agent.exe", folder) }
 	p.restartAgent, p.registerUpdater, p.removeUpdater = restartAgent, registerUpdater, removeUpdater
+	// With administrator rights it copies itself to Program Files, also after a long download. Until then others must not change
+	// it. In Program Files they cannot do that anyway, and there the updater has to replace it.
+	if p.isElevated() && !isInside(p.self, p.programFiles) {
+		p.own, p.notOpen = hostupdate.OpenSelf()
+	}
 	return p, errors.Join(err1, err2, err3, err4)
+}
+
+// copySelf puts a copy of this program there.
+func (p pc) copySelf(to string) error {
+	switch {
+	case p.notOpen != nil:
+		return p.notOpen
+	case p.own != nil:
+		return hostupdate.ReplaceWith(p.own, to)
+	}
+	return hostupdate.Replace(p.self, to)
 }
 
 // longName takes away the short names, which Windows itself puts into TEMP when somebody has a long name or one with a space:

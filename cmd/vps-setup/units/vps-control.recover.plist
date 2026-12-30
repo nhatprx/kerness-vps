@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Puts back what an update left behind that was cut off, for example by a power cut. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>vps-control.recover</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Library/Application Support/VPS Control/bin/vps-setup</string>
+		<string>service</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>/Library/Application Support/VPS Control/logs/update.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Library/Application Support/VPS Control/logs/update.log</string>
+</dict>
+</plist>

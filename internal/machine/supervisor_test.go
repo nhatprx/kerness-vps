@@ -34,9 +34,19 @@ var _ agent.VM = Client{}
 
 // The tests start themselves in place of QEMU.
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == "-machine" {
-		pretend()
-		return
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "-machine":
+			pretend()
+			return
+		case "-supervise":
+			supervise()
+		case "-crash":
+			if l, err := OpenLog(os.Args[2]); err == nil && l.CatchCrashes() == nil {
+				panic("this is a test")
+			}
+			return
+		}
 	}
 	os.Exit(m.Run())
 }

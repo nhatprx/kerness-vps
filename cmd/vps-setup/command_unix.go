@@ -118,11 +118,16 @@ func (h host) settleAutostart(ctx context.Context) (hasChanged bool, err error) 
 
 // lastSteps are those that must not make an installation fail, or an update.
 func (h host) lastSteps(ctx context.Context, warn func(string)) {
-	if store, err := h.keys(vps{}); err == nil {
-		_ = store.TellSpare()
+	for _, name := range h.withAgent() {
+		if store, err := h.keys(h.former(name)); err == nil {
+			_ = store.TellSpare()
+		}
 	}
 	if err := h.addCommand(ctx); err != nil {
 		warn(noCommand + err.Error())
+	}
+	if !h.hasAgent(usualName) { // the main one is gone, and the others were made with a key and stay off
+		return
 	}
 	if err := offerKey(ctx, h); err != nil {
 		warn(noHostKey + err.Error())

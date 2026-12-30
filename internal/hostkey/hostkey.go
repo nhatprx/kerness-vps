@@ -4,6 +4,7 @@
 package hostkey
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -60,7 +61,11 @@ type Store struct {
 	// it is not there, it is made.
 	Folder string
 	Agent  string // the folder of the agent
+	Spare  string // the name of the file with the spare key, or "" for SpareName. Several VPSs have several names
 }
+
+// SpareFile is the name of the file with the spare key.
+func (s Store) SpareFile() string { return cmp.Or(s.Spare, SpareName) }
 
 func (s Store) own(name string) string     { return filepath.Join(s.Folder, name) }
 func (s Store) ofAgent(name string) string { return filepath.Join(s.Agent, name) }
@@ -113,7 +118,7 @@ func (s Store) Find(places []string) (Found, error) {
 	case owner.HostKey == "": // nobody can say whether a spare one is the right one
 		return Found{}, withoutKey(err, "")
 	}
-	spare, from, other := findSpare(places, owner.HostKey)
+	spare, from, other := s.findSpare(places, owner.HostKey)
 	if from == "" {
 		return Found{}, withoutKey(err, other)
 	}
@@ -325,23 +330,30 @@ var readSpare = readKey // a test can change it
 
 // findSpare returns the first key in places that the VPS obeys. from is "" without one, and then other can be one that the VPS
 // does not obey.
-func findSpare(places []string, hostKey string) (key ed25519.PrivateKey, from, other string) {
+func (s Store) findSpare(places []string, hostKey string) (key ed25519.PrivateKey, from, other string) {
 	quiet()
 	read := readSpare // one that never answers may still be at it when a test puts the old one back
-	answers := make([]chan ed25519.PrivateKey, len(places))
-	for i, place := range places {
+	var files []string
+	for _, place := range places {
+		files = append(files, filepath.Join(place, s.SpareFile()))
+		if s.SpareFile() != SpareName { // somebody can have given it the usual name
+			files = append(files, filepath.Join(place, SpareName))
+		}
+	}
+	answers := make([]chan ed25519.PrivateKey, len(files))
+	for i, file := range files {
 		answers[i] = make(chan ed25519.PrivateKey, 1)
 		go func() {
 			var key ed25519.PrivateKey
-			if isLocal(place) {
-				key, _ = read(filepath.Join(place, SpareName))
+			if isLocal(filepath.Dir(file)) {
+				key, _ = read(file)
 			}
 			answers[i] <- key
 		}()
 	}
 	timeout, cancel := context.WithTimeout(context.Background(), lookWithin)
 	defer cancel()
-	for i, place := range places {
+	for i, file := range files {
 		var key ed25519.PrivateKey
 		select {
 		case key = <-answers[i]:
@@ -351,7 +363,6 @@ func findSpare(places []string, hostKey string) (key ed25519.PrivateKey, from, o
 			default:
 			}
 		}
-		file := filepath.Join(place, SpareName)
 		switch {
 		case key == nil:
 		case fits(key, hostKey):

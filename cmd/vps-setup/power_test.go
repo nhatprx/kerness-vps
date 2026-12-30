@@ -347,11 +347,11 @@ func TestSpareKey(t *testing.T) {
 	l := live(t, "off", orders.Owner{})
 	l.note = filepath.Join(t.TempDir(), spareNoteFile)
 	l.owner = isKnown(t, l.store)
-	if hasSpare(l) {
+	if hasSpare(l, mainVPS) {
 		t.Error("nobody has saved one")
 	}
 	l.does("key", "1\n", exitDone, "", "The spare key is saved")
-	if !hasSpare(l) {
+	if !hasSpare(l, mainVPS) {
 		t.Error("nobody will know that there is one")
 	}
 	l.does("key", "2\nrelative\n"+filepath.Join(folder, "gone")+"\n"+folder+"\n", exitDone, "", "There is no folder")

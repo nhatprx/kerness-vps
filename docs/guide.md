@@ -5,6 +5,7 @@ Everything about installing and operating VPS Control. [The dashboard](dashboard
 - [What you need](#what-you-need)
 - [Install](#install)
 - [Commands](#commands)
+- [More than one VPS](#more-than-one-vps)
 - [SSH key and password](#ssh-key-and-password)
 - [Temperature of the CPU](#temperature-of-the-cpu)
 - [Connect a device](#connect-a-device)
@@ -21,10 +22,13 @@ Everything about installing and operating VPS Control. [The dashboard](dashboard
 |---|---|
 | **Windows** 10 or 11 Pro, with an Intel or AMD processor | A network cable to your router. Setup turns on Hyper-V, a part of Windows |
 | **Linux** with systemd | QEMU 7.2 or newer. Setup installs it with `apt` or `dnf`. Wi-Fi is fine |
+| **Mac** with macOS 14 or newer, as a **preview** | Setup downloads [vfkit](https://github.com/crc-org/vfkit), which runs the VPS. Wi-Fi is fine |
 
-Both need 8 GB of memory, 60 GB of free disk space, and virtualization turned on in the BIOS (Intel VT-x or AMD SVM). On Windows the space has to be on a built-in drive.
+All need 8 GB of memory and 60 GB of free disk space. Windows and Linux also need virtualization turned on in the BIOS (Intel VT-x or AMD SVM). On Windows the space has to be on a built-in drive.
 
-These **cannot** be the home of a VPS: Windows Home, Windows on Arm (setup refuses it), Linux inside Windows (WSL), and macOS, which comes later. A Mac can open the dashboard of a VPS on another computer.
+**The preview for a Mac:** nobody has tried it on a real Mac yet, only automatic tests. Do not keep the only copy of something there. The VPS keeps the Mac awake while it is plugged in. On its battery or with the lid closed, both can sleep. With FileVault, a VPS that starts with the Mac waits until somebody has signed in.
+
+These **cannot** be the home of a VPS: Windows Home, Windows on Arm (setup refuses it), Linux inside Windows (WSL), and a Mac that is a virtual machine itself. Every Mac can open the dashboard of a VPS on another computer.
 
 ## Install
 
@@ -47,7 +51,7 @@ Installing the software takes 5 to 15 minutes. Then press Enter, and the dashboa
 - Without Node.js: download the file that begins with `vps-setup` for your system from [Releases](https://github.com/nhatprx/vps-controller/releases/latest) and start it. Nothing checks its signature then.
 - Was setup cut off? Run the same command again. It offers to continue, or to remove everything.
 - Setup says that it did not make a folder called *VPS Control*? Somebody else may have put it there. Look into it, then rename or delete it, and try again. Do not delete it when it has the disk of a VPS that you still need.
-- Does another program on a Linux computer use UDP port 51820? Choose another port: `npx @nhatprx/vps-controller add --port 51821`
+- Does another program on a Linux computer or a Mac use UDP port 51820? Choose another port: `npx @nhatprx/vps-controller add --port 51821`
 
 ## Commands
 
@@ -65,7 +69,7 @@ After the installation, open a new terminal and write each one after `vps`, for 
 | `key` | Saves a [spare copy of the SSH key](#ssh-key-and-password) |
 | `autostart on`, `autostart off` | Lets the VPS start together with the computer, or not. At first it does not: after a power cut, your websites stay away until you run `vps start`. `autostart` alone shows how it is |
 | `open` | Opens the dashboard |
-| `console` | Opens the screen of the VPS, for when the dashboard is broken. On Linux, Ctrl+] leaves it |
+| `console` | Opens the screen of the VPS, for when the dashboard is broken. On Linux and macOS, Ctrl+] leaves it |
 | `connect KEY_FILE.conf` | Opens the dashboard of a VPS on another computer |
 | `disconnect` | Undoes `connect`, and deletes the keys on this computer |
 | `update` | Brings the VPS, and then the programs on this computer, to the newest version. `update --older` [repairs the programs](#updates) |
@@ -73,7 +77,7 @@ After the installation, open a new terminal and write each one after `vps`, for 
 | `uninstall --check` | Shows what is on this computer, and changes nothing |
 | `delete` | Deletes the VPS **with all of its data**, and keeps the programs |
 | `uninstall` | Removes everything, **with all data of the VPS** |
-| `add` | Makes a VPS, when there is none. `--port N` takes another UDP port, only on Linux |
+| `add` | Makes a VPS, when there is none. `add NAME` makes [one more](#more-than-one-vps). `--port N` takes another UDP port, only on Linux and macOS |
 | `help`, `version` | Shows all commands, or the version |
 
 On a computer without a VPS there is no `vps`. Write the command after `npx @nhatprx/vps-controller` there. This also works on the computer of the VPS, when `vps` is not found:
@@ -82,6 +86,18 @@ On a computer without a VPS there is no `vps`. Write the command after `npx @nha
 - Setup never replaces another program called `vps`. It tells you where that is, and how to start this one.
 
 You have to type `delete` before anything is deleted. Then you are asked for the password of the dashboard, so that the VPS can take back its domains and its tunnel at Cloudflare. Press Enter to leave them there.
+
+## More than one VPS
+
+`vps add web` makes one more VPS with the name `web`, next to the first one. It has a dashboard, a password, an SSH key and data of its own.
+
+- It has 2 vCPU, 4 GB of memory and up to 40 GB of disk.
+- The computer needs 8 GB of memory for each VPS, so 16 GB for two. On Linux and macOS, the first one may then get less than before.
+- `vps open web` shows its dashboard at http://localhost:8787, and `vps open vps` goes back to the first one.
+- `start`, `stop`, `restart`, `reset-password`, `key`, `update`, `console` and `delete` take the name as well, for example `vps stop web`. Without a name, they ask which one you mean. Each VPS has the password of its own dashboard.
+- Its spare key is the file `vps-spare-key-web.txt`. All of them fit on one USB stick.
+- For access from outside, each VPS needs a UDP port of its own in the router. Setup says which one at the end.
+- `autostart` is for all of them together, and `uninstall` removes **all** of them.
 
 ## SSH key and password
 
@@ -209,7 +225,8 @@ There are automatic tests, but nobody has tried these things for real. Look here
 - **Windows:** setup of this version on a real PC. Only early versions were installed on one. Removing an early version from it worked completely.
 - **The temperature of the CPU** on Windows, with the real driver.
 - **Linux:** setup on a real computer, Fedora and other systems with SELinux, and Linux on Arm.
-- **macOS:** `connect` on a real Mac. It was only tested on computers of GitHub.
+- **macOS:** everything on a real Mac, a VPS on it and `connect`. There were only automatic tests, on computers of GitHub and with a pretended Mac.
+- **Several VPSs** on one real computer, with any system.
 - **The SSH key, the spare key and `vps reset-password`** on a real PC, and going from 1.0.0 to 1.0.1.
 - **Updates** from a real release, of the VPS and of the programs around it.
 - **Cloudflare** with a real account: signing in, the tunnel, *Disconnect*.

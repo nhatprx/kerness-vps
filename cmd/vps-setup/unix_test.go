@@ -3,7 +3,12 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +16,62 @@ import (
 	"testing"
 	"time"
 )
+
+// answersForWeb are for a VPS after the first one: its name is known.
+const answersForWeb = "long password\nlong password\n\n\n"
+
+// differences are the lines that are only in one of two trees.
+func differences(before, after string) string {
+	var all strings.Builder
+	for _, side := range []struct{ sign, these, others string }{{"-", before, after}, {"+", after, before}} {
+		for line := range strings.Lines(side.these) {
+			if !strings.Contains(side.others, line) {
+				all.WriteString(side.sign + line)
+			}
+		}
+	}
+	return all.String()
+}
+
+// running is a supervisor with its VPS, on the two sockets that the real one has.
+type running struct {
+	server           *http.Server
+	control, console net.Listener
+}
+
+func turnOnIn(folder string, control http.HandlerFunc, says *string) (running, error) {
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		return running{}, err
+	}
+	listener, err1 := net.Listen("unix", filepath.Join(folder, "control.sock"))
+	console, err2 := net.Listen("unix", filepath.Join(folder, "console.sock"))
+	if err := errors.Join(err1, err2); err != nil {
+		return running{}, err
+	}
+	server := &http.Server{Handler: control}
+	go server.Serve(listener)
+	go func() {
+		for {
+			conn, err := console.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				if line, _ := bufio.NewReader(conn).ReadString('\n'); line == "all\n" {
+					_, _ = io.WriteString(conn, *says)
+				}
+			}()
+		}
+	}()
+	return running{server, listener, console}, nil
+}
+
+// turnOff closes both sockets itself. The server does that late when it has only just begun, and also what RegisterOnShutdown
+// starts comes late. A socket deletes its file when it closes, and that could be the one of the next supervisor by then.
+func (r running) turnOff() {
+	_, _, _ = r.control.Close(), r.console.Close(), r.server.Close()
+}
 
 // The files of the version before are put back right after this, so nothing may still write new ones.
 func TestRunNew(t *testing.T) {

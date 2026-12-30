@@ -89,6 +89,14 @@ func New(settings Settings, vm VM, sensors Sensors) *Agent {
 // ConnectedLog starts the log line that says that both the VPS and Hyper-V answer. The installer waits for it.
 const ConnectedLog = "Connected to the VPS"
 
+// ConnectedTo is that line for the VPS whose machine has this name. The agent can look after several.
+func ConnectedTo(name string) string {
+	return ConnectedLog + ", and the virtual machine " + name + " answers"
+}
+
+// OthersFolder has a folder for each VPS next to the main one, with what the agent needs for it.
+const OthersFolder = "others"
+
 const (
 	retryEvery    = 5 * time.Second
 	connectWithin = 20 * time.Second
@@ -119,7 +127,7 @@ func (a *Agent) Run(ctx context.Context, key *tunnel.KeyFile) {
 		err := a.session(ctx, key)
 		// Only log what is new: the VPS may be off for days.
 		if text := fmt.Sprint(err); ctx.Err() == nil && text != lastError {
-			log.Printf("Could not connect to the VPS, and keeps trying: %s", text)
+			log.Printf("Could not connect to the VPS %s, and keeps trying: %s", a.settings.VMName, text)
 			lastError = text
 		}
 		select {
@@ -158,7 +166,7 @@ func (a *Agent) Serve(ctx context.Context, conn *websocket.Conn) error {
 	if hello.Error != "" {
 		log.Printf("Could not read the virtual machine: %s", hello.Error)
 	} else {
-		log.Printf("%s, and the virtual machine %s answers", ConnectedLog, a.settings.VMName)
+		log.Print(ConnectedTo(a.settings.VMName))
 	}
 	if err := write(ctx, conn, hello); err != nil {
 		return err

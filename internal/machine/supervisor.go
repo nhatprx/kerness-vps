@@ -263,6 +263,10 @@ func (v *supervisor) old() ([]int, error) {
 	return old, err
 }
 
+// Commands are the hypervisors that the user of this program runs, with their arguments. For a removal: on macOS a virtual
+// machine goes on when its supervisor is killed.
+func Commands(hypervisor string) (map[int]string, error) { return processes(hypervisor) }
+
 // vm is one virtual machine that was started.
 type vm struct {
 	process *os.Process
@@ -306,7 +310,7 @@ func (v *supervisor) boot(share Share) error {
 		return fmt.Errorf("Could not start the virtual machine: %w", err)
 	}
 	m.process = cmd.Process
-	awake(cmd.Process.Pid)
+	hasEnded := attend(cmd.Process.Pid)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	var parts sync.WaitGroup
@@ -314,7 +318,11 @@ func (v *supervisor) boot(share Share) error {
 	parts.Go(func() { broken <- v.network(ctx, ours, v.h.hasDatagrams(), outside) })
 	parts.Go(func() { v.console.follow(ctx, open) })
 	ended := make(chan error, 1)
-	go func() { ended <- cmd.Wait() }()
+	go func() {
+		err := cmd.Wait()
+		hasEnded()
+		ended <- err
+	}()
 	go func() {
 		defer close(m.gone)
 		defer parts.Wait()

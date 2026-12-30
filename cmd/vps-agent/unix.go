@@ -32,14 +32,12 @@ var (
 	logFolder      = ""                               // systemd keeps what the programs say, and launchd does not
 )
 
-var errNotYet = errors.New("This program cannot read the sensors of this system yet") // see sensors_darwin.go
-
 func init() {
 	if runtime.GOOS == "darwin" {
 		settingsFolder = "/Library/Application Support/VPS Control"
 		updatesFolder = filepath.Join(settingsFolder, "updates")
 		triggerFile = filepath.Join(settingsFolder, "agent", "update")
-		logFolder = "/Library/Logs/VPS Control"
+		logFolder = filepath.Join(settingsFolder, "logs") // not in /Library/Logs, where others than root may write
 	}
 }
 
@@ -62,11 +60,11 @@ func runService(args []string) (isService bool, err error) {
 func runAgent(ctx context.Context) error {
 	keepLog("agent")
 	log.Printf("VPS Agent %s starts", cmp.Or(release.Version, "development"))
-	a, key, err := openAgent(settingsFolder)
+	all, err := openAgents(settingsFolder)
 	if err != nil {
 		return err
 	}
-	a.Run(ctx, key)
+	all.run(ctx)
 	return nil
 }
 
@@ -89,6 +87,7 @@ func keepLog(name string) {
 	}
 	if file, err := machine.OpenLog(filepath.Join(logFolder, name+".log")); err == nil {
 		log.SetOutput(file)
+		_ = file.CatchCrashes()
 	}
 }
 
@@ -98,13 +97,22 @@ func installPrograms([]string) (code int) {
 	return 2
 }
 
-// ordersFolder is the only one that belongs to the agent. vps-setup makes it.
-func ordersFolder(string) host.Folder {
-	return host.Folder(filepath.Join(filepath.Dir(triggerFile), "orders"))
+// stateFolder is where the agent may write about the VPS with its settings in dir. vps-setup makes everything there, see
+// agentState in cmd/vps-setup.
+func stateFolder(dir string) string {
+	if dir == settingsFolder {
+		return filepath.Dir(triggerFile)
+	}
+	return filepath.Join(filepath.Dir(triggerFile), agent.OthersFolder, filepath.Base(dir))
 }
 
-// nowFile is not in the folder for orders, which only the agent can open. vps-setup makes it.
-func nowFile(string) string { return filepath.Join(filepath.Dir(triggerFile), host.NowFile) }
+// ordersFolder is the only one that belongs to the agent.
+func ordersFolder(dir string) host.Folder {
+	return host.Folder(filepath.Join(stateFolder(dir), "orders"))
+}
+
+// nowFile is not in the folder for orders, which only the agent can open.
+func nowFile(dir string) string { return filepath.Join(stateFolder(dir), host.NowFile) }
 
 func newMachine(_ string, settings agent.Settings) (agent.VM, error) {
 	return machine.Open(settings.VMName), nil

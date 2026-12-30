@@ -65,11 +65,10 @@ function New-Vps {
   # Only the owner decides that it starts with Windows, see 'autostart'. A checkpoint would quietly eat the disk.
   Set-VM -VM $vm -AutomaticStartAction $request.autoStart -AutomaticStopAction ShutDown -CheckpointType Disabled
   Set-VMFirmware -VM $vm -EnableSecureBoot On -SecureBootTemplate 'MicrosoftUEFICertificateAuthority'
-  # The usual address keeps the settings in the modem valid after a new installation.
+  # The usual address keeps the settings in the modem valid after a new installation. Only the main VPS has one.
   $mac = $request.mac
-  if (@(Get-VM | Where-Object { $_.Name -ne $request.name } | Get-VMNetworkAdapter).MacAddress -contains $mac) {
-    $mac = '00155D{0:X6}' -f (Get-Random -Minimum 0x100000 -Maximum 0xFFFFFF)
-  }
+  $taken = @(Get-VM | Where-Object { $_.Name -ne $request.name } | Get-VMNetworkAdapter).MacAddress
+  while (-not $mac -or $taken -contains $mac) { $mac = '00155D{0:X6}' -f (Get-Random -Minimum 0x100000 -Maximum 0xFFFFFF) }
   Set-VMNetworkAdapter -VMNetworkAdapter @(Get-VMNetworkAdapter -VM $vm)[0] -StaticMacAddress $mac
   Add-VMDvdDrive -VM $vm -Path $request.cd
   Set-VMFirmware -VM $vm -FirstBootDevice @(Get-VMHardDiskDrive -VM $vm)[0]

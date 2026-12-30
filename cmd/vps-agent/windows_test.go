@@ -226,7 +226,7 @@ func TestWritePrivate(t *testing.T) {
 
 func TestWaitForConnection(t *testing.T) {
 	path := filepath.Join(t.TempDir(), logFile)
-	if err := waitForConnection(path); !errors.Is(err, os.ErrNotExist) {
+	if err := waitForConnection(path, agent.ConnectedLog); !errors.Is(err, os.ErrNotExist) {
 		t.Error(err)
 	}
 	write(t, path, "2026/12/30 Could not connect\n")
@@ -234,7 +234,7 @@ func TestWaitForConnection(t *testing.T) {
 		time.Sleep(500 * time.Millisecond)
 		_ = os.WriteFile(path, []byte("2026/12/30 "+agent.ConnectedLog+", and more\n"), 0o600)
 	}()
-	if err := waitForConnection(path); err != nil {
+	if err := waitForConnection(path, agent.ConnectedLog); err != nil {
 		t.Error(err)
 	}
 }
@@ -255,7 +255,7 @@ func TestServiceStops(t *testing.T) {
 		requests, status := make(chan svc.ChangeRequest), make(chan svc.Status)
 		ended := make(chan uint32, 1)
 		go func() {
-			_, code := service{agent.New(agent.Settings{}, agent.HyperV{}, noSensors{}), file}.Execute(nil, requests, status)
+			_, code := service{agents{{agent.New(agent.Settings{}, agent.HyperV{}, noSensors{}), file}}}.Execute(nil, requests, status)
 			ended <- code
 		}()
 		next := func(want svc.State) {

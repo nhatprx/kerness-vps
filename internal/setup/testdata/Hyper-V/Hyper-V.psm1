@@ -58,6 +58,10 @@ function Remove-VM { param($VM, [switch]$Force)
   Note "remove $($VM.Name)"; Use-Fake 'Remove-VM'
   Save-Vms (Get-VM | Where-Object { $_.Id -ne $VM.Id })
 }
+# FAKE_RANDOM has the numbers that come one after the other.
+$random = "$env:FAKE_RANDOM" -split ' '
+$nth = 0
+function Get-Random { param($Minimum, $Maximum) if (-not $random[$script:nth]) { throw 'no more random numbers' }; [int]$random[$script:nth++] }
 function Start-Sleep { param($Seconds) Note "sleep $Seconds" }
 
 # C is on an SSD, D on a hard disk, E a USB disk, F a disk made by Windows out of others, G a card reader, and H is locked.

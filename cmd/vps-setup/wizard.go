@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"errors"
+	"fmt"
 
 	"vps-control/internal/config"
 	"vps-control/internal/release"
@@ -119,10 +120,18 @@ func installPage(name string) terminal.Page {
 }
 
 // useIt is for the last page. typed is what starts this program.
-func useIt(typed string) []terminal.Row {
+func useIt(typed string, v vps) []terminal.Row {
 	return []terminal.Row{
 		{Name: "From now on", Text: "Open a new terminal and type: " + typed},
-		{Name: "With the computer", Text: "It stays off until you run: " + typed + " start"},
+		{Name: "With the computer", Text: "It stays off until you run: " + typed + " start" + v.words()},
 		{Name: "Mac or phone", Text: "On the page Devices, press Add device."},
 	}
+}
+
+// shownNow is about the address of the dashboard after another VPS than the main one was made.
+func shownNow(typed string, v vps) string {
+	if v.IsMain {
+		return ""
+	}
+	return fmt.Sprintf(" shows this VPS now. To see the first one there, type: %s open %s, and for this one: %[1]s open%[3]s", typed, usualName, v.words())
 }

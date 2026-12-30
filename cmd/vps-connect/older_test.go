@@ -113,6 +113,31 @@ func TestSetupHearsThatANewerVersionStays(t *testing.T) {
 	}
 }
 
+// Setup also says how to call the key of another VPS than the main one. The one of that stays as it is.
+func TestSetupNamesTheKey(t *testing.T) {
+	withCopies(t)
+	dir := inTemp(t)
+	is(t, "1.1.0")
+	main := []byte(deviceKey(t))
+	write(t, filepath.Join(dir, firstKey), main, 0o600)
+	folder := t.TempDir() // where setup unpacks it
+	dashboardAnswers(t)
+	system.open = func() {}
+	for name, want := range map[string]string{"web.conf": "web.conf", "../x y.conf": "x-y.conf", "": "device-2.conf"} {
+		key := []byte(deviceKey(t))
+		write(t, filepath.Join(folder, "windows.conf"), key, 0o600)
+		write(t, filepath.Join(folder, nameFile), []byte(name), 0o600)
+		if err := installFrom(t.Context(), screen(t), folder); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := os.ReadFile(filepath.Join(dir, want))
+		current, _ := os.ReadFile(filepath.Join(dir, currentKey))
+		if before, _ := os.ReadFile(filepath.Join(dir, firstKey)); !bytes.Equal(got, key) || string(current) != want+"\n" || !bytes.Equal(before, main) {
+			t.Errorf("%q: %q is in use, and there is %v", name, current, filesIn(dir))
+		}
+	}
+}
+
 // Somebody can hide the newest release at GitHub while a new version has its try.
 func TestUpdateDoesNotGoBackDuringATry(t *testing.T) {
 	withCopies(t)

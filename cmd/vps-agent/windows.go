@@ -15,7 +15,6 @@ import (
 	"vps-control/internal/agent"
 	"vps-control/internal/host"
 	"vps-control/internal/release"
-	"vps-control/internal/tunnel"
 )
 
 const (
@@ -26,17 +25,14 @@ const (
 	logFile    = "agent.log"
 )
 
-type service struct {
-	agent *agent.Agent
-	key   *tunnel.KeyFile
-}
+type service struct{ agents }
 
 // Execute is called by Windows and returns when the service has stopped.
 func (s service) Execute(_ []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	stopped := make(chan struct{})
-	go func() { defer close(stopped); s.agent.Run(ctx, s.key) }()
+	go func() { defer close(stopped); s.run(ctx) }()
 	running := svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 	status <- running
 	for r := range requests {
@@ -66,11 +62,11 @@ func runService([]string) (isService bool, err error) {
 		log.SetOutput(f)
 	}
 	log.Printf("%s %s starts", product, cmp.Or(release.Version, "development"))
-	a, key, err := openAgent(dir)
+	all, err := openAgents(dir)
 	if err != nil {
 		return true, err
 	}
-	return true, svc.Run(serviceName, service{a, key})
+	return true, svc.Run(serviceName, service{all})
 }
 
 // openLog begins again when the file is long. It empties it, because the service may make no files in this folder.

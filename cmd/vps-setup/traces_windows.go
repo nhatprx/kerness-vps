@@ -16,10 +16,13 @@ import (
 
 	"golang.org/x/sys/windows/registry"
 
+	"vps-control/internal/agent"
 	"vps-control/internal/elevate"
+	wire "vps-control/internal/host"
 	"vps-control/internal/hostupdate"
 	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
+	"vps-control/internal/tunnel"
 )
 
 // Removal finds what every version since 2026.12.29-1611 has left by these names. So they may get company, but never
@@ -81,20 +84,73 @@ func (in installer) tracesOf(v vps) [][]trace {
 			}
 			name := filepath.Base(v.Folder)
 			files, e := findAll(filepath.Join(in.dir, keysFolder+name), in.driveFile(plan{Name: name}))
-			if v.IsMain {
-				key, e2 := findAll(hostKeyIn(in.dir)...)
-				files, e = append(files, key...), errors.Join(e, e2)
+			key, e2 := findAll(in.sshFiles(name)...)
+			files, e = append(files, key...), errors.Join(e, e2)
+			if !v.IsMain && in.unfinished() == name {
+				files = append(files, finding{text: "the plan of its installation, " + in.planFile()})
 			}
 			return append(list, files...), errors.Join(err, e)
 		},
 		remove: func(ctx context.Context, step *terminal.Step) error { return in.removeVPS(ctx, v, step) },
 	}
-	if !v.IsMain {
+	if v.hasTwin { // what has its name on Windows is for the other one
 		return [][]trace{{itself}}
 	}
-	// The programs on Windows are for this one, and it needs them for as long as it is there. The agent goes after VPS
-	// Connect, because its key says which VPS this was.
-	return [][]trace{{itself}, {in.connectTrace(in.keysFor(v))}, {in.updaterTrace(), in.temperatureTrace(), in.agentTrace(), in.firewallTrace(true), in.switchTrace([]string{v.Folder})}}
+	name := filepath.Base(v.Folder)
+	// The agent goes after VPS Connect, because its key says which VPS this was.
+	programs := []trace{in.updaterTrace(), in.temperatureTrace(), in.agentTrace(), in.firewallTrace(true)}
+	if in.agentStays(name) {
+		programs = []trace{in.agentPartTrace(name)}
+	}
+	if v.IsMain || !in.agentStays(name) { // the others need it too, and then nobody has to hear about it
+		programs = append(programs, in.switchTrace([]string{v.Folder}))
+	}
+	return [][]trace{{itself}, {in.connectTrace(in.keysFor(v))}, append(programs, in.recordTrace(name))}
+}
+
+// agentStays says whether another VPS than this one needs VPS Agent, and the updater with it.
+func (in installer) agentStays(name string) bool {
+	return slices.ContainsFunc(append(in.othersWithAgent(), usualName), func(other string) bool {
+		return !strings.EqualFold(other, name) && in.hasAgent(other)
+	})
+}
+
+// agentPart are the files with which VPS Agent knows one VPS. Its program stays for the others.
+func (in installer) agentPart(name string) (paths []string) {
+	if name != usualName {
+		return []string{in.agentFolder(name)}
+	}
+	key := filepath.Join(in.agentDir(), agentKey)
+	paths = []string{key, tunnel.AddressesFile(key)}
+	for _, file := range append(wire.OwnerFiles(), wire.OrderFile, wire.AnswerFile, wire.SpareFile, wire.NowFile, "agent.json", spareNoteFile) {
+		paths = append(paths, filepath.Join(in.agentDir(), file))
+	}
+	return paths
+}
+
+func (in installer) agentPartTrace(name string) trace {
+	return trace{
+		name:  "VPS Agent",
+		found: func(context.Context) ([]finding, error) { return findAll(in.agentPart(name)...) },
+		remove: func(ctx context.Context, _ *terminal.Step) error {
+			err := patiently(func() (err error) { // the agent can have one of them open
+				for _, path := range in.agentPart(name) {
+					err = errors.Join(err, os.RemoveAll(path)) // only administrators can change something there
+				}
+				return err
+			})
+			_ = os.Remove(filepath.Join(in.agentDir(), agent.OthersFolder)) // only when it is empty
+			return errors.Join(err, in.pc.restartAgent(ctx))
+		},
+	}
+}
+
+// sshFiles are what is there of the SSH key for the VPS with this name.
+func (in installer) sshFiles(name string) []string {
+	if name == usualName {
+		return hostKeyIn(in.dir)
+	}
+	return []string{in.sshDir(name)}
 }
 
 func (in installer) former(name string) vps {
@@ -398,7 +454,7 @@ func (in installer) contents(home string) (vpss, others []string, err error) {
 
 // isPart is for the folders that setup has next to those of the VPSs.
 func isPart(name string) bool {
-	return name == updateFolder || slices.ContainsFunc([]string{keysFolder, setup.SeedFolder, setup.AgentFolder}, func(own string) bool { return strings.HasPrefix(name, own) })
+	return name == updateFolder || slices.ContainsFunc([]string{keysFolder, sshFolder, setup.SeedFolder, setup.AgentFolder}, func(own string) bool { return strings.HasPrefix(name, own) })
 }
 
 func isVPSFolder(path string) bool {
@@ -416,7 +472,7 @@ func (in installer) obstacles(ctx context.Context, folder string) error {
 	if folder != "" {
 		folders = []string{folder}
 	}
-	if folder == "" || strings.EqualFold(filepath.Base(folder), usualName) { // the agent is only for this one
+	if folder == "" || !in.agentStays(filepath.Base(folder)) {
 		if err := in.mayRemoveAgent(ctx); err != nil {
 			return err
 		}
@@ -482,7 +538,7 @@ func (in installer) foundVPSs(ctx context.Context) (list []finding, err error) {
 		switch {
 		case home == in.dir: // see foundFiles for the rest
 			for _, path := range others {
-				if name := filepath.Base(path); strings.HasPrefix(name, keysFolder) || strings.HasPrefix(name, driveFile) || isHostKeyFile(name) {
+				if name := filepath.Base(path); strings.HasPrefix(name, keysFolder) || strings.HasPrefix(name, sshFolder) || strings.HasPrefix(name, driveFile) || isHostKeyFile(name) {
 					list = append(list, finding{text: path})
 				}
 			}
@@ -554,7 +610,7 @@ func (in installer) removeVPSs(ctx context.Context, step *terminal.Step) error {
 	if err != nil {
 		return err
 	}
-	for _, pattern := range []string{keysFolder + "*", driveFile + "*"} { // of a VPS that is gone already
+	for _, pattern := range []string{keysFolder + "*", sshFolder + "*", driveFile + "*"} { // of a VPS that is gone already
 		files, _ := filepath.Glob(filepath.Join(in.dir, pattern))
 		err = errors.Join(err, in.deleteOurs(files...))
 	}
@@ -596,10 +652,7 @@ func (in installer) removeVPS(ctx context.Context, v vps, step *terminal.Step) e
 	}
 	err := deleteFolder()
 	if !v.hasTwin {
-		err = errors.Join(err, in.deleteOurs(filepath.Join(in.dir, keysFolder+name)))
-	}
-	if v.IsMain {
-		err = errors.Join(err, in.deleteOurs(hostKeyIn(in.dir)...))
+		err = errors.Join(err, in.deleteOurs(append(in.sshFiles(name), filepath.Join(in.dir, keysFolder+name))...))
 	}
 	if err != nil {
 		return err
@@ -612,9 +665,18 @@ func (in installer) removeVPS(ctx context.Context, v vps, step *terminal.Step) e
 	if v.hasTwin {
 		return nil
 	}
-	if strings.EqualFold(name, usualName) && !exists(in.planFile()) {
-		if err := in.markFinished(); err != nil { // there is nothing to go on with any more
+	if strings.EqualFold(in.unfinished(), name) {
+		seeds, _ := filepath.Glob(filepath.Join(literal(in.dir), setup.SeedFolder+"*")) // they have its keys
+		if name != usualName {                                                          // or its plan would look like one of the main VPS
+			seeds = append(seeds, in.planFile())
+		}
+		if err := in.deleteOurs(seeds...); err != nil {
 			return err
+		}
+		if !exists(in.planFile()) {
+			if err := in.markFinished(name); err != nil { // there is nothing to go on with any more
+				return err
+			}
 		}
 	}
 	return in.deleteOurs(in.driveFile(plan{Name: name}))
@@ -679,7 +741,7 @@ func (in installer) files() (ours []file, strange []string, err error) {
 		case name == updateFolder, isOldProgram(name), slices.Contains([]string{"ubuntu.img", "plan.json", "hyperv.ps1", "setup.ps1", setupFile}, strings.TrimSuffix(name, newFile)), name == filepath.Base(in.computerFile())+newFile,
 			strings.HasPrefix(name, setup.SeedFolder), strings.HasPrefix(name, setup.AgentFolder):
 			ours = append(ours, file{path, func() error { return in.deleteOurs(path) }})
-		case strings.HasPrefix(name, keysFolder), strings.HasPrefix(name, driveFile), isHostKeyFile(name), path == in.computerFile():
+		case strings.HasPrefix(name, keysFolder), strings.HasPrefix(name, sshFolder), strings.HasPrefix(name, driveFile), isHostKeyFile(name), path == in.computerFile():
 			// They go with the VPSs and with the programs.
 		default:
 			strange = append(strange, path)

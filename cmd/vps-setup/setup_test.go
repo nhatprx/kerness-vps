@@ -159,7 +159,7 @@ func TestChooseDrive(t *testing.T) {
 		{name: "no drives", err: "60 GB"},
 		{name: "no room for the downloads", drives: []drive{hdd, fullSystem}, err: "for the downloads"},
 	} {
-		got, err := fitting(tc.drives)
+		got, err := fitting(tc.drives, plan{Name: usualName})
 		letters := ""
 		for _, d := range got {
 			letters += d.Letter
@@ -177,12 +177,12 @@ func TestChooseDrive(t *testing.T) {
 		answers["drives"] = string(raw)
 		in, _ := onPC(t, "", answers)
 		write(t, in.pc.self, "this program")
-		store, err := in.keys(vps{})
+		store, err := in.keys(mainVPS)
 		public, err2 := store.Make()
 		if err := errors.Join(err, err2, in.savePlan(plan{Name: usualName, Drive: before, Server: setup.Server{Name: "home", RootHash: "x", HostKey: public}})); err != nil {
 			t.Fatal(err)
 		}
-		err = in.run(t.Context(), true, func(func()) {})
+		err = in.run(t.Context(), usualName, true, func(func()) {})
 		if isAsked := errors.Is(err, terminal.ErrNoWindow); isAsked != asks || !asks && !strings.Contains(err.Error(), "broken") {
 			t.Errorf("%s: %v", before, err)
 		}
@@ -220,7 +220,7 @@ func TestThePlanOutlivesTheRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, in.pc.self, "this program")
-	wantError(t, in.run(t.Context(), false, func(func()) {}), "broken")
+	wantError(t, in.run(t.Context(), usualName, false, func(func()) {}), "broken")
 	if got := actions(requests()); got != "facts drives machines enable resume" {
 		t.Errorf("did %s", got)
 	}
@@ -246,7 +246,7 @@ func TestThePlanOutlivesTheRestart(t *testing.T) {
 	in, requests = onPC(t, "", answers)
 	write(t, in.pc.self, "this program")
 	in.dir = dir
-	wantError(t, in.run(t.Context(), true, func(func()) {}), "broken")
+	wantError(t, in.run(t.Context(), usualName, true, func(func()) {}), "broken")
 	if got := actions(requests()); got != "facts drives enable resume" {
 		t.Errorf("did %s", got)
 	}
@@ -254,7 +254,7 @@ func TestThePlanOutlivesTheRestart(t *testing.T) {
 	// The VPS is there: somebody opened setup twice.
 	in, requests = onPC(t, "", map[string]string{"facts": goodPC, "exists": `{"result":true}`})
 	in.dir = dir
-	wantError(t, in.run(t.Context(), true, func(func()) {}), "has a VPS already")
+	wantError(t, in.run(t.Context(), usualName, true, func(func()) {}), "has a VPS already")
 	if got := actions(requests()); got != "facts ready forget exists" {
 		t.Errorf("did %s", got)
 	}
@@ -265,7 +265,7 @@ func TestThePlanOutlivesTheRestart(t *testing.T) {
 
 func TestNothingBeginsOnTheWrongPC(t *testing.T) {
 	in, requests := onPC(t, "", map[string]string{"facts": strings.Replace(goodPC, `"cables":1`, `"cables":0`, 1), "drives": `{"result":[]}`, "exists": `{"result":false}`})
-	wantError(t, in.run(t.Context(), false, func(func()) {}), "network cable")
+	wantError(t, in.run(t.Context(), usualName, false, func(func()) {}), "network cable")
 	if got := actions(requests()); strings.Contains(got, "create") || strings.Contains(got, "enable") {
 		t.Errorf("did %s", got)
 	}
@@ -283,7 +283,7 @@ func TestNothingBeginsOnTheWrongPC(t *testing.T) {
 	}
 	// The task at sign-in goes even when Hyper-V does not work, or it would come back every time.
 	in, requests = onPC(t, "", map[string]string{"facts": goodPC, "ready": broken})
-	wantError(t, in.run(t.Context(), false, func(func()) {}), "broken")
+	wantError(t, in.run(t.Context(), usualName, false, func(func()) {}), "broken")
 	if got := actions(requests()); got != "facts ready forget" {
 		t.Errorf("did %s", got)
 	}

@@ -85,6 +85,7 @@ com1 \\.\pipe\x
 `; err != nil || got != want {
 		t.Errorf("%v\n%s", err, got)
 	}
+	t.Setenv("FAKE_RANDOM", "1048577 1048578 1048579")
 	s.machines("old 00155D010401 Off /x\n")
 	if got, err := s.do(create, nil); err != nil || strings.Contains(got, "mac 00155D010401\n") || !strings.Contains(got, "mac 00155D") {
 		t.Errorf("a second machine with the same MAC: %v\n%s", err, got)
@@ -92,6 +93,13 @@ com1 \\.\pipe\x
 	s.machines("vps 00155D010401 Off /x\n")
 	if got, err := s.do(create, nil); err == nil || got != "" {
 		t.Errorf("replaced a machine: %v\n%s", err, got)
+	}
+	// Another VPS than the main one brings no address, and gets one that nobody has: 100001 and 100002 are taken.
+	delete(create, "mac")
+	create["name"] = "web"
+	s.machines("vps 00155D010401 Running /x\nshop 00155D100001 Off /y\nblog 00155D100002 Off /z\n")
+	if got, err := s.do(create, nil); err != nil || !strings.Contains(got, "\nmac 00155D100003\n") {
+		t.Errorf("a second VPS: %v\n%s", err, got)
 	}
 }
 

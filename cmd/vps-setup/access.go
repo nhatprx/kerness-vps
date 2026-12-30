@@ -14,7 +14,9 @@ import (
 const lookingForKey = "Looking for the SSH key"
 
 // errNoHostKey says what to do, because nothing else helps.
-var errNoHostKey = errors.New("No SSH key detected on this computer, so this cannot be done here. Plug in the USB stick with " + hostkey.SpareName + " and try again")
+func errNoHostKey(spare string) error {
+	return errors.New("No SSH key detected on this computer, so this cannot be done here. Plug in the USB stick with " + spare + " and try again")
+}
 
 // findKey is the first part of everything that needs the key. The line is for the pages that follow. A VPS that is still of
 // version 1.0.0 knows no key, and then err is hostkey.ErrNotYet.
@@ -43,10 +45,10 @@ func (a *app) findKey(ctx context.Context, v vps, title string) (store hostkey.S
 		return err
 	})
 	if errors.Is(err, hostkey.ErrNoKey) || errors.Is(err, hostkey.ErrOtherKey) {
-		err = errNoHostKey
+		err = errNoHostKey(store.SpareFile())
 	}
 	if err == nil && found.From != "" { // so there is a spare one
-		_ = noteSpare(a.machine)
+		_ = noteSpare(a.machine, v)
 	}
 	line = terminal.Line{Light: terminal.On, Text: "SSH key detected", Detail: store.KeyFile()}
 	if found.From != "" {

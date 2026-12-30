@@ -93,7 +93,7 @@ func TestFigures(t *testing.T) {
 func TestRowsAreCommands(t *testing.T) {
 	s, _ := talk(t)
 	a := appOn(&computerOf{}, s)
-	g := glance{seen: wire.Now{NeedsSpareKey: true}}
+	g := glance{seen: []wire.Now{{NeedsSpareKey: true}}}
 	for _, r := range append(a.rows(terminal.VPS{Name: "vps"}, g, "", true), a.rowsWithoutVPS(g)...) {
 		if r.ask != nil {
 			continue
@@ -176,7 +176,7 @@ func TestNewVersion(t *testing.T) {
 		{"1.0.1", "", "Version 1.0.1, the newest"},
 		{"", "1.0.1", "Version 1.0.1"},
 	} {
-		if got := versionText(tc.newest, "vps", wire.Now{Version: tc.inVPS}); got != tc.text {
+		if got := versionText(tc.newest, "vps", []wire.Now{{Version: tc.inVPS}}); got != tc.text {
 			t.Errorf("%+v: %s", tc, got)
 		}
 	}

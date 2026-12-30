@@ -4,7 +4,7 @@ Only the owner of the repository can do this. What it means for security is in [
 
 1. `deploy/version.sh patch`, `minor` or `major` raises the version in `package.json`. For 1.0.0 it is there already.
 2. Say in `deploy/notes.txt` what is new. People read this before they press *Update*.
-3. Bring both to `main`. The workflow *Release* tests, and builds all files on two computers and compares them. It starts by itself only when `package.json` has changed. Otherwise use *Run workflow*.
+3. Bring both to `main`. The workflow *Release* tests, also a real VPS on a Mac with Intel, and builds all files on two computers and compares them. It starts by itself only when `package.json` has changed. Otherwise use *Run workflow*.
 4. Read the summary of the run, and approve it. Only then the key signs the list, and the files are published. A run waits up to 30 days.
 
 After a failure or a refusal, start it again with *Run workflow*. That is also needed when the workflows on `main` have changed while the run waited. A release that is out never goes back: release the next number.
@@ -14,7 +14,7 @@ A release has 14 files and their signed list, `release.json`:
 | File | For |
 |---|---|
 | `vps-linux-{amd64,arm64}.tar.gz` | The update of a VPS |
-| `vps-setup-windows-amd64.exe`, `vps-setup-{linux,darwin}-{amd64,arm64}` | Setup, with the VPS and the other programs in it. On macOS it has every command, but `add` says that a Mac cannot have a VPS yet |
+| `vps-setup-windows-amd64.exe`, `vps-setup-{linux,darwin}-{amd64,arm64}` | Setup, with the VPS and the other programs in it. A VPS on a Mac is a preview: no person has tried it on a real one |
 | `vps-connect-{windows,darwin,linux}-{amd64,arm64}` | Computers that only connect |
 | `THIRD_PARTY_NOTICES.md` | The licences of others |
 

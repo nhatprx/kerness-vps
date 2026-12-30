@@ -40,7 +40,7 @@ func (a *app) update(ctx context.Context, o options) (int, error) {
 	if o.older || release.Version == "" || has == "" || release.IsNewer(release.Version, has) {
 		return failed(a.machine.update(ctx))
 	}
-	return a.toNewest(ctx, has)
+	return a.toNewest(ctx, o.name, has)
 }
 
 // news is what there is to update.
@@ -54,10 +54,10 @@ type news struct {
 	isForVPS, isHere bool // who needs the new version
 }
 
-func (a *app) toNewest(ctx context.Context, has string) (int, error) {
-	v, err := a.pick(ctx, "")
+func (a *app) toNewest(ctx context.Context, name, has string) (int, error) {
+	v, err := a.choose(ctx, name, wish{title: "Which VPS should be updated?", text: "The programs on this computer are for all of them, and get the new version too.", fits: func(vps) bool { return true }})
 	if err != nil {
-		return exitFailed, err
+		return failed(err)
 	}
 	n := news{v: v, has: has}
 	if err := a.screen.Busy(terminal.Page{Title: "Update"}, "Looking for a new version", func() error { return n.look(ctx, a) }); err != nil {
@@ -86,8 +86,8 @@ func (a *app) toNewest(ctx context.Context, has string) (int, error) {
 		return failed(err)
 	}
 	title, rows := n.result(away, a.machine.typed())
-	if !hasSpare(a.machine) { // the key can be as new as this version
-		rows = append(rows, terminal.Row{Name: "Spare key", Text: "None is saved yet. Save one with: " + a.machine.typed() + " key"})
+	if !hasSpare(a.machine, v) { // the key can be as new as this version
+		rows = append(rows, terminal.Row{Name: "Spare key", Text: "None is saved yet. Save one with: " + a.machine.typed() + " key" + v.words()})
 	}
 	_, err = a.screen.Done(title, "", rows...)
 	return failed(err)
@@ -122,7 +122,7 @@ func (n news) later(typed string) []terminal.Row {
 	if n.owner.Version != "" {
 		text = "It is off, with version " + n.owner.Version + ". "
 	}
-	return []terminal.Row{{Name: n.v.Name, Text: text + fmt.Sprintf("For its update, type: %s start, then %s update", typed, typed)}}
+	return []terminal.Row{{Name: n.v.Name, Text: text + fmt.Sprintf("For its update, type: %s start%[2]s, then %[1]s update%[2]s", typed, n.v.words())}}
 }
 
 func (n news) nothingNew(typed string) (title string, rows []terminal.Row) {
@@ -215,7 +215,9 @@ func (a *app) runUpdate(ctx context.Context, n *news, top []terminal.Line) (away
 	a.undo.add(func() { left.say(a.screen) })
 	defer a.undo.forget()
 	w := watch{a: a, steps: steps}
-	w.begin(ctx)
+	if a.opens(ctx, n.v) { // with another VPS behind localhost, it would say nothing about this one
+		w.begin(ctx)
+	}
 	defer func() { away = w.end() }()
 	if n.isForVPS {
 		if err := a.updateVPS(ctx, n, steps, &w, left); err != nil {

@@ -68,7 +68,7 @@ jobs:
           mkdir -p web/dist && echo '<!doctype html>' >web/dist/index.html
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           govulncheck ./...
-          GOOS=windows govulncheck ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect
+          for system in windows darwin; do GOOS=$system govulncheck ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect; done
       - if: always()
         run: npm audit --audit-level=high
       - if: always()

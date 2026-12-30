@@ -78,11 +78,15 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/test.yml
+    with:
+      isRelease: true
 
+  # The files are made while the tests run, and only signed when all of them have passed.
   # Code of others from npm runs here and in the tests, and nowhere else. What comes out of it is the page of the dashboard.
   # That page is a part of vps-control and can do there what the owner can, so a bad package here is still a bad release.
   web:
-    needs: [plan, test]
+    needs: plan
+    if: needs.plan.outputs.isNew == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -176,7 +180,7 @@ jobs:
           retention-days: 31 # GitHub waits up to 30 days for the approval
 
   sign:
-    needs: [plan, build]
+    needs: [plan, test, build]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     environment: release
@@ -262,6 +266,13 @@ jobs:
           # The approval can come weeks later, and another version may be out since then. A VPS never goes back to an older one.
           last=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
           go run ./cmd/vps-release newer "$VERSION" "${last#v}"
+          # With the rights of a workflow, GitHub makes no release from a commit whose workflows are not those of main, and
+          # only says "404 Not Found".
+          git fetch --quiet --depth 1 origin main
+          if ! git diff --quiet FETCH_HEAD HEAD -- .github/workflows; then
+            echo "::error::The workflows on main have changed since. Start this again with \"Run workflow\", to release main as it is now"
+            exit 1
+          fi
           [ "$state" = none ] || gh release delete "$tag" --yes # left by a try that failed
           gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$VERSION" --notes-file deploy/notes.txt files/*
           gh release download "$tag" --dir uploaded

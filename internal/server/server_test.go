@@ -868,9 +868,14 @@ func TestLogoutEndsStuckTerminal(t *testing.T) {
 		}
 		out += string(raw)
 	}
-	for range 4 {
-		write(t, ctx, conn, message{Type: "data", Data: strings.Repeat("x", 100<<10)})
-	}
+	go func() { // with small buffers these get stuck too
+		big, _ := json.Marshal(message{Type: "data", Data: strings.Repeat("x", 100<<10)})
+		for range 4 {
+			if conn.Write(ctx, websocket.MessageText, big) != nil {
+				return
+			}
+		}
+	}()
 	time.Sleep(200 * time.Millisecond) // let the server reach the blocking write
 	f.expect(http.StatusOK, "POST", "/api/logout", "")
 	for {

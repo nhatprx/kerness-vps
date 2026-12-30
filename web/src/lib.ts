@@ -6,24 +6,63 @@ export class ApiError extends Error {
   body: Record<string, unknown>
   constructor(status: number, message: string, body: Record<string, unknown> = {}) { super(message); this.status = status; this.body = body }
 }
-/** Longer than the slowest answer of the server, which waits up to 90 seconds for the Windows computer. */
+/** Longer than the slowest answer of the server, which waits up to 90 seconds for the host computer. */
 const GET_TIMEOUT = 100_000
 
+/** What the browser keeps for this address. Where it forbids that, this page keeps it until it is closed. */
+const kept = new Map<string, string>()
+export function recall(name: string): string | null {
+  try { return kept.get(name) ?? localStorage.getItem(name) } catch { return null }
+}
+export function remember(name: string, value: string | null) {
+  kept.delete(name)
+  try {
+    if (value === null) localStorage.removeItem(name)
+    else localStorage.setItem(name, value)
+  } catch { if (value !== null) kept.set(name, value) }
+}
+
+/** The second half of the session. Every program on localhost gets the cookie, because cookies do not know ports. This one stays at this address. */
+export const KEY = 'vps-key'
+/** Done when the sign-in or the new password that was just sent has its answer. */
+let newSession: Promise<unknown> = Promise.resolve()
+
+/** Signs in, or changes the password. Both make a new session. */
+export function startSession(path: '/login' | '/me/password', method: 'POST' | 'PUT', data: object) {
+  const work = api<{ key: string }>(path, method, data).then(({ key }) => remember(KEY, key))
+  newSession = work.catch(() => {})
+  return work
+}
+
 export async function api<T = { ok: true }>(path: string, method = 'GET', data?: unknown): Promise<T> {
+  for (let key = recall(KEY); ;) {
+    try { return await ask<T>(path, method, data, key) } catch (e) {
+      const { status } = e as ApiError
+      if (status === 401 && path !== '/login') {
+        if (path !== '/me/password') await newSession
+        // Sent with a session that a new password has ended since, here or in another tab. The server did nothing, so it can be sent again.
+        const now = recall(KEY)
+        if (now !== null && now !== key) { key = now; continue }
+      }
+      // Everybody may ask for themselves, so a 403 to that means that the owner has disabled the person.
+      if ((status === 401 && path !== '/login') || (status === 403 && path === '/me')) window.dispatchEvent(new Event('signed-out'))
+      throw e
+    }
+  }
+}
+
+async function ask<T>(path: string, method: string, data: unknown, key: string | null): Promise<T> {
   const lost = () => new ApiError(0, 'Connection to the dashboard lost')
   let res: Response
   try {
     // A change has no limit: the server would go on with it, and it would only look as if it had failed.
     const limit = method === 'GET' && { signal: AbortSignal.timeout(GET_TIMEOUT) }
-    res = await fetch(`/api${path}`, { method, ...limit, ...(data !== undefined && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) }) })
+    const headers = { ...(key !== null && { 'x-vps-key': key }), ...(data !== undefined && { 'content-type': 'application/json' }) }
+    res = await fetch(`/api${path}`, { method, headers, ...limit, ...(data !== undefined && { body: JSON.stringify(data) }) })
   } catch { throw lost() }
   // Something in between can answer with a page instead of JSON. Any other error means that only a part has arrived.
   const json = await res.json().catch((e: Error) => { if (e.name === 'SyntaxError') return {}; throw lost() })
-  if (!res.ok) {
-    // Everybody may ask for themselves, so a 403 to that means that the owner has disabled the person.
-    if ((res.status === 401 && path !== '/login') || (res.status === 403 && path === '/me')) window.dispatchEvent(new Event('signed-out'))
-    throw new ApiError(res.status, json.error ?? `Error ${res.status}`, json)
-  }
+  if (!res.ok) throw new ApiError(res.status, json.error ?? `Error ${res.status}`, json)
   return json as T
 }
 /** Loads the page again when the dashboard now has another one, as after an update. Its script has a new name then. */
@@ -32,7 +71,9 @@ export async function reloadIfChanged() {
   const page = await fetch('/', { cache: 'no-store' }).then(res => (res.ok ? res.text() : ''), () => '')
   if (page && script && !page.includes(script)) location.reload()
 }
-export const wsUrl = (path: string) => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${path}`
+/** A socket cannot send a header, so the key goes as the name of a protocol. In the address it would end up in logs. */
+export const openSocket = (path: string) =>
+  new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${path}`, ['vps', `vps-key.${recall(KEY) ?? ''}`])
 
 /** Loads data now and every `ms`; keeps the previous data while refreshing, but not that of another path. */
 export function usePoll<T>(path: string, ms: number) {

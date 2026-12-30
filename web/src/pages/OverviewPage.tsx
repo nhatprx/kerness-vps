@@ -45,7 +45,7 @@ function PowerButtons({ vpsName }: { vpsName: string }) {
       })}>Restart</Button>
       <Button onClick={() => setConfirmation({
         title: 'Shut down the VPS?', button: 'Shut down', isDanger: true, typeName: vpsName, action: () => power('shutdown', vpsName),
-        text: 'The dashboard runs inside the VPS, so it goes off too. You must start the VPS again on the Windows computer. You cannot start it from here.',
+        text: 'The dashboard runs inside the VPS, so it goes off too. You must start the VPS again on the host computer. You cannot start it from here.',
       })}>Shut down</Button>
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
     </div>

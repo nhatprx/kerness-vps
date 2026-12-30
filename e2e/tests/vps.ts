@@ -2,6 +2,7 @@
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { appendFileSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { AgentPool } from './agent-pool.ts'
 import { Cloudflare } from './cloudflare.ts'
 import { Incus } from './incus.ts'
 
@@ -46,6 +47,7 @@ export interface Computer {
 export class Vps {
   readonly incus = new Incus()
   readonly cloudflare = new Cloudflare()
+  readonly pool = new AgentPool()
   private dir = mkdtempSync('/tmp/vps-')
   private programs: Program[] = []
   private computers = 0
@@ -75,6 +77,7 @@ export class Vps {
 
   async stop() {
     await Promise.all(this.programs.map(program => program.stop()))
+    await this.pool.remove()
     await this.incus.stop()
     rmSync(this.dir, { recursive: true })
   }
@@ -95,10 +98,27 @@ export class Vps {
     return { enter, stop: async () => { await program.stop(); await computer.stop() } }
   }
 
-  private async connect(keyFile: string, enter: string[] = []) {
+  /** The computer that runs the VPS, with the key file that the page Host gives out. */
+  async addHost(keyFile: string, newest: string) {
+    const program = this.program(join(BIN, 'host'), [this.keep(keyFile), newest])
+    await until('The host computer', () => program.log.includes('Connected to the VPS'), program)
+    return program
+  }
+
+  /** The web server of the sites, and the program that gets their files from GitHub. */
+  async startSites() {
+    run('install -d /var/lib/vps-control-sites /var/lib/vps-control-web/sites; install -m 755 /work/e2e/stand-ins/git /usr/local/bin/git')
+    return this.program(join(BIN, 'vps-control'), ['serve-sites'])
+  }
+
+  private keep(keyFile: string) {
     const file = join(this.dir, `${this.programs.length}.conf`)
     writeFileSync(file, keyFile, { mode: 0o600 })
-    const [command, ...args] = [...enter, join(BIN, 'vps-connect'), file]
+    return file
+  }
+
+  private async connect(keyFile: string, enter: string[] = []) {
+    const [command, ...args] = [...enter, join(BIN, 'vps-connect'), this.keep(keyFile)]
     const program = this.program(command!, args)
     await until('vps-connect', () => program.log.includes('Keep this window open'), program)
     return program

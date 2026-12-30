@@ -17,7 +17,7 @@ import { SitePage } from '../pages/SitePage.tsx'
 import { SitesPage } from '../pages/SitesPage.tsx'
 import { StoragePage } from '../pages/StoragePage.tsx'
 import { TerminalPage } from '../pages/TerminalPage.tsx'
-import type { Me, PoolState, Snapshot } from '../types.ts'
+import type { Me, Snapshot } from '../types.ts'
 import { IconButton } from '../ui/IconButton.tsx'
 import { Loading, Notice } from '../ui/Notice.tsx'
 import type { Tone } from '../ui/Status.tsx'
@@ -25,6 +25,7 @@ import { PasswordModal } from './Password.tsx'
 import { useRoute, type Route } from './routes.ts'
 import { Sidebar } from './Sidebar.tsx'
 import { useLive } from './useLive.ts'
+import { usePool } from './usePool.ts'
 
 function statusOf(snap: Snapshot | null, isOnline: boolean): { tone: Tone; text: string } {
   if (!isOnline) return { tone: 'danger', text: 'Connection lost' }
@@ -60,11 +61,9 @@ export const Shell = ({ me, onSignOut }: ShellProps) => (me.isOwner ? <OwnersShe
 function OwnersShell({ me, onSignOut }: ShellProps) {
   const route = useRoute(true)
   const { snap, isOnline } = useLive()
-  // Only an update can change that, and it loads the page again. Asked more than once, because the first answer can get lost.
-  const { data: pool } = usePoll<PoolState>('/pool', 60_000)
-  const hasPool = pool?.condition !== 'missing'
+  const { hasPool, isInMenu } = usePool()
   return (
-    <Frame me={me} route={route} vpsName={snap?.vmName ?? 'VPS Control'} status={statusOf(snap, isOnline)} isOnline={isOnline} hasPool={hasPool} newVersion={snap?.newVersion} onSignOut={onSignOut}>
+    <Frame me={me} route={route} vpsName={snap?.vmName ?? 'VPS Control'} status={statusOf(snap, isOnline)} isOnline={isOnline} hasPool={isInMenu} newVersion={snap?.newVersion} onSignOut={onSignOut}>
       {snap ? pageOf(route, snap, me, hasPool) : <Loading error={null} />}
     </Frame>
   )

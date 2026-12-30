@@ -2,7 +2,8 @@ import { vi } from 'vitest'
 
 /** Stands in for the server: what `fetch` and `WebSocket` of the dashboard get to see. */
 export interface Request { method: string; path: string; body: unknown }
-type Answer = object | ((request: Request) => unknown)
+/** `key` is the second half of the session, or null. */
+type Answer = object | ((request: Request, key: string | null) => unknown)
 /** By method and path, such as `GET /me`. */
 export type Answers = Record<string, Answer>
 
@@ -14,7 +15,7 @@ let unexpected: string[] = []
 /** Answers from now on, and returns the requests that come in. `answers` may be changed later. */
 export function serve(answers: Answers) {
   const requests: Request[] = []
-  vi.stubGlobal('fetch', async (url: string, { method = 'GET', body }: RequestInit = {}) => {
+  vi.stubGlobal('fetch', async (url: string, { method = 'GET', body, headers }: RequestInit = {}) => {
     // `reloadIfChanged` looks at the page itself.
     if (url === '/') return new Response('')
     const path = url.replace(/^\/api/, '')
@@ -22,7 +23,7 @@ export function serve(answers: Answers) {
     requests.push(request)
     const answer = answers[`${method} ${path}`]
     if (answer === undefined) unexpected.push(`${method} ${path}`)
-    const result = typeof answer === 'function' ? await answer(request) : answer ?? {}
+    const result = typeof answer === 'function' ? await answer(request, new Headers(headers).get('x-vps-key')) : answer ?? {}
     return result instanceof Response ? result : Response.json(result)
   })
   return requests
@@ -39,7 +40,8 @@ export class FakeSocket {
   onmessage: ((event: { data: unknown }) => void) | null = null
   onclose: (() => void) | null = null
   url: string
-  constructor(url: string) { this.url = url; FakeSocket.all.push(this) }
+  protocols: string[]
+  constructor(url: string, protocols: string[]) { this.url = url; this.protocols = protocols; FakeSocket.all.push(this) }
   send(data: string) { this.sent.push(data) }
   close() { this.isClosed = true; this.readyState = 3 }
   static to(path: string) {

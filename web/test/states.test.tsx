@@ -86,16 +86,10 @@ test('a project stops using Agent Pool after a question, and a refusal is shown'
   expect(sent()).toEqual(Array(2).fill(['PUT /projects/shop/pool', { on: false }]))
 })
 
-test('projects do not offer Agent Pool when the VPS has none, or cannot change it', async () => {
-  const { server } = await open(<ProjectsPage me={owner} />)
-  const offers = () => screen.queryAllByRole('button', { name: /Agent Pool$/ })
-  expect(offers()).toEqual([])
-  cleanup()
-  server['GET /projects'] = { ...projects, projects: projects.projects.map(({ pool: _, ...rest }) => rest) }
-  render(<ToastProvider><ProjectsPage me={owner} hasPool /></ToastProvider>)
-  await pass(0)
-  expect(row('shop').textContent).not.toContain('Agent Pool')
-  expect(offers()).toEqual([])
+test('projects do not offer Agent Pool when the VPS has none', async () => {
+  await open(<ProjectsPage me={owner} />)
+  // What uses it already can always stop.
+  expect(screen.queryAllByRole('button', { name: /Agent Pool$/ }).map(({ textContent }) => textContent)).toEqual(['Stop using Agent Pool'])
 })
 
 test('a site that gets a new deploy key by a change shows it', async () => {

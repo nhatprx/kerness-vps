@@ -31,7 +31,7 @@ export interface Snapshot {
   vmName: string
   guest: GuestMetrics | null
   guestError: string | null
-  /** The Windows machine that runs the VPS. null while its agent is not connected. */
+  /** The computer that runs the VPS. null while its agent is not connected. */
   machine: Machine | null
   sites: SiteStatus[]
   activeAlerts: string[]
@@ -60,8 +60,8 @@ export interface Project {
   usage: ProjectUsage | null
   /** Whether it can reach Storage. */
   storage: boolean
-  /** Whether it can use Agent Pool. Not there when the server cannot change it. */
-  pool?: boolean
+  /** Whether it can use Agent Pool. */
+  pool: boolean
 }
 export interface ProjectLimits { cpu: number; memoryGB: number; diskGB: number }
 /** cpu is a percentage of the project's own limit. memory and disk are bytes. disk is null until it is known. */
@@ -146,7 +146,7 @@ export interface StorageState {
   region: string
 }
 
-/** temperature is in degrees Celsius, and null when Windows does not know it. memUsed includes what the VPS holds. */
+/** temperature is in degrees Celsius, and null when the computer does not know it. memUsed includes what the VPS holds. */
 export interface Machine {
   cpu: number
   memTotal: number
@@ -155,12 +155,12 @@ export interface Machine {
   disks: { name: string; total: number; used: number }[]
 }
 
-/** The Windows machine that runs the VPS, as told by its agent. */
+/** The computer that runs the VPS, as told by its agent. */
 export interface Host { connected: boolean; status: HostStatus | null }
 export interface HostStatus {
   vmName: string
   cpu: number
-  /** false: the VPS holds all its memory, and Windows never gets any back. */
+  /** false: the VPS holds all its memory, and the host computer never gets any back. */
   dynamicMemory: boolean
   minGB: number
   maxGB: number
@@ -171,7 +171,12 @@ export interface HostStatus {
   /** The most that the agent accepts. */
   limitCPU: number
   limitMemoryGB: number
+  /** An agent from before 1.0.0 does not say which system it runs on. That was always Windows. */
+  os?: HostSystem
+  /** The VPS always has all its memory, as on Linux and macOS, so minGB is maxGB. */
+  fixedMemory?: boolean
 }
+export type HostSystem = 'windows' | 'linux' | 'macos'
 export interface HostConfig { cpu: number; minGB: number; maxGB: number }
 
 /** Agent Pool on the VPS. It is `missing` when this version comes without it, and `incomplete` when the program that runs it could not be downloaded. */

@@ -111,8 +111,8 @@ export function PasswordModal({ password, isConfirmed, onSaved, onClose }: Passw
         {!isConfirmed && <Button look="primary" onClick={() => setIsAsking(true)}>I have saved it</Button>}
       </>}>
       <p className="rounded-control border border-line bg-page p-3 text-center font-mono text-small text-text">{password}</p>
-      <Notice tone="warning">Without this password the copies are worthless after this PC dies. Nobody can recover it, neither the service nor this program.</Notice>
-      <p>Keep it in a password manager or on paper. Do not keep it only on this PC.</p>
+      <Notice tone="warning">Without this password the copies are worthless after the host computer dies. Nobody can recover it, neither the service nor this program.</Notice>
+      <p>Keep it in a password manager or on paper. Do not keep it only on the VPS or the host computer.</p>
     </Modal>
   )
 }

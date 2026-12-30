@@ -68,6 +68,8 @@ test('a device is deleted only after its name is typed', async () => {
 test('the device in use cannot be deleted', async () => {
   await devices()
   expect(within(await row('laptop')).queryByRole('button', { name: 'Delete' })).toBeNull()
+  // The agent has a name that only the VPS uses.
+  expect((await row('Host computer')).textContent).toContain('Runs the VPS')
 })
 
 test('the VPS address is loaded, changed and saved', async () => {

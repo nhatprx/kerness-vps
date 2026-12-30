@@ -28,7 +28,7 @@ const GROUPS = [
 
 export type Page = (typeof GROUPS)[number]['pages'][number]
 
-/** Without `hasPool` the page Agent Pool is left out, for a version that comes without it. */
+/** Without `hasPool` the page Agent Pool is left out, for a version that comes without it. See usePool. */
 export const groupsFor = (isOwner: boolean, hasPool = true) =>
   GROUPS.map(({ name, pages }) => ({ name, pages: (pages as readonly Page[]).filter(page => (isOwner || 'forMembers' in page) && (hasPool || page.id !== 'pool')) }))
     .filter(({ pages }) => pages.length > 0)

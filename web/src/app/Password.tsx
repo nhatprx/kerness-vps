@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api } from '../lib.ts'
+import { startSession } from '../lib.ts'
 import { LabelledField } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
 import { useAction, useWhileShown } from '../ui/useAction.ts'
@@ -15,7 +15,7 @@ function useDraft() {
   )
   const save = async () => {
     if (draft.password !== draft.again) throw new Error('The two new passwords are not the same')
-    await api('/me/password', 'PUT', { current: draft.current, password: draft.password })
+    await startSession('/me/password', 'PUT', { current: draft.current, password: draft.password })
   }
   return { save, fields: (current: string) => <>{field('current', current)}{field('password', 'New password', `At least ${MIN_LENGTH} characters`)}{field('again', 'New password again')}</> }
 }

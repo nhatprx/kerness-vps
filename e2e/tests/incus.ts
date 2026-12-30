@@ -9,10 +9,13 @@ const GIB = 1024 ** 3
 export class Incus {
   private server: Server | null = null
   private status = new Map<string, string>()
+  /** What else a project has, such as its way to Agent Pool. */
+  private devices = new Map<string, Record<string, Record<string, string>>>()
 
   /** Until then the dashboard finds no Incus at all. */
   async start(...projects: string[]) {
     this.status = new Map(projects.map(name => [name, 'Running']))
+    this.devices = new Map(projects.map(name => [name, { root: { type: 'disk', path: '/', pool: 'projects', size: '20GiB' } }]))
     // "incus exec NAME -- COMMAND", for the terminal of a project. It runs right here.
     writeFileSync('/usr/local/bin/incus', '#!/bin/sh\nexport PS1="$2# "\nexec sh\n', { mode: 0o755 })
     mkdirSync(dirname(SOCKET), { recursive: true })
@@ -43,6 +46,10 @@ export class Incus {
       this.status.set(name, JSON.parse(body).action === 'stop' ? 'Stopped' : 'Running')
       return {}
     }
+    if (method === 'PUT') {
+      this.devices.set(name, JSON.parse(body).devices)
+      return {}
+    }
     return this.instance(name)
   }
 
@@ -51,7 +58,7 @@ export class Incus {
     return {
       name, status, created_at: '2026-12-01T10:00:00Z',
       config: { 'user.vps-control.image': 'ubuntu/26.04', 'limits.cpu': '2', 'limits.memory': '4GiB' },
-      devices: { root: { type: 'disk', path: '/', pool: 'projects', size: '20GiB' } },
+      devices: this.devices.get(name),
       state: status === 'Running' ? {
         cpu: { usage: 5e9 }, memory: { usage: GIB / 2 }, disk: { root: { usage: 3 * GIB } },
         network: { eth0: { addresses: [{ family: 'inet', address: '10.20.30.2', scope: 'global' }] } },

@@ -72,7 +72,7 @@ export function BackupsPage() {
         </div>
       </div>
       {error && <Notice tone="danger">{error}</Notice>}
-      {!place && <Notice tone="warning">There is no copy outside the VPS yet. If the disk of this PC dies, everything is lost. {setUp}.</Notice>}
+      {!place && <Notice tone="warning">There is no copy outside the VPS yet. If the disk of the host computer dies, everything is lost. {setUp}.</Notice>}
       {place && !place.confirmed && <Notice tone="warning">
         Nothing is copied outside the VPS yet, because the password still has to be saved.{' '}
         <button type="button" className="underline underline-offset-2" onClick={showPassword}>Show the password</button>.

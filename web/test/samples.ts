@@ -105,7 +105,7 @@ const people: Person[] = [
 const devices: Device[] = [
   { name: 'laptop', person: 'admin', ip: '10.213.77.2', agent: false, current: true, online: true, lastSeen: NOW, createdAt: NOW },
   { name: 'phone', person: 'minh', ip: '10.213.77.3', agent: false, current: false, online: false, lastSeen: null, createdAt: NOW },
-  { name: 'windows', person: '', ip: '10.213.77.4', agent: true, current: false, online: true, lastSeen: NOW, createdAt: NOW },
+  { name: 'windows-agent', person: '', ip: '10.213.77.4', agent: true, current: false, online: true, lastSeen: NOW, createdAt: NOW },
 ]
 const containers: Container[] = [
   { id: 'c1', name: 'cache', image: 'redis:8', state: 'running', status: 'Up 2 hours', ports: '6379/tcp', cpu: '0.5%', mem: '10MiB / 8GiB' },

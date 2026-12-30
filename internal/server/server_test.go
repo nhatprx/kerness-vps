@@ -194,7 +194,8 @@ type fakeMachine struct {
 	poolKeys           map[string]int // how often each name was given to a new key, 0 when it was taken back
 	made               int            // keys of projects
 	noPoolData         bool
-	saveFails          error // when a snapshot is restored
+	saveFails          error  // when a snapshot is restored
+	appears            string // the project that is there after that all the same
 	incusFails         error
 	usesPool           map[string]bool // by project
 	moreProjects, gone []string

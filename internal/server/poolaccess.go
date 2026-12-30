@@ -342,7 +342,11 @@ func (a *PoolAccess) Copy(ctx context.Context, name, as string, isFromOutside bo
 	if err != nil {
 		return err
 	}
-	if err = work(); err != nil && len(added) > 0 { // there may be another project of that name, which has nothing to do with this
+	if err = work(); err == nil || len(added) == 0 {
+		return err
+	}
+	// Clearing up after a failure can fail too. Then the project is there, with its files.
+	if list, lost := a.parts.Projects.List(ctx); lost == nil && !list.Has(as) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.keys.remove(as, added...)
@@ -354,6 +358,13 @@ func (a *PoolAccess) Copy(ctx context.Context, name, as string, isFromOutside bo
 func (a *PoolAccess) inherit(ctx context.Context, name, as string, isFromOutside bool) (added []string, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	list, err := a.parts.Projects.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if list.Has(as) { // it has nothing to do with this, and the copy may wait for a long time before it is refused
+		return nil, badRequest("A project with this name already exists")
+	}
 	if isFromOutside {
 		a.suspect(ctx, name)
 	}

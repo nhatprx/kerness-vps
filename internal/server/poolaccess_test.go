@@ -214,10 +214,24 @@ func TestACopyOfAProjectMayHaveItsKey(t *testing.T) {
 	f.expect(200, "PUT", rights, `{"early":"view","other":"view"}`)
 
 	// Nothing is wrong with blog, which exists already.
-	f.machine.saveFails = errors.New("There is a project with this name")
-	copyOf(502, "shop", "blog", "snapshot")
-	f.machine.saveFails = nil
+	did := len(f.machine.recorded())
+	copyOf(400, "shop", "blog", "snapshot")
+	copyOf(400, "shop", "blog", "copy")
+	if got := f.machine.recorded()[did:]; len(got) != 0 {
+		t.Errorf("did %q", got)
+	}
 	f.expect(200, "PUT", rights, `{"blog":"view"}`)
+
+	// A copy that failed leaves nothing behind, or sometimes a project with all files.
+	f.machine.saveFails = errors.New("Incus is away")
+	copyOf(502, "shop", "half", "snapshot")
+	if len(f.access.keys.In["half"]) != 0 {
+		t.Errorf("a project that is not there: %+v", f.access.keys)
+	}
+	f.machine.appears = "half"
+	copyOf(502, "shop", "half", "snapshot")
+	f.machine.saveFails = nil
+	f.refuses("made from a copy of shop", "PUT", rights, `{"half":"view"}`)
 
 	// The dashboard starts again.
 	access, err := NewPoolAccess(f.access.parts)

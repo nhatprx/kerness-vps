@@ -155,14 +155,14 @@ func TestStoppedBeforeTheInstallation(t *testing.T) {
 		replies []reply
 		code    int
 	}{
-		"Esc at the first question":    {[]reply{{title: pageName, err: back}}, exitDone},
-		"Esc all the way":              {append(slices.Clone(toReady), reply{title: pageReady, err: back}, reply{title: pageSpare, err: back}, reply{title: pagePassword, err: back}, reply{title: pageName, err: back}), exitDone},
+		"Esc at the first question":    {[]reply{{title: pageName, err: back}}, exitUnchanged},
+		"Esc all the way":              {append(slices.Clone(toReady), reply{title: pageReady, err: back}, reply{title: pageSpare, err: back}, reply{title: pagePassword, err: back}, reply{title: pageName, err: back}), exitUnchanged},
 		"Ctrl+C at the last question":  {append(slices.Clone(toReady), reply{title: pageReady, err: stop}), exitInterrupted},
 		"Ctrl+C after the way back":    {append(slices.Clone(toReady), reply{title: pageReady, err: back}, reply{title: pageSpare, err: stop}), exitInterrupted},
 		"Ctrl+C before there is a key": {append(slices.Clone(toReady[:3]), reply{title: pageFolder, err: stop}), exitInterrupted},
 	} {
 		_, code, err, shown := z.play(t, tc.replies...)
-		if code != tc.code || err != nil || (code == exitDone) != strings.Contains(shown, "Nothing was changed.") {
+		if code != tc.code || err != nil || (code == exitUnchanged) != strings.Contains(shown, "Nothing was changed.") {
 			t.Errorf("%s: %d, %v\n%s", name, code, err, shown)
 		}
 		if after := z.tree(); after != before {

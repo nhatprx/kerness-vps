@@ -264,9 +264,5 @@ func (k *spareKey) end(screen *terminal.Screen, err error) error {
 	if left := k.cancel(); left != "" {
 		screen.Say("", left)
 	}
-	if errors.Is(err, terminal.ErrBack) {
-		screen.Say("", "Nothing was changed.")
-		return nil
-	}
 	return err
 }

@@ -73,15 +73,15 @@ var findPlaces = sparePlaces // a test can change it
 func (a *app) key(ctx context.Context, o options) (int, error) {
 	v, err := a.choose(ctx, o.name, wish{title: "Of which VPS do you want the spare key?", fits: func(vps) bool { return true }})
 	if err != nil {
-		return a.ended(err)
+		return failed(err)
 	}
 	store, key, err := a.findKey(ctx, v, "Spare key of "+v.Name)
 	if err != nil {
-		return a.ended(err)
+		return failed(err)
 	}
 	file, err := a.saveSpare(v, store, key)
 	if err != nil {
-		return a.ended(err)
+		return failed(err)
 	}
 	if err := noteSpare(a.machine); err != nil {
 		a.screen.Warn("The spare key is saved, but the first screen will not know it: " + err.Error())

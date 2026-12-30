@@ -33,7 +33,7 @@ func TestTheCommandReplacesItsOwnProgram(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			raw, _ := json.Marshal(vpshost.Owner{HostKey: public, Challenge: "first", Version: v2})
+			raw, _ := json.Marshal(vpshost.Owner{PasswordHash: "x", HostKey: public, Challenge: "first", Version: v2})
 			write(t, filepath.Join(u.agentDir(), vpshost.OwnerFile), string(raw))
 			cmd := exec.Command(filepath.Join(u.programDir(), setupFile), "update")
 			out, _ := cmd.CombinedOutput()

@@ -314,7 +314,7 @@ func (h host) add(ctx context.Context, o options, atStop func(putBack func())) e
 		}
 		code, err := elevate.AndWait(args...)
 		switch {
-		case err != nil || code == exitDone:
+		case err != nil || code == exitDone || code == exitUnchanged: // it has said so
 			return err
 		case code == exitInterrupted:
 			return terminal.ErrStopped

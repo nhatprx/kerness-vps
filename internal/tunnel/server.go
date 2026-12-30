@@ -16,6 +16,7 @@ import (
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/tun/netstack"
+	"gvisor.dev/gvisor/pkg/tcpip"
 
 	"vps-control/internal/accounts"
 )
@@ -262,7 +263,9 @@ func (s *Server) remove(name string) error {
 		s.state.Peers = before // still in the list, so that the owner can try again
 		return err
 	}
-	return s.device.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", before[i].PublicKey.hex()))
+	err := s.device.IpcSet(fmt.Sprintf("public_key=%s\nremove=true\n", before[i].PublicKey.hex()))
+	s.card.forget(tcpip.AddrFrom4(before[i].IP.As4()))
+	return err
 }
 
 func (s *Server) Devices(_ context.Context, remoteAddr string) ([]Device, error) {

@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
@@ -32,6 +33,14 @@ const (
 	// connection begins with the same, and gets more when the way is long and it moves much.
 	waiting     = 128 << 10
 	fastWaiting = 2 << 20
+	// A connection asks for a fast place each time it has moved this much. Until the first time it cannot grow by much.
+	moving = 32 << 10
+	// A connection that was idle for this long lends its fast place to another one.
+	idle = time.Second
+	// stuck is how long nothing moves before what the device has not acknowledged looks lost.
+	stuck = 3 * time.Second
+	// quiet is longer than the pause between two questions of vps-connect, which starts over when their connection ends.
+	quiet = 20 * time.Second
 	// Each packet costs some 700 bytes besides what is in it, so a device must not ask for tiny ones.
 	smallestPacket = 500
 )
@@ -50,10 +59,11 @@ type card struct {
 
 	mu    sync.Mutex
 	ports map[uint16]*listener
+	conns map[*call]bool // each has a place in open
 }
 
 func newCard() (*card, error) {
-	c := &card{link: channel.New(1024, mtu, ""), events: make(chan tun.Event, 1), ports: map[uint16]*listener{}, open: shares{most: mostConns, sure: surePlaces}, fast: shares{most: mostFast}}
+	c := &card{link: channel.New(1024, mtu, ""), events: make(chan tun.Event, 1), ports: map[uint16]*listener{}, conns: map[*call]bool{}, open: shares{most: mostConns, sure: surePlaces}, fast: shares{most: mostFast}}
 	c.ctx, c.end = context.WithCancel(context.Background())
 	c.stack = stack.New(stack.Options{
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol},
@@ -89,7 +99,7 @@ func (c *card) connect() tcpip.Error {
 		return err
 	}
 	c.stack.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, NIC: nic}})
-	c.stack.SetTransportProtocolHandler(tcp.ProtocolNumber, tcp.NewForwarder(c.stack, 0, mostConns, c.tcp).HandlePacket)
+	c.stack.SetTransportProtocolHandler(tcp.ProtocolNumber, tcp.NewForwarder(c.stack, waiting, mostConns, c.tcp).HandlePacket)
 	return nil
 }
 
@@ -133,36 +143,192 @@ func (c *card) tcp(r *tcp.ForwarderRequest) {
 	c.mu.Lock()
 	l := c.ports[id.LocalPort]
 	c.mu.Unlock()
-	if l == nil || !c.open.take(device) {
+	if l == nil || !c.open.take(device) && !c.makeRoom(device) {
 		r.Complete(true)
 		return
 	}
-	defer c.open.give(device)
 	var queue waiter.Queue
 	ep, err := r.CreateEndpoint(&queue)
 	r.Complete(false)
 	if err != nil {
+		c.open.give(device)
 		return
 	}
-	if c.fast.take(device) {
-		defer c.fast.give(device)
-	} else { // to set a size also keeps it from growing
-		ep.SocketOptions().SetSendBufferSize(waiting, true)
-		ep.SocketOptions().SetReceiveBufferSize(waiting, true)
-	}
+	k := &call{TCPConn: gonet.NewTCPConn(&queue, ep), card: c, ep: ep.(*tcp.Endpoint), device: device, opened: time.Since(began)}
+	k.used.Store(int64(k.opened))
+	c.mu.Lock()
+	c.conns[k] = true
+	c.mu.Unlock()
 	// After Close, what the device has not taken yet stays in memory, for as long as it likes. The place gets free only
 	// when that is gone too.
-	defer ep.(*tcp.Endpoint).Wait()
+	defer k.leave()
 	if packet, err := ep.GetSockOptInt(tcpip.MaxSegOption); err != nil || packet < smallestPacket {
 		ep.Abort()
 		return
 	}
 	ep.SocketOptions().SetKeepAlive(true) // a device can vanish without a word
 	select {
-	case l.conns <- gonet.NewTCPConn(&queue, ep):
+	case l.conns <- k:
 	case <-l.closed:
 		ep.Abort()
 	}
+}
+
+// makeRoom gives the place of one connection of a device to a new one. A device that has lost its network or started again
+// leaves many behind that nobody ends. The first to go is one that waits in vain for the device, or is over already, then
+// the one that was silent for the longest. When all are in use, it is the newest, so that the others can go on.
+func (c *card) makeRoom(device tcpip.Address) bool {
+	c.mu.Lock()
+	var last *call
+	var most int
+	for k := range c.conns {
+		if k.device != device {
+			continue
+		}
+		rank := k.rank()
+		isBefore := last != nil && k.used.Load() < last.used.Load()
+		if rank == 0 {
+			isBefore = last != nil && k.opened > last.opened
+		}
+		if last == nil || rank > most || rank == most && isBefore {
+			last, most = k, rank
+		}
+	}
+	delete(c.conns, last) // so the place is not given back
+	c.mu.Unlock()
+	if last != nil {
+		last.ep.Abort() // its memory is free when this returns
+	}
+	return last != nil
+}
+
+// forget ends all connections of a device that was removed, also the half-open ones: the next device gets its address.
+func (c *card) forget(device tcpip.Address) {
+	for _, e := range append(c.stack.RegisteredEndpoints(), c.stack.CleanupEndpoints()...) {
+		if e, ok := e.(*tcp.Endpoint); ok && e.Info().(*stack.TransportEndpointInfo).ID.RemoteAddress == device {
+			e.Abort()
+		}
+	}
+}
+
+var began = time.Now() // not the time of day, which can jump
+
+// call is a connection that a device began.
+type call struct {
+	*gonet.TCPConn
+	card   *card
+	ep     *tcp.Endpoint
+	device tcpip.Address
+	opened time.Duration // counted from began
+	used   atomic.Int64  // when something moved, the same way
+	moved  atomic.Int64
+
+	// With the lock of the card:
+	isFast   bool // it has a place in card.fast
+	isCapped bool // it does not grow by itself any more
+}
+
+func (k *call) silent() time.Duration { return time.Since(began) - time.Duration(k.used.Load()) }
+
+// rank is higher for one that is missed less.
+func (k *call) rank() int {
+	var info tcpip.TCPInfoOption
+	_ = k.ep.GetSockOpt(&info)
+	switch silent := k.silent(); {
+	case tcp.EndpointState(info.State) == tcp.StateTimeWait || info.CcState == tcpip.RTORecovery && silent > stuck:
+		return 2
+	case silent > quiet:
+		return 1
+	}
+	return 0
+}
+
+// leave waits for the end of a connection. The first event can be the begin of TIME-WAIT.
+func (k *call) leave() {
+	for k.ep.EndpointState() != tcp.StateClose && k.ep.EndpointState() != tcp.StateError {
+		k.ep.Wait()
+	}
+	k.card.mu.Lock()
+	defer k.card.mu.Unlock()
+	if k.card.conns[k] {
+		delete(k.card.conns, k)
+		k.card.open.give(k.device)
+	}
+	if k.isFast {
+		k.isFast = false
+		k.card.fast.give(k.device)
+	}
+}
+
+func (k *call) Read(b []byte) (int, error) {
+	size, err := k.TCPConn.Read(b)
+	k.count(size)
+	return size, err
+}
+
+// Write takes small parts, so that count comes before much waits.
+func (k *call) Write(b []byte) (total int, err error) {
+	for {
+		size, err := k.TCPConn.Write(b[:min(len(b), moving)])
+		k.count(size)
+		total += size
+		if b = b[size:]; err != nil || len(b) == 0 {
+			return total, err
+		}
+	}
+}
+
+func (k *call) count(size int) {
+	if size <= 0 {
+		return
+	}
+	k.used.Store(int64(time.Since(began)))
+	if now := k.moved.Add(int64(size)); now/moving != (now-int64(size))/moving {
+		k.card.hurry(k)
+	}
+}
+
+// hurry makes a connection that moves much a fast one, or keeps it from growing.
+func (c *card) hurry(k *call) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case !c.conns[k] || k.isFast:
+	case c.fast.take(k.device) || c.borrow(k.device):
+		if k.isFast = true; k.isCapped {
+			k.ep.SocketOptions().SetSendBufferSize(fastWaiting, true)
+		}
+	case !k.isCapped:
+		k.cap()
+	}
+}
+
+// borrow frees the fast place of a connection that is idle and holds little memory.
+func (c *card) borrow(device tcpip.Address) bool {
+	for k := range c.conns {
+		if k.device != device || !k.isFast || k.silent() < idle {
+			continue
+		}
+		// What came in the wrong order stays, and cannot be seen from here.
+		if k.ep.SocketOptions().GetReceiveBufferSize() > waiting {
+			continue
+		}
+		k.cap()
+		if k.ep.Readiness(waiter.WritableEvents) == 0 { // more than that waits for the device
+			k.ep.SocketOptions().SetSendBufferSize(fastWaiting, true)
+			continue
+		}
+		k.isFast = false
+		return true
+	}
+	return false
+}
+
+// cap sets the sizes, which also keeps them from growing.
+func (k *call) cap() {
+	k.isCapped = true
+	k.ep.SocketOptions().SetSendBufferSize(waiting, true)
+	k.ep.SocketOptions().SetReceiveBufferSize(waiting, true)
 }
 
 // passes tells whether a packet may go on. An honest device loses nothing by it, except pings in fragments. gVisor is not

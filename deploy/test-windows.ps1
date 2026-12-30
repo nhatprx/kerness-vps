@@ -23,6 +23,7 @@ $settings = "$env:ProgramData\VPS Control"
 $programs = "$env:ProgramFiles\VPS Control"
 $agentFolder = "$env:ProgramFiles\VPS Agent"
 $account = 'NT SERVICE\vps-agent'
+$agentSid = '' # as soon as there is one
 $apps = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $approved = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
@@ -83,6 +84,30 @@ function AgentService {
   Service vps-agent "$agentFolder\vps-agent.exe"
   sc.exe config vps-agent obj= $account | Out-Null
   if ($LASTEXITCODE -ne 0) { throw 'The service did not get its account' }
+  $script:agentSid = ([Security.Principal.NTAccount]$account).Translate([Security.Principal.SecurityIdentifier]).Value
+  icacls.exe "$agentFolder\agent.log" /grant "$($account):(M)" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'The service may not write its log' }
+}
+
+# AgentAsksHyperV lets the service run the script that asks Hyper-V. The agent does that when it has reached a VPS, and there
+# is none here. Afterwards Windows can hold the profile of the service for minutes, which has stopped a removal on a real PC.
+function AgentAsksHyperV {
+  Copy-Item "$PSScriptRoot\..\internal\agent\hyperv.ps1" $agentFolder
+  $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\vps-agent'
+  New-ItemProperty $key -Name Environment -PropertyType MultiString -Value 'VPS_AGENT_REQUEST={"action":"status","vmName":"other"}' | Out-Null
+  AgentProgram "$env:SystemRoot\System32\cmd.exe /c powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$agentFolder\hyperv.ps1`" >`"$agentFolder\agent.log`" 2>&1"
+  try { Start-Service vps-agent } catch { } # it is no service, so Windows says that it did not start
+  for ($try = 1; ($said = Get-Content -Raw "$agentFolder\agent.log") -notmatch '"vmName":"other"'; $try++) {
+    if ($try -ge 60) { throw "The service could not ask Hyper-V: $said" }
+    Start-Sleep -Seconds 1
+  }
+  Remove-ItemProperty $key -Name Environment
+  AgentProgram "`"$agentFolder\vps-agent.exe`""
+}
+
+function AgentProgram($command) {
+  $result = Get-CimInstance Win32_Service -Filter "Name='vps-agent'" | Invoke-CimMethod -MethodName Change -Arguments @{ PathName = $command }
+  if ($result.ReturnValue -ne 0) { throw "Could not change the service: $($result.ReturnValue)" }
 }
 
 function Machine($name, $folder) {
@@ -106,6 +131,7 @@ $traces = [ordered]@{
       net.exe localgroup $group $account /add | Out-Null
       if ($LASTEXITCODE -ne 0) { throw "The service did not get into $group" }
     }
+    AgentAsksHyperV
     Start-Service vps-agent
     # It has nothing to reach. But only a service that runs has a profile, and files that are in use.
     for ($try = 1; -not (Test-Path "$env:SystemRoot\ServiceProfiles\vps-agent"); $try++) {
@@ -166,6 +192,11 @@ function Computer {
 # Same fails when something of ours is new, or anything at all is gone. Windows itself also adds things all the time.
 function Same($before) {
   $now = @(Computer)
+  # Nobody can delete a profile while Windows holds it. vps-setup has to go on without it, and it goes at the next start.
+  if ($agentSid -and (Test-Path "Registry::HKEY_USERS\$agentSid")) {
+    Write-Host 'Windows still holds the profile of the service'
+    $now = @($now | Where-Object { $_ -notlike "file *\ServiceProfiles\vps-agent" -and $_ -notlike "registry *\ProfileList\$agentSid" })
+  }
   $bad = @(Compare-Object $before $now | Where-Object { $_.SideIndicator -eq '<=' -or $_.InputObject -match 'vps|switch' })
   if ($bad) { throw "This is not as it was before:`n" + (($bad | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) -join "`n") }
 }

@@ -388,6 +388,29 @@ func TestLinuxInstallAndRemove(t *testing.T) {
 	_ = p.do(exitDone, "uninstall", "--check")
 }
 
+// Another port is known everywhere: to the program that has it, the agent, the firewall and all keys.
+func TestLinuxPort(t *testing.T) {
+	p, shown := newPretend(t, exchange{"", answers})
+	if err := p.do(exitDone, "add", "--port", "51999"); err != nil {
+		t.Fatalf("%v\n%s", err, shown())
+	}
+	s, err := vm.Load(p.settingsOf(usualName))
+	if err != nil || s.Port != 51999 {
+		t.Error(s.Port, err)
+	}
+	if text := p.read("etc/vps-host/agent.json"); !strings.Contains(text, `"port":51999`) {
+		t.Error(text)
+	}
+	if !slices.Contains(p.did, "ufw allow 51999/udp comment VPS Control") {
+		t.Error(p.did)
+	}
+	for file, want := range map[string]string{filepath.Join(p.settings, agentKey): "127.0.0.1:51999", filepath.Join(p.root, p.home, keyCopy+".conf"): tunnel.OwnAddress(51999)} {
+		if client, err := readKey(file); err != nil || !slices.Equal(client.Endpoints, []string{want}) {
+			t.Errorf("%s: %v, %v", file, client.Endpoints, err)
+		}
+	}
+}
+
 // Whatever call is the last one before the power goes, the installation can go on, and can be removed.
 func TestLinuxCutOff(t *testing.T) {
 	for at := 1; ; at++ {

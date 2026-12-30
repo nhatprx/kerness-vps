@@ -73,8 +73,11 @@ func (s *server) startSession(w http.ResponseWriter, p accounts.Person, device s
 	return map[string]string{"key": key}
 }
 
+// logout ends all sessions on this device. One can be left over, when the browser has lost its cookie or its key, and would
+// keep the page of Agent Pool open: see withOwnerSignedIn.
 func (s *server) logout(w http.ResponseWriter, r *http.Request) (any, error) {
-	currentSession(r).end()
+	device := currentSession(r).device
+	s.sessions.endWhere(func(one session) bool { return one.device == device })
 	http.SetCookie(w, sessionCookie("", -1))
 	return nil, nil
 }

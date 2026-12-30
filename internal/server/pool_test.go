@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -91,6 +93,14 @@ func (f fakePool) RemoveKey(_ context.Context, name string) error {
 	}
 	return f.keyFails
 }
+func (f fakePool) Keys(context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.isPoolOn {
+		return nil, pool.ErrOff
+	}
+	return append(slices.Collect(maps.Keys(f.poolKeys)), "laptop"), f.keyFails
+}
 func (f fakePool) SetAddress(_ context.Context, name string) error {
 	if !f.IsOn() {
 		return pool.ErrOff
@@ -111,6 +121,7 @@ func (p fakePool) UI() http.Handler {
 			w.WriteHeader(http.StatusTeapot)
 		}
 		io.WriteString(w, "the page of the pool")
+		io.Copy(w, r.Body)
 	})
 }
 
@@ -324,6 +335,7 @@ func TestPoolPageEndsWithTheSessionOfTheDashboard(t *testing.T) {
 		f.sites.PoolUI.ServeHTTP(w, r)
 		return w
 	}
+	f.expect(200, "POST", "/api/login", loginBody(password)) // the page had lost its key, and the first session goes on
 	w := send(func(*http.Request) {})
 	if w.Code != 200 || w.Body.String() != "the page of the pool" {
 		t.Errorf("signed in = %d %s", w.Code, w.Body)
@@ -358,6 +370,33 @@ func TestPoolPageEndsWithTheSessionOfTheDashboard(t *testing.T) {
 	}
 	if w := send(func(*http.Request) {}); w.Code != 401 {
 		t.Errorf("signed out = %d", w.Code)
+	}
+}
+
+// The switch of the project shop would end a device of that name.
+func TestThePoolPageMakesNoKeyForAProject(t *testing.T) {
+	f := newLoggedInServer(t)
+	send := func(path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		r.Host = tunnel.LocalPool
+		w := httptest.NewRecorder()
+		f.sites.PoolUI.ServeHTTP(w, r)
+		return w
+	}
+	for _, body := range []string{`{"name":"project shop","weeklyUsd":""}`, `{"name":" Project shop"}`} {
+		if w := send("/api/remote/device-add", body); w.Code != 400 || !strings.Contains(w.Body.String(), "are for the projects") {
+			t.Errorf("%s = %d %s", body, w.Code, w.Body)
+		}
+	}
+	if w := send("/api/remote/device-add", strings.Repeat(" ", 1<<20)); w.Code != 400 {
+		t.Errorf("a big one = %d", w.Code)
+	}
+	for path, body := range map[string]string{
+		"/api/remote/device-add": `{"name":"projector"}`, "/api/remote/device-remove": `{"name":"project shop"}`, "/api/run": "not JSON",
+	} {
+		if w := send(path, body); w.Code != 200 || w.Body.String() != "the page of the pool"+body {
+			t.Errorf("%s = %d %s", path, w.Code, w.Body)
+		}
 	}
 }
 

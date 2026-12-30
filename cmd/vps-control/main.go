@@ -335,14 +335,23 @@ func poolFolder(dir string, p *pool.Pool) backups.Folder {
 	return backups.AgentPool{Dir: dir, Accounts: p.Accounts, Hold: p.Hold, TurnOn: turn(true), TurnOff: turn(false)}.Folder()
 }
 
-// withoutOldKeys has the keys of projects end that come back together with the files of Agent Pool.
+// poolHasAccounts begins the refusal of package backups to replace accounts. When Agent Pool is off, only root can see them,
+// and from there an error comes as nothing but a text. It is always said before the first file is replaced.
+const poolHasAccounts = "Agent Pool has accounts, "
+
+// withoutOldKeys has the keys of projects end that come back together with the files of Agent Pool. After any other failure
+// than that refusal, some of the files may be there.
 func withoutOldKeys(f backups.Folder, access *server.PoolAccess) backups.Folder {
 	restore := f.Restore
 	f.Restore = func(ctx context.Context, size uint64, description json.RawMessage, fill func(ctx context.Context) error) error {
-		return access.Restore(ctx, func(begins func()) error {
+		return access.Restore(ctx, func(begins func() (undo func())) error {
 			return restore(ctx, size, description, func(ctx context.Context) error {
-				begins()
-				return fill(ctx)
+				undo := begins()
+				err := fill(ctx)
+				if err != nil && strings.HasPrefix(err.Error(), poolHasAccounts) {
+					undo()
+				}
+				return err
 			})
 		})
 	}

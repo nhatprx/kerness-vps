@@ -82,6 +82,7 @@ test('what was sent just before a new password is sent again with the new key', 
   localStorage.setItem('vps-key', 'ENDED')
   await expect(api('/a', 'POST')).rejects.toThrow('Sign in first')
   expect(heard).toHaveBeenCalledOnce()
+  expect(recall('vps-key')).toBeNull()
 })
 
 test('api passes on the reason of the server, with the status', async () => {

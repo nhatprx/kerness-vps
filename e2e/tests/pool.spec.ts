@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { act, expect, lookLike, LOOKS, open, statusOf, test } from './fixtures.ts'
+import { act, expect, lookLike, LOOKS, open, signInAgain, statusOf, test } from './fixtures.ts'
 import type { Vps } from './vps.ts'
 
 // The real Agent Pool, started by the real dashboard as on a VPS. Only its accounts and what it asks on the internet are made up.
@@ -154,6 +154,19 @@ test.describe('the page of Agent Pool', () => {
     // Coming back to the page asks for a new pass.
     await owner.reload()
     await expect(inFrame(owner).getByRole('button', { name: 'Add account' }).first()).toBeVisible()
+
+    // A tab that is still open has everything that Agent Pool asks for, and must not go on after the owner has left.
+    const [left] = await Promise.all([owner.waitForEvent('popup'), owner.getByRole('button', { name: 'Open in a new tab' }).click()])
+    await expect(left.getByRole('button', { name: 'Add account' }).first()).toBeVisible()
+    const ask = () => left.evaluate(async () => (await fetch('/api/overview', { headers: { 'x-ui-token': (0, eval)('TOKEN') } })).status)
+    expect(await ask()).toBe(200)
+    await owner.getByRole('button', { name: 'Sign out' }).click()
+    await expect(owner.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+    expect(await ask()).toBe(401)
+    await signInAgain(owner)
+    await expect(inFrame(owner).getByRole('button', { name: 'Add account' }).first()).toBeVisible()
+    expect(await ask()).toBe(200)
+    await left.close()
   })
 
   test('opens the sign-in page of a provider, and cannot touch the dashboard around it', async ({ owner, vps }) => {

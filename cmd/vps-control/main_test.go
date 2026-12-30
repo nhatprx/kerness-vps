@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -245,6 +247,50 @@ func TestAgentPoolComesBackWithoutOldKeys(t *testing.T) {
 	})
 	if !errors.Is(err, failed) || folder.Name != "pool" || state() != "ending" { // half of the files may be there
 		t.Errorf("%v, %s", err, state())
+	}
+}
+
+// Agent Pool was off, so only the worker has seen that there are accounts. It says so before it replaces anything.
+func TestARefusedRestoreOfAgentPoolEndsNoKeys(t *testing.T) {
+	source, err := os.ReadFile("../../internal/backups/pool.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusal := regexp.MustCompile(`const errAccounts = "(.*)"`).FindSubmatch(source)
+	if refusal == nil {
+		t.Fatal("package backups has another refusal now")
+	}
+	st := newStore(t)
+	people, err := accounts.New(st, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetPoolAccess(map[string]any{"of": map[string]string{"shop": "works", "blog": "ended"}}); err != nil {
+		t.Fatal(err)
+	}
+	access, err := server.NewPoolAccess(server.PoolAccessParts{
+		Store: st, Projects: project.New(filepath.Join(t.TempDir(), "no-incus"), nil), Pool: pool.New(t.TempDir(), nil), Accounts: people,
+		HasData: func() bool { return true }, Notice: func(string, bool) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := withoutOldKeys(backups.Folder{Restore: func(ctx context.Context, _ uint64, _ json.RawMessage, fill func(context.Context) error) error {
+		return fill(ctx)
+	}}, access)
+	refused := errors.New(string(refusal[1]))
+	if err := folder.Restore(t.Context(), 0, nil, func(context.Context) error { return refused }); err != refused {
+		t.Error(err)
+	}
+	var saved struct {
+		Of       map[string]string
+		CameBack bool
+	}
+	if err := st.PoolAccess(&saved); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(saved.Of, map[string]string{"shop": "works", "blog": "ended"}) || saved.CameBack {
+		t.Errorf("%+v", saved)
 	}
 }
 

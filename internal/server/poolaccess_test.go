@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/pool"
 	"vps-control/internal/store"
 )
 
@@ -157,6 +159,38 @@ func TestFailuresOfTheKeyOfAProject(t *testing.T) {
 	f.expect(200, "PUT", rights, `{"blog":"view"}`)
 }
 
+// Somebody who has taken over Agent Pool must not be able to fill the events, or to hide others among them.
+func TestAFailureIsNotToldAllTheTime(t *testing.T) {
+	passwordHash() // a sync.Once must not first run inside the bubble
+	synctest.Test(t, func(t *testing.T) {
+		f := newHandler(t)
+		f.machine.isPoolOn = true
+		f.access.keys.Of["shop"] = keyEnding
+		tell := func(looks int) (told int) {
+			t.Helper()
+			for i := range looks {
+				f.machine.keyFails = pool.RefusedError{Reason: fmt.Sprint("another text ", i)}
+				if i%10 == 9 { // it is away for a moment
+					f.machine.keyFails = pool.ErrOff
+				}
+				f.access.Check(t.Context())
+				time.Sleep(endEvery)
+			}
+			events, err := f.store.Events()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return len(events)
+		}
+		if told := tell(60); told != 1 {
+			t.Errorf("told %d times in a minute", told)
+		}
+		if told := tell(2 * 60 * 60); told != 3 {
+			t.Errorf("told %d times in two hours", told)
+		}
+	})
+}
+
 // The key of the first project is in the files of the new one. The first one has to go on working, so the new one stays
 // without members for as long as that key works.
 func TestACopyOfAProjectMayHaveItsKey(t *testing.T) {
@@ -180,10 +214,24 @@ func TestACopyOfAProjectMayHaveItsKey(t *testing.T) {
 	f.expect(200, "PUT", rights, `{"early":"view","other":"view"}`)
 
 	// Nothing is wrong with blog, which exists already.
-	f.machine.saveFails = errors.New("There is a project with this name")
-	copyOf(502, "shop", "blog", "snapshot")
-	f.machine.saveFails = nil
+	did := len(f.machine.recorded())
+	copyOf(400, "shop", "blog", "snapshot")
+	copyOf(400, "shop", "blog", "copy")
+	if got := f.machine.recorded()[did:]; len(got) != 0 {
+		t.Errorf("did %q", got)
+	}
 	f.expect(200, "PUT", rights, `{"blog":"view"}`)
+
+	// A copy that failed leaves nothing behind, or sometimes a project with all files.
+	f.machine.saveFails = errors.New("Incus is away")
+	copyOf(502, "shop", "half", "snapshot")
+	if len(f.access.keys.In["half"]) != 0 {
+		t.Errorf("a project that is not there: %+v", f.access.keys)
+	}
+	f.machine.appears = "half"
+	copyOf(502, "shop", "half", "snapshot")
+	f.machine.saveFails = nil
+	f.refuses("made from a copy of shop", "PUT", rights, `{"half":"view"}`)
 
 	// The dashboard starts again.
 	access, err := NewPoolAccess(f.access.parts)
@@ -267,17 +315,17 @@ func TestARestoredPoolBringsNoOldKeys(t *testing.T) {
 	f.newMember("lan", `{"blog":"view"}`)
 
 	refused := errors.New("Agent Pool has accounts")
-	if err := f.access.Restore(t.Context(), func(func()) error { return refused }); err != refused {
+	if err := f.access.Restore(t.Context(), func(func() func()) error { return refused }); err != refused {
 		t.Error(err)
 	}
 	f.isLive("shop") // nothing has changed
 
-	err := f.access.Restore(t.Context(), func(begins func()) error {
+	err := f.access.Restore(t.Context(), func(begins func() func()) error {
 		f.machine.isPoolOn = false
 		begins()
 		f.access.Check(t.Context()) // the clock goes on
 		f.machine.mu.Lock()
-		f.machine.poolKeys = map[string]int{"project shop": 1, "project blog": 2, "project bank": 3} // bank is from another VPS
+		f.machine.poolKeys = map[string]int{"project shop": 1, "project blog": 2, "project bank": 3, "project wiki": 4} // the last two are from another VPS
 		f.machine.mu.Unlock()
 		f.machine.isPoolOn = true
 		f.access.Check(t.Context()) // it already runs again
@@ -292,12 +340,67 @@ func TestARestoredPoolBringsNoOldKeys(t *testing.T) {
 		t.Error("the switch of shop is on, without a key")
 	}
 	f.saysOnce("Turned off Agent Pool in the project shop, because its key has ended")
+}
 
-	// A project that comes later from the same old VPS, and one that is made from its copy.
-	f.machine.poolKeys["project store"], f.machine.poolKeys["project wiki"] = 4, 5
-	f.expect(200, "POST", "/api/projects/store/restore", `{"copy":"some","as":"store"}`)
-	f.expect(200, "POST", "/api/projects/wiki/restore", `{"copy":"some","as":"wiki2"}`)
-	f.isLive()
+// Agent Pool has accounts, so nothing was replaced and shop goes on. Only what was asked for in the meantime is done.
+func TestARefusedRestoreChangesNothing(t *testing.T) {
+	f := newPoolServer(t)
+	_, id := f.newMember("lan", `{}`)
+	rights := "/api/people/" + id + "/rights"
+	f.expect(200, "PUT", "/api/projects/shop/pool", on)
+	f.expect(200, "PUT", "/api/projects/bank/pool", on)
+	f.machine.isPoolOn = false
+	refused := errors.New("Agent Pool has accounts")
+	err := f.access.Restore(t.Context(), func(begins func() func()) error {
+		undo := begins()
+		f.access.Check(t.Context()) // the clock goes on
+		f.refuses("still works", "PUT", rights, `{"blog":"view"}`)
+		f.expect(200, "PUT", "/api/projects/bank/pool", off)
+		undo()
+		return refused
+	})
+	if err != refused {
+		t.Error(err)
+	}
+	f.expect(200, "PUT", rights, `{"blog":"view"}`)
+	f.refuses("shop uses Agent Pool", "PUT", rights, `{"shop":"view"}`)
+	f.refuses("still works", "PUT", rights, `{"bank":"view"}`)
+	f.machine.isPoolOn = true
+	f.access.Check(t.Context())
+	f.isLive("shop")
+	if !f.machine.usesPool["shop"] {
+		t.Error("the switch of shop is off")
+	}
+}
+
+// On the old VPS, wiki2 was made from wiki and has its key. The new one gets Agent Pool and wiki2, and never hears of wiki.
+func TestKeysOfUnknownProjectsEndToo(t *testing.T) {
+	f := newPoolServer(t)
+	_, id := f.newMember("lan", `{}`)
+	rights := "/api/people/" + id + "/rights"
+	err := f.access.Restore(t.Context(), func(begins func() func()) error {
+		begins()
+		f.machine.poolKeys, f.machine.keyFails = map[string]int{"project wiki": 1}, errors.New("Agent Pool did not answer")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.expect(200, "POST", "/api/projects/wiki2/restore", `{"copy":"some","as":"wiki2"}`)
+	f.expect(200, "POST", "/api/projects/wiki2/restore", `{"copy":"some","as":"wiki3"}`)
+	f.machine.moreProjects = []string{"wiki2", "wiki3"}
+	f.expect(502, "PUT", "/api/projects/shop/pool", on)
+	for _, name := range f.machine.moreProjects {
+		f.refuses("a key for Agent Pool in its files that still works", "PUT", rights, `{"`+name+`":"view"}`)
+	}
+	f.machine.keyFails = nil
+	f.expect(200, "PUT", "/api/projects/shop/pool", on) // which has to end them first
+	f.isLive("shop")
+	f.expect(200, "PUT", rights, `{"wiki2":"view","wiki3":"view"}`)
+	if f.access.Check(t.Context()); !f.machine.usesPool["shop"] {
+		t.Error("the new key of shop has ended too")
+	}
+	f.isLive("shop")
 }
 
 // On a new VPS the owner turns Agent Pool on some day. The keys that came with it work until they are taken back.
@@ -317,11 +420,11 @@ func TestKeysEndWhenARestoredPoolStarts(t *testing.T) {
 		done := make(chan struct{})
 		go func() { defer close(done); f.access.Run(ctx) }()
 		defer func() { cancel(); <-done }()
-		if err := errors.Join(f.access.Import(ctx, old), f.access.Restore(ctx, func(begins func()) error { begins(); return nil })); err != nil {
+		if err := errors.Join(f.access.Import(ctx, old), f.access.Restore(ctx, func(begins func() func()) error { begins(); return nil })); err != nil {
 			t.Fatal(err)
 		}
 		f.machine.mu.Lock()
-		f.machine.poolKeys = map[string]int{"project wiki": 1, "project shop": 2}
+		f.machine.poolKeys = map[string]int{"project wiki": 1, "project shop": 2, "project unknown": 3}
 		f.machine.mu.Unlock()
 		give := func() error { return f.access.Share(ctx, []string{"shop"}, func() error { return nil }) }
 		if time.Sleep(time.Hour); give() == nil {

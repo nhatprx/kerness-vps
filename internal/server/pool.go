@@ -1,10 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"path"
@@ -26,6 +29,7 @@ type Pool interface {
 	Erase(ctx context.Context) error
 	AddKey(ctx context.Context, name string, weeklyUSD *float64) (key string, err error)
 	RemoveKey(ctx context.Context, name string) error
+	Keys(ctx context.Context) (names []string, err error)
 	SetAddress(ctx context.Context, hostname string) error
 	UI() http.Handler
 	API() http.Handler
@@ -78,6 +82,8 @@ func (s *server) erasePool(_ http.ResponseWriter, r *http.Request) (any, error) 
 	})
 }
 
+var errReserved = badRequest("Names that start with \"project\" and a space are for the projects. Choose another name")
+
 func (s *server) addPoolKey(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
 		Name      string   `json:"name"`
@@ -87,7 +93,7 @@ func (s *server) addPoolKey(_ http.ResponseWriter, r *http.Request) (any, error)
 		return nil, err
 	}
 	if isReserved(in.Name) {
-		return nil, badRequest("Names that start with \"project\" and a space are for the projects. Choose another name")
+		return nil, errReserved
 	}
 	// Not with the request: when the browser leaves, Agent Pool makes the key all the same, and the events must say so.
 	key, err := s.Pool.AddKey(context.WithoutCancel(r.Context()), in.Name, in.WeeklyUSD)
@@ -155,7 +161,7 @@ var (
 // only in the page.
 func (s *server) poolUI() http.Handler {
 	files := s.Pool.UI()
-	calls := http.NewCrossOriginProtection().Handler(s.whileAllowed(s.withOwnerSignedIn, s.Pool.UI()))
+	calls := http.NewCrossOriginProtection().Handler(s.whileAllowed(s.withOwnerSignedIn, noReservedNames(s.Pool.UI())))
 	host := s.poolHost()
 	return s.whileAllowed(s.ownersDevice, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != host && r.Host != tunnel.LocalPool { // blocks DNS rebinding
@@ -183,6 +189,28 @@ func (s *server) poolUI() http.Handler {
 		r.URL.RawQuery = "" // Agent Pool does not get to see the pass
 		s.whileAllowed(s.withLink(link), s.Pool.UI()).ServeHTTP(w, r)
 	}))
+}
+
+// noReservedNames is for the page of Agent Pool, which can make keys too. One with the name of a project would end without a
+// word as soon as somebody uses the switch of that project.
+func noReservedNames(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/remote/device-add" {
+			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+			if err != nil {
+				fail(w, badRequest("The data sent is not valid"))
+				return
+			}
+			var in map[string]any
+			_ = json.Unmarshal(raw, &in) // Agent Pool itself says what is wrong with it
+			if name, _ := in["name"].(string); isReserved(name) {
+				fail(w, errReserved)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // withOwnerSignedIn is for a page that is open already. It goes on only while the owner is signed in on this device, so

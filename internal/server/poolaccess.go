@@ -36,6 +36,7 @@ type PoolAccess struct {
 	isRestoring bool   // the files of Agent Pool are being replaced
 	isUnsure    bool   // the projects have to be looked at, whatever keys says
 	told        string // the last failure in the events
+	toldAt      time.Time
 }
 
 type PoolAccessParts struct {
@@ -67,7 +68,8 @@ type poolKeys struct {
 	// In names the projects whose keys may be in the files of another one. That stays when the other one is deleted: there
 	// may be a copy of it outside the VPS.
 	In map[string][]string `json:"in"`
-	// CameBack says that Agent Pool's files are from a backup. So it may have keys that this VPS did not make.
+	// CameBack says that Agent Pool's files are from a backup. So it may have keys that this VPS did not make, until endAll is
+	// done. As long as that is so, no key counts as ended: whoever can read it may have one of another project too.
 	CameBack bool `json:"cameBack"`
 }
 
@@ -148,13 +150,38 @@ func (a *PoolAccess) end(ctx context.Context, name string) error {
 		a.keys.Of[name] = keyEnding
 		a.note()
 	}
-	if a.isRestoring {
+	switch {
+	case a.isRestoring:
 		return pool.ErrOff
+	case a.keys.CameBack:
+		return a.endAll(ctx)
 	}
 	if err := a.parts.Pool.RemoveKey(ctx, keyOfProject(name)); err != nil {
 		return err
 	}
 	return a.ended(name)
+}
+
+// endAll takes back the keys of all projects that came with a backup of Agent Pool, also of those that this VPS has never
+// heard of: the files of one of them may come later, under another name.
+func (a *PoolAccess) endAll(ctx context.Context) error {
+	names, err := a.parts.Pool.Keys(ctx)
+	if err != nil {
+		return err
+	}
+	for _, key := range names {
+		if strings.HasPrefix(key, projectKeys) {
+			if err := a.parts.Pool.RemoveKey(ctx, key); err != nil {
+				return err
+			}
+		}
+	}
+	for name := range a.keys.Of {
+		a.keys.Of[name] = keyEnded
+	}
+	clear(a.keys.In)
+	a.keys.CameBack = false
+	return a.save()
 }
 
 // explain says what is left when a key could not be taken back. That Agent Pool is off is no failure: no key works then.
@@ -209,7 +236,12 @@ func (a *PoolAccess) Use(ctx context.Context, name string, on bool) (key string,
 		return "", conflict("Agent Pool is for your own accounts, and everybody who can open a project can read its key. First take the permission for %s from %s", name, strings.Join(members, ", "))
 	}
 	// This also finds out whether Agent Pool runs, before anything has changed.
-	if err := a.parts.Pool.RemoveKey(ctx, keyOfProject(name)); err != nil {
+	if a.keys.CameBack {
+		err = a.endAll(ctx)
+	} else {
+		err = a.parts.Pool.RemoveKey(ctx, keyOfProject(name))
+	}
+	if err != nil {
 		return "", err
 	}
 	if err := a.ended(name); err != nil { // projects made from this one have the old key
@@ -310,7 +342,11 @@ func (a *PoolAccess) Copy(ctx context.Context, name, as string, isFromOutside bo
 	if err != nil {
 		return err
 	}
-	if err = work(); err != nil && len(added) > 0 { // there may be another project of that name, which has nothing to do with this
+	if err = work(); err == nil || len(added) == 0 {
+		return err
+	}
+	// Clearing up after a failure can fail too. Then the project is there, with its files.
+	if list, lost := a.parts.Projects.List(ctx); lost == nil && !list.Has(as) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.keys.remove(as, added...)
@@ -322,6 +358,13 @@ func (a *PoolAccess) Copy(ctx context.Context, name, as string, isFromOutside bo
 func (a *PoolAccess) inherit(ctx context.Context, name, as string, isFromOutside bool) (added []string, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	list, err := a.parts.Projects.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if list.Has(as) { // it has nothing to do with this, and the copy may wait for a long time before it is refused
+		return nil, badRequest("A project with this name already exists")
+	}
 	if isFromOutside {
 		a.suspect(ctx, name)
 	}
@@ -352,20 +395,33 @@ func (a *PoolAccess) Erased(ctx context.Context) {
 
 // Restore runs work, which brings the files of Agent Pool back from a backup, and calls begins right before the first one
 // changes. With them come keys that had ended, and people may have read those in the meantime. So no key is trusted, and
-// the owner turns Agent Pool on again in the projects that need it.
-func (a *PoolAccess) Restore(ctx context.Context, work func(begins func()) error) error {
-	err := work(func() {
+// the owner turns Agent Pool on again in the projects that need it. Only when work is sure that all files are still the old
+// ones, it calls undo. What was turned off or deleted meanwhile, Check finds afterwards.
+func (a *PoolAccess) Restore(ctx context.Context, work func(begins func() (undo func())) error) error {
+	err := work(func() func() {
 		list, _ := a.parts.Projects.List(ctx) // on a new VPS, the names of the keys may not be known
 		a.mu.Lock()
 		defer a.mu.Unlock()
+		before, cameBack := maps.Clone(a.keys.Of), a.keys.CameBack
 		for _, p := range list.Projects {
-			a.keys.Of[p.Name] = keyEnding
+			before[p.Name] = a.keys.Of[p.Name]
 		}
-		for name := range a.keys.Of {
+		for name := range before {
 			a.keys.Of[name] = keyEnding
 		}
 		a.keys.CameBack, a.isRestoring, a.isUnsure = true, true, true
 		a.note()
+		return func() {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			for name, state := range before {
+				if a.keys.Of[name] = state; state == "" {
+					delete(a.keys.Of, name)
+				}
+			}
+			a.keys.CameBack = cameBack
+			a.note()
+		}
 	})
 	a.mu.Lock()
 	a.isRestoring = false
@@ -396,6 +452,8 @@ const (
 	checkEvery = time.Minute
 	// endEvery is for keys that have to end. Agent Pool may start at any moment, and they work from then on.
 	endEvery = time.Second
+	// tellEvery is for the events. Agent Pool itself writes the text of a failure, and could have another one each time.
+	tellEvery = time.Hour
 )
 
 // Run does what could not be done at once, and notices what was changed without the dashboard.
@@ -419,18 +477,21 @@ func (a *PoolAccess) Run(ctx context.Context) {
 func (a *PoolAccess) canEnd() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return slices.Contains(slices.Collect(maps.Values(a.keys.Of)), keyEnding) && a.parts.Pool.IsOn()
+	return (a.keys.CameBack || slices.Contains(slices.Collect(maps.Values(a.keys.Of)), keyEnding)) && a.parts.Pool.IsOn()
 }
 
 // Check makes true again what is said at PoolAccess.
 func (a *PoolAccess) Check(ctx context.Context) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.isRestoring { // Agent Pool is off, and Restore looks at everything when it is done
+		return
+	}
 	err := a.check(ctx)
 	if err == nil {
 		a.told = ""
-	} else if text := err.Error(); text != a.told && ctx.Err() == nil { // not every second
-		a.told = text
+	} else if text := err.Error(); text != a.told && time.Since(a.toldAt) >= tellEvery && ctx.Err() == nil {
+		a.told, a.toldAt = text, time.Now()
 		a.parts.Notice("A key for Agent Pool that has to end may still work. The VPS goes on trying: "+text, false)
 	}
 }
@@ -441,9 +502,15 @@ func (a *PoolAccess) check(ctx context.Context) (failed error) {
 			failed = errors.Join(failed, err)
 		}
 	}
-	for name, state := range maps.Clone(a.keys.Of) { // needs no answer of Incus
-		if state == keyEnding {
-			end(name)
+	if a.keys.CameBack {
+		if err := a.endAll(ctx); err != nil && !errors.Is(err, pool.ErrOff) {
+			failed = err
+		}
+	} else {
+		for name, state := range maps.Clone(a.keys.Of) { // needs no answer of Incus
+			if state == keyEnding {
+				end(name)
+			}
 		}
 	}
 	if !a.isUnsure && !slices.Contains(slices.Collect(maps.Values(a.keys.Of)), keyWorks) {

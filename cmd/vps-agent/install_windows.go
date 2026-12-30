@@ -277,7 +277,7 @@ func replaceService(manager *mgr.Mgr, dir string, program *os.File, key []byte, 
 	if err := writePrivate(tunnel.AddressesFile(filepath.Join(dir, keyFile)), learned, sid, "FRFW"); err != nil {
 		return fail(err)
 	}
-	for _, name := range host.FileNames() {
+	for _, name := range host.OwnerFiles() {
 		if err := writePrivate(filepath.Join(dir, name), letters[name], sid, "FRFW"); err != nil {
 			return fail(err)
 		}
@@ -334,7 +334,7 @@ func keptLetters(dir string, key []byte) map[string][]byte {
 	if err != nil || !bytes.Equal(before, key) {
 		return letters
 	}
-	for _, name := range host.FileNames() {
+	for _, name := range host.OwnerFiles() {
 		letters[name], _ = os.ReadFile(filepath.Join(dir, name)) // there are none before version 1.0.1
 	}
 	return letters

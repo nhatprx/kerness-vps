@@ -70,9 +70,9 @@ type Agent struct {
 	unsent *host.Reply // the result of a restart, told on the next connection
 	home   string      // the last known address of this computer
 
-	isConnected bool
-	send        func(host.Order) error // nil until the VPS has shown that it takes orders
-	lastProblem string                 // with the files, is only worth one line in the log
+	send        func(host.Order) error // nil until the VPS has said its challenge on this connection
+	challenge   string
+	lastProblem string // with the files, is only worth one line in the log
 
 	// Only for the goroutine that reads what the VPS says.
 
@@ -159,13 +159,12 @@ func (a *Agent) Serve(ctx context.Context, conn *websocket.Conn) error {
 	}
 	a.mu.Lock()
 	a.hangUp = cancel
-	a.isConnected = true
 	result := a.unsent
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		a.isConnected, a.send = false, nil
+		a.send = nil
 	}()
 	if result != nil {
 		if err := write(ctx, conn, *result); err != nil {

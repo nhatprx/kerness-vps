@@ -764,15 +764,27 @@ func TestLinuxUpdate(t *testing.T) {
 	if err := p.do(exitDone, "add"); err != nil {
 		t.Fatal(err)
 	}
+	orders := filepath.Join(p.root, "var/lib/vps-host-agent/orders")
+	if err := os.Remove(orders); err != nil { // as version 1.0.0 leaves it
+		t.Fatal(err)
+	}
 	p.payload.(fstest.MapFS)["payload/vps-agent"].Data = []byte("newer agent")
 	write(t, p.self, "newer setup")
-	for _, command := range []string{"update", "programs"} {
+	for i, command := range []string{"update", "programs"} {
 		p.did = nil
 		if err := p.do(exitDone, command); err != nil {
 			t.Fatal(err)
 		}
 		if p.read("usr/local/libexec/vps-host/vps-agent") != "newer agent" || p.read("usr/local/libexec/vps-host/vps-setup") != "newer setup" {
 			t.Error("the programs are old")
+		}
+		switch info, err := os.Stat(orders); {
+		case err != nil || info.Mode().Perm() != 0o700:
+			t.Errorf("the folder for orders: %v, %v", info, err)
+		case i == 0:
+			write(t, filepath.Join(orders, "vps.json"), "what the VPS said")
+		case p.read("var/lib/vps-host-agent/orders/vps.json") != "what the VPS said":
+			t.Error("an update lost what the VPS said")
 		}
 		if did := strings.Join(p.did, "\n"); !strings.Contains(did, "restart "+agentService) || strings.Contains(did, "vps-machine@") {
 			t.Errorf("the VPS does not have to stop for this:\n%s", did)

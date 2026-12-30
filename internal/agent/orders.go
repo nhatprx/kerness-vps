@@ -17,10 +17,8 @@ import (
 
 // Tests can change these.
 var (
-	orderEvery  = 500 * time.Millisecond
-	orderWithin = 15 * time.Second // the dashboard may just be starting
-	// orderLife is short, so that no order from last week is obeyed when the VPS comes back. An administrator who waited for
-	// the answer has long seen that there was none.
+	orderEvery = 200 * time.Millisecond
+	// orderLife is short, so that nothing from a program that was cut off, such as a new password, is obeyed later by surprise.
 	orderLife = time.Minute
 	// A VPS that was taken over must not keep the disk of this computer busy.
 	mostLetters = 60
@@ -28,9 +26,8 @@ var (
 )
 
 const (
-	noVPS   = "The VPS does not answer. It may be off, or still starting. Try again in a minute"
-	oldVPS  = "The VPS is from before version 1.0.1, and cannot take orders yet. Update it on the page Settings of the dashboard first"
-	oldNote = "This order was left lying for too long, so it was not carried out. Try again"
+	lostOrder = "The connection to the VPS broke. It can have done this all the same, so look at it before you try again"
+	oldOrder  = "This was left lying for more than a minute, so the VPS has not got it. Try again"
 )
 
 // receive takes what the VPS tells on its own. It is only for the goroutine that reads, so that nothing is overtaken: the
@@ -52,7 +49,7 @@ func (a *Agent) receive(ctx context.Context, r host.Request, send func(host.Orde
 	if r.Owner != nil {
 		a.logNew("Could not save what the VPS says about its owner", a.Files.SaveOwner(*r.Owner))
 		a.mu.Lock()
-		a.send = send
+		a.send, a.challenge = send, r.Owner.Challenge
 		a.mu.Unlock()
 	}
 	if r.OrderDone != nil {
@@ -62,16 +59,11 @@ func (a *Agent) receive(ctx context.Context, r host.Request, send func(host.Orde
 
 // passOrders brings the orders of the administrator to the VPS until ctx ends.
 func (a *Agent) passOrders(ctx context.Context) {
+	a.logNew("Could not repair what the VPS said about its owner", a.Files.Repair())
 	tick := time.NewTicker(orderEvery)
 	defer tick.Stop()
 	for {
-		order, at, err := a.Files.TakeOrder()
-		a.logNew("Could not read an order", err)
-		if order != nil {
-			if problem := a.pass(ctx, *order, at); problem != "" {
-				a.logNew("Could not save the answer to an order", a.Files.PutAnswer(host.OrderDone{ID: order.ID, Error: problem}))
-			}
-		}
+		a.logNew("Could not pass an order on", a.passOrder())
 		select {
 		case <-ctx.Done():
 			return
@@ -80,28 +72,29 @@ func (a *Agent) passOrders(ctx context.Context) {
 	}
 }
 
-func (a *Agent) pass(ctx context.Context, order host.Order, at time.Time) (problem string) {
+// passOrder leaves the order where it is while there is no connection, and while it is signed with an old challenge, which
+// the VPS would refuse. Who waits for the answer takes it back then, or signs it again.
+func (a *Agent) passOrder() error {
+	order, at, err := a.Files.Order()
+	if err != nil || order == nil {
+		return err
+	}
+	a.mu.Lock()
+	send, challenge := a.send, a.challenge
+	a.mu.Unlock()
+	if send == nil || order.Challenge != challenge {
+		return nil
+	}
+	if err := a.Files.RemoveOrder(); err != nil {
+		return err // and so it is not sent, or it would be sent again and again
+	}
+	problem := lostOrder
 	if time.Since(at).Abs() > orderLife {
-		return oldNote
+		problem = oldOrder
+	} else if send(*order) == nil {
+		return nil
 	}
-	for end := time.Now().Add(orderWithin); ; {
-		a.mu.Lock()
-		send, isConnected := a.send, a.isConnected
-		a.mu.Unlock()
-		if send != nil && send(order) == nil {
-			return ""
-		}
-		if ctx.Err() != nil || time.Now().After(end) {
-			if isConnected && send == nil {
-				return oldVPS
-			}
-			return noVPS
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(orderEvery):
-		}
-	}
+	return a.Files.PutAnswer(host.OrderDone{ID: order.ID, Error: problem})
 }
 
 // logNew writes an error once, and not every second.

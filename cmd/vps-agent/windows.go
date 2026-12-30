@@ -99,4 +99,4 @@ func hyperV(dir, vmName string) (agent.HyperV, error) {
 	}, err
 }
 
-func lettersFolder(dir string) host.Folder { return host.Folder(dir) }
+func ordersFolder(dir string) host.Folder { return host.Folder(dir) }

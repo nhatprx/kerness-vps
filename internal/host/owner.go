@@ -4,9 +4,21 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"strings"
+	"unicode"
 
 	"golang.org/x/crypto/ssh"
 )
+
+// These files are next to the settings of the agent. The programs of the administrator on that computer talk with the VPS
+// through them, because only the agent has a connection.
+const (
+	OwnerFile  = "vps.json"    // an Owner. The agent writes it
+	OrderFile  = "order.json"  // an Order. The administrator writes it, and the agent takes it away
+	AnswerFile = "answer.json" // an OrderDone. The agent writes it
+)
+
+// MaxOrderBytes is more than any order needs.
+const MaxOrderBytes = 8 << 10
 
 // Owner is what the host has to know while the VPS is off: how to check the password of the dashboard, and which key the
 // VPS obeys. The agent only stores it.
@@ -62,7 +74,7 @@ var ErrBadKey = errors.New("This is not a public ed25519 key of SSH")
 
 // ParseKey reads a public key as it is in authorized_keys: one line, without options, and of the kind ed25519.
 func ParseKey(line string) (ed25519.PublicKey, error) {
-	if len(line) > maxKeyLine || line != oneLine(line) || !strings.HasPrefix(line, ssh.KeyAlgoED25519+" ") {
+	if len(line) > maxKeyLine || strings.ContainsFunc(line, func(r rune) bool { return !unicode.IsPrint(r) }) || !strings.HasPrefix(line, ssh.KeyAlgoED25519+" ") {
 		return nil, ErrBadKey
 	}
 	parsed, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))

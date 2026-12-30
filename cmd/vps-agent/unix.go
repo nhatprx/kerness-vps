@@ -98,8 +98,10 @@ func installPrograms([]string) (code int) {
 	return 2
 }
 
-// lettersFolder is next to the other file that the agent may write to.
-func lettersFolder(string) host.Folder { return host.Folder(filepath.Dir(triggerFile)) }
+// ordersFolder is the only one that belongs to the agent. vps-setup makes it.
+func ordersFolder(string) host.Folder {
+	return host.Folder(filepath.Join(filepath.Dir(triggerFile), "orders"))
+}
 
 func newMachine(_ string, settings agent.Settings) (agent.VM, error) {
 	return machine.Open(settings.VMName), nil

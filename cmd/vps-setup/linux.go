@@ -24,11 +24,13 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	letters "vps-control/internal/host"
 	vm "vps-control/internal/machine"
 	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
 )
+
+// ordersFolder is next to the trigger, see internal/hostkey.
+const ordersFolder = "orders"
 
 //go:embed units
 var units embed.FS
@@ -546,13 +548,19 @@ func (l linux) prepare(ctx context.Context) error {
 			return err
 		}
 	}
-	// What is in them stays: the VPS may be off now, and then nothing else here knows the password for it.
-	for _, name := range letters.FileNames() {
-		if file := filepath.Join(filepath.Dir(trigger), name); !exists(file) {
-			if err := h.place(file, nil, 0o600, agentAccount); err != nil {
-				return err
-			}
-		}
+	uid, gid, err := l.ids(agentAccount)
+	if err != nil {
+		return err
+	}
+	// The agent can put links and anything else in there, so this program writes nothing into it, and only internal/hostkey
+	// does, which knows that. Above it, the agent has no rights. What is in it stays: the VPS may be off now, and then
+	// nothing else here knows the password for it.
+	orders := filepath.Join(filepath.Dir(trigger), ordersFolder)
+	if err := os.Mkdir(orders, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	if err := os.Chown(orders, uid, gid); err != nil {
+		return err
 	}
 	return l.systemctl(ctx, "daemon-reload")
 }

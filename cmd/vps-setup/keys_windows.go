@@ -89,6 +89,32 @@ func (in installer) keyOf(_ context.Context, name string) (file string, isInUse 
 	return "", false, noKeyFor(name)
 }
 
+// readKeyFile does not leave the home folder on the way to a key that VPS Connect has. With administrator rights, a link in the
+// place of that folder could lead to the key of the agent. Any other file is one that somebody has typed.
+func (in installer) readKeyFile(file string) ([]byte, error) {
+	people, err := in.pc.people()
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range people {
+		if !isInside(file, p.roaming) {
+			continue
+		}
+		root, err := p.open(file)
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
+		rel, err := filepath.Rel(root.Name(), file)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := root.ReadFile(rel)
+		return raw, inRoot(err, file)
+	}
+	return os.ReadFile(file)
+}
+
 // isUsing says whether VPS Connect in this folder has begun to use this key. Until then it can still answer with the VPS that
 // it had before.
 func isUsing(folder string, key []byte) bool {

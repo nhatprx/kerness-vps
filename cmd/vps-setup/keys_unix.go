@@ -51,6 +51,24 @@ func (h host) keyOf(ctx context.Context, name string) (file string, isInUse bool
 	return filepath.Join(folder, keys[0].name), keys[0].name == current, nil
 }
 
+// readKeyFile does not leave the home folder on the way to a key that VPS Connect has: root would read whatever a link there
+// leads to. Any other file is one that somebody has typed.
+func readKeyFile(p person, file string) ([]byte, error) {
+	if !isInside(file, connectFolder(p.home)) {
+		return os.ReadFile(file)
+	}
+	root, err := os.OpenRoot(p.home)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	rel, err := filepath.Rel(p.home, file)
+	if err != nil {
+		return nil, err
+	}
+	return readPlain(root, rel)
+}
+
 // currentIn is the name of the key file that VPS Connect in this folder uses.
 func currentIn(root *os.Root, folder string) string {
 	raw, err := readPlain(root, filepath.Join(folder, currentKey))

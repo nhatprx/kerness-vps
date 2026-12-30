@@ -363,3 +363,25 @@ func TestIsUsing(t *testing.T) {
 		t.Error("it is web.conf now")
 	}
 }
+
+// Between the look at the keys and the use of one, somebody could put a link there.
+func TestReadKeyFile(t *testing.T) {
+	w := newWorld(t)
+	folder := w.person(mySID).roaming
+	write(t, filepath.Join(folder, "web.conf"), "mine")
+	outside := filepath.Join(t.TempDir(), "web.conf")
+	write(t, outside, "secret")
+	for file, want := range map[string]string{filepath.Join(folder, "web.conf"): "mine", outside: "secret"} {
+		if raw, err := w.readKeyFile(file); string(raw) != want || err != nil {
+			t.Errorf("%s: %q, %v", file, raw, err)
+		}
+	}
+	if err := os.RemoveAll(folder); err != nil {
+		t.Fatal(err)
+	}
+	link(t, folder, filepath.Dir(outside))
+	raw, err := w.readKeyFile(filepath.Join(folder, "web.conf"))
+	if wantError(t, err, "There is a link"); len(raw) > 0 {
+		t.Errorf("read %q", raw)
+	}
+}

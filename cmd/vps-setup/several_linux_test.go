@@ -338,3 +338,22 @@ func TestShareOfASecondVPS(t *testing.T) {
 		}
 	}
 }
+
+// Between the look at the keys and the use of one, somebody could put a link there.
+func TestReadKeyFile(t *testing.T) {
+	me := person{home: t.TempDir()}
+	folder, outside := connectFolder(me.home), filepath.Join(t.TempDir(), "web.conf")
+	write(t, filepath.Join(folder, "web.conf"), "mine")
+	write(t, outside, "secret")
+	for file, want := range map[string]string{filepath.Join(folder, "web.conf"): "mine", outside: "secret"} {
+		if raw, err := readKeyFile(me, file); string(raw) != want || err != nil {
+			t.Errorf("%s: %q, %v", file, raw, err)
+		}
+	}
+	if err := errors.Join(os.RemoveAll(folder), os.Symlink(filepath.Dir(outside), folder)); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := readKeyFile(me, filepath.Join(folder, "web.conf")); err == nil || len(raw) > 0 {
+		t.Errorf("read %q through a link", raw)
+	}
+}

@@ -1103,7 +1103,7 @@ func (h host) connect(ctx context.Context, keyFile string) (isDone bool, err err
 	}
 	var key []byte
 	if keyFile != "" {
-		if key, err = os.ReadFile(keyFile); err != nil {
+		if key, err = readKeyFile(*owner, keyFile); err != nil {
 			return true, err
 		}
 	}

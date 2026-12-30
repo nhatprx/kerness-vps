@@ -113,7 +113,7 @@ func (in installer) connect(ctx context.Context, keyFile string) (isDone bool, e
 	}
 	var key []byte
 	if keyFile != "" {
-		if key, err = os.ReadFile(keyFile); err != nil {
+		if key, err = in.readKeyFile(keyFile); err != nil {
 			return true, err
 		}
 		if _, err := tunnel.ParseClient(string(key)); err != nil {

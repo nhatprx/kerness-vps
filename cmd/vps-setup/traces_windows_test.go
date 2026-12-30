@@ -153,6 +153,11 @@ func installerIn(t *testing.T, dir string) installer {
 		connectTo:   func(context.Context, string) (connection, error) { return connection{noDashboard{}, func() {}}, nil },
 		openProgram: func(string) error { return errors.New("not expected") },
 		restart:     func() error { return errors.New("not expected") },
+
+		agentProgram:    func(string) (string, error) { return "", errors.New("not expected") },
+		restartAgent:    func(context.Context) error { return errors.New("not expected") },
+		registerUpdater: func(string) error { return errors.New("not expected") },
+		removeUpdater:   func() error { return nil },
 	}
 	p.isPresent = func(letter string) bool { return exists(p.root(letter)) }
 	p.people = func() ([]person, error) { return peopleIn(p.machine) }
@@ -208,6 +213,7 @@ type world struct {
 	state     windowsState
 	stateFile string
 	service   string
+	updater   string // its state
 	groups    bool
 }
 
@@ -217,11 +223,17 @@ func newWorld(t *testing.T) *world {
 	_ = os.Remove(w.dir) // it is clean
 	w.stateFile = filepath.Join(t.TempDir(), "state")
 	t.Setenv(fakeState, w.stateFile)
-	w.pc.service = func(string) (string, error) { return w.service, nil }
+	w.pc.service = func(name string) (string, error) {
+		return map[string]string{agentService: w.service, updaterService: w.updater}[name], nil
+	}
+	w.pc.removeUpdater = func() error { w.updater = ""; return nil }
 	w.pc.isInGroups = func() (bool, error) { return w.groups, nil }
 	w.pc.runOwn = func(name string, args ...string) error { // as cmd/vps-agent does it
 		if name != "vps-agent.exe" || strings.Join(args, " ") != "-no-wait -uninstall" {
 			return fmt.Errorf("ran %s %q", name, args)
+		}
+		if w.updater != "" {
+			return errors.New("the updater can bring the agent back")
 		}
 		w.service, w.groups = "", false
 		key := profileList + `\` + elevate.ServiceSID(agentService)
@@ -324,6 +336,21 @@ var plants = []struct {
 	{"the program", "Entry in Apps", func(w *world) { w.put(filepath.Join(w.programDir(), setupFile)) }},
 	{"an old program", "Files", func(w *world) { w.put(filepath.Join(w.pc.programFiles, "vps-setup-abc.old")) }},
 	{"an unpacked program", "Files", func(w *world) { w.put(filepath.Join(w.pc.programFiles, "vps-control-123", "vps-agent.exe")) }},
+	{"the updater", "Updates", func(w *world) { w.updater = "stopped" }},
+	{"its folder", "Files", func(w *world) {
+		w.put(filepath.Join(w.updateDir(), "previous", "files.json"), filepath.Join(w.updateDir(), updateLog))
+	}},
+	{"its empty folder", "Files", func(w *world) {
+		if err := os.MkdirAll(w.updateDir(), 0o700); err != nil {
+			w.t.Fatal(err)
+		}
+	}},
+	{"what it says", "Entry in Apps", func(w *world) {
+		w.put(filepath.Join(w.programDir(), "update.json"), filepath.Join(w.programDir(), "update.json.new"))
+	}},
+	{"a program that it replaced", "Entry in Apps", func(w *world) {
+		w.put(filepath.Join(w.programDir(), "vps-setup.exe-0a1b2c3d.old"), filepath.Join(w.programDir(), "vps-setup.exe.new"))
+	}},
 	{"the entry in Apps", "Entry in Apps", func(w *world) { setValue(w.t, w.pc.machine, appsKey, "DisplayName", product) }},
 	{"the service", "VPS Agent", func(w *world) { w.service = "running" }},
 	{"the files of the agent", "VPS Agent", func(w *world) { w.put(filepath.Join(w.agentDir(), "agent.conf")) }},

@@ -204,6 +204,25 @@ func TestContinueWithoutTheMachine(t *testing.T) {
 	}
 }
 
+// While Hyper-V is off, nobody can know whether the machine is there. So it is not called gone, and nothing begins again.
+func TestContinueWithoutHyperV(t *testing.T) {
+	w, _ := newWorldToInstall(t)
+	w.machine("V", usualName)
+	w.save()
+	if err := errors.Join(w.register(), w.markUnfinished()); err != nil {
+		t.Fatal(err)
+	}
+	key := w.key(plan{Name: usualName}, windowsKey)
+	write(t, key, keyOf("this"))
+	code, err, shown := w.run("add", exchange{askedToGoOn, "1\n"}, exchange{"Press Enter to restart now", "\n"})
+	if code != exitFailed || !errors.Is(err, errRestart) || !strings.Contains(shown, "Hyper-V is off") || strings.Contains(shown, "is gone") || strings.Contains(shown, "Password") {
+		t.Errorf("%d, %v\n%s", code, err, shown)
+	}
+	if s := w.saved(); len(s.Machines) != 1 || !s.Task || s.Feature != "EnablePending" || !exists(key) || exists(w.planFile()) {
+		t.Errorf("after the restart it would not go on where it stopped: %+v", s)
+	}
+}
+
 // A damaged plan is no reason to be stuck.
 func TestADamagedPlanAsksAgain(t *testing.T) {
 	w, _ := newWorldToInstall(t)
@@ -316,7 +335,7 @@ func TestProgramsAreForAFinishedInstallation(t *testing.T) {
 	_, err, _ = w.run("programs")
 	wantError(t, err, "The command add goes on")
 	_, err, _ = w.run("service now")
-	wantError(t, err, "no service of its own yet")
+	wantError(t, err, "Only Windows starts this")
 	if has, _ := w.pc.machine.has(appsKey); has {
 		t.Error("changed something")
 	}

@@ -42,6 +42,11 @@ type pc struct {
 	restart       func() error // of Windows, in a moment
 	connectTo     func(ctx context.Context, keyFile string) (connection, error)
 	openProgram   func(path string) error // without administrator rights
+
+	agentProgram    func(folder string) (string, error) // unpacks vps-agent into folder, and returns its path
+	restartAgent    func(context.Context) error
+	registerUpdater func(program string) error // see service_windows.go
+	removeUpdater   func() error
 }
 
 // hive is a part of the registry.
@@ -155,6 +160,8 @@ func newPC() (pc, error) {
 		return people, err
 	}
 	p.runOwn = p.runUnpacked
+	p.agentProgram = func(folder string) (string, error) { return unpack("vps-agent.exe", folder) }
+	p.restartAgent, p.registerUpdater, p.removeUpdater = restartAgent, registerUpdater, removeUpdater
 	return p, errors.Join(err1, err2, err3, err4)
 }
 
@@ -216,6 +223,9 @@ func serviceState(service string) (string, error) {
 	handle, err := windows.OpenService(manager, name, windows.SERVICE_QUERY_STATUS)
 	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
 		return "", nil
+	}
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) { // such as the updater, which only administrators and the agent may look at
+		return "there", nil
 	}
 	if err != nil {
 		return "", err

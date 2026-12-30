@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"vps-control/internal/elevate"
+	"vps-control/internal/hostupdate"
 	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
 )
@@ -47,7 +48,8 @@ func (in installer) mayUninstall() error { return nil }
 
 func (in installer) traces() []trace {
 	return []trace{
-		in.taskTrace(), // first, or a restart in the middle would start setup again
+		in.taskTrace(),    // first, or a restart in the middle would start setup again
+		in.updaterTrace(), // before what it could bring back
 		in.agentTrace(),
 		in.connectTrace(everything),
 		in.firewallTrace(false),
@@ -85,7 +87,7 @@ func (in installer) tracesOf(v vps) [][]trace {
 	}
 	// The programs on Windows are for this one, and it needs them for as long as it is there. The agent goes after VPS
 	// Connect, because its key says which VPS this was.
-	return [][]trace{{itself}, {in.connectTrace(in.keysFor(v))}, {in.agentTrace(), in.firewallTrace(true), in.switchTrace([]string{v.Folder})}}
+	return [][]trace{{itself}, {in.connectTrace(in.keysFor(v))}, {in.updaterTrace(), in.agentTrace(), in.firewallTrace(true), in.switchTrace([]string{v.Folder})}}
 }
 
 func (in installer) former(name string) vps {
@@ -103,6 +105,20 @@ func (in installer) taskTrace() trace {
 			return []finding{{text: "the scheduled task VPS Setup"}}, nil
 		},
 		remove: func(ctx context.Context, _ *terminal.Step) error { return in.forget(ctx) },
+	}
+}
+
+func (in installer) updaterTrace() trace {
+	return trace{
+		name: "Updates",
+		found: func(context.Context) ([]finding, error) {
+			state, err := in.pc.service(updaterService)
+			if err != nil || state == "" {
+				return nil, err
+			}
+			return []finding{{text: "the service " + updaterService + ", " + state}}, nil
+		},
+		remove: func(context.Context, *terminal.Step) error { return in.pc.removeUpdater() },
 	}
 }
 
@@ -342,7 +358,7 @@ func (in installer) contents(home string) (vpss, others []string, err error) {
 
 // isPart is for the folders that setup has next to those of the VPSs.
 func isPart(name string) bool {
-	return slices.ContainsFunc([]string{keysFolder, setup.SeedFolder, setup.AgentFolder}, func(own string) bool { return strings.HasPrefix(name, own) })
+	return name == updateFolder || slices.ContainsFunc([]string{keysFolder, setup.SeedFolder, setup.AgentFolder}, func(own string) bool { return strings.HasPrefix(name, own) })
 }
 
 func isVPSFolder(path string) bool {
@@ -562,7 +578,7 @@ func (in installer) files() (ours []file, strange []string, err error) {
 	_, others, e := in.contents(in.dir)
 	for _, path := range others {
 		switch name := filepath.Base(path); {
-		case slices.Contains([]string{"ubuntu.img", "plan.json", "hyperv.ps1", "setup.ps1", setupFile}, strings.TrimSuffix(name, newFile)), name == filepath.Base(in.computerFile())+newFile,
+		case name == updateFolder, slices.Contains([]string{"ubuntu.img", "plan.json", "hyperv.ps1", "setup.ps1", setupFile}, strings.TrimSuffix(name, newFile)), name == filepath.Base(in.computerFile())+newFile,
 			strings.HasPrefix(name, setup.SeedFolder), strings.HasPrefix(name, setup.AgentFolder):
 			ours = append(ours, file{path, func() error { return in.deleteOurs(path) }})
 		case strings.HasPrefix(name, keysFolder), strings.HasPrefix(name, driveFile), path == in.computerFile():
@@ -634,7 +650,7 @@ func (in installer) foundPrograms(context.Context) (list []finding, err error) {
 	}
 	programs, e := os.ReadDir(in.programDir())
 	if e == nil {
-		list = append(list, in.folderFinding(in.programDir(), programs, setupFile))
+		list = append(list, in.folderFinding(in.programDir(), programs, isProgramPart))
 	} else if !errors.Is(e, fs.ErrNotExist) {
 		err = errors.Join(err, e)
 	}
@@ -647,18 +663,26 @@ func (in installer) foundPrograms(context.Context) (list []finding, err error) {
 		list = append(list, finding{text: in.dir})
 		err = errors.Join(err, e)
 	default:
-		list = append(list, in.folderFinding(in.dir, entries, filepath.Base(in.computerFile())))
+		list = append(list, in.folderFinding(in.dir, entries, func(name string) bool { return name == filepath.Base(in.computerFile()) }))
 	}
 	return list, err
 }
 
 // folderFinding is a folder that stays when it has more in it than own.
-func (in installer) folderFinding(folder string, entries []os.DirEntry, own string) finding {
-	hasOwn := slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == own })
+func (in installer) folderFinding(folder string, entries []os.DirEntry, isOwn func(name string) bool) finding {
+	hasOwn := slices.ContainsFunc(entries, func(e os.DirEntry) bool { return isOwn(e.Name()) })
 	if len(entries) == 0 || hasOwn {
 		return finding{text: folder}
 	}
 	return finding{text: folder, stays: "It has files in it that VPS Control did not put there"}
+}
+
+// isProgramPart is about the program, and what the updater leaves next to it: how the last update went, and old programs that
+// still ran then. See internal/hostupdate.
+func isProgramPart(name string) bool {
+	name = strings.TrimSuffix(name, newFile)
+	isOld, _ := filepath.Match(setupFile+"-*.old", name)
+	return isOld || name == setupFile || name == hostupdate.StatusFile
 }
 
 func (in installer) removePrograms(context.Context, *terminal.Step) (err error) {
@@ -666,10 +690,16 @@ func (in installer) removePrograms(context.Context, *terminal.Step) (err error) 
 		err = in.deleteOurs(in.computerFile())
 		_ = os.Remove(in.dir) // when it is empty now
 	}
-	if program := filepath.Join(in.programDir(), setupFile); strings.EqualFold(program, in.pc.self) {
-		err = errors.Join(err, in.removeRunning(program))
-	} else {
-		err = errors.Join(err, removeFile(program))
+	entries, _ := os.ReadDir(in.programDir())
+	for _, e := range entries {
+		path := filepath.Join(in.programDir(), e.Name())
+		switch {
+		case !isProgramPart(e.Name()):
+		case strings.EqualFold(path, in.pc.self):
+			err = errors.Join(err, in.removeRunning(path))
+		default:
+			err = errors.Join(err, patiently(func() error { return removeFile(path) })) // the updater ended only just now
+		}
 	}
 	_ = os.Remove(in.programDir()) // the same
 	if err != nil {

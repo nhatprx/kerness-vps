@@ -35,7 +35,7 @@ You need **Windows 10 or 11 Pro** with an Intel or AMD processor and a network c
 
 After 5 to 15 minutes, the dashboard is at http://localhost:8787. From then on, open a new terminal and type `vps`.
 
-Always type the whole name: `vps-controller` without `@nhatprx/` is a package of somebody else. Is [Releases](https://github.com/nhatprx/vps-controller/releases) still empty? Then it is not out yet, and this does not work. Trouble? See [Install](docs/guide.md#install).
+Always type the whole name: `vps-controller` without `@nhatprx/` is a package of somebody else. Trouble? See [Install](docs/guide.md#install).
 
 ## The command `vps`
 

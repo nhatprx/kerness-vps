@@ -114,9 +114,12 @@ var validHash = regexp.MustCompile(`^\$2a\$[0-9]{2}\$[./A-Za-z0-9]{53}$`)
 // MaxRootPassword is in bytes. What comes after would not count.
 const MaxRootPassword = 72
 
+// RootCost is lower in tests that install many times: with -race, one password takes half a second.
+var RootCost = 12
+
 // HashRoot returns the password in a form that Linux knows.
 func HashRoot(password string) (string, error) {
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), 12)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), RootCost)
 	return string(hash), err
 }
 

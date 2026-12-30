@@ -23,8 +23,11 @@ import (
 	"testing/fstest"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"vps-control/internal/agent"
 	vm "vps-control/internal/machine"
+	"vps-control/internal/setup"
 	"vps-control/internal/tunnel"
 )
 
@@ -74,6 +77,7 @@ exit 10
 
 func newPretend(t *testing.T, exchanges ...exchange) (p *pretend, shown func() string) {
 	t.Helper()
+	setup.RootCost = bcrypt.MinCost
 	root, err := os.MkdirTemp("", "") // the path of a socket cannot be long, and that of t.TempDir can
 	if err != nil {
 		t.Fatal(err)

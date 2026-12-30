@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -93,7 +95,11 @@ func TestOneDeviceCannotUseUpTheDashboard(t *testing.T) {
 	open, opened := slowBodies(t, attacker, calls)
 	during := memoryOf(t, cmd.Process.Pid)
 	t.Logf("%d of %d calls got in, %d are still open. Memory: %d MB before, %d MB during", opened, calls, open(), before>>20, during>>20)
-	if during-before > 50<<20 {
+	allowed := 50 << 20
+	if hasRaceDetector() {
+		allowed *= 8
+	}
+	if during-before > allowed {
 		t.Errorf("one device took %d MB", (during-before)>>20)
 	}
 	if open() == 0 {
@@ -107,6 +113,12 @@ func TestOneDeviceCannotUseUpTheDashboard(t *testing.T) {
 			t.Error("signing in on another device took", took)
 		}
 	}
+}
+
+// hasRaceDetector tells if this was built with -race. That remembers who used which memory, and needs several times as much for it.
+func hasRaceDetector() bool {
+	info, _ := debug.ReadBuildInfo()
+	return info != nil && slices.Contains(info.Settings, debug.BuildSetting{Key: "-race", Value: "true"})
 }
 
 func connectTo(t *testing.T, file string) *tunnel.Connection {

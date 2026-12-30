@@ -726,6 +726,8 @@ func TestRealService(t *testing.T) {
 	u.install()
 	u.pc.self = filepath.Join(u.Folder, "download.exe")
 	write(t, u.pc.self, string(programOf(t, v1)))
+	_ = u.pc.own.Close() // it is this test, and not the version above
+	u.pc.own = nil
 
 	u.deletesAProfile()
 	addAgentForTest(t, filepath.Join(u.agentDir(), "vps-agent.exe"))
@@ -947,6 +949,12 @@ func (u *updateTest) deletesAProfile() {
 	if goes, err := elevate.GoesAtRestart(service); !goes || err != nil {
 		t.Fatalf("there is no task: %v", err)
 	}
+	// A look without administrator rights has to see it too. 4 is DACL_SECURITY_INFORMATION.
+	rights, err := exec.Command(u.powerShell, "-NoProfile", "-NonInteractive", "-Command",
+		"$s = New-Object -ComObject Schedule.Service; $s.Connect(); $s.GetFolder('\\').GetTask('"+service+" profile').GetSecurityDescriptor(4)").CombinedOutput()
+	if err != nil || !strings.Contains(string(rights), ";;;AU)") {
+		t.Errorf("not everybody can see the task: %v %s", err, rights)
+	}
 	runTheTask(u, service)
 	if has, err := u.pc.machine.has(profileList + `\` + sid); has || err != nil || exists(folder) {
 		t.Errorf("the profile is still there: %v, %v, %s: %v", has, err, folder, exists(folder))
@@ -1059,7 +1067,7 @@ func removeAgentForTest(in installer) error {
 		return err
 	}
 	deleteProfile := windows.NewLazySystemDLL("userenv.dll").NewProc("DeleteProfileW")
-	return errors.Join(patiently(func() error { return os.RemoveAll(in.agentDir()) }), patiently(func() error {
+	return errors.Join(elevate.KeepProfile(agentService), patiently(func() error { return os.RemoveAll(in.agentDir()) }), patiently(func() error {
 		if ok, _, err := deleteProfile.Call(uintptr(unsafe.Pointer(sid)), 0, 0); ok == 0 && !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
 			return err
 		}

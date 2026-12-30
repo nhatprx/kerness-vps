@@ -611,7 +611,7 @@ func (in installer) files() (ours []file, strange []string, err error) {
 	_, others, e := in.contents(in.dir)
 	for _, path := range others {
 		switch name := filepath.Base(path); {
-		case name == updateFolder, slices.Contains([]string{"ubuntu.img", "plan.json", "hyperv.ps1", "setup.ps1", setupFile}, strings.TrimSuffix(name, newFile)), name == filepath.Base(in.computerFile())+newFile,
+		case name == updateFolder, isOldProgram(name), slices.Contains([]string{"ubuntu.img", "plan.json", "hyperv.ps1", "setup.ps1", setupFile}, strings.TrimSuffix(name, newFile)), name == filepath.Base(in.computerFile())+newFile,
 			strings.HasPrefix(name, setup.SeedFolder), strings.HasPrefix(name, setup.AgentFolder):
 			ours = append(ours, file{path, func() error { return in.deleteOurs(path) }})
 		case strings.HasPrefix(name, keysFolder), strings.HasPrefix(name, driveFile), path == in.computerFile():
@@ -661,8 +661,8 @@ func (in installer) removeFiles(context.Context, *terminal.Step) error {
 	return err
 }
 
-// removeRunning moves a program out of the way that runs, such as this one, and Windows deletes it when it starts the next time. Under its old
-// name it would also delete the one of a new installation.
+// removeRunning moves a program out of the way that runs, such as this one, and Windows deletes it when it starts the next
+// time. Under its old name it would also delete the one of a new installation.
 func (in installer) removeRunning(program string) error {
 	folder := filepath.Dir(program)
 	if strings.EqualFold(folder, in.programDir()) || strings.EqualFold(folder, in.dir) { // these have to go now
@@ -738,8 +738,9 @@ func (in installer) removePrograms(context.Context, *terminal.Step) (err error) 
 		case strings.EqualFold(path, in.pc.self):
 			err = errors.Join(err, in.removeRunning(path))
 		default:
-			problem := patiently(func() error { return removeFile(path) })           // the updater ended only just now
-			if problem != nil && (isOldProgram(e.Name()) || e.Name() == setupFile) { // it still runs in another window
+			problem := patiently(func() error { return removeFile(path) }) // the updater ended only just now
+			// It can still run in another window.
+			if problem != nil && (isOldProgram(e.Name()) || e.Name() == setupFile) {
 				problem = in.removeRunning(path)
 			}
 			err = errors.Join(err, problem)

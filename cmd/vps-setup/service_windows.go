@@ -385,6 +385,12 @@ func endService(service *mgr.Service) error {
 	if err == nil && event != windows.WAIT_OBJECT_0 {
 		err = errors.New("The program of the service " + service.Name + " does not end")
 	}
+	// Windows notices it a moment later. Until then it would say that the service runs.
+	for deadline := time.Now().Add(endsWithin); err == nil && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if now, e := service.Query(); e != nil || now.ProcessId != status.ProcessId {
+			return e
+		}
+	}
 	return err
 }
 

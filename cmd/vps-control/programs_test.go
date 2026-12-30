@@ -104,7 +104,7 @@ func TestTheHostIsAskedOncePerVersion(t *testing.T) {
 		}
 
 		f.now = &host.Programs{IsConnected: true, Version: "1.1.0", CanUpdate: true}
-		if f.minutes(t, 10); f.asked != 1 || len(f.told) != 1 || !strings.HasPrefix(f.told[0], "+Asked the host computer") {
+		if f.minutes(t, 10); f.asked != 1 || len(f.told) != 1 || !strings.HasPrefix(f.told[0], "+The VPS has version 1.2.0 now") {
 			t.Errorf("asked %d times, told %q", f.asked, f.told)
 		}
 		f = newFakeHost(t, st) // the dashboard has started again

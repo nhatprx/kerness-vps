@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -266,6 +269,39 @@ func TestOnlyThePoolPageNeedsAPass(t *testing.T) {
 		if w := send("POST", path); w.Code != 401 {
 			t.Errorf("POST %s = %d", path, w.Code)
 		}
+	}
+}
+
+// What the real page asks for must get through.
+func TestTheFilesOfThePoolAreKnown(t *testing.T) {
+	const folder = "../../agent-pool/src/ui"
+	if _, err := os.Stat(folder); err != nil {
+		t.Skip("this copy of the repository has no Agent Pool")
+	}
+	found := 0
+	err := fs.WalkDir(os.DirFS(folder), ".", func(name string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && (strings.HasPrefix(name, "css/") || strings.HasPrefix(name, "js/")) {
+			if found++; !poolFile.MatchString("/" + name) {
+				t.Errorf("%s does not get through", name)
+			}
+		}
+		return err
+	})
+	if err != nil || found < 20 {
+		t.Errorf("%d files, %v", found, err)
+	}
+	hosted, err := os.ReadFile("../../agent-pool/src/server/hosted.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := regexp.MustCompile(`'(?:GET|POST) (/[^']*)'`).FindAllSubmatch(hosted, -1)
+	for _, call := range calls {
+		if !poolAPI.Match(call[1]) {
+			t.Errorf("%s does not get through", call[1])
+		}
+	}
+	if len(calls) < 20 {
+		t.Errorf("%d calls", len(calls))
 	}
 }
 

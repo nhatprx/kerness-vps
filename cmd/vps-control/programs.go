@@ -103,7 +103,7 @@ func (h *hostPrograms) look(ctx context.Context) {
 	switch {
 	case err == nil:
 		h.remember(func(n *hostNews) { n.Asked = state.Current })
-		h.notice("Asked the host computer to update its programs to version "+state.Current+" too", true)
+		h.notice("The VPS has version "+state.Current+" now, so it asked the host computer to look for new programs too", true)
 	case errors.Is(err, host.ErrOffline), ctx.Err() != nil: // it can be off for days, and that is no failure
 	default:
 		if h.asks++; h.asks < mostAsks {

@@ -87,7 +87,7 @@ func (h host) tracesOf(v vps) [][]trace {
 	if h.givesBack(v.Name) {
 		last = append([]trace{{name: "The memory that " + usualName + " can have", remove: func(ctx context.Context, _ *terminal.Step) error { return h.limitMain(ctx) }}}, last...)
 	}
-	if h.agentStays(v.Name) {
+	if h.agentStays(v.Name) || v.Name != usualName && !exists(h.agentConfig(v.Name)) { // a name that never was here must not cost the agent
 		last = append([]trace{h.agentPartTrace(v.Name)}, last...)
 	} else {
 		last = append([]trace{h.system.agentTrace(h)}, last...)

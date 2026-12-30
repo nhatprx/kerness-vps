@@ -99,7 +99,7 @@ func (in installer) tracesOf(v vps) [][]trace {
 	name := filepath.Base(v.Folder)
 	// The agent goes after VPS Connect, because its key says which VPS this was.
 	programs := []trace{in.updaterTrace(), in.temperatureTrace(), in.agentTrace(), in.firewallTrace(true)}
-	if in.agentStays(name) {
+	if in.agentStays(name) || !v.IsMain && !exists(in.agentFolder(name)) { // a name that never was here must not cost the agent
 		programs = []trace{in.agentPartTrace(name)}
 	}
 	if v.IsMain || !in.agentStays(name) { // the others need it too, and then nobody has to hear about it

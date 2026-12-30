@@ -543,6 +543,7 @@ func TestLinuxDelete(t *testing.T) {
 	if err := p.do(exitDone, "add"); err != nil {
 		t.Fatal(err)
 	}
+	write(t, filepath.Join(p.root, "home/me/vps-key.conf.addresses"), "x")
 	other := filepath.Join(p.guest.config, "device.conf")
 	c, err := readKey(filepath.Join(p.settings, agentKey))
 	if err != nil {
@@ -553,7 +554,7 @@ func TestLinuxDelete(t *testing.T) {
 	if err := p.do(exitDone, "delete"); err != nil {
 		t.Fatalf("%v\n%s", err, shown())
 	}
-	if p.has("home/me/vps-key.conf") || !exists(other) || exists(p.folder(usualName)) || exists(p.settingsOf(usualName)) || p.has("var/run-agent") || p.read("etc/ufw") != "" {
+	if p.has("home/me/vps-key.conf") || p.has("home/me/vps-key.conf.addresses") || !exists(other) || exists(p.folder(usualName)) || exists(p.settingsOf(usualName)) || p.has("var/run-agent") || p.read("etc/ufw") != "" {
 		t.Error(p.tree())
 	}
 	if p.isUnfinished() || !p.has(qemuHere) {

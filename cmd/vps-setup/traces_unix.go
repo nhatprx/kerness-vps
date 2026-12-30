@@ -276,7 +276,8 @@ func (h host) connectTrace(only *vps) trace {
 			all, err := parts(ctx)
 			for _, c := range all {
 				for _, path := range c.copies {
-					err = errors.Join(err, deleteAtHome(c.person, path))
+					// Whoever has used the key has written the addresses of the VPS next to it.
+					err = errors.Join(err, deleteAtHome(c.person, tunnel.AddressesFile(path)), deleteAtHome(c.person, path))
 				}
 				if len(c.files) == 0 {
 					continue

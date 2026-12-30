@@ -1,0 +1,327 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, expect, test, vi } from 'vitest'
+import { Login } from '../src/app/Login.tsx'
+import { Shell } from '../src/app/Shell.tsx'
+import { recall } from '../src/lib.ts'
+import { CloudflarePage } from '../src/pages/CloudflarePage.tsx'
+import { PeoplePage } from '../src/pages/PeoplePage.tsx'
+import { ProjectsPage } from '../src/pages/ProjectsPage.tsx'
+import { SitesPage } from '../src/pages/SitesPage.tsx'
+import type { Addresses } from '../src/types.ts'
+import { ToastProvider } from '../src/ui/toast.tsx'
+import { alerted, button, click, dialog, noDialog, open, row, type } from './owner.tsx'
+import { addresses, answers, cloudflare, developer, newAddresses, noCloudflare, owner, ownProjects, projects, recovery, secret, snapshot } from './samples.ts'
+import { FakeSocket, refuse, serve, serveSockets, type Answers } from './server.ts'
+
+// The own addresses of the VPS on the internet: the first run, the page Cloudflare, signing in there, and developers.
+
+beforeEach(serveSockets)
+const requestsOf = (sent: () => { method: string; path: string; body: unknown }[]) => sent().map(({ method, path, body }) => (body === undefined ? [`${method} ${path}`] : [`${method} ${path}`, body]))
+
+/** A VPS that changes as the first run goes on. */
+function newVps(more: Answers = {}) {
+  let own = newAddresses, account = noCloudflare
+  const server: Answers = {
+    ...answers, 'GET /addresses': () => own, 'GET /cloudflare': () => account,
+    'POST /cloudflare/token': () => (account = cloudflare),
+    'PUT /addresses/base': () => { own = { ...own, base: 'example.com', doors: addresses.doors }; return { ok: true } },
+    'POST /second-step/begin': secret, 'POST /second-step/confirm': () => { own = { ...own, secondStep: true }; return { recovery } },
+    'POST /addresses/allowed': () => { own = { ...own, allowed: addresses.allowed.slice(0, 1) }; return { ok: true } },
+    'POST /addresses/seen': () => { own = { ...own, isNew: false }; return { ok: true } }, ...more,
+  }
+  const requests = serve(server)
+  render(<ToastProvider><Shell me={owner} onSignOut={() => {}} /></ToastProvider>)
+  return () => requests.filter(({ method }) => method !== 'GET')
+}
+const region = (name: string) => screen.findByRole('region', { name })
+
+test('the first run leads from nothing to both addresses', async () => {
+  const sent = newVps()
+  await region('Connect Cloudflare')
+  type('API token', 'cfat_1')
+  click('Connect')
+  await region('Your domain')
+  click('example.com')
+  screen.getByText('vps.example.com')
+  click('Use this domain')
+  await region('Authenticator app')
+  type('Your password', 'my password')
+  click('Next')
+  await screen.findByRole('img', { name: 'QR code for the authenticator app' })
+  expect(screen.getByLabelText('Key for the app').textContent).toBe('JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP')
+  type('Code from the app', '123 456')
+  click('Check the code')
+  const codes = await region('Recovery codes')
+  within(codes).getByText(recovery[9]!)
+  // They are shown once, so nobody goes on by accident.
+  expect(button('Next').disabled).toBe(true)
+  expect(screen.queryByRole('button', { name: 'Later' })).toBeNull()
+  fireEvent.click(screen.getByLabelText('I have saved them'))
+  click('Next')
+  await region('Allow your network')
+  screen.getByText('203.0.113.5')
+  click('Allow this network')
+  const done = await region('Your VPS has an address')
+  expect(within(done).getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['https://vps.example.com', 'https://dev.example.com'])
+  click('Open the dashboard')
+  act(() => FakeSocket.to('/ws/live').onmessage!({ data: JSON.stringify(snapshot) }))
+  await screen.findByRole('heading', { name: 'Overview' })
+  expect(requestsOf(sent)).toEqual([
+    ['POST /cloudflare/token', { token: 'cfat_1' }], ['PUT /addresses/base', { domain: 'example.com', vps: 'vps', dev: 'dev', takeOver: false }],
+    ['POST /second-step/begin', { password: 'my password' }], ['POST /second-step/confirm', { code: '123456' }],
+    ['POST /addresses/allowed', { name: 'Home', here: true }], ['POST /addresses/seen'],
+  ])
+})
+
+test('every step of the first run can wait, and the end says what is left', async () => {
+  const sent = newVps()
+  for (const step of ['Connect Cloudflare', 'Authenticator app', 'Allow your network']) { await region(step); click('Later') }
+  const end = await region('Almost there')
+  expect(within(end).getAllByRole('listitem').map(one => one.textContent)).toEqual(['Later Connect Cloudflare', 'Later Choose your domain', 'Later Set up the authenticator app', 'Later Allow a network'])
+  expect(within(end).queryByRole('link')).toBeNull()
+  expect(sent()).toEqual([])
+})
+
+test('the first run takes the answer of Cloudflare, and goes on with the domain', async () => {
+  location.hash = 'cloudflare/return?code=c&state=abc'
+  let account = noCloudflare
+  const sent = newVps({ 'GET /cloudflare': () => account, 'POST /cloudflare/finish': () => (account = cloudflare) })
+  await region('Your domain')
+  expect(requestsOf(sent)).toEqual([['POST /cloudflare/finish', { address: 'http://localhost:8787/cloudflare?code=c&state=abc' }]])
+})
+
+test.for([['an old VPS', { ...newAddresses, isNew: false }], ['an answer without it', {}]] as const)('there is no first run on %s', async ([, own]) => {
+  serve({ ...answers, 'GET /addresses': own })
+  render(<ToastProvider><Shell me={owner} onSignOut={() => {}} /></ToastProvider>)
+  act(() => FakeSocket.to('/ws/live').onmessage!({ data: JSON.stringify(snapshot) }))
+  await screen.findByText(/^Ubuntu 26\.04 LTS/)
+})
+
+test('a domain that is not in the account is said at the field, and a used name can be changed', async () => {
+  let answer = refuse(400, 'example.net is not in this Cloudflare account. There are example.com and example.org')
+  const sent = open(<CloudflarePage />, { 'GET /addresses': newAddresses, 'PUT /addresses/base': () => answer() })
+  await region('Give your VPS an address')
+  type('Your domain', 'https://example.net/')
+  click('Use this domain')
+  expect(await alerted()).toMatch(/^example\.net is not in this Cloudflare account/)
+  expect(screen.queryByLabelText('First part for you')).toBeNull()
+  answer = refuse(409, 'vps.example.com is used for something else')
+  click('example.com')
+  expect(screen.queryByRole('alert')).toBeNull()
+  click('Use this domain')
+  expect(await alerted()).toBe('vps.example.com is used for something else')
+  type('First part for you', 'home')
+  click('Use this domain')
+  await waitFor(() => expect(sent().at(-1)!.body).toEqual({ domain: 'example.com', vps: 'home', dev: 'dev', takeOver: false }))
+})
+
+test('names of another VPS are only taken over after a question', async () => {
+  const sent = open(<CloudflarePage />, { 'GET /addresses': newAddresses, 'PUT /addresses/base': ({ body }: { body: unknown }) =>
+    (body as { takeOver: boolean }).takeOver ? { ok: true } : Response.json({ error: 'Of another VPS', otherVPS: true }, { status: 409 }) })
+  await region('Give your VPS an address')
+  type('Your domain', 'example.com')
+  click('Use this domain')
+  click('Use it here', await dialog('Use example.com here?'))
+  await waitFor(() => expect(noDialog()).toBeNull())
+  expect(sent().map(({ body }) => (body as { takeOver: boolean }).takeOver)).toEqual([false, true])
+})
+
+const door: Addresses = { ...addresses, allowed: [{ ...addresses.allowed[0]!, isCurrent: true }, addresses.allowed[1]!] }
+
+test('what would lock out the owner who is at the door is asked first', async () => {
+  const sent = open(<CloudflarePage isAtDoor />, { 'GET /addresses': door, 'DELETE /addresses/allowed/a1': { ok: true }, 'PUT /addresses/doors/owner': { ok: true }, 'PUT /addresses/doors/dev': { ok: true } })
+  await region('Who can open vps.example.com')
+  click('Remove Home')
+  const ask = await dialog('Remove Home?')
+  within(ask).getByText(/^You are using this address right now\. .*http:\/\/localhost:8787 keeps working/)
+  click('Cancel', ask)
+  const flip = (name: string) => fireEvent.click(screen.getByRole('switch', { name }))
+  flip('vps.example.com is open')
+  within(await dialog('Turn off vps.example.com?')).getByText(/^You are using it right now/)
+  expect(sent()).toEqual([])
+  click('Turn off')
+  await waitFor(() => expect(noDialog()).toBeNull())
+  flip('dev.example.com is open')
+  await waitFor(() => expect(requestsOf(sent)).toEqual([['PUT /addresses/doors/owner', { isOn: false }], ['PUT /addresses/doors/dev', { isOn: false }]]))
+})
+
+test('another address is allowed by hand, and this network only while it is not', async () => {
+  const sent = open(<CloudflarePage />, { 'POST /addresses/allowed': { ok: true } })
+  await region('Who can open vps.example.com')
+  expect(screen.queryByRole('button', { name: 'Allow this network' })).toBeNull()
+  click('Allow another address')
+  type('Address', ' 198.51.100.7 ')
+  type('Name', 'Phone')
+  click('Allow')
+  await waitFor(() => expect(requestsOf(sent)).toEqual([['POST /addresses/allowed', { name: 'Phone', range: '198.51.100.7' }]]))
+  await waitFor(() => expect(noDialog()).toBeNull())
+})
+
+test('the second step is turned off with password and code', async () => {
+  const sent = open(<CloudflarePage />, { 'DELETE /second-step': { ok: true } })
+  click('Change', await region('Addresses under example.com'))
+  const form = await dialog('Second step')
+  type('Your password', 'my password')
+  type('Code from the app', '123456')
+  click('Turn off', form)
+  await waitFor(() => expect(requestsOf(sent)).toEqual([['DELETE /second-step', { password: 'my password', code: '123456' }]]))
+})
+
+async function signIn(more: Answers) {
+  const onDone = vi.fn()
+  const requests = serve({ 'GET /login': { asksName: true, door: 'dev' }, ...more })
+  render(<ToastProvider><Login onDone={onDone} /></ToastProvider>)
+  await screen.findByLabelText('Name')
+  type('Name', 'dana')
+  type('Password', 'my password')
+  click('Sign in')
+  return { onDone, requests }
+}
+
+test('at a door the password is not enough: a code, or a recovery code', async () => {
+  let isRight = false
+  const { onDone, requests } = await signIn({ 'POST /login': { next: 'code', ticket: 'T1' }, 'POST /login/code': () => (isRight ? { key: 'KEY1' } : refuse(401, 'Wrong code')()) })
+  await screen.findByRole('heading', { name: 'Enter your code' })
+  expect(recall('vps-key')).toBeNull()
+  type('Code from the app', '111 111')
+  click('Sign in')
+  expect(await alerted()).toBe('Wrong code')
+  expect(onDone).not.toHaveBeenCalled()
+  isRight = true
+  click('No phone? Use a recovery code')
+  type('Recovery code', ' k7wq-1000-x2mz ')
+  click('Sign in')
+  await waitFor(() => expect(onDone).toHaveBeenCalledOnce())
+  expect(recall('vps-key')).toBe('KEY1')
+  expect(requests.filter(({ path }) => path === '/login/code').map(({ body }) => body)).toEqual([{ ticket: 'T1', code: '111111' }, { ticket: 'T1', code: 'k7wq-1000-x2mz' }])
+})
+
+test('after too many wrong codes it starts again with the password', async () => {
+  await signIn({ 'POST /login': { next: 'code', ticket: 'T1' }, 'POST /login/code': () => Response.json({ error: 'Too many wrong codes. Sign in again', restart: true }, { status: 401 }) })
+  await screen.findByRole('heading', { name: 'Enter your code' })
+  type('Code from the app', '111111')
+  click('Sign in')
+  await screen.findByRole('heading', { name: 'Sign in' })
+  expect(screen.getByRole('alert').textContent).toBe('Too many wrong codes. Sign in again')
+  expect(screen.getByLabelText<HTMLInputElement>('Password').value).toBe('')
+})
+
+test('a member without a second step sets it up, and sees the recovery codes before going on', async () => {
+  const { onDone } = await signIn({ 'POST /login': { next: 'setup', ticket: 'T1' }, 'POST /login/setup': secret, 'POST /login/code': { key: 'KEY1', recovery } })
+  await screen.findByRole('img', { name: 'QR code for the authenticator app' })
+  type('Code from the app', '123456')
+  click('Check the code')
+  await screen.findByText(recovery[0]!)
+  expect(button('Open the dashboard').disabled).toBe(true)
+  expect(onDone).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByLabelText('I have saved them'))
+  click('Open the dashboard')
+  expect(onDone).toHaveBeenCalledOnce()
+})
+
+test('at the door of the owner there is no Agent Pool, and no first run', async () => {
+  location.hash = 'pool'
+  serve({ ...answers, 'GET /addresses': { ...addresses, isNew: true } })
+  render(<ToastProvider><Shell me={{ ...owner, door: 'owner' }} onSignOut={() => {}} /></ToastProvider>)
+  act(() => FakeSocket.to('/ws/live').onmessage!({ data: JSON.stringify(snapshot) }))
+  await screen.findByText(/^Agent Pool opens only on your connected devices/)
+  expect(screen.queryByRole('link', { name: 'Agent Pool' })).toBeNull()
+  expect(screen.queryByTitle('Agent Pool')).toBeNull()
+})
+
+test('a developer sees their projects and nothing of the VPS', async () => {
+  serve({ 'GET /me': developer, 'GET /projects': ownProjects, 'GET /domains': { domains: [], connected: true, error: null }, 'GET /second-step': { isOn: true, left: 1 } })
+  render(<ToastProvider><Shell me={developer} onSignOut={() => {}} /></ToastProvider>)
+  expect((await row('api')).textContent).toContain('api-8080.example.com')
+  expect((await row('shop')).textContent).toContain('Private')
+  expect([...new Set(screen.getAllByRole('link').map(link => link.getAttribute('href')))]).toEqual(['#projects', 'https://api.example.com', 'https://api-8080.example.com'])
+  click('Change password', screen.getByRole('complementary'))
+  const form = await dialog('Change password')
+  await within(form).findByText(/1 recovery code left\. You can change this on a connected device\.$/)
+  expect(within(form).queryByRole('button', { name: 'Change' })).toBeNull()
+})
+
+test('a project is published on a port, and another name than the usual one is said', async () => {
+  let list = projects, isFull = true
+  const [shop, ...others] = projects.projects
+  const sent = open(<ProjectsPage me={owner} />, {
+    'GET /projects': () => list, 'DELETE /projects/shop/public/3000': { ok: true },
+    'PUT /projects/shop/public/3000': () => {
+      if (isFull) return refuse(409, 'A project can publish at most 10 ports')()
+      list = { ...projects, projects: [{ ...shop!, isPublic: true, publicPorts: [{ port: 3000, address: 'shop-2.example.com' }] }, ...others] }
+      return { address: 'shop-2.example.com', wanted: 'shop.example.com' }
+    },
+  })
+  click('Publish', await row('shop'))
+  const form = await dialog('Publish shop')
+  within(form).getByText(/^shop is private now/)
+  type('Port', '3000')
+  click('Publish', form)
+  expect(await alerted()).toBe('A project can publish at most 10 ports')
+  isFull = false
+  click('Publish', form)
+  await within(form).findByText('shop.example.com is taken or reserved, so the address is shop-2.example.com.')
+  await within(form).findByRole('link', { name: 'shop-2.example.com' })
+  click('Unpublish port 3000', form)
+  await waitFor(() => expect(requestsOf(sent)).toEqual([['PUT /projects/shop/public/3000'], ['PUT /projects/shop/public/3000'], ['DELETE /projects/shop/public/3000']]))
+})
+
+test('without a main domain, Publish leads the owner to the page Cloudflare', async () => {
+  open(<ProjectsPage me={owner} />, { 'GET /projects': { ...projects, projects: projects.projects.map(one => ({ ...one, address: '' })) } })
+  click('Publish', await row('shop'))
+  click('Open the page Cloudflare', await dialog('Publish shop'))
+  expect(location.hash).toBe('#cloudflare')
+})
+
+test('a site is published and unpublished', async () => {
+  const sent = open(<SitesPage />, { 'PUT /sites/plain/public': { address: 'plain-2.example.com', wanted: 'plain.example.com' }, 'DELETE /sites/docs/public': { ok: true } })
+  const plain = await row('plain')
+  expect(plain.textContent).toContain('Private')
+  click('Publish', plain)
+  await screen.findByText(/^plain\.example\.com is taken or reserved, so the address is plain-2\.example\.com\./)
+  click('Unpublish', await row('docs'))
+  click('Unpublish', await dialog('Unpublish docs?'))
+  await waitFor(() => expect(requestsOf(sent)).toEqual([['PUT /sites/plain/public'], ['DELETE /sites/docs/public']]))
+})
+
+test('a new site says why it has no address, or another one', async () => {
+  let answer: object = { ok: true, address: '', wanted: '', problem: 'Cloudflare did not answer' }
+  open(<SitesPage />, { 'POST /sites': () => answer })
+  await row('docs')
+  const add = (name: string) => { click('Add site'); type('Name', name); type('GitHub repository', 'someone/blog'); click('Add') }
+  add('blog')
+  expect(await alerted()).toBe('blog is added, but has no address yet: Cloudflare did not answer')
+  await waitFor(() => expect(noDialog()).toBeNull())
+  answer = { ok: true, address: 'www-2.example.com', wanted: 'www.example.com', problem: '' }
+  add('www')
+  await screen.findByText('www.example.com is taken or reserved, so the address is www-2.example.com.')
+})
+
+test('the owner sees what a developer has used, and changes what they may', async () => {
+  const sent = open(<PeoplePage />, { 'PUT /people/p4/limits': { ok: true }, 'DELETE /people/p4/second-step': { ok: true } })
+  const dana = await row('dana')
+  await waitFor(() => expect(dana.textContent).toContain('1 / 3 projects2 / 4 CPU · 2 / 4 GB · 20 / 60 GB disk'))
+  click('Own projects', dana)
+  await dialog('Own projects of dana')
+  type('CPU', '6')
+  click('Save')
+  await waitFor(() => expect(noDialog()).toBeNull())
+  click('Reset second step', dana)
+  click('Reset', await dialog('Reset the second step of dana?'))
+  await waitFor(() => expect(requestsOf(sent)).toEqual([['PUT /people/p4/limits', { projects: 3, cpu: 6, memoryGB: 4, diskGB: 60 }], ['DELETE /people/p4/second-step']]))
+  // Nobody without one, and not the owner here.
+  expect(within(await row('lan')).queryByRole('button', { name: 'Reset second step' })).toBeNull()
+})
+
+test('a new developer gets their limits, and the owner reads where they sign in', async () => {
+  const sent = open(<PeoplePage />, { 'POST /people': { id: 'p9', password: 'first-pass' }, 'PUT /people/p9/limits': { ok: true }, 'POST /devices': { file: 'key' } })
+  await row('dana')
+  click('Add person')
+  type('Name', 'kim')
+  type('What they do', 'dev')
+  type('Projects', '2')
+  click('Add')
+  within(await dialog('Temporary password of kim')).getByText('https://dev.example.com')
+  await waitFor(() => expect(sent()).toHaveLength(3))
+  expect(sent()[1]).toMatchObject({ path: '/people/p9/limits', body: { projects: 2, cpu: 4, memoryGB: 4, diskGB: 60 } })
+})

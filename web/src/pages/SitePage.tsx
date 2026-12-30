@@ -58,8 +58,8 @@ export function SitePage({ name }: { name: string }) {
       </div>}>
         <Facts facts={[
           ['State', <SiteState key="state" site={site} />],
-          ['Domains', domains.length > 0 ? domains.map(domain => <DomainLink key={domain.name} domain={domain} />)
-            : !site.live ? 'None yet' : `None yet. ${canPreview ? 'Only you can see the site, with Open preview.' : 'You can see it on a computer with vps-connect.'}`],
+          ['Address', domains.length > 0 ? domains.map(domain => <DomainLink key={domain.name} domain={domain} />)
+            : !site.live ? 'None yet' : `Private. ${canPreview ? 'Only you can see the site, with Open preview.' : 'You can see it on a computer with vps-connect.'}`],
           ['Repository', <a key="repository" href={`https://github.com/${site.repository}/tree/${site.branch}`} target="_blank" rel="noreferrer" className="underline decoration-line-strong underline-offset-2 hover:decoration-current">{site.repository}, {site.branch}</a>],
           ['Build command', site.command || 'None. The files are published as they are.'],
           ['Output folder', site.output === '.' ? 'The whole repository' : site.output],

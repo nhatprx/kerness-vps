@@ -1,5 +1,5 @@
 import type {
-  BackupState, BackupVersions, Bucket, CloudflareState, Container, Device, DomainState, DynDNS, EventRow, HistoryPoint, Host, Me, Person, PoolState, Process, Project, ProjectList, Service,
+  Addresses, BackupState, BackupVersions, Bucket, CloudflareState, Container, Device, DomainState, DynDNS, EventRow, HistoryPoint, Host, Me, Person, PoolState, Process, Project, ProjectList, Service,
   SettingsView, Site, Snapshot, StorageState, UpdateState,
 } from '../src/types.ts'
 import type { Answers } from './server.ts'
@@ -8,8 +8,14 @@ const GB = 1024 ** 3
 export const NOW = new Date(2026, 11, 29, 14, 5).getTime()
 const HOUR = 3_600_000
 
-export const owner: Me = { name: 'admin', isOwner: true, mustChoosePassword: false, rights: {} }
-export const member: Me = { name: 'lan', isOwner: false, mustChoosePassword: false, rights: { shop: 'manage', blog: 'view' } }
+export const owner: Me = { name: 'admin', isOwner: true, mustChoosePassword: false, rights: {}, door: '', limits: null, used: null, secondStep: true }
+const nothing = { projects: 0, cpu: 0, memoryGB: 0, diskGB: 0 }
+export const member: Me = { name: 'lan', isOwner: false, mustChoosePassword: false, rights: { shop: 'manage', blog: 'view' }, door: '', limits: nothing, used: nothing, secondStep: false }
+/** A developer at dev.example.com, with one project of their own and one that the owner shares. */
+export const developer: Me = {
+  name: 'dana', isOwner: false, mustChoosePassword: false, rights: { api: 'manage', shop: 'manage' }, door: 'dev', secondStep: true,
+  limits: { projects: 3, cpu: 4, memoryGB: 4, diskGB: 60 }, used: { projects: 1, cpu: 1, memoryGB: 1, diskGB: 10 },
+}
 
 const events: EventRow[] = [
   { id: 3, ts: NOW, kind: 'action', message: 'Restarted shop', ok: true, person: 'admin' },
@@ -34,7 +40,8 @@ export const snapshot: Snapshot = {
 
 const project = (name: string, more: Partial<Project>): Project => ({
   name, state: 'running', busy: null, image: 'ubuntu/26.04', ip: '10.10.0.2', createdAt: NOW, limits: { cpu: 2, memoryGB: 2, diskGB: 20 },
-  usage: { cpu: 10, memory: GB, disk: null }, storage: false, pool: false, ...more,
+  usage: { cpu: 10, memory: GB, disk: null }, storage: false, pool: false,
+  owner: 'owner', address: `${name}.example.com`, isPublic: false, publicPorts: [], canPublish: true, ...more,
 })
 export const projects: ProjectList = {
   projects: [
@@ -44,11 +51,20 @@ export const projects: ProjectList = {
   ],
   capacity: { cpu: 4, memoryGB: 8, diskGB: 50, diskFreeGB: 45 }, images: [{ id: 'ubuntu/26.04', label: 'Ubuntu 26.04' }, { id: 'debian/13', label: 'Debian 13' }],
 }
+/** What the developer gets. */
+export const ownProjects: ProjectList = {
+  projects: [
+    project('api', { owner: 'dana', limits: { cpu: 1, memoryGB: 1, diskGB: 10 }, isPublic: true, publicPorts: [{ port: 3000, address: 'api.example.com' }, { port: 8080, address: 'api-8080.example.com' }] }),
+    project('shop', { owner: '', canPublish: true, usage: null, state: 'stopped', ip: null }),
+  ],
+  capacity: { cpu: 0, memoryGB: 0, diskGB: 0, diskFreeGB: 0 }, images: projects.images,
+}
 const domains: DomainState = {
   connected: true, error: null,
   domains: [
     { name: 'shop.example.com', project: 'shop', port: 3000 }, { name: 'old.example.com', project: 'gone', port: 80 },
     { name: 'docs.example.com', site: 'docs' }, { name: 'lost.example.com', site: 'gone' }, { name: 'files.example.com', storage: true }, { name: 'agents.example.com', pool: true },
+    { name: 'vps.example.com', door: 'owner' }, { name: 'dev.example.com', door: 'dev' },
   ],
 }
 export const cloudflare: CloudflareState = {
@@ -59,13 +75,31 @@ export const cloudflare: CloudflareState = {
 /** Before the owner connected it, and while there is no OAuth client. */
 export const noCloudflare: CloudflareState = { ...cloudflare, kind: '', canSignIn: false, since: 0, zones: [] }
 
+export const addresses: Addresses = {
+  base: 'example.com', here: '203.0.113.5', secondStep: true, zones: ['example.com', 'example.org'], isNew: false,
+  doors: [
+    { kind: 'owner', label: 'vps', name: 'vps.example.com', isOn: true, state: 'ready', error: null },
+    { kind: 'dev', label: 'dev', name: 'dev.example.com', isOn: true, state: 'ready', error: null },
+  ],
+  allowed: [
+    { id: 'a1', name: 'Home', range: '203.0.113.5', lastUsed: NOW, isHere: true, isCurrent: false },
+    { id: 'a2', name: 'Office', range: '198.51.100.0/24', lastUsed: null, isHere: false, isCurrent: false },
+  ],
+}
+/** Of a VPS that was just installed, once Cloudflare is connected. */
+export const newAddresses: Addresses = {
+  ...addresses, base: '', secondStep: false, allowed: [], isNew: true, doors: addresses.doors.map(door => ({ ...door, name: '', isOn: false, state: 'off' })),
+}
+export const secret = { secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', uri: 'otpauth://totp/VPS%20Control:admin?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=VPS%20Control' }
+export const recovery = Array.from({ length: 10 }, (_, i) => `k7wq-${1000 + i}-x2mz`)
+
 const deployment = { commit: '0123456789abcdef', message: 'Change the title', createdAt: NOW, startedAt: NOW, finishedAt: NOW + 65_000, error: '', kept: true }
 const sites: Site[] = [
   {
-    name: 'docs', repository: 'someone/docs', branch: 'main', private: true, command: 'npm run build', output: 'dist', singlePage: false, env: ['VITE_API'], key: 'ssh-ed25519 AAAA docs', live: 2, error: '',
+    name: 'docs', repository: 'someone/docs', branch: 'main', private: true, command: 'npm run build', output: 'dist', singlePage: false, env: ['VITE_API'], key: 'ssh-ed25519 AAAA docs', live: 2, error: '', address: 'docs.example.com', isPublic: true,
     deployments: [{ ...deployment, number: 3, state: 'failed', error: 'npm ended with 1', kept: false }, { ...deployment, number: 2, state: 'ready' }, { ...deployment, number: 1, state: 'ready', message: '' }],
   },
-  { name: 'plain', repository: 'someone/plain', branch: 'main', private: false, command: '', output: '.', singlePage: true, env: [], key: '', live: 0, error: 'GitHub did not answer', deployments: [] },
+  { name: 'plain', repository: 'someone/plain', branch: 'main', private: false, command: '', output: '.', singlePage: true, env: [], key: '', live: 0, error: 'GitHub did not answer', address: 'plain.example.com', isPublic: false, deployments: [] },
 ]
 
 const bucket: Bucket = { name: 'photos', createdAt: NOW, bytes: 5 * GB, objects: 1200, limitGB: 10, origins: ['https://shop.example.com'] }
@@ -98,9 +132,10 @@ const host: Host = {
 export const pool: PoolState = { condition: 'running', proxy: true, accounts: 3, domain: 'agents.example.com' }
 
 const people: Person[] = [
-  { id: 'owner', name: 'admin', isOwner: true, isDisabled: false, isTemporary: false, rights: {}, devices: ['laptop'] },
-  { id: 'p1', name: 'lan', isOwner: false, isDisabled: false, isTemporary: true, rights: { shop: 'manage', gone: 'view' }, devices: [] },
-  { id: 'p2', name: 'minh', isOwner: false, isDisabled: true, isTemporary: false, rights: {}, devices: ['phone'] },
+  { id: 'owner', name: 'admin', isOwner: true, isDisabled: false, isTemporary: false, rights: {}, devices: ['laptop'], limits: null, own: [], secondStep: true },
+  { id: 'p1', name: 'lan', isOwner: false, isDisabled: false, isTemporary: true, rights: { shop: 'manage', gone: 'view' }, devices: [], limits: nothing, own: [], secondStep: false },
+  { id: 'p2', name: 'minh', isOwner: false, isDisabled: true, isTemporary: false, rights: {}, devices: ['phone'], limits: nothing, own: [], secondStep: false },
+  { id: 'p4', name: 'dana', isOwner: false, isDisabled: false, isTemporary: false, rights: { blog: 'manage' }, devices: [], limits: { projects: 3, cpu: 4, memoryGB: 4, diskGB: 60 }, own: ['blog'], secondStep: true },
 ]
 const devices: Device[] = [
   { name: 'laptop', person: 'admin', ip: '10.213.77.2', agent: false, current: true, online: true, lastSeen: NOW, createdAt: NOW },
@@ -123,7 +158,7 @@ export const update: UpdateState = {
   current: '1.1.0', offer: { version: '1.2.0', notes: 'Something new\nSomething better' }, checkedAt: NOW, error: null, isRunning: false,
   run: { stage: 'done', version: '1.1.0', from: '1.0.0', at: NOW }, programs: { isConnected: true, version: '1.0.0', canUpdate: true, run: null },
 }
-const dyndns: DynDNS = { name: 'vps.example.com', ip: '203.0.113.5', error: null }
+const dyndns: DynDNS = { name: 'home.example.com', ip: '203.0.113.5', error: null }
 // The second has a gap, as after a time that the VPS was off.
 const history: HistoryPoint[] = [
   { ts: NOW - 120_000, cpu: 10, mem: 40, disk: 40, rx: 100, tx: 5000 }, { ts: NOW - 60_000, cpu: null, mem: null, disk: null, rx: null, tx: null }, { ts: NOW, cpu: 30, mem: 41, disk: 40, rx: 0, tx: 9000 },
@@ -135,6 +170,7 @@ export const answers: Answers = {
   'GET /me': owner, 'GET /projects': projects, 'GET /domains': domains, 'GET /sites': sites, 'GET /storage': storage, 'GET /backups': backups, 'GET /host': host, 'GET /pool': pool,
   'GET /people': people, 'GET /devices': devices, 'GET /containers': containers, 'GET /services': services, 'GET /processes': processes, 'GET /events/people': ['admin', 'minh'], 'GET /events': events,
   'GET /settings': settings, 'GET /update': update, 'GET /endpoint': { endpoint: '203.0.113.5' }, 'GET /dyndns': dyndns, 'GET /cloudflare': cloudflare,
+  'GET /addresses': addresses, 'GET /second-step': { isOn: true, left: 9 },
   'GET /history?range=1h': history, 'GET /history?range=24h': history, 'GET /history?range=7d': [],
   'GET /projects/shop/backups': versions, 'GET /backups/folders/dashboard': versions, 'GET /backups/folders/pool': { ...versions, snapshots: [] } satisfies BackupVersions,
   'GET /services/logs?name=broken.service': log, 'GET /services/logs?name=vps-control-pool.service': log, 'GET /containers/logs?name=cache': log, 'GET /sites/docs/log?deployment=3': log,
@@ -146,6 +182,7 @@ export const emptyAnswers: Answers = {
   ...answers,
   'GET /projects': { ...projects, projects: [] }, 'GET /domains': { domains: [], connected: false, error: null } satisfies DomainState,
   'GET /cloudflare': noCloudflare, 'GET /dyndns': { name: '', ip: '', error: null } satisfies DynDNS,
+  'GET /addresses': { ...newAddresses, zones: [], here: '', isNew: false } satisfies Addresses, 'GET /second-step': { isOn: false, left: 0 },
   'GET /sites': [], 'GET /storage': { ...storage, buckets: [], keys: [] }, 'GET /backups': { ...backups, settings: { ...backups.settings, zone: '' }, items: [], place: null, working: null } satisfies BackupState,
   // The first visit tells the VPS the time zone of its owner.
   'PUT /backups': { ok: true },

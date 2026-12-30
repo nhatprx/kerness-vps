@@ -166,7 +166,7 @@ test('an own OAuth client makes signing in possible, and can be removed', async 
 test('shows what leads where, and the domains of all accounts', async () => {
   start(cloudflare)
   const targets = { 'shop.example.com': 'Project shop, port 3000', 'docs.example.com': 'Site docs', 'files.example.com': 'Storage', 'agents.example.com': 'Agent Pool',
-    'vps.example.com': 'Your home, by Auto-update IP, 203.0.113.5' }
+    'home.example.com': 'Your home, by Auto-update IP, 203.0.113.5' }
   await facts()
   for (const [name, target] of Object.entries(targets)) expect((await row(name)).textContent, name).toContain(target)
   expect((await row('new.example')).textContent).toContain('Not active: pending')
@@ -211,11 +211,11 @@ test('disconnecting names what stops, and is confirmed by typing', async () => {
   await row('shop.example.com')
   click('Disconnect')
   const ask = await dialog('Disconnect Cloudflare?')
-  expect(within(ask).getAllByRole('listitem').map(one => one.textContent)).toEqual(['shop.example.com', 'old.example.com', 'docs.example.com', 'lost.example.com', 'files.example.com', 'agents.example.com'])
-  within(ask).getByText(/^Auto-update IP is turned off\..* at vps\.example\.com\.$/)
+  expect(within(ask).getAllByRole('listitem').map(one => one.textContent)).toEqual(['shop.example.com', 'old.example.com', 'docs.example.com', 'lost.example.com', 'files.example.com', 'agents.example.com', 'vps.example.com', 'dev.example.com'])
+  within(ask).getByText(/^Auto-update IP is turned off\..* at home\.example\.com\.$/)
   expect(button('Disconnect', ask).disabled).toBe(true)
   type('Type "disconnect" to confirm', 'disconnect')
-  type('The record vps.example.com', 'delete')
+  type('The record home.example.com', 'delete')
   click('Disconnect', ask)
   await screen.findByText('Cloudflare is disconnected')
   await waitFor(() => expect(noDialog()).toBeNull())
@@ -230,7 +230,7 @@ test('what stays at Cloudflare is said on the page, with a link', async () => {
     'POST /cloudflare/disconnect': () => { state = canSignIn; return { left } } })
   await facts()
   expect(screen.queryByRole('button', { name: 'Repair' })).toBeNull()
-  await row('vps.example.com')
+  await row('home.example.com')
   click('Disconnect')
   // Without domains there is nothing to type, and the record for devices stays unless the owner says so.
   click('Disconnect', await dialog('Disconnect Cloudflare?'))

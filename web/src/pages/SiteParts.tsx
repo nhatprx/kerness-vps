@@ -4,9 +4,11 @@ import type { DomainState, Site } from '../types.ts'
 import type { Action } from '../ui/ActionMenu.tsx'
 import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
 import { Status } from '../ui/Status.tsx'
+import { useToast } from '../ui/toast.tsx'
 import { useAction } from '../ui/useAction.ts'
 import { useOpenTab } from './openTab.ts'
 import { DomainsModal } from './ProjectDomains.tsx'
+import { otherName, type Given } from './Publish.tsx'
 import { DeployKeyModal, SiteModal } from './SiteForms.tsx'
 
 /** Without a domain, a site opens at an address of vps-connect. The WireGuard apps do not have that. */
@@ -28,6 +30,7 @@ interface Props { sites: Site[] | null; web: DomainState | null; reload: () => P
 /** What can be done with a site, the same in the list and on its own page. */
 export function useSiteActions({ sites, web, reload, reloadWeb, onDeleted }: Props) {
   const { run } = useAction()
+  const toast = useToast()
   const { openTab } = useOpenTab()
   const [open, setOpen] = useState<Open | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
@@ -38,10 +41,21 @@ export function useSiteActions({ sites, web, reload, reloadWeb, onDeleted }: Pro
   const onSaved = async (name: string, key = '') => { await reload(); setSaved({ name, key }) }
 
   const actionsOf = (site: Site): Action[] => {
-    const { name } = site
+    const { name, address, isPublic } = site
+    const path = `/sites/${name}/public`
+    const publish = { name: 'Publish', onSelect: () => { void run(async () => {
+      const given = await api<Given>(path, 'PUT')
+      toast(`${otherName(given) || `${given.address} is set up.`} It can take a minute before it opens.`)
+      await Promise.all([reload(), reloadWeb()])
+    }) } }
+    const unpublish = { name: 'Unpublish', onSelect: () => setConfirmation({
+      title: `Unpublish ${name}?`, button: 'Unpublish', text: `${address} stops working right away. Domains that you added yourself stay. You can publish the site again at any time.`,
+      action: async () => { await api(path, 'DELETE'); await Promise.all([reload(), reloadWeb()]) },
+    }) }
     return [
       ...(canPreview && site.live ? [{ name: 'Open preview', onSelect: () => openTab(previewOf(name)) }] : []),
       { name: 'Deploy again', onSelect: () => { void run(() => api(`/sites/${name}/deploy`, 'POST'), `${name} is built from its newest commit`).then(reload) } },
+      ...(address ? [isPublic ? unpublish : publish] : []),
       { name: 'Domains', onSelect: () => setOpen({ kind: 'domains', site }) },
       { name: 'Change', onSelect: () => setOpen({ kind: 'change', site }) },
       ...(site.private ? [{ name: 'Deploy key', onSelect: () => setOpen({ kind: 'key', site }) }] : []),

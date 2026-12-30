@@ -23,8 +23,66 @@ export interface EventRow { id: number; ts: number; kind: 'action' | 'alert' | '
 /** Manage includes View. */
 export type Right = 'view' | 'manage'
 /** Who is signed in. `rights` are by project, and empty for the owner, who may do everything. */
-export interface Me { name: string; isOwner: boolean; mustChoosePassword: boolean; rights: Record<string, Right> }
-export interface Person { id: string; name: string; isOwner: boolean; isDisabled: boolean; isTemporary: boolean; rights: Record<string, Right>; devices: string[] }
+export interface Me {
+  name: string
+  isOwner: boolean
+  mustChoosePassword: boolean
+  rights: Record<string, Right>
+  /** The address on the internet that this session belongs to, or '' on a connected device. */
+  door: '' | Door['kind']
+  /** Of a member. null for the owner. */
+  limits: Allowance | null
+  /** null for the owner, and while nobody knows. */
+  used: Allowance | null
+  secondStep: boolean
+}
+export interface Person {
+  id: string
+  name: string
+  isOwner: boolean
+  isDisabled: boolean
+  isTemporary: boolean
+  rights: Record<string, Right>
+  devices: string[]
+  limits: Allowance | null
+  /** Their own projects. */
+  own: string[]
+  secondStep: boolean
+}
+/** What a member may give to projects of their own, all together. Without projects they only get what is shared with them. */
+export interface Allowance { projects: number; cpu: number; memoryGB: number; diskGB: number }
+
+/** The own addresses of the VPS on the internet. `base` is the main domain, or ''. */
+export interface Addresses {
+  base: string
+  doors: Door[]
+  /** From where the door of the owner opens. */
+  allowed: AllowedAddress[]
+  /** The public addresses of the network that the VPS is in, as text. '' while they are not known. */
+  here: string
+  /** The owner has set up the authenticator app. */
+  secondStep: boolean
+  /** The domains of the connected account. */
+  zones: string[]
+  /** The owner has not seen the first run yet. */
+  isNew: boolean
+}
+export interface Door {
+  kind: 'owner' | 'dev'
+  /** The first part of the name. `name` is '' without a main domain. */
+  label: string
+  name: string
+  isOn: boolean
+  state: 'off' | 'needsSecondStep' | 'needsAddress' | 'connecting' | 'ready'
+  error: string | null
+}
+/** `isHere`: the network of the VPS is in it. `isCurrent`: this browser came through it. `lastUsed` is null for never. */
+export interface AllowedAddress { id: string; name: string; range: string; lastUsed: number | null; isHere: boolean; isCurrent: boolean }
+
+/** `left` counts the recovery codes. */
+export interface SecondStep { isOn: boolean; left: number }
+/** For the authenticator app. `uri` is what its QR code says. */
+export interface AppSecret { secret: string; uri: string }
 
 export interface Snapshot {
   ts: number
@@ -61,6 +119,15 @@ export interface Project {
   storage: boolean
   /** Whether it can use Agent Pool. */
   pool: boolean
+  /** The name of the person whose project it is, 'owner' for the owner, and '' when it is not told. */
+  owner: string
+  /** The name that it has or would get without a domain of its own, or '' without a main domain. */
+  address: string
+  /** An automatic name leads to it. Domains of its own are in DomainState. */
+  isPublic: boolean
+  publicPorts: { port: number; address: string }[]
+  /** Whether the person who asks may publish it. */
+  canPublish: boolean
 }
 export interface ProjectLimits { cpu: number; memoryGB: number; diskGB: number }
 /** cpu is a percentage of the project's own limit. memory and disk are bytes. disk is null until it is known. */
@@ -72,8 +139,8 @@ export interface ProjectList {
   images: { id: string; label: string }[]
 }
 
-/** A domain name that leads to a port of a project, to a site, to Storage, or to Agent Pool. */
-export interface Domain { name: string; project?: string; port?: number; site?: string; storage?: boolean; pool?: boolean }
+/** A domain name that leads to a port of a project, to a site, to Storage, to Agent Pool, or to the dashboard. `automatic` ones were not typed by anybody. */
+export interface Domain { name: string; project?: string; port?: number; site?: string; storage?: boolean; pool?: boolean; door?: Door['kind']; automatic?: 'main' | 'port' }
 export interface DomainState { domains: Domain[]; connected: boolean; error: string | null }
 
 /** How the VPS uses the Cloudflare account of the owner. Asking for it does not ask Cloudflare. */
@@ -106,6 +173,9 @@ export interface SiteConfig {
   singlePage: boolean
 }
 export interface Site extends SiteConfig {
+  /** The automatic name, as of a project. */
+  address: string
+  isPublic: boolean
   /** Only the names. The values never leave the VPS. */
   env: string[]
   /** The public half of the deploy key, for a private repository. */

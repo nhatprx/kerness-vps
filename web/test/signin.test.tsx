@@ -77,7 +77,7 @@ test('a new password is only sent when it was typed the same twice', async () =>
 test('from the sign-in to the dashboard and back', async () => {
   document.body.innerHTML = '<div id="root"></div>'
   const server: Answers = {
-    'GET /domains': answers['GET /domains']!, 'GET /projects': { ...projects, capacity: { cpu: 0, memoryGB: 0, diskGB: 0, diskFreeGB: 0 } },
+    'GET /domains': answers['GET /domains']!, 'GET /second-step': answers['GET /second-step']!, 'GET /projects': { ...projects, capacity: { cpu: 0, memoryGB: 0, diskGB: 0, diskFreeGB: 0 } },
     'GET /me': refuse(401, 'Sign in first'), 'GET /login': { asksName: true }, 'POST /login': { key: 'KEY1' }, 'PUT /me/password': { key: 'KEY2' },
   }
   serve(server)

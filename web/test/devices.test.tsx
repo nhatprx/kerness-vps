@@ -103,7 +103,7 @@ test('a saved VPS address closes the form, and an empty one is not sent', async 
 async function follow(more: Answers) {
   const sent = await devices(more)
   click('Auto-update IP')
-  await waitFor(() => expect(field('Domain name').value).toBe('vps.example.com'))
+  await waitFor(() => expect(field('Domain name').value).toBe('home.example.com'))
   return sent
 }
 

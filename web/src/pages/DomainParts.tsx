@@ -6,10 +6,16 @@ import { Button } from '../ui/Button.tsx'
 import type { Confirmation } from '../ui/ConfirmModal.tsx'
 import { LabelledField } from '../ui/LabelledField.tsx'
 import { Notice } from '../ui/Notice.tsx'
+import { Status } from '../ui/Status.tsx'
 import { useToast } from '../ui/toast.tsx'
 import { useAction, useWhileShown } from '../ui/useAction.ts'
 
 // What all places have in common that give a domain name to something.
+
+/** All names that lead to a project or a site, or that nobody else can open it. */
+export const Names = ({ names }: { names: string[] }) => names.length > 0
+  ? <div className="flex min-w-0 flex-col">{[...new Set(names)].map(name => <DomainLink key={name} domain={{ name }} />)}</div>
+  : <Status tone="neutral">Private</Status>
 
 /** People often paste the whole address. */
 export const hostOf = (typed: string) => typed.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '')
@@ -56,7 +62,8 @@ export function offers(typed: string, zones: string[]): string[] {
   return zones.map(zone => (!first || zone.startsWith(typed) ? zone : `${first}.${zone}`)).filter(name => name !== typed)
 }
 
-interface NewName { name: string; path: string; body?: object; success: string; then: () => unknown }
+/** Without `onError`, an error is a toast. */
+interface NewName { name: string; path: string; body?: object; success: string; then: () => unknown; onError?: (e: Error) => void }
 
 /** Gives a name to something here. When VPS Control on another VPS made it, `question` is what to ask the owner before it is taken away there. */
 export function useSetDomain() {
@@ -64,14 +71,18 @@ export function useSetDomain() {
   const { isPending, run } = useAction()
   const [question, setQuestion] = useState<Confirmation | null>(null)
   const whileShown = useWhileShown((work: () => void) => work())
-  const set = ({ name, path, body, success, then }: NewName) => run(async () => {
+  const set = ({ name, path, body, success, then, onError }: NewName) => run(async () => {
     const send = async (takeOver: boolean) => {
       await api(path, 'PUT', { ...body, takeOver })
       toast(success)
       await then()
     }
     try { await send(false) } catch (e) {
-      if (!(e instanceof ApiError) || e.body.otherVPS !== true) throw e
+      if (!(e instanceof ApiError) || e.body.otherVPS !== true) {
+        if (!onError) throw e
+        onError(e as Error)
+        return
+      }
       let isAsked = false
       whileShown(() => {
         isAsked = true

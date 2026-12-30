@@ -202,7 +202,7 @@ killAt() {
   : >"$log"
   sudo VPS_TEST_SMALL=1 "$work/vps-setup" add >"$log" 2>&1 <&0 &
   local setup=$! end=$((SECONDS + 900)) code=0
-  until grep -q "^ *$1" "$log"; do
+  until grep -qF "$1" "$log"; do # after a question it is in the same line
     ps -o stat= -p $setup | grep -qv Z || { cat "$log"; fail "vps-setup ended before this step"; }
     [ $SECONDS -lt $end ] || { cat "$log"; fail "vps-setup does not get to this step"; }
     sleep 0.1

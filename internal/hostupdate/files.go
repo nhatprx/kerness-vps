@@ -45,6 +45,11 @@ func ReplaceWith(from *os.File, to string) error {
 	return replace(to, func(temporary string) error { return copyOpen(from, temporary) })
 }
 
+// Place is Replace with a program that is not in a file yet.
+func Place(program []byte, to string) error {
+	return replace(to, func(temporary string) error { return writeFile(temporary, program, 0o755) })
+}
+
 func replace(to string, makeCopy func(temporary string) error) error {
 	temporary := to + ".new"
 	err := remove(temporary)

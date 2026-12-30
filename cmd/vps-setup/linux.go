@@ -65,6 +65,7 @@ func placesIn(root string) places {
 		data:     filepath.Join(root, "/var/lib/vps-host"),
 		updates:  filepath.Join(root, "/var/lib/vps-host-update"),
 		trigger:  filepath.Join(root, "/var/lib/vps-host-agent/update"),
+		command:  filepath.Join(root, "/usr/local/bin", commandName),
 	}
 }
 
@@ -84,6 +85,7 @@ func (l linux) path(path string) string { return filepath.Join(l.root, path) }
 
 const (
 	unitFolder   = "/etc/systemd/system"
+	wantedAtBoot = "multi-user.target.wants" // has a link for each unit that starts with the computer
 	agentService = "vps-agent.service"
 	kvm          = "/dev/kvm"
 )
@@ -103,7 +105,7 @@ func (l linux) check(context.Context) error {
 	case strings.Contains(strings.ToLower(string(release)), "microsoft"):
 		return errors.New("This is Linux inside of Windows. Run this in a terminal of Windows itself")
 	case !exists(l.path("/run/systemd/system")):
-		return errors.New("This Linux does not use systemd, which starts the VPS with the computer")
+		return errors.New("This Linux does not use systemd, which runs the VPS")
 	}
 	file, err := os.OpenFile(l.path(kvm), os.O_RDWR, 0)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -575,7 +577,18 @@ func (l linux) ids(account string) (uid, gid int, err error) {
 }
 
 func (l linux) startVPS(ctx context.Context, name string) error {
-	return l.systemctl(ctx, "enable", "--now", machineService(name))
+	return l.systemctl(ctx, "start", machineService(name))
+}
+
+func (l linux) startsAtBoot(name string) bool {
+	return exists(l.path(path.Join(unitFolder, wantedAtBoot, machineService(name))))
+}
+
+func (l linux) setStartsAtBoot(ctx context.Context, name string, isOn bool) error {
+	if isOn {
+		return l.systemctl(ctx, "enable", machineService(name))
+	}
+	return l.systemctl(ctx, "disable", machineService(name))
 }
 
 func (l linux) killVPS(ctx context.Context, name string) error {
@@ -705,7 +718,7 @@ func (l linux) agentTrace(h host) trace {
 // links are what "enable" has made. They stay when somebody deletes only the files of the services.
 func (l linux) links() (links []string) {
 	for _, pattern := range []string{"vps-machine@*.service", agentService, "vps-host-update.path", "vps-host-recover.service"} {
-		found, _ := filepath.Glob(l.path(path.Join(unitFolder, "multi-user.target.wants", pattern)))
+		found, _ := filepath.Glob(l.path(path.Join(unitFolder, wantedAtBoot, pattern)))
 		links = append(links, found...)
 	}
 	return links

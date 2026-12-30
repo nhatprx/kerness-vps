@@ -36,6 +36,29 @@ type report struct {
 	names        map[string]bool
 }
 
+// hostKeyFiles are what internal/hostkey keeps in the private folder of setup: the key with which this computer gives orders to
+// the VPS, and how often somebody typed a wrong password. They go with the VPS called usualName.
+var hostKeyFiles = []string{"host-key", "host-key.before", "tries.json", "host-key.lock", "tries.lock", "orders.lock"}
+
+func isHostKeyFile(name string) bool {
+	return slices.Contains(hostKeyFiles, strings.TrimSuffix(name, newFile))
+}
+
+// hostKeyIn is what is there of them in this folder.
+func hostKeyIn(folder string) (paths []string) {
+	for _, name := range hostKeyFiles {
+		for _, path := range []string{filepath.Join(folder, name), filepath.Join(folder, name+newFile)} {
+			if exists(path) {
+				paths = append(paths, path)
+			}
+		}
+	}
+	return paths
+}
+
+// aboutSpareKey is for the end of a removal, which does not look for copies.
+var aboutSpareKey = terminal.Row{Name: "Spare key", Text: "If you saved vps-spare-key.txt somewhere, for example on a USB stick, it stays there. Nothing obeys it any more, so you can delete it."}
+
 func (r report) isClean() bool { return len(r.there)+len(r.unseen) == 0 }
 
 func look(ctx context.Context, traces []trace) report {

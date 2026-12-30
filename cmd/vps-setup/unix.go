@@ -168,6 +168,7 @@ type places struct {
 	data     string // one folder for each VPS, and what setup needs until it is done
 	updates  string // how the last update of the programs went
 	trigger  string // the agent touches this file when it wants an update
+	command  string // the link that somebody types
 }
 
 func (p places) program(name string) string    { return filepath.Join(p.programs, name) }
@@ -228,7 +229,9 @@ type system interface {
 	ids(account string) (uid, gid int, err error)
 	serviceFiles() []string // their paths
 	startVPS(ctx context.Context, name string) error
-	killVPS(ctx context.Context, name string) error // it does not start again
+	startsAtBoot(name string) bool
+	setStartsAtBoot(ctx context.Context, name string, isOn bool) error // leaves one that runs as it is
+	killVPS(ctx context.Context, name string) error                    // it does not start again
 	awakeVPSs(ctx context.Context) (names []string, err error)
 	lastWords(ctx context.Context, name string) string
 	restartAgent(ctx context.Context) error // also starts it with the computer from now on
@@ -255,7 +258,7 @@ type system interface {
 }
 
 func (h host) hasHost() bool {
-	return exists(h.programs) || exists(h.settings) || exists(h.data) || slices.ContainsFunc(h.system.serviceFiles(), exists)
+	return h.hasCommand() || exists(h.programs) || exists(h.settings) || exists(h.data) || slices.ContainsFunc(h.system.serviceFiles(), exists)
 }
 
 func (h host) isHere() bool       { return h.hasHost() || h.guest.isHere() }
@@ -750,12 +753,15 @@ const (
 
 // makeFolders notes the ones above ours that this system does not have, because others may use them later.
 func (h host) makeFolders() error {
-	if parent := filepath.Dir(h.programs); !exists(parent) {
+	for _, parent := range []string{filepath.Dir(h.programs), filepath.Dir(h.command)} {
+		if exists(parent) {
+			continue
+		}
 		if err := h.note(func(c *computer) { c.Folders = append(c.Folders, parent) }); err != nil {
 			return err
 		}
 	}
-	return errors.Join(os.MkdirAll(h.programs, 0o755), os.MkdirAll(h.updates, 0o755), os.MkdirAll(h.workFolder(), 0o700), os.MkdirAll(filepath.Dir(h.trigger), 0o755))
+	return errors.Join(os.MkdirAll(filepath.Dir(h.command), 0o755), os.MkdirAll(h.programs, 0o755), os.MkdirAll(h.updates, 0o755), os.MkdirAll(h.workFolder(), 0o700), os.MkdirAll(filepath.Dir(h.trigger), 0o755))
 }
 
 // writeDisk gives the disk its name when it is complete.
@@ -834,6 +840,7 @@ func (h host) finish(ctx context.Context, s vm.Settings, steps *terminal.Steps) 
 			return err
 		}
 		rows, err = h.setUpConnect(ctx, s, step)
+		h.lastSteps(ctx, step.Warn)
 		return err
 	})
 	if err != nil {
@@ -844,7 +851,8 @@ func (h host) finish(ctx context.Context, s vm.Settings, steps *terminal.Steps) 
 	h.screen.Success("Your VPS is ready", append(rows,
 		terminal.Row{Name: "Mac or phone", Text: "On the page Devices, press Add device."},
 		terminal.Row{Name: "From outside", Text: fmt.Sprintf("In your router, reserve the address of this computer and forward UDP port %d to it: %s", s.Port, address)},
-		terminal.Row{Name: "To remove it", Text: "Run: " + npx + " uninstall"})...)
+		terminal.Row{Name: "With the computer", Text: "It stays off until you run: " + h.typed() + " start"},
+		terminal.Row{Name: "To remove it", Text: "Run: " + h.typed() + " uninstall"})...)
 	return os.RemoveAll(h.key(s.Name, "")) // the end: nothing is unfinished any more
 }
 
@@ -1133,6 +1141,7 @@ func (h host) update(ctx context.Context) error {
 		if err := h.replacePrograms(ctx, step.Detail, isOn); err != nil {
 			return err
 		}
+		h.lastSteps(ctx, step.Warn)
 		owner, err := h.system.owner(ctx)
 		if err != nil || owner == nil || !exists(connectFolder(owner.home)) {
 			return err
@@ -1228,7 +1237,7 @@ func (h host) start(ctx context.Context, v vps) error {
 	return h.supervised(ctx, v.Name, vm.Client.Start)
 }
 
-// stop leaves the program that runs the VPS alone, so it starts again with the computer, as with Hyper-V.
+// stop leaves the program that runs the VPS alone. Whether both start with the computer is something else, see autostart.
 func (h host) stop(ctx context.Context, v vps) error {
 	if _, err := h.supervisor(v.Name).Now(ctx); err != nil {
 		return nil // that program is not there, and so neither is the VPS

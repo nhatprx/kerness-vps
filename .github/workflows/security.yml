@@ -51,7 +51,7 @@ jobs:
         run: |
           mkdir -p web/dist && echo '<!doctype html>' >web/dist/index.html # Go embeds it
           go build ./...
-          for program in vps-setup vps-agent vps-connect; do GOOS=windows go build -o /dev/null "./cmd/$program"; done
+          for program in vps vps-setup vps-agent vps-connect; do GOOS=windows go build -o /dev/null "./cmd/$program"; done
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
 
   known-holes:
@@ -68,7 +68,7 @@ jobs:
           mkdir -p web/dist && echo '<!doctype html>' >web/dist/index.html
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           govulncheck ./...
-          for system in windows darwin; do GOOS=$system govulncheck ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect; done
+          for system in windows darwin; do GOOS=$system govulncheck ./cmd/vps ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect; done
       - if: always()
         run: npm audit --audit-level=high
       - if: always()

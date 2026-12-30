@@ -87,7 +87,7 @@ func newPretend(t *testing.T, exchanges ...exchange) (p *pretend, shown func() s
 	s, shown := talk(t, exchanges...)
 	p = &pretend{T: t, root: root, home: "/home/me", console: "@@vps step Downloading Docker\n@@vps ready 10.213.76.2\n", status: vm.Status{State: vm.Running, CPU: 1, MemoryGB: 4}}
 	home := filepath.Join(root, p.home)
-	for _, folder := range []string{"proc/sys/kernel", "run/systemd/system", "dev", "usr/bin", "usr/sbin", "usr/local", "var/lib/dpkg/info", "etc/systemd/system/multi-user.target.wants", "var/lib", home[len(root):]} {
+	for _, folder := range []string{"proc/sys/kernel", "run/systemd/system", "dev", "usr/bin", "usr/sbin", "usr/local/bin", "var/lib/dpkg/info", "etc/systemd/system/multi-user.target.wants", "var/lib", home[len(root):]} {
 		if err := os.MkdirAll(filepath.Join(root, folder), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -259,9 +259,11 @@ func (p *pretend) run(_ context.Context, program string, args ...string) (string
 				write(p.T, filepath.Join(p.root, wants, unit), "")
 			}
 		}
-		if last == machineService(usualName) {
+		if args[1] == "--now" && last == machineService(usualName) {
 			return "", p.turnOn()
 		}
+	case words == "systemctl start "+machineService(usualName):
+		return "", p.turnOn()
 	case strings.HasPrefix(words, "systemctl disable"):
 		_ = os.Remove(filepath.Join(p.root, wants, last))
 	case words == "systemctl restart "+agentService:
@@ -443,6 +445,24 @@ func TestLinuxInstallAndRemove(t *testing.T) {
 	if !slices.Contains(p.did, "/stop") || p.did[len(p.did)-1] != "/start" {
 		t.Error(p.did)
 	}
+	if to, err := os.Readlink(p.command); err != nil || to != p.program("vps-setup") || p.typed() != "vps" || !strings.Contains(shown(), "until you run: vps start") {
+		t.Errorf("the command vps: %s, %v", to, err)
+	}
+	if p.startsAtBoot() {
+		t.Error("nobody has asked that it starts with the computer")
+	}
+	for _, on := range []bool{true, false} {
+		p.did = nil
+		_ = p.do(exitDone, "autostart", map[bool]string{true: "on", false: "off"}[on])
+		if p.startsAtBoot() != on || p.server == nil || len(p.did) != 1 {
+			t.Errorf("autostart %v, it did %q", on, p.did)
+		}
+	}
+	p.did = nil
+	_ = p.do(exitDone, "restart")
+	if strings.Join(p.did, "|") != "/stop|systemctl start "+machineService(usualName)+"|/start" {
+		t.Error(p.did)
+	}
 	_ = p.do(exitSomethingThere, "uninstall", "--check")
 	_ = p.do(exitGone, "uninstall", "--yes")
 	if after := p.tree(); after != before {
@@ -565,6 +585,71 @@ func TestLinuxRemovalCutOff(t *testing.T) {
 	}
 }
 
+func (p *pretend) startsAtBoot() bool { return p.system.startsAtBoot(usualName) }
+
+// Version 1.0.0 had no command, and its VPS started with the computer.
+func TestLinuxUpdateFromTheFirstVersion(t *testing.T) {
+	for _, command := range []string{"update", "programs"} {
+		p, shown := newPretend(t, exchange{"", answers})
+		if err := p.do(exitDone, "add"); err != nil {
+			t.Fatal(err)
+		}
+		_ = p.do(exitDone, "autostart", "on")
+		if err := errors.Join(os.Remove(p.command), os.Remove(p.decidedFile())); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.do(exitDone, command); err != nil {
+			t.Fatal(err)
+		}
+		if p.startsAtBoot() || p.server == nil || !p.hasCommand() || !strings.Contains(shown(), "vps autostart on") {
+			t.Errorf("%s: at boot %v, runs %v, command %v\n%s", command, p.startsAtBoot(), p.server != nil, p.hasCommand(), shown())
+		}
+		_ = p.do(exitDone, "autostart", "on")
+		if _ = p.do(exitDone, command); !p.startsAtBoot() {
+			t.Errorf("%s has changed what the owner decided", command)
+		}
+		// One that is off stays off.
+		_ = p.do(exitDone, "autostart", "off")
+		p.turnOff()
+		p.status.State = vm.Stopped
+		if _ = p.do(exitDone, command); p.server != nil {
+			t.Errorf("%s has turned the VPS on", command)
+		}
+	}
+}
+
+// The name can be taken already. That program stays, and the VPS works all the same.
+func TestLinuxAnotherProgramWithThisName(t *testing.T) {
+	p, shown := newPretend(t, exchange{"", answers})
+	write(t, p.command, "of somebody else")
+	before := p.tree()
+	if err := p.do(exitDone, "add"); err != nil {
+		t.Fatal(err)
+	}
+	if text := strings.Join(strings.Fields(shown()), " "); !strings.Contains(text, "There is another program at "+p.command) || !strings.Contains(text, "run: "+npx+" start") {
+		t.Error(shown())
+	}
+	_ = p.do(exitGone, "uninstall", "--yes")
+	if after := p.tree(); after != before {
+		t.Errorf("before:\n%s\nafter:\n%s", before, after)
+	}
+	folder := t.TempDir()
+	other := filepath.Join(folder, commandName)
+	write(t, other, "x")
+	if got := foreignCommand([]string{folder, filepath.Dir(p.command)}, p.command); got != "" {
+		t.Errorf("%s is no program", got)
+	}
+	if err := os.Chmod(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := foreignCommand([]string{"", folder, filepath.Dir(p.command)}, p.command); got != other {
+		t.Errorf("found %q", got)
+	}
+	if got := foreignCommand([]string{filepath.Dir(p.command), folder}, p.command); got != "" {
+		t.Errorf("ours is found before %s", got)
+	}
+}
+
 // Each trace can be there alone, for example when a removal was cut off.
 func TestLinuxTraces(t *testing.T) {
 	key := func(p *pretend) string {
@@ -572,14 +657,25 @@ func TestLinuxTraces(t *testing.T) {
 		return c.String()
 	}
 	for name, plant := range map[string]func(*pretend){
+		"command": func(p *pretend) {
+			if err := os.Symlink(p.program("vps-setup"), p.command); err != nil {
+				t.Fatal(err)
+			}
+		},
 		"programs":  func(p *pretend) { write(t, p.program("vps-setup"), "x") },
 		"settings":  func(p *pretend) { write(t, p.settingsOf(usualName), "{}") },
 		"computer":  func(p *pretend) { write(t, p.computerFile(), `{"packages":[],"firewall":[]}`) },
 		"disk":      func(p *pretend) { write(t, filepath.Join(p.folder(usualName), diskFile), "x") },
 		"other VPS": func(p *pretend) { write(t, filepath.Join(p.folder("web"), diskFile), "x") },
 		"keys":      func(p *pretend) { write(t, p.key(usualName, agentKey), "x") },
-		"image":     func(p *pretend) { write(t, filepath.Join(p.data, imageFile), "x") },
-		"unit":      func(p *pretend) { write(t, filepath.Join(p.root, unitFolder, "vps-machine@.service"), "x") },
+		"host key": func(p *pretend) {
+			for _, name := range append(slices.Clone(hostKeyFiles), "host-key.new") {
+				write(t, filepath.Join(p.data, name), "x")
+			}
+		},
+		"order": func(p *pretend) { write(t, filepath.Join(filepath.Dir(p.trigger), "order.json"), "x") },
+		"image": func(p *pretend) { write(t, filepath.Join(p.data, imageFile), "x") },
+		"unit":  func(p *pretend) { write(t, filepath.Join(p.root, unitFolder, "vps-machine@.service"), "x") },
 		"link": func(p *pretend) {
 			write(t, filepath.Join(p.root, unitFolder, "multi-user.target.wants", agentService), "x")
 		},
@@ -635,7 +731,7 @@ func TestLinuxStays(t *testing.T) {
 			t.Errorf("%s is gone", path)
 		}
 	}
-	for _, text := range []string{"libvirt-daemon", "did not make", "not a key of the VPS"} {
+	for _, text := range []string{"vps-spare-key.txt", "libvirt-daemon", "did not make", "not a key of the VPS"} {
 		if !strings.Contains(strings.Join(strings.Fields(shown()), " "), text) {
 			t.Errorf("nobody hears about %q:\n%s", text, shown())
 		}
@@ -666,6 +762,7 @@ func TestLinuxDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(p.root, "home/me/vps-key.conf.addresses"), "x")
+	write(t, filepath.Join(p.data, "host-key"), "x")
 	other := filepath.Join(p.guest.config, "device.conf")
 	c, err := readKey(filepath.Join(p.settings, agentKey))
 	if err != nil {
@@ -676,7 +773,7 @@ func TestLinuxDelete(t *testing.T) {
 	if err := p.do(exitDone, "delete"); err != nil {
 		t.Fatalf("%v\n%s", err, shown())
 	}
-	if p.has("home/me/vps-key.conf") || p.has("home/me/vps-key.conf.addresses") || !exists(other) || exists(p.folder(usualName)) || exists(p.settingsOf(usualName)) || p.has("var/run-agent") || p.read("etc/ufw") != "" {
+	if len(hostKeyIn(p.data)) > 0 || p.has("home/me/vps-key.conf") || p.has("home/me/vps-key.conf.addresses") || !exists(other) || exists(p.folder(usualName)) || exists(p.settingsOf(usualName)) || p.has("var/run-agent") || p.read("etc/ufw") != "" {
 		t.Error(p.tree())
 	}
 	if p.isUnfinished() || !p.has(qemuHere) {

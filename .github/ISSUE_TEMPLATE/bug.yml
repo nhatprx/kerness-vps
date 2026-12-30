@@ -12,7 +12,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: In the dashboard under *Settings*, *This VPS has*. For a program on the computer that runs the VPS, the version that `npx @nhatprx/vps-controller status` shows.
+      description: In the dashboard under *Settings*, *This VPS has*. For a program on the computer that runs the VPS, the version that `vps status` shows.
       placeholder: 1.0.0
     validations:
       required: true

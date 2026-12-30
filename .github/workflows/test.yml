@@ -77,7 +77,7 @@ jobs:
       - run: go vet ./...
       - name: Vet the programs for Windows and macOS
         run: |
-          GOOS=windows go vet ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect ./cmd/vps-release
+          GOOS=windows go vet ./cmd/vps ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect ./cmd/vps-release
           GOOS=darwin go vet ./...
       - name: The program that signs may not use code of others
         run: |
@@ -165,7 +165,7 @@ jobs:
       # Only what runs on such a computer: the dashboard is for Linux.
       - name: Test the programs for this system
         run: |
-          go list -e -deps -f '{{if .GoFiles}}{{.ImportPath}}{{end}}' ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect ./cmd/vps-release |
+          go list -e -deps -f '{{if .GoFiles}}{{.ImportPath}}{{end}}' ./cmd/vps ./cmd/vps-setup ./cmd/vps-agent ./cmd/vps-connect ./cmd/vps-release |
             tr -d '\r' | grep '^vps-control/' >packages
           cat packages
           xargs go vet <packages
@@ -212,9 +212,9 @@ jobs:
         run: |
           go test -v -timeout 20m -run '^TestRealService$' ./cmd/vps-setup | tee said
           grep -q '^--- PASS: TestRealService' said
-      - run: go build -o bin/ ./cmd/vps-agent
+      - run: go build -o bin/ ./cmd/vps-agent ./cmd/vps
       - shell: pwsh
-        run: deploy/test-windows.ps1 -Setup files/vps-setup-windows-amd64.exe -Agent bin/vps-agent.exe -Connect files/vps-connect-windows-amd64.exe ${{ matrix.how }}
+        run: deploy/test-windows.ps1 -Setup files/vps-setup-windows-amd64.exe -Agent bin/vps-agent.exe -Connect files/vps-connect-windows-amd64.exe -Command bin/vps.exe ${{ matrix.how }}
 
   # A Mac can wait for a long time until GitHub has one, so a run asks for one only, and it does everything. It has the
   # newer processor, and also starts what is for Macs with one of Intel. A real one of those only comes on main. A release does

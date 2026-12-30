@@ -36,7 +36,6 @@ function Set-Share($vm) {
   # While a guest may run virtual machines of its own, Hyper-V does not take memory back from it.
   Set-VMProcessor -VM $vm -Count $request.cpu -ExposeVirtualizationExtensions $false
   Set-VMMemory -VM $vm -DynamicMemoryEnabled $true -MinimumBytes $min -StartupBytes ([int64]$request.startupGB * 1GB) -MaximumBytes $max -Buffer 20
-  Set-VM -VM $vm -AutomaticStartAction Start
 }
 
 function Get-Switch($vm) { @(Get-VMNetworkAdapter -VM $vm)[0].SwitchName }

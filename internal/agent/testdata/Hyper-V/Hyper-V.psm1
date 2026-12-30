@@ -39,7 +39,7 @@ function Set-VMMemory { param($VM, $DynamicMemoryEnabled, [int64]$MinimumBytes, 
   Save-Vm $vm
   Write-Call "memory $($MinimumBytes/1GB) $($StartupBytes/1GB) $($MaximumBytes/1GB)"
 }
-function Set-VM { param($VM, $AutomaticStartAction) Write-Call "autostart $AutomaticStartAction" }
+function Set-VM { throw 'only the owner decides whether it starts with Windows' }
 function Start-Sleep { param($Seconds) }
 
 function Get-VMNetworkAdapter { param($VM) [pscustomobject]@{ SwitchName = (Read-Vm).Switch } }

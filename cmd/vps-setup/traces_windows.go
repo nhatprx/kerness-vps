@@ -40,6 +40,7 @@ func (in installer) warning() string {
 func (in installer) elsewhere() []terminal.Row {
 	return []terminal.Row{
 		{Name: "In the router", Text: "Remove the forwarded UDP port and the reserved address of the VPS."},
+		aboutSpareKey,
 		{Name: "Elsewhere", Text: "Look for what you do not need any more: domains and the tunnel at Cloudflare, deploy keys at GitHub, copies in a bucket, WireGuard on phones. On other computers: " + npx + " disconnect"},
 	}
 }
@@ -56,6 +57,7 @@ func (in installer) traces() []trace {
 		in.firewallTrace(false),
 		{name: "Virtual machines", found: in.foundVPSs, remove: in.removeVPSs},
 		in.switchTrace(in.homes()),
+		in.commandTrace(), // after what can fail, so that somebody can type it again. Before the files, where a part of it can go
 		{name: "Files", found: in.foundFiles, remove: in.removeFiles},
 		{name: "Entry in Apps", isLast: true, found: in.foundPrograms, remove: in.removePrograms},
 	}
@@ -79,6 +81,10 @@ func (in installer) tracesOf(v vps) [][]trace {
 			}
 			name := filepath.Base(v.Folder)
 			files, e := findAll(filepath.Join(in.dir, keysFolder+name), in.driveFile(plan{Name: name}))
+			if v.IsMain {
+				key, e2 := findAll(hostKeyIn(in.dir)...)
+				files, e = append(files, key...), errors.Join(e, e2)
+			}
 			return append(list, files...), errors.Join(err, e)
 		},
 		remove: func(ctx context.Context, step *terminal.Step) error { return in.removeVPS(ctx, v, step) },
@@ -476,7 +482,7 @@ func (in installer) foundVPSs(ctx context.Context) (list []finding, err error) {
 		switch {
 		case home == in.dir: // see foundFiles for the rest
 			for _, path := range others {
-				if name := filepath.Base(path); strings.HasPrefix(name, keysFolder) || strings.HasPrefix(name, driveFile) {
+				if name := filepath.Base(path); strings.HasPrefix(name, keysFolder) || strings.HasPrefix(name, driveFile) || isHostKeyFile(name) {
 					list = append(list, finding{text: path})
 				}
 			}
@@ -552,6 +558,7 @@ func (in installer) removeVPSs(ctx context.Context, step *terminal.Step) error {
 		files, _ := filepath.Glob(filepath.Join(in.dir, pattern))
 		err = errors.Join(err, in.deleteOurs(files...))
 	}
+	err = errors.Join(err, in.deleteOurs(hostKeyIn(in.dir)...))
 	homes, _ := in.presentHomes()
 	for _, home := range homes {
 		if home != in.dir {
@@ -590,6 +597,9 @@ func (in installer) removeVPS(ctx context.Context, v vps, step *terminal.Step) e
 	err := deleteFolder()
 	if !v.hasTwin {
 		err = errors.Join(err, in.deleteOurs(filepath.Join(in.dir, keysFolder+name)))
+	}
+	if v.IsMain {
+		err = errors.Join(err, in.deleteOurs(hostKeyIn(in.dir)...))
 	}
 	if err != nil {
 		return err
@@ -669,7 +679,7 @@ func (in installer) files() (ours []file, strange []string, err error) {
 		case name == updateFolder, isOldProgram(name), slices.Contains([]string{"ubuntu.img", "plan.json", "hyperv.ps1", "setup.ps1", setupFile}, strings.TrimSuffix(name, newFile)), name == filepath.Base(in.computerFile())+newFile,
 			strings.HasPrefix(name, setup.SeedFolder), strings.HasPrefix(name, setup.AgentFolder):
 			ours = append(ours, file{path, func() error { return in.deleteOurs(path) }})
-		case strings.HasPrefix(name, keysFolder), strings.HasPrefix(name, driveFile), path == in.computerFile():
+		case strings.HasPrefix(name, keysFolder), strings.HasPrefix(name, driveFile), isHostKeyFile(name), path == in.computerFile():
 			// They go with the VPSs and with the programs.
 		default:
 			strange = append(strange, path)
@@ -720,7 +730,7 @@ func (in installer) removeFiles(context.Context, *terminal.Step) error {
 // time. Under its old name it would also delete the one of a new installation.
 func (in installer) removeRunning(program string) error {
 	folder := filepath.Dir(program)
-	if strings.EqualFold(folder, in.programDir()) || strings.EqualFold(folder, in.dir) { // these have to go now
+	if strings.EqualFold(folder, in.programDir()) || strings.EqualFold(folder, in.dir) || strings.EqualFold(folder, in.commandDir()) { // these have to go now
 		folder = in.pc.programFiles
 	}
 	if strings.EqualFold(program, in.pc.self) {

@@ -62,7 +62,7 @@ function New-Vps {
   $vm = New-VM -Name $request.name -Generation 2 -Path $folder -VHDPath $disk -MemoryStartupBytes ([int64]$request.startupGB * 1GB) -SwitchName $standard.Name
   Set-VMProcessor -VM $vm -Count $request.cpu
   Set-VMMemory -VM $vm -DynamicMemoryEnabled $true -MinimumBytes ([int64]$request.minGB * 1GB) -MaximumBytes ([int64]$request.maxGB * 1GB) -Buffer 20
-  # The VPS runs whenever Windows does. A checkpoint would quietly eat the disk.
+  # Only the owner decides that it starts with Windows, see 'autostart'. A checkpoint would quietly eat the disk.
   Set-VM -VM $vm -AutomaticStartAction $request.autoStart -AutomaticStopAction ShutDown -CheckpointType Disabled
   Set-VMFirmware -VM $vm -EnableSecureBoot On -SecureBootTemplate 'MicrosoftUEFICertificateAuthority'
   # The usual address keeps the settings in the modem valid after a new installation.
@@ -143,6 +143,10 @@ try {
       if ($vm.State -notin 'Off', 'Saved') { Stop-VM -VM $vm -Force }
     }
     'start' { $vm = Get-Vps; if ($vm.State -in 'Off', 'Saved') { Start-VM -VM $vm } }
+    'autostart' {
+      $vm = Get-Vps
+      if ($request.autoStart) { Set-VM -VM $vm -AutomaticStartAction $request.autoStart } else { $result = "$($vm.AutomaticStartAction)" }
+    }
     'ready' {
       # Right after Windows starts, Hyper-V takes a while.
       for ($try = 1; ; $try++) {

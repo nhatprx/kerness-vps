@@ -21,6 +21,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -91,8 +92,8 @@ func (u updateWorld) installer() (installer, error) {
 			return in, err
 		}
 	} else {
-		in = installer{dir: u.file(`ProgramData\VPS Control`), pc: pc{
-			self: self, programFiles: u.file("Program Files"), machine: hive{registry.CURRENT_USER, u.Registry + `\machine\`},
+		in = installer{dir: u.file(`ProgramData\VPS Control`), powerShell: self, pc: pc{
+			self: self, temp: u.file("temp"), root: func(letter string) string { return u.file("drive " + letter) }, isPresent: func(string) bool { return false }, programFiles: u.file("Program Files"), machine: hive{registry.CURRENT_USER, u.Registry + `\machine\`},
 			isElevated: func() bool { return true },
 			privateDir: func(path, _ string) error { return os.MkdirAll(path, 0o700) },
 			ownDir:     func(path string) error { return errors.New("an update needs nothing in the folder of setup") },
@@ -117,7 +118,18 @@ func (u updateWorld) installer() (installer, error) {
 			reader: readerParts{restart: func(context.Context) error {
 				return errors.New("the service for the temperature is broken") // and that never stops an update
 			}},
+			tellPrograms: func() {
+				if u.Role == "hangs in the last steps" {
+					_ = u.hang()
+				}
+			},
 		}}
+	}
+	in.pc.ownFile = func(name string) ([]byte, error) {
+		if u.Role == "no command" {
+			return nil, errors.New("the virus scanner has it")
+		}
+		return []byte(name + " of " + release.Version), nil
 	}
 	in.pc.agentProgram = func(folder string) (string, error) {
 		if filepath.Base(filepath.Dir(folder)) != "Program Files" { // others could have rights to any other one
@@ -266,7 +278,21 @@ func newUpdateTest(t *testing.T, role string) *updateTest {
 	u.install()
 	write(t, u.file("state"), "running")
 	setValue(t, u.pc.machine, appsKey, "DisplayVersion", v1)
+	setPath(t, u.pc.machine, usualPath, registry.EXPAND_SZ)
+	t.Setenv(fakeAnswers, "{}")
+	t.Setenv(fakeState, u.file("windows"))
+	u.machine(startsWithWindows)
 	return u
+}
+
+// machine is the one of the VPS, and what Hyper-V does with it at the start of Windows.
+func (u *updateTest) machine(auto string) {
+	u.t.Helper()
+	raw, err := json.Marshal(windowsState{Machines: []fakeMachine{{ID: "1", Name: "renamed", State: "Running", Path: filepath.Join(u.dir, usualName, usualName), Auto: auto}}})
+	if err != nil {
+		u.t.Fatal(err)
+	}
+	write(u.t, u.file("windows"), string(raw))
 }
 
 func (u *updateTest) save() {
@@ -734,6 +760,7 @@ func TestRealService(t *testing.T) {
 	t.Setenv(worldVariable, "")
 	t.Cleanup(func() { _ = os.Remove(worldFile()) })
 	t.Cleanup(func() { _ = errors.Join(removeUpdater(), removeAgentForTest(in)) }) // also when it fails halfway
+	pathBefore := pathNow(t, u.pc.machine)
 	u.serve()
 	u.save()
 	u.install()
@@ -798,6 +825,10 @@ func TestRealService(t *testing.T) {
 		return s != nil && s.Stage != hostupdate.Downloading && s.Stage != hostupdate.Installing && ends()
 	})
 	u.has(v2, hostupdate.Done, "")
+	path := string(utf16.Decode(withEntry(utf16.Encode([]rune(pathBefore)), u.commandDir())))
+	u.hasCommand("vps.exe of "+v2, path)
+	onlyAdministratorsWrite(t, u.commandDir())
+	onlyAdministratorsWrite(t, u.commandPath())
 
 	again(v3, "the agent fails")
 	if err := updater.Start(lookNow); err != nil {
@@ -823,6 +854,7 @@ func TestRealService(t *testing.T) {
 	}
 	u.waitFor("the end of the service", ends)
 	u.has(v2, hostupdate.Undone, "The update was interrupted")
+	u.hasCommand("vps.exe of "+v2, path)
 	if t.Failed() {
 		t.Log(log())
 	}
@@ -830,6 +862,37 @@ func TestRealService(t *testing.T) {
 	restartsAFrozenService(t)
 	updater.Close()
 	u.removesWithAHeldProfile()
+	u.hasCommand("", pathBefore)
+}
+
+// onlyAdministratorsWrite is about what everybody runs as vps, also somebody with more rights than others.
+func onlyAdministratorsWrite(t *testing.T, path string) {
+	t.Helper()
+	rights, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, _, err := rights.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mayRun := false
+	for i := range uint32(list.AceCount) {
+		var one *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(list, i, &one); err != nil {
+			t.Fatal(err)
+		}
+		switch sid := (*windows.SID)(unsafe.Pointer(&one.SidStart)); {
+		case sid.IsWellKnown(windows.WinLocalSystemSid), sid.IsWellKnown(windows.WinBuiltinAdministratorsSid):
+		case sid.IsWellKnown(windows.WinBuiltinUsersSid) && one.Mask&^(windows.FILE_GENERIC_READ|windows.FILE_GENERIC_EXECUTE|windows.GENERIC_READ|windows.GENERIC_EXECUTE) == 0:
+			mayRun = true
+		default:
+			t.Errorf("%s: %s", path, rights)
+		}
+	}
+	if !mayRun {
+		t.Errorf("nobody else can run %s: %s", path, rights)
+	}
 }
 
 // restartsAFrozenService is what the updater has to do when the new agent hangs.

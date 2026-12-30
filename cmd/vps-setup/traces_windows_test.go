@@ -37,7 +37,7 @@ type windowsState struct {
 	Fails     string // an action
 }
 
-type fakeMachine struct{ ID, Name, State, Path, Disk string }
+type fakeMachine struct{ ID, Name, State, Path, Disk, Auto string }
 
 func answerFrom(file string, r request) string {
 	var s windowsState
@@ -65,6 +65,16 @@ func answerFrom(file string, r request) string {
 	case "resume":
 		s.Task = true
 	case "ready", "start":
+	case "autostart":
+		i := slices.IndexFunc(s.Machines, func(m fakeMachine) bool { return m.ID == r.ID })
+		if i < 0 {
+			return `{"error":"no such machine"}`
+		}
+		if r.AutoStart == "" {
+			result = s.Machines[i].Auto
+		} else {
+			s.Machines[i].Auto = r.AutoStart
+		}
 	case "shared":
 		result = false
 	case "exists":
@@ -170,6 +180,9 @@ func installerIn(t *testing.T, dir string) installer {
 			board:    temperature.Board{Root: registry.CURRENT_USER, Path: path + `\temperature`},
 			firstIn:  time.Second,
 		},
+
+		ownFile:      func(name string) ([]byte, error) { return []byte(name), nil },
+		tellPrograms: func() {},
 	}
 	p.isPresent = func(letter string) bool { return exists(p.root(letter)) }
 	p.people = func() ([]person, error) { return peopleIn(p.machine) }
@@ -189,6 +202,7 @@ func installerIn(t *testing.T, dir string) installer {
 		setValue(t, p.machine, profileList+`\`+sid, "ProfileImagePath", folder)
 	}
 	setValue(t, p.users, mySID, "signed in", "yes")
+	setPath(t, p.machine, usualPath, registry.EXPAND_SZ)
 	if err := os.MkdirAll(p.programFiles, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -367,6 +381,11 @@ var plants = []struct {
 		}
 	}},
 	{"keys", "Virtual machines", func(w *world) { w.put(filepath.Join(w.dir, "keys-vps", agentKey)) }},
+	{"the SSH key of this computer", "Virtual machines", func(w *world) { w.putHostKey() }},
+	{"one of its locks", "Virtual machines", func(w *world) { w.put(filepath.Join(w.dir, "orders.lock")) }},
+	{"what the agent has of it", "VPS Agent", func(w *world) {
+		w.put(filepath.Join(w.agentDir(), "vps.json"), filepath.Join(w.agentDir(), "order.json"), filepath.Join(w.agentDir(), "answer.json"))
+	}},
 	{"the drive", "Virtual machines", func(w *world) { write(w.t, filepath.Join(w.dir, "drive-vps"), "C") }},
 	{"files of setup", "Files", func(w *world) {
 		for _, name := range []string{"setup.ps1", "hyperv.ps1", "ubuntu.img", "plan.json", "vps-setup.exe", `seed-1\tunnel.json`, `agent-2\agent.conf`} {
@@ -405,6 +424,14 @@ var plants = []struct {
 	{"the service for the temperature", "Temperature of the CPU", func(w *world) { w.reader = "running" }},
 	{"its folder", "Temperature of the CPU", func(w *world) { w.put(filepath.Join(w.temperatureDir(), "IntelMSR.bin")) }},
 	{"the driver for it", "Temperature of the CPU", func(w *world) { w.givePawnIO("2.2.0", true) }},
+	{"the command vps", "The command vps", func(w *world) { w.addsCommand() }},
+	{"its program", "The command vps", func(w *world) { w.put(w.commandPath()) }},
+	{"its folder in the PATH", "The command vps", func(w *world) {
+		setPath(w.t, w.pc.machine, w.commandDir()+";"+pathNow(w.t, w.pc.machine), registry.EXPAND_SZ)
+	}},
+	{"what an update has left of it", "The command vps", func(w *world) {
+		w.put(filepath.Join(w.commandDir(), "vps.exe-0a1b2c3d.old"), filepath.Join(w.commandDir(), "vps.exe.new"))
+	}},
 	{"the service", "VPS Agent", func(w *world) { w.service = "running" }},
 	{"the files of the agent", "VPS Agent", func(w *world) { w.put(filepath.Join(w.agentDir(), "agent.conf")) }},
 	{"the groups", "VPS Agent", func(w *world) { w.groups = true }},
@@ -428,6 +455,13 @@ var plants = []struct {
 	{"the cache of the launcher", "Files", func(w *world) { w.put(filepath.Join(w.person(otherSID).cache, "1.0.0", "vps-setup-windows-amd64.exe")) }},
 }
 
+// putHostKey is what internal/hostkey leaves in the folder of setup.
+func (w *world) putHostKey() {
+	for _, name := range []string{"host-key", "host-key.new", "host-key.before", "tries.json", "host-key.lock", "tries.lock", "orders.lock"} {
+		w.put(filepath.Join(w.dir, name))
+	}
+}
+
 // foreign puts things there that look similar. They have to stay.
 func (w *world) foreign() (stays func()) {
 	w.t.Helper()
@@ -441,6 +475,8 @@ func (w *world) foreign() (stays func()) {
 	rule := filepath.Join(filepath.Dir(me.roaming), "VPS Control 2", "vps-connect.exe")
 	w.state.Machines, w.state.Rules = append(machines, w.state.Machines...), append(w.state.Rules, rule)
 	setValue(w.t, w.pc.users, mySID+`\`+runKey, "Other", "x")
+	path := usualPath + `;` + filepath.Join(w.pc.programFiles, "VPS Controller", "bin") + `;"C:\100% mine;`
+	setPath(w.t, w.pc.machine, path, registry.SZ)
 	return func() {
 		w.t.Helper()
 		for _, file := range files {
@@ -451,6 +487,9 @@ func (w *world) foreign() (stays func()) {
 		s := w.saved()
 		if len(s.Machines) != 2 || !slices.Equal(s.Machines, machines) || !slices.Equal(s.Rules, []string{rule}) {
 			w.t.Errorf("machines %+v, rules %q", s.Machines, s.Rules)
+		}
+		if now := pathNow(w.t, w.pc.machine); now != path {
+			w.t.Errorf("the PATH was\n%s\nand is\n%s", path, now)
 		}
 		if has, err := w.pc.users.hasValue(mySID+`\`+runKey, "Other"); !has || err != nil {
 			w.t.Errorf("another program does not start any more: %v", err)
@@ -468,6 +507,9 @@ func TestEachTraceAlone(t *testing.T) {
 			code, err, shown := w.uninstall("--check")
 			if code != exitSomethingThere || err != nil || !strings.Contains(shown, p.trace+"  ") {
 				t.Errorf("the look: %d, %v\n%s", code, err, shown)
+			}
+			if strings.Contains(shown, notOurs) {
+				t.Errorf("it does not know its own files:\n%s", shown)
 			}
 			if code, err, shown = w.uninstall("--yes"); code != exitGone || err != nil {
 				t.Errorf("%d, %v\n%s", code, err, shown)
@@ -632,7 +674,7 @@ func TestAFolderOfSomebodyElse(t *testing.T) {
 
 func TestUnknownFilesStay(t *testing.T) {
 	w := newWorld(t)
-	mine := []string{filepath.Join(w.dir, "notes.txt"), w.drive("V", "photos", "1.jpg"), filepath.Join(w.programDir(), "notes.txt")}
+	mine := []string{filepath.Join(w.dir, "notes.txt"), filepath.Join(w.dir, "vps-spare-key.txt"), filepath.Join(w.dir, "notes.lock"), w.drive("V", "photos", "1.jpg"), filepath.Join(w.programDir(), "notes.txt")}
 	w.put(append(mine, filepath.Join(w.dir, "ubuntu.img"), filepath.Join(w.programDir(), setupFile))...)
 	w.machine("V", usualName)
 	w.save()
@@ -871,6 +913,7 @@ func TestDeleteOneVPS(t *testing.T) {
 	write(t, filepath.Join(w.dir, "keys-vps", windowsKey), keyOf("this"))
 	write(t, filepath.Join(w.agentDir(), agentKey), keyOf("this"))
 	write(t, filepath.Join(w.person(mySID).roaming, "device.conf"), keyOf("this"))
+	w.putHostKey()
 	w.state.HasSwitch = true
 	w.save()
 	del := func(name string, more ...exchange) {
@@ -888,8 +931,11 @@ func TestDeleteOneVPS(t *testing.T) {
 	if w.service == "" || !w.saved().HasSwitch || !exists(w.drive("V", usualName, "disk.vhdx")) || !exists(filepath.Join(w.dir, "keys-vps", windowsKey)) || len(w.saved().Machines) != 1 {
 		t.Error("a part of the main VPS is gone")
 	}
+	if len(hostKeyIn(w.dir)) != 7 {
+		t.Errorf("the SSH key for the main VPS is gone: %q", hostKeyIn(w.dir))
+	}
 	del(usualName, exchange{"last VPS", "1\n"})
-	if w.service != "" || w.saved().HasSwitch || exists(w.drive("V")) || exists(w.person(mySID).roaming) || len(w.saved().Machines) > 0 {
+	if len(hostKeyIn(w.dir)) > 0 || w.service != "" || w.saved().HasSwitch || exists(w.drive("V")) || exists(w.person(mySID).roaming) || len(w.saved().Machines) > 0 {
 		t.Error("something of the main VPS is still there")
 	}
 	if !exists(filepath.Join(w.dir, "ubuntu.img")) {

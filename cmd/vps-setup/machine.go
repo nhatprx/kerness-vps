@@ -36,11 +36,14 @@ type machine interface {
 	resume(context.Context) error       // goes on with an installation, and asks nothing that was answered before
 	start(context.Context, vps) error
 	stop(context.Context, vps) error
+	autostart(context.Context, vps) (isOn bool, err error) // whether it starts with the computer
+	setAutostart(ctx context.Context, v vps, isOn bool) error
 	console(context.Context, vps) error
 	update(context.Context) error
 	installPrograms(context.Context) error          // the part of update that is for the computer, and not for a person
 	runService(ctx context.Context, now bool) error // started by the system. With now, it looks for a new version of the programs
 	open(address string) error                      // in the browser, without administrator rights
+	typed() string                                  // what starts this program in a terminal of this computer
 	// connect installs VPS Connect without the rights that this program has. When it does not need to, isDone is false.
 	connect(ctx context.Context, keyFile string) (isDone bool, err error)
 

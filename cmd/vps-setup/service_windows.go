@@ -43,13 +43,15 @@ const (
 // Explorer gives nobody more rights when he looks at the log. In the folder of setup it did, and then no update came any more.
 func (in installer) updateDir() string { return filepath.Join(in.programDir(), updateFolder) }
 
+var errAgentIsOff = errors.New("VPS Agent does not run")
+
 // updateHost is this PC for an update of the programs on it.
 func (in installer) updateHost() hostupdate.Host {
 	return hostupdate.Host{
 		Folder: in.programDir(), Work: in.updateDir(), Installed: release.Version,
 		// Not the keys of the agent, which have rights of their own. An update does not change them.
 		Keep: []string{filepath.Join(in.agentDir(), "vps-agent.exe"), filepath.Join(in.agentDir(), "hyperv.ps1"), filepath.Join(in.agentDir(), "agent.json"),
-			filepath.Join(in.programDir(), setupFile)},
+			filepath.Join(in.programDir(), setupFile), in.commandPath()},
 		Install: func(ctx context.Context, program string) error {
 			err := runWhole(ctx, program, "programs")
 			_ = in.removeUnpacked() // what it was too late for itself
@@ -57,14 +59,14 @@ func (in installer) updateHost() hostupdate.Host {
 				return err
 			}
 			if state, err := in.pc.service(agentService); err != nil || state != "running" {
-				return errors.Join(errors.New("VPS Agent does not run"), err)
+				return errors.Join(errAgentIsOff, err)
 			}
 			return nil
 		},
 		// This also comes after an update that was cut off.
 		Restart: func(ctx context.Context) error {
-			_ = in.removeUnpacked()
-			_ = in.renewReader(ctx) // the VPS does not need it
+			_, _ = in.removeUnpacked(), in.matchPath() // the command vps may be gone again, or back
+			_ = in.renewReader(ctx)                    // the VPS does not need it
 			return in.pc.restartAgent(ctx)
 		},
 	}

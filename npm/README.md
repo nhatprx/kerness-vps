@@ -6,6 +6,8 @@ Your own Linux server with a dashboard, on your own computer. More about it: [nh
 npx @nhatprx/vps-controller
 ```
 
+This installs a VPS on this computer. From then on you type `vps` there, for example `vps start`, and do not need this package any more. On another computer it opens the dashboard of that VPS.
+
 It needs [Node.js](https://nodejs.org) 20 or newer. Always type the whole name: `vps-controller` without `@nhatprx/` is a package of somebody else.
 
 If PowerShell on Windows answers *running scripts is disabled on this system*, type `npx.cmd` instead of `npx`, or use the Command Prompt.
@@ -15,12 +17,11 @@ If PowerShell on Windows answers *running scripts is disabled on this system*, t
 | Command | Does |
 |---|---|
 | `npx @nhatprx/vps-controller` | Installs a VPS. If there is one, it asks what to do |
-| `npx @nhatprx/vps-controller status` | Shows how the VPS is |
 | `npx @nhatprx/vps-controller connect KEY_FILE.conf` | Opens the dashboard of a VPS on another computer |
 | `npx @nhatprx/vps-controller disconnect` | Ends that, and deletes its files on this computer |
-| `npx @nhatprx/vps-controller update` | Puts the newest programs on this computer |
-| `npx @nhatprx/vps-controller uninstall` | Removes everything, with all data of the VPS, after asking you |
 | `npx @nhatprx/vps-controller help` | Shows all commands |
+
+All commands of `vps` also work here, for example when `vps` is not found.
 
 Do not use `sudo`. The program asks for administrator rights when it needs them.
 

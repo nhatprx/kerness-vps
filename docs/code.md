@@ -13,6 +13,7 @@ The host is the computer that runs the VPS, with Hyper-V on Windows and QEMU on 
 | `vps-control` | The VPS | The dashboard, with WireGuard in it |
 | `vps-connect` | Devices | Brings the dashboard to `http://localhost:8787` |
 | `vps-setup` | The host | Installs, updates and removes everything |
+| `vps` | A Windows host | What somebody types: starts the installed `vps-setup.exe`. On Linux, a link to `vps-setup` does that |
 | `vps-agent` | The host | A service: figures of the host, and changes of the VPS. On Linux it also runs the VPS |
 | `vps-release` | GitHub | Signs new versions |
 
@@ -20,7 +21,7 @@ The host is the computer that runs the VPS, with Hyper-V on Windows and QEMU on 
 
 | Folder | Content |
 |---|---|
-| `cmd/` | The programs. In `vps-setup`: `commands.go` has the commands, `remove.go` the removal, `traces_*.go` the list of what may be there, `units/` the services of a Linux host. In `vps-connect`: `update.go` gets new versions of itself and tries them |
+| `cmd/` | The programs. In `vps-setup`: `commands.go` has the commands, `remove.go` the removal, `traces_*.go` the list of what may be there, `command_*.go` the command `vps` and the PATH, `units/` the services of a Linux host. In `vps-connect`: `update.go` gets new versions of itself and tries them |
 | `internal/server` | The API. Every route names who may use it, see `access.go` |
 | `internal/accounts` | People, passwords and access per project |
 | `internal/tunnel` | WireGuard and the list of devices |
@@ -68,8 +69,9 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 
 - `internal/update/health.go`, `vps-connect try KEY_FILE` and the messages in `internal/host` are contracts between an old and a new version. Fields of messages are only ever added.
 - `vps-connect.before` next to the installed program is the version from before, during a try. Whoever finds it puts it back first.
-- Programs that `internal/hostupdate` replaces have to be in its list `Keep` in `cmd/vps-setup`.
+- Programs that `internal/hostupdate` replaces have to be in its list `Keep` in `cmd/vps-setup`. The updater that runs is the old one, with its own list. So what a new version adds comes last, in `lastSteps`, when nothing can fail any more, and a failure there is only a warning.
 - `temperature_windows.go` in `cmd/vps-setup` pins PawnIO and its modules by version and SHA-256. Its uninstaller goes by the version that `pawnio.txt` names, so never change that file for a PawnIO of somebody else.
+- Only the owner decides whether the VPS starts with the computer (`vps autostart`). Nothing else may switch it on.
 - The names of files, services and accounts that setup makes may get company, but never change. A removal finds by them what older versions left.
 - `npm/release.pub` is a copy of `internal/release/release.pub`, and `npm/LICENSE` one of `LICENSE`.
 

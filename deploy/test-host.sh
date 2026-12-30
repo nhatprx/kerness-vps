@@ -65,6 +65,8 @@ setup() {
   cat "$log"
   is "The end of vps-setup $*" "$code" "$want"
 }
+# hears TEXT: whether vps-setup has said this, in however many lines
+hears() { tr -s '[:space:]' ' ' <"$log" | grep -F "$1" >/dev/null || fail "Nobody hears this: $1"; }
 # type_answers: the name, the password twice, the same one for root, and yes
 type_answers() { printf '\n%s\n%s\n\n\n' "$password" "$password"; }
 
@@ -250,6 +252,16 @@ grep -q 'Your VPS is ready' "$log"
 sudo test ! -e /var/lib/vps-host/vps/seed.iso || fail "The CD with the private key of the VPS is still there"
 sudo ufw status | grep -q "$port/udp" || fail "The firewall keeps other devices away from the VPS"
 
+say "The command vps, and no VPS that starts by itself"
+command_link=/usr/local/bin/vps
+installed=/usr/local/libexec/vps-host/vps-setup
+unit=vps-machine@vps.service
+is "What vps leads to" "$(readlink $command_link)" $installed
+# starts WANT: whether the VPS starts with this computer
+starts() { is "The start with the computer" "$(systemctl is-enabled $unit || true)" "$1"; }
+starts disabled
+is "The VPS" "$(systemctl is-active $unit)" active
+
 say "The dashboard answers"
 key=$work/device.conf
 # There is no desktop here, so the key is for another computer.
@@ -311,11 +323,52 @@ before=$(boot)
 setup 0 update </dev/null
 within 60 isBack
 is "The start of the VPS after an update of the programs" "$(boot)" "$before"
+# The owner types these without sudo, and the program asks for the rights itself.
+cd / # which program it starts must not depend on this
+vps status </dev/null | tee "$log"
+grep -q running "$log"
+vps autostart </dev/null | tee "$log"
+grep -qw off "$log" || fail "It does not say that the VPS stays off"
+vps autostart on </dev/null
+starts enabled
+setup 0 update </dev/null
+starts enabled # an update does not change what the owner has decided
+vps autostart off </dev/null
+starts disabled
+cd - >/dev/null
+is "The start of the VPS after all of that" "$(boot)" "$before"
+
+say "An update of version 1.0.0, which had no command, and whose VPS started with the computer"
+sudo rm $command_link /etc/vps-host/autostart-decided
+sudo systemctl enable $unit
+setup 0 update </dev/null
+hears 'To change that, type: vps autostart on'
+starts disabled
+is "What vps leads to" "$(readlink $command_link)" $installed
+is "The start of the VPS after that" "$(boot)" "$before"
+
+say "Another program has the name vps"
+sudo rm $command_link
+echo 'echo mine' | sudo tee $command_link >/dev/null
+setup 0 update </dev/null
+hears "There is another program at $command_link"
+is "The other program" "$(cat $command_link)" 'echo mine'
+sudo rm $command_link
+setup 0 update </dev/null
+within 60 isBack
+
+say "Off, on, and both"
 setup 0 stop </dev/null
 ! answers_page || fail "The VPS is still on"
 setup 0 start </dev/null
 within 400 isBack
 inside 'test -e /root/still-here' || fail "The VPS has lost a file"
+before=$(boot)
+vps restart </dev/null
+within 400 isBack
+[ "$(boot)" != "$before" ] || fail "The VPS did not start again"
+is "The shutdowns of Ubuntu before that" "$(shutdowns)" 1
+starts disabled # none of this makes it start with the computer
 setup 3 uninstall --check </dev/null
 
 say "Everything goes"

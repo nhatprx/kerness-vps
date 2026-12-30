@@ -22,16 +22,17 @@ const (
 // Steps is a list of what the program does, with a sign of life on the step at work. Until End nothing else may write
 // to the window.
 type Steps struct {
-	s       *Screen
-	mu      sync.Mutex
-	list    []*Step
-	page    *Page // nil for a list of its own
-	below   []Line
-	heading string // of below
-	started time.Time
-	back    func() error // gives the keyboard back. nil when nothing is drawn
-	stop    chan struct{}
-	stopped chan struct{}
+	s         *Screen
+	mu        sync.Mutex
+	list      []*Step
+	page      *Page // nil for a list of its own
+	below     []Line
+	heading   string // of below
+	started   time.Time
+	back      func() error // gives the keyboard back. nil when nothing is drawn
+	keepsKeys bool         // see Busy
+	stop      chan struct{}
+	stopped   chan struct{}
 }
 
 type Step struct {
@@ -83,9 +84,11 @@ func (s *Screen) Work(p Page, names ...string) *Steps {
 	return s.startSteps(&p, names)
 }
 
-// Busy shows one line while work runs, such as "Looking for the SSH key".
+// Busy shows one line while work runs, such as "Looking for the SSH key". What somebody types meanwhile gets into the fields that
+// come next: a password without its first letters would be a wrong one. It chooses and confirms nothing.
 func (s *Screen) Busy(p Page, text string, work func() error) error {
 	st := s.Work(p, text)
+	st.keepsKeys, s.hasOldKeys = true, true
 	defer st.End()
 	err := st.Run(text, func(*Step) error { return work() })
 	st.change(func() { st.list = nil }) // the error says enough
@@ -155,7 +158,7 @@ func (st *Steps) end(isStopped bool) {
 		return
 	}
 	st.draw()
-	if st.page != nil {
+	if st.page != nil && !st.keepsKeys {
 		st.s.discard() // what somebody typed meanwhile answers no question
 	}
 	isAlone := st.s.isOnOther()

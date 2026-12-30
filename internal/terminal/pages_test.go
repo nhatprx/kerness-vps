@@ -384,6 +384,31 @@ func TestBusy(t *testing.T) {
 	f.isAsBefore(t)
 }
 
+// Whoever is faster than the program must not lose the first letters of a password, and must not agree to something unseen.
+func TestTypedDuringBusy(t *testing.T) {
+	for _, isPassword := range []bool{true, false} {
+		s, f := open(t, 80, 24)
+		s.discard = func() {
+			for len(f.keys) > 0 {
+				<-f.keys
+			}
+		}
+		_ = s.Busy(Page{}, "Looking", func() error { f.keys <- "early\r"; return nil })
+		if isPassword {
+			end := during(func() ([]string, error) { return s.Fill(Page{}, []Field{{Name: "Password", IsSecret: true}}, nil) })
+			if got, err := end(t); err != nil || got[0] != "early" {
+				t.Errorf("%q, %v", got, err)
+			}
+			continue
+		}
+		end := during(func() (int, error) { return s.Pick(Page{Title: "Update?"}, drives, 0) })
+		f.types(t, "Update?", escKey)
+		if _, err := end(t); err != ErrBack {
+			t.Errorf("answered by an old key: %v", err)
+		}
+	}
+}
+
 func TestSetup(t *testing.T) {
 	s, f := open(t, 100, 30)
 	names := []string{"Drive", "Password", "Install"}

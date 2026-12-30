@@ -183,6 +183,7 @@ func (s *Screen) Fill(p Page, fields []Field, check func(values []string, at int
 		f.values = append(f.values, one.Start)
 		f.hasSecret = f.hasSecret || one.IsSecret
 	}
+	s.hasOldKeys = false // they are welcome here
 	err := s.ask(p, func() error {
 		defer s.hide(p, f)
 		began := time.Now()

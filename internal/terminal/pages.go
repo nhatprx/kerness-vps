@@ -54,7 +54,8 @@ type Page struct {
 
 // pages is what questions, steps and full screens have on the window, and took from it.
 type pages struct {
-	frame *frame
+	frame      *frame
+	hasOldKeys bool // typed during Busy
 
 	reading chan keyRead // a read that is under way. Only a question that waits has one, so nobody else misses a key
 
@@ -498,9 +499,10 @@ type key struct{ name, text string }
 
 // ask runs a question, and takes it off the window at its end.
 func (s *Screen) ask(p Page, question func() error) error {
-	if p.Careful {
+	if p.Careful || s.hasOldKeys {
 		s.forget()
 	}
+	s.hasOldKeys = false
 	back, err := s.take(s.raw, endings...)
 	if err != nil {
 		return err

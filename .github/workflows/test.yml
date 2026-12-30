@@ -48,8 +48,8 @@ jobs:
           go list ./... | grep -v '/internal/update$' | xargs go test -race
           go test -race -exec sudo ./internal/update # installing and updating is the work of root, also in the tests
       # These leave themselves out above: they need root, and a program that is built without C, as the real ones are.
-      - name: Go tests of what limits a backup to its folder, and a VPS to its user
-        run: CGO_ENABLED=0 go test -exec sudo ./internal/backups ./internal/machine
+      - name: Go tests of what limits a backup to its folder, a VPS to its user, and the SSH key of the host to root
+        run: CGO_ENABLED=0 go test -exec sudo ./internal/backups ./internal/machine ./internal/hostkey
       # With -race a program needs so much memory that the test above allows more.
       - name: Go test of what one device can take from the dashboard
         run: |

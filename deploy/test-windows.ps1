@@ -198,7 +198,7 @@ $traces = [ordered]@{
     }
   }
   'the task' = { Register-ScheduledTask -TaskName 'VPS Setup' -Action (New-ScheduledTaskAction -Execute $Setup -Argument 'resume') | Out-Null }
-  'files of setup' = { Settings 'ubuntu.img', 'plan.json', 'hyperv.ps1', 'vps-setup.exe', 'seed-1\tunnel.json', 'agent-2\agent.conf' }
+  'files of setup' = { Settings 'ubuntu.img', 'host-key', 'tries.json', 'plan.json', 'hyperv.ps1', 'vps-setup.exe', 'seed-1\tunnel.json', 'agent-2\agent.conf' }
   'files for a moment' = {
     Put "$env:TEMP\vps-setup.exe", "$env:TEMP\vps-connect-1\windows.conf", "$env:TEMP\vps-control-1\setup.ps1", "$env:ProgramFiles\vps-control-1\vps-agent.exe"
   }

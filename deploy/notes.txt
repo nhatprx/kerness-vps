@@ -1,7 +1,10 @@
-This is the first version.
-Setup starts with: npx @nhatprx/vps-controller
-A VPS runs on Windows Pro with Hyper-V, or on Linux with KVM. Macs can connect to one. A VPS on a Mac comes later.
-In the dashboard: projects, domains, websites from GitHub, storage, backups, people, and Agent Pool for your own Claude and Codex accounts.
-The VPS, the programs on its computer and VPS Connect can all be updated, and go back to the old version when a new one does not work.
-There is no update from a version before 1.0.0: copy your data, remove the old version, and install this one.
+The command vps: on the computer that runs the VPS, open a new terminal and type vps. If it is not found, sign out and in again.
+The VPS no longer starts together with the computer: this update switches that off once. If you want it back, run: vps autostart on
+Restart and Shut down are gone from the dashboard. Use vps restart and vps stop on the computer that runs the VPS.
+That computer now has an SSH key for the VPS. Start, stop and restart need it and your dashboard password.
+Save a spare copy of the key with: vps key. Whoever has that file can set a new password. It does not bring a VPS back after Windows was installed again.
+Forgot the password? vps reset-password.
+vps update brings the VPS and the programs of the computer to the newest version.
+The temperature on Overview is now the one of the CPU. On Windows, turn it on with: vps temperature on
+A new look in the terminal, and a new setup.
 Not everything has been tried on real computers yet. The README says what.

@@ -30,7 +30,7 @@ These **cannot** be the home of a VPS: Windows Home, Windows on Arm (setup refus
    npx @nhatprx/vps-controller
    ```
 
-3. Agree when it asks for administrator rights, and answer the questions: a name, on Windows the drive, a password for the dashboard, and one for root. Write the passwords down.
+3. Agree when it asks for administrator rights, and answer the questions: on Windows the drive, a name, a password, and where to save the [spare key](#ssh-key-and-password). The password is for the dashboard, and `root` in the VPS gets the same one. Write it down.
 4. Windows restarts once to turn on Hyper-V. Sign in again, and setup goes on by itself.
 
 Installing the software takes 5 to 15 minutes. Then the dashboard opens at http://localhost:8787. On a Linux server without a desktop, setup puts a key file called `vps-key.conf` into your home folder instead: [connect another computer](#connect-a-device) with it.
@@ -46,18 +46,20 @@ Installing the software takes 5 to 15 minutes. Then the dashboard opens at http:
 
 ## Commands
 
-After the installation, open a new terminal and write each one after `vps`, for example `vps status`. Only `vps` asks what you want to do.
+After the installation, open a new terminal and write each one after `vps`, for example `vps status`. Only `vps` shows how everything is, and what you can do.
 
 | Command | Does |
 |---|---|
 | `status` | Shows how everything is |
-| `start`, `stop`, `restart` | Turns the VPS on, shuts it down, or both |
+| `start`, `stop`, `restart` | Turns the VPS on, shuts it down, or both. Asks for the password |
+| `reset-password` | Sets a new password for the dashboard, when you have forgotten it |
+| `key` | Saves a [spare copy of the SSH key](#ssh-key-and-password) |
 | `autostart on`, `autostart off` | Lets the VPS start together with the computer, or not. At first it does not: after a power cut, your websites stay away until you run `vps start` |
 | `open` | Opens the dashboard |
 | `console` | Opens the screen of the VPS, for when the dashboard is broken. On Linux, Ctrl+] leaves it |
 | `connect KEY_FILE.conf` | Opens the dashboard of a VPS on another computer |
 | `disconnect` | Undoes `connect`, and deletes the keys on this computer |
-| `update` | Puts the newest programs on this computer |
+| `update` | Brings the VPS, and then the programs on this computer, to the newest version |
 | `temperature on`, `temperature off` | Only on Windows: shows the [temperature of the CPU](#temperature-of-the-cpu) in the dashboard, or stops that |
 | `uninstall --check` | Shows what is on this computer, and changes nothing |
 | `delete` | Deletes the VPS **with all of its data**, and keeps the programs |
@@ -70,6 +72,20 @@ On a computer without a VPS there is no `vps`. Write the command after `npx @nha
 - Setup never replaces another program called `vps`. It tells you where that is, and how to start this one.
 
 You have to type `delete` before anything is deleted. Then you are asked for the password of the dashboard, so that the VPS can take back its domains and its tunnel at Cloudflare. Press Enter to leave them there.
+
+### SSH key and password
+
+The computer that runs the VPS has a hidden SSH key, and the VPS obeys only that one. No SSH port is opened for it. The commands look for the key first, and say `SSH key detected`.
+
+| To | You need |
+|---|---|
+| `start`, `stop`, `restart` | The key and the password of the dashboard |
+| `reset-password`, `update`, `autostart on` or `off`, `key` | The key |
+| `status`, `open`, `help`, `delete`, `uninstall` | No key |
+
+After five wrong passwords you wait a minute, and longer after each further one, up to 15 minutes. The password is checked on the computer, also while the VPS is off. An administrator of that computer can still turn the VPS off with Hyper-V Manager, or with the tools of Linux.
+
+**The spare copy** is a file called `vps-spare-key.txt`. Setup asks where to save it, and `vps key` saves another one. A USB stick that you put away is best. When the hidden key is lost, put the file into the top folder of a drive (on Linux also: the folder that you are in), and run the command again. **It is a normal private key without a password of its own:** whoever has it, and is administrator of that computer, can set a new password for your VPS. It is only for a lost key. It does not bring a VPS back after Windows was installed again.
 
 At the end, `uninstall` says what you have to look at yourself, such as the port in your router and copies outside the VPS. On Windows, *Settings*, *Apps*, *VPS Control* does the same. Windows can still have something of VPS Control open, and then deletes it when it starts again: choose *Restart*, not *Shut down*. For the profile of its service account, one small task stays for that, and removes itself.
 
@@ -120,8 +136,16 @@ The VPS looks for a new version every 6 hours, and never installs one by itself.
 
 - The dashboard is away for a moment, and you sign in again. Projects keep running.
 - If the new version does not work, or the power goes out, the old one comes back with its data.
-- Version 1.0.1 switches off once that the VPS starts together with the computer. If you want that, run `vps autostart on` after the update.
 - Afterwards the VPS asks the computer that it runs on to update its programs too. They also go back when that fails.
+
+On the computer that runs the VPS, `vps update` does the same without the dashboard, and needs the SSH key. While the VPS is off, it only updates the programs of the computer.
+
+**From 1.0.0 to 1.0.1:** press *Update* under *Settings*. After that:
+
+- The VPS no longer starts together with the computer. If you want that, run `vps autostart on`.
+- *Restart* and *Shut down* are gone from the dashboard. Use `vps restart` and `vps stop`.
+- `vps` is new. It may need a new terminal, or signing out and in again.
+- Save a spare key with `vps key`.
 
 An older version does not replace a newer one: `add`, `update` and `connect` change nothing then, and name both. If you want the older one, add `--older`. Installing the same version again repairs its programs.
 
@@ -138,7 +162,9 @@ An older version does not replace a newer one: `add`, `update` and `connect` cha
 | See the logs on a Linux host | `sudo journalctl -u vps-agent -u vps-machine@vps -u vps-host-update` |
 | See the log of a device that connects | Windows: `%APPDATA%\VPS Control\vps-connect.log`. macOS: `~/Library/Application Support/VPS Control/vps-connect.log`. Linux: `journalctl --user -u vps-connect` |
 
-**Forgot the password of the dashboard?** Run `vps console` on the computer that runs the VPS, and sign in as `root`. Then:
+**Forgot the password of the dashboard?** Run `vps reset-password` on the computer that runs the VPS. It needs the SSH key, not the old password. A VPS that is off is turned on for it, and off again. Everybody who is signed in has to sign in again. `root` in the console keeps the password that it had.
+
+**Lost the key too, and the spare one?** Then `start`, `stop` and `reset-password` do not work. While the VPS runs, `vps console` still does: sign in as `root`. Then:
 
 ```sh
 su - vps
@@ -151,6 +177,7 @@ sudo systemctl start vps-control
 
 ## Security
 
+- **The computer that runs the VPS is trusted.** Its administrator has the SSH key, and can set a new password with it. So guard that computer and the spare key like the password.
 - **Two locks:** the key file of a device, and the password of its person. The owner of the dashboard can do everything on the VPS, so use a strong password. *Sign out* ends every session on that device.
 - **One open port,** UDP 51820, which does not answer without a valid key.
 - **Phones use plain HTTP inside the tunnel.** Never sign in while WireGuard is off: whoever controls the Wi-Fi could show you a false page and get your password. Turn on *On-Demand Activation* (iPhone, iPad) or *Always-on VPN* (Android, with *Block connections without VPN* off).
@@ -169,6 +196,7 @@ There are automatic tests, but nobody has tried these things for real. Look here
 - **The temperature of the CPU** on Windows, with the real driver.
 - **Linux:** setup on a real computer, Fedora and other systems with SELinux, and Linux on Arm.
 - **macOS:** `connect` on a real Mac. It was only tested on computers of GitHub.
+- **The SSH key, the spare key and `vps reset-password`** on a real PC, and going from 1.0.0 to 1.0.1.
 - **Updates** from a real release, of the VPS and of the programs around it.
 - **Cloudflare** with a real account: signing in, the tunnel, *Disconnect*.
 - **Copies** to Cloudflare R2 or Backblaze B2. They were tested with a small S3 server.

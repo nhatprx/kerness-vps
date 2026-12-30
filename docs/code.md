@@ -65,6 +65,12 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - To back up another folder, add a `Folder` in `cmd/vps-control/main.go`.
 - `vps-control-pool.service` may not make links. The dashboard connects to its sockets, and has the rights for Docker and Incus.
 
+**The SSH key**
+
+- The agent keeps what the VPS tells of its owner in `vps.json`. A program of the administrator writes `order.json`, the agent sends it on and writes `answer.json`. See `internal/host/owner.go` and `internal/hostkey`.
+- An order is signed over its challenge, action and body, and each challenge works once. Only the first key comes without a signature, to a VPS that has none.
+- The private key stays on the host. The password goes to the VPS as a hash, never as text.
+
 **Between versions**
 
 - `internal/update/health.go`, `vps-connect try KEY_FILE` and the messages in `internal/host` are contracts between an old and a new version. Fields of messages are only ever added.

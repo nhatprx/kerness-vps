@@ -163,9 +163,13 @@ fi
 
 say "Update"
 before=$(sudo sha256sum /var/lib/vps-control/tunnel.json)
+# Visitors only notice the update of a part that is another one than before, and here just the dashboard is.
+others() { systemctl show -p Id -p InvocationID "${services[@]}" vps-control-firewall incus ssh; }
+ran=$(others)
 offer 0.0.2
 update 0.0.2
 after 0.0.2 "done" 0.0.2
+is "What ran before the update" "$(others)" "$ran"
 is "The key of the VPS" "$(sudo sha256sum /var/lib/vps-control/tunnel.json)" "$before"
 
 say "A version that does not work goes back"

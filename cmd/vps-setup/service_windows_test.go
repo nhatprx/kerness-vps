@@ -760,7 +760,7 @@ func TestRealService(t *testing.T) {
 	t.Setenv(worldVariable, "")
 	t.Cleanup(func() { _ = os.Remove(worldFile()) })
 	t.Cleanup(func() { _ = errors.Join(removeUpdater(), removeAgentForTest(in)) }) // also when it fails halfway
-	pathBefore := pathNow(t, u.pc.machine)
+	pathBefore := pathNow(t, in.pc.machine)
 	u.serve()
 	u.save()
 	u.install()

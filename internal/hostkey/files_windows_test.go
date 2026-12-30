@@ -37,7 +37,14 @@ func whoMay(t *testing.T, path string, more map[string]string) {
 	}
 	got := map[string]string{}
 	for _, m := range entry.FindAllStringSubmatch(text, -1) {
-		got[m[2]] = m[1]
+		who := m[2]
+		if who == "LA" { // how Windows writes the account Administrator, as which the tests run at GitHub
+			who = user.User.Sid.String()
+		}
+		got[who] = m[1]
+	}
+	if !elevate.IsNeeded() && got[user.User.Sid.String()] == "" { // an administrator needs no entry of his own
+		delete(want, user.User.Sid.String())
 	}
 	for who, may := range got {
 		if want[who] != may {

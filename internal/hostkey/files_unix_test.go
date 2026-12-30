@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"vps-control/internal/config"
 	"vps-control/internal/host"
@@ -65,6 +66,21 @@ func TestFolderOfOthers(t *testing.T) {
 		if _, err := s.Make(); err == nil {
 			t.Error("a key in the folder of somebody else")
 		}
+	}
+}
+
+func TestPipeDoesNotWait(t *testing.T) {
+	pipe := filepath.Join(t.TempDir(), "pipe")
+	check(t, syscall.Mkfifo(pipe, 0o600))
+	done := make(chan error, 1)
+	go func() { _, err := readSmall(pipe, maxBytes); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("read a pipe")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("waits for somebody who writes into the pipe")
 	}
 }
 

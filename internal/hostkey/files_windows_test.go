@@ -75,6 +75,10 @@ func TestSealed(t *testing.T) {
 		t.Fatal("the key is not sealed")
 	}
 	sealed := []byte(read(t, s.own(keyFile)))
+	// Another administrator has to be able to open it too, and so has the updater. Windows notes that in the seal.
+	if sealed[40]&windows.CRYPTPROTECT_LOCAL_MACHINE == 0 {
+		t.Fatal("sealed only for this person")
+	}
 	sealed[len(sealed)-1] ^= 1
 	if _, err := unseal(sealed); err == nil {
 		t.Fatal("opened after a change")

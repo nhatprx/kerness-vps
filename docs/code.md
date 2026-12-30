@@ -36,6 +36,7 @@ The host is the computer that runs the VPS, with Hyper-V on Windows and QEMU on 
 | `internal/setup` | Parts of the installer: disk image, first start, `setup.ps1` |
 | `internal/machine`, `internal/usernet` | Run a VPS on Linux, later on macOS, and its network card, which needs no rights |
 | `internal/agent`, `internal/host` | Both ends of the conversation between the host and the VPS |
+| `internal/hostkey` | The SSH key of the host, the check of the password while the VPS is off, and signed orders to the VPS |
 | `internal/system`, `internal/disk`, `internal/monitor` | Reading and controlling Linux, its disk, alerts |
 | `internal/store`, `internal/config` | History, events and settings in SQLite, and the few values that must be there before |
 | `internal/terminal`, `internal/elevate` | The look of the programs in a terminal, and administrator rights for them |

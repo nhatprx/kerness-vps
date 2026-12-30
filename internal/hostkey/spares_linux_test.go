@@ -19,6 +19,7 @@ func TestMountedDrives(t *testing.T) {
 39 22 8:17 / /media/me/MY\040STICK rw - vfat /dev/sdb1 rw
 broken
 `), 0o600))
+	t.Chdir(t.TempDir())
 	here, err := os.Getwd()
 	check(t, err)
 	if got := Spares(); !slices.Equal(got, []string{"/", "/media/me/MY STICK", here}) {

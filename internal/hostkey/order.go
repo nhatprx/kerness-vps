@@ -85,10 +85,7 @@ func (s Store) send(ctx context.Context, next func() (host.Order, error)) (err e
 		return err
 	}
 	defer unlock()
-	if err := s.removeOrders(); err != nil { // of a program that was cut off
-		return err
-	}
-	defer func() {
+	defer func() { // also what a program has left that was cut off
 		if failed := s.removeOrders(); failed != nil {
 			err = errors.Join(err, failed)
 		}

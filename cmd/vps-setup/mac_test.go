@@ -192,7 +192,11 @@ func (p *pretendMac) run(_ context.Context, program string, args ...string) (str
 			p.turnOffOne(name)
 		}
 	case program == firewall && args[0] == "--add":
-		write(p.T, p.path("firewall"), "1 : "+last+" \n \t ( Allow incoming connections ) \n")
+		raw, _ := os.ReadFile(p.path("firewall")) // the real one adds the same program again, too
+		if len(raw) > 0 {
+			p.Errorf("a second rule for %s", last)
+		}
+		write(p.T, p.path("firewall"), string(raw)+"1 : "+last+" \n \t ( Allow incoming connections ) \n")
 	case program == firewall && args[0] == "--remove":
 		_ = os.Remove(p.path("firewall"))
 	}

@@ -176,10 +176,12 @@ func TestRealLaunchd(t *testing.T) {
 		return status != nil && status.Stage == hostupdate.Refused // this build gets none
 	})
 
-	// The firewall may be off, but it still knows its programs.
-	if err := m.allow(ctx); err != nil || !m.isAllowed(ctx) {
-		said, _ := m.run(ctx, firewall, "--listapps")
-		t.Errorf("the firewall: %v\n%s", err, said)
+	// The firewall may be off, but it still knows its programs, and each one only once.
+	for range 3 {
+		err := m.allow(ctx)
+		if said, _ := m.run(ctx, firewall, "--listapps"); err != nil || strings.Count(said, h.program("vps-agent")) != 1 {
+			t.Errorf("the firewall: %v\n%s", err, said)
+		}
 	}
 
 	// The person who has started sudo, with and without a desktop.

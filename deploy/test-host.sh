@@ -113,7 +113,7 @@ mac() {
     sudo launchctl print "$domain" 2>/dev/null | grep -o 'vps-control[a-z0-9.-]*' | sort -u | sed "s|^|loaded $domain |" || true
   done
   pgrep -l '^(vps-|vfkit|caffeinate)' | sed 's/^[0-9]*/process/' || true
-  sudo "$firewall" --listapps | grep -i vps | sed 's/^/firewall /' || true
+  sudo "$firewall" --listapps | grep -i vps | sed -E 's/^ *[0-9]+ *: */firewall /' || true
 }
 linux() {
   sudo find /etc /home /opt /root /srv /usr /var/lib /var/spool -xdev \

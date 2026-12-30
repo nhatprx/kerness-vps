@@ -492,18 +492,37 @@ func (m mac) isInFirewall(ctx context.Context) (bool, error) {
 	return strings.Contains(said, m.places().program("vps-agent")), err
 }
 
+// allow takes the rule away first: macOS adds the same program again each time.
 func (m mac) allow(ctx context.Context) error {
 	program := m.places().program("vps-agent")
+	if err := m.removeRules(ctx); err != nil {
+		return err
+	}
 	_, err1 := m.run(ctx, firewall, "--add", program)
 	_, err2 := m.run(ctx, firewall, "--unblockapp", program)
 	return errors.Join(err1, err2)
+}
+
+// removeRules also takes the copies away that an earlier version has left.
+func (m mac) removeRules(ctx context.Context) error {
+	for range 100 {
+		if is, err := m.isInFirewall(ctx); !is || err != nil {
+			return err
+		}
+		if _, err := m.run(ctx, firewall, "--remove", m.places().program("vps-agent")); err != nil {
+			return err
+		}
+	}
+	return errors.New("The firewall of this Mac keeps its rule for vps-agent")
 }
 
 // allowAgain is for a program that was replaced: the firewall can know it by its content.
 func (m mac) allowAgain(ctx context.Context) {
 	if m.isAllowed(ctx) {
 		_ = m.allow(ctx)
+		return
 	}
+	_ = m.openPort(ctx, 0, nil) // the time before can have been cut off between the old rule and the new one
 }
 
 func (m mac) openPort(ctx context.Context, _ uint16, _ func(string) error) error {
@@ -539,11 +558,7 @@ func (m mac) firewallTrace(h host) trace {
 			if isShared {
 				return nil
 			}
-			if is, err := m.isInFirewall(ctx); !is {
-				return err
-			}
-			_, err := m.run(ctx, firewall, "--remove", m.places().program("vps-agent"))
-			return err
+			return m.removeRules(ctx)
 		},
 	}
 }

@@ -513,8 +513,8 @@ func TestLinuxStays(t *testing.T) {
 			t.Errorf("%s is gone", path)
 		}
 	}
-	for _, text := range []string{"libvirt-daemon", "Notes", "did not make", "not a key of the VPS"} {
-		if text != "Notes" && !strings.Contains(strings.Join(strings.Fields(shown()), " "), text) {
+	for _, text := range []string{"libvirt-daemon", "did not make", "not a key of the VPS"} {
+		if !strings.Contains(strings.Join(strings.Fields(shown()), " "), text) {
 			t.Errorf("nobody hears about %q:\n%s", text, shown())
 		}
 	}
@@ -528,7 +528,7 @@ func TestLinuxStays(t *testing.T) {
 	// A link in the place of a folder leads to something that is not ours.
 	p, _ = newPretend(t)
 	write(t, filepath.Join(p.root, "mine/disk.raw"), "x")
-	if err := errors.Join(os.MkdirAll(p.data, 0o755), os.Symlink(filepath.Join(p.root, "mine"), p.programs+"x"), os.MkdirAll(filepath.Dir(p.programs), 0o755), os.Symlink(filepath.Join(p.root, "mine"), p.programs)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := errors.Join(os.MkdirAll(filepath.Dir(p.programs), 0o755), os.Symlink(filepath.Join(p.root, "mine"), p.programs)); err != nil {
 		t.Fatal(err)
 	}
 	wantError(t, p.do(exitFailed, "uninstall", "--yes"), "is not a folder")
@@ -624,9 +624,6 @@ func TestLinuxInstallFails(t *testing.T) {
 	// QEMU does not start, so the console stays silent.
 	p, _ = newPretend(t, exchange{"", answers})
 	p.status = vm.Status{State: vm.Starting, Error: "no KVM"}
-	p.console = strings.Repeat("silence", 1)
-	hold := make(chan struct{})
-	defer close(hold)
 	if err := p.turnOn(); err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func fake(t *testing.T, files map[string]string) *sensors {
@@ -19,7 +21,17 @@ func fake(t *testing.T, files map[string]string) *sensors {
 			t.Fatal(err)
 		}
 	}
-	return &sensors{root: root}
+	return &sensors{root: root, statfs: fakeDisk}
+}
+
+// fakeDisk is not about the folder of the test, which is in memory on many computers.
+func fakeDisk(path string, disk *unix.Statfs_t) error {
+	*disk = unix.Statfs_t{Type: unix.EXT4_SUPER_MAGIC, Bsize: 4096, Blocks: 100, Bfree: 60}
+	if filepath.Base(path) == "home" {
+		disk.Type = unix.TMPFS_MAGIC
+	}
+	_, err := os.Stat(path)
+	return err
 }
 
 func TestSensors(t *testing.T) {
@@ -39,10 +51,12 @@ func TestSensors(t *testing.T) {
 28 22 8:1 / /mnt/my\040disk rw shared:5 - ext4 /dev/sda1 rw
 29 22 0:50 / /tank/a/b rw - zfs tank/a/b rw
 30 22 0:49 / /tank rw - zfs tank rw
+31 22 8:2 / /home rw - ext4 /dev/sda2 rw
+32 22 8:3 / /gone rw - ext4 /dev/sda3 rw
 broken line
 `,
 	})
-	for _, folder := range []string{"mnt/my disk", "tank"} {
+	for _, folder := range []string{"mnt/my disk", "tank", "home"} {
 		if err := os.MkdirAll(filepath.Join(s.root, folder), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -60,7 +74,7 @@ broken line
 	var names []string
 	for _, disk := range m.Disks {
 		names = append(names, disk.Name)
-		if disk.Total == 0 || disk.Used > disk.Total {
+		if disk.Total != 100*4096 || disk.Used != 40*4096 {
 			t.Errorf("%+v", disk)
 		}
 	}

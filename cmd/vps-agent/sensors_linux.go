@@ -17,10 +17,11 @@ import (
 // sensors reads how busy the computer is. It is used by one goroutine only.
 type sensors struct {
 	root        string // "/", except in tests
+	statfs      func(string, *unix.Statfs_t) error
 	idle, total uint64 // CPU time at the last reading
 }
 
-func newSensors() *sensors { return &sensors{root: "/"} }
+func newSensors() *sensors { return &sensors{root: "/", statfs: unix.Statfs} }
 
 func (s *sensors) Read() (host.Machine, error) {
 	m := host.Machine{Temperature: s.temperature(), Disks: s.disks()}
@@ -122,7 +123,7 @@ func (s *sensors) disks() []host.Disk {
 	}
 	for _, place := range places {
 		var disk unix.Statfs_t
-		if unix.Statfs(filepath.Join(s.root, place), &disk) != nil || disk.Blocks == 0 || disk.Type == unix.TMPFS_MAGIC {
+		if s.statfs(filepath.Join(s.root, place), &disk) != nil || disk.Blocks == 0 || disk.Type == unix.TMPFS_MAGIC {
 			continue // the last one is what systemd shows this service in the place of /home
 		}
 		size := uint64(disk.Bsize)

@@ -266,6 +266,9 @@ func (in installer) lastSteps(ctx context.Context, warn func(string)) {
 	if err := in.renewReader(ctx); err != nil {
 		warn("The temperature of the CPU is not measured: " + err.Error())
 	}
+	if err := offerKey(ctx, in); err != nil {
+		warn(noHostKey + err.Error())
+	}
 	if hasChanged, err := in.settleAutostart(ctx); err != nil {
 		warn(noAutostart + err.Error())
 	} else if hasChanged {

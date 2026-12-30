@@ -29,9 +29,6 @@ import (
 	"vps-control/internal/terminal"
 )
 
-// ordersFolder is next to the trigger, see internal/hostkey.
-const ordersFolder = "orders"
-
 //go:embed units
 var units embed.FS
 

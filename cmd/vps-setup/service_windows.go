@@ -161,6 +161,9 @@ func (in installer) runLogged(ctx context.Context, now bool) error {
 	if err = in.runUpdate(ctx, now); err != nil {
 		log.Print(err)
 	}
+	if e := offerKey(ctx, in); e != nil { // the VPS can know keys only since a moment
+		log.Print(noHostKey, e)
+	}
 	return err
 }
 

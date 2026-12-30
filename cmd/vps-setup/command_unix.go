@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"vps-control/internal/hostkey"
 
 	"vps-control/internal/terminal"
 )
@@ -122,15 +121,12 @@ func (h host) lastSteps(ctx context.Context, warn func(string)) {
 	if err := h.addCommand(ctx); err != nil {
 		warn(noCommand + err.Error())
 	}
+	if err := offerKey(ctx, h); err != nil {
+		warn(noHostKey + err.Error())
+	}
 	if hasChanged, err := h.settleAutostart(ctx); err != nil {
 		warn(noAutostart + err.Error())
 	} else if hasChanged {
 		warn(autostartIsOff)
 	}
-}
-
-func (g guest) keys(vps) (hostkey.Store, error) { return hostkey.Store{}, errNone }
-
-func (h host) keys(vps) (hostkey.Store, error) {
-	return hostkey.Store{Folder: h.data, Agent: filepath.Dir(h.trigger)}, nil
 }

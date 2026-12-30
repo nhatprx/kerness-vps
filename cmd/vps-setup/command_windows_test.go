@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/sys/windows/registry"
 
+	"vps-control/internal/hostkey"
 	"vps-control/internal/hostupdate"
 	"vps-control/internal/release"
 )
@@ -359,6 +360,10 @@ func TestSettleAutostart(t *testing.T) {
 	}
 	setValue(t, w.pc.machine, appsKey, "DisplayName", product)
 	w.save()
+	if err := os.MkdirAll(w.agentDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	isKnown(t, hostkey.Store{Folder: w.dir, Agent: w.agentDir()})
 	var said []string
 	last := func() { said = nil; w.lastSteps(context.Background(), func(text string) { said = append(said, text) }) }
 	autos := func() string { m := w.saved().Machines; return m[0].Auto + " " + m[1].Auto }

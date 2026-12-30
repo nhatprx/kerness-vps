@@ -24,14 +24,29 @@ func (a *app) findKey(ctx context.Context, v vps, title string) (store hostkey.S
 		if store, err = a.machine.keys(v); err != nil {
 			return err
 		}
-		if _, err = store.Owner(); err != nil {
+		owner, err := store.Owner()
+		if err != nil {
 			return err
+		}
+		if owner.PasswordHash == "" {
+			return hostkey.ErrNotYet
+		}
+		if owner.HostKey == "" { // since an update from version 1.0.0
+			if v.isOn() { // without it, the VPS goes on as before, and a later command gives it
+				_ = within(ctx, newsWithin, func(ctx context.Context) error { return giveHostKey(ctx, store) })
+			}
+			if _, err := store.Make(); err != nil && !errors.Is(err, hostkey.ErrHasKey) {
+				return err
+			}
 		}
 		found, err = store.Find(hostkey.Spares())
 		return err
 	})
 	if errors.Is(err, hostkey.ErrNoKey) || errors.Is(err, hostkey.ErrOtherKey) {
 		err = errNoHostKey
+	}
+	if err == nil && found.From != "" { // so there is a spare one
+		_ = noteSpare(a.machine)
 	}
 	line = terminal.Line{Light: terminal.On, Text: "SSH key detected", Detail: "on this computer"}
 	if found.From != "" {

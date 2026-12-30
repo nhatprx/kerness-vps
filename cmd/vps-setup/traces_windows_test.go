@@ -338,7 +338,7 @@ var plants = []struct {
 	{"its switch in the Task Manager", "VPS Connect", func(w *world) { setValue(w.t, w.pc.users, mySID+`\`+approvedKey, runValue, "x") }},
 	{"rules of the firewall", "Windows Firewall", func(w *world) {
 		me := w.person(mySID)
-		w.state.Rules = append(w.state.Rules, strings.ToLower(filepath.Join(me.roaming, "vps-connect.exe")), filepath.Join(me.temp, "vps-connect-1", "vps-connect.exe"))
+		w.state.Rules = append(w.state.Rules, strings.ToLower(filepath.Join(me.roaming, "vps-connect.exe")), filepath.Join(shortName(w.t, me.temp), "vps-connect-1", "vps-connect.exe"))
 	}},
 	{"files for a moment", "Files", func(w *world) {
 		me := w.person(mySID)
@@ -594,6 +594,44 @@ func TestTheProgramThatRuns(t *testing.T) {
 	}
 }
 
+// shortName is what TEMP has for somebody with a long name, such as JOHNSM~1. Some drives have no short names, and then it is
+// path itself.
+func shortName(t *testing.T, path string) string {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := make([]uint16, windows.MAX_LONG_PATH)
+	if _, err := windows.GetShortPathName(name, &short[0], uint32(len(short))); err != nil {
+		t.Fatal(err)
+	}
+	return windows.UTF16ToString(short)
+}
+
+func TestShortNames(t *testing.T) {
+	long, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0) // on the drive of Windows, which has short names
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := shortName(t, long)
+	t.Log(short)
+	t.Setenv("TMP", short)
+	if p, err := newPC(); err != nil || filepath.Clean(p.temp) != long {
+		t.Errorf("%s, %v", p.temp, err)
+	}
+	if got := realPath(short); got != long {
+		t.Error(got)
+	}
+	const gone = `not there\vps-connect-1\vps-connect.exe`
+	if got := realPath(filepath.Join(short, gone)); got != filepath.Join(long, gone) {
+		t.Error(got)
+	}
+	if got := realPath(`?:\` + gone); got != `?:\`+gone {
+		t.Error(got)
+	}
+}
+
 // VPS Connect runs all the time, and Windows keeps the file of a program that runs.
 func TestRunningPrograms(t *testing.T) {
 	w := newWorld(t)
@@ -607,7 +645,7 @@ func TestRunningPrograms(t *testing.T) {
 	}
 	start := func(path, signal string) (ended chan struct{}) {
 		write(t, path, string(raw))
-		cmd := exec.Command(path, "/t", "60", signal)
+		cmd := exec.Command(shortName(t, path), "/t", "60", signal)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}

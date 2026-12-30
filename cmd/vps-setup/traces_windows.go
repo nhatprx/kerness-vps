@@ -152,11 +152,11 @@ func (in installer) firewallTrace(mayStay bool) trace {
 			}
 			isFromUs := slices.ContainsFunc(folders, func(folder string) bool { return isBelow(program, folder) }) ||
 				slices.ContainsFunc(people, func(p person) bool {
-					rel, err := filepath.Rel(realPath(p.temp), program)
+					rel, err := filepath.Rel(realPath(p.temp), realPath(program))
 					first, _, isFolder := strings.Cut(rel, `\`)
 					return err == nil && isFolder && strings.HasPrefix(strings.ToLower(first), "vps-connect-")
 				})
-			isFromUs = isFromUs || strings.EqualFold(program, in.pc.self) // see leaveCloudflare
+			isFromUs = isFromUs || strings.EqualFold(realPath(program), realPath(in.pc.self)) // see leaveCloudflare
 			if mayStay && exists(program) && slices.ContainsFunc(people, func(p person) bool { return isBelow(program, p.roaming) }) {
 				continue
 			}

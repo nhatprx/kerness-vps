@@ -125,7 +125,7 @@ func newPC() (pc, error) {
 	files, err2 := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
 	system, err3 := windows.GetSystemWindowsDirectory()
 	p := pc{
-		self: self, programFiles: files, temp: os.TempDir(), profiles: filepath.Join(system, "ServiceProfiles"),
+		self: longName(self), programFiles: files, temp: longName(os.TempDir()), profiles: filepath.Join(system, "ServiceProfiles"),
 		machine: hive{key: registry.LOCAL_MACHINE}, users: hive{key: registry.USERS},
 		isElevated: func() bool { return !elevate.IsNeeded() },
 		root:       func(letter string) string { return letter + `:\` },
@@ -156,6 +156,20 @@ func newPC() (pc, error) {
 	}
 	p.runOwn = p.runUnpacked
 	return p, errors.Join(err1, err2, err3, err4)
+}
+
+// longName takes away the short names, which Windows itself puts into TEMP when somebody has a long name or one with a space:
+// JOHNSM~1. All other paths have the long ones. Unlike realPath, it follows no link, see open.
+func longName(path string) string {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return path
+	}
+	long := make([]uint16, windows.MAX_LONG_PATH)
+	if size, err := windows.GetLongPathName(name, &long[0], uint32(len(long))); err != nil || int(size) >= len(long) {
+		return path
+	}
+	return windows.UTF16ToString(long)
 }
 
 // newFolder is for a moment. With administrator rights it is where only administrators can write. Everybody can read
@@ -348,7 +362,8 @@ func endIfIn(id uint32, folder string) error {
 		return nil // has ended, or is a part of Windows
 	}
 	defer windows.CloseHandle(process)
-	if windows.QueryFullProcessImageName(process, 0, &path[0], &size) != nil || !isInside(windows.UTF16ToString(path[:size]), folder) {
+	// Windows names a program by the path that started it, also when that has short names.
+	if windows.QueryFullProcessImageName(process, 0, &path[0], &size) != nil || !isInside(realPath(windows.UTF16ToString(path[:size])), folder) {
 		return nil
 	}
 	// The same process: its number is not given to another one while there is a handle.

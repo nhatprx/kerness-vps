@@ -231,6 +231,7 @@ inside() { limited 400 python3 "$work/console.py" "$run/console.sock" "$password
 say "A network for this computer alone"
 mkdir "$work/web"
 echo secret >"$work/web/index.html"
+# It asks for the name of the computer first, which can take half a minute on a Mac.
 python3 -m http.server --directory "$work/web" 8098 >/dev/null 2>&1 &
 server=$!
 if $isMac; then
@@ -248,7 +249,7 @@ else
   sudo ip netns exec not-for-vps python3 -m http.server --directory "$work/web" 8098 >/dev/null 2>&1 &
   trap 'sudo ip netns pids not-for-vps | xargs -r sudo kill; kill $server; sudo ip netns del not-for-vps' EXIT
 fi
-for address in "$own" "$hidden"; do within 20 curl -sf -m 2 "http://$address:8098/"; done # or the test below shows nothing
+for address in "$own" "$hidden"; do within 120 curl -sf -m 2 "http://$address:8098/"; done # or the test below shows nothing
 
 say "Before"
 # A firewall that is on needs a rule for the VPS, and has to lose it again.

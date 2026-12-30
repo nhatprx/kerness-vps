@@ -195,6 +195,7 @@ say "Before"
 sudo apt-get update -qq
 command -v ufw >/dev/null || sudo apt-get install -y -qq ufw >/dev/null
 sudo ufw --force enable # a firewall that is on needs a rule for the VPS, and has to lose it again
+sudo systemctl daemon-reload # GitHub adds a swap file to /etc/fstab after the start, and systemd makes its unit when it next reads its files
 computer | sort >"$work/before"
 setup 0 uninstall --check </dev/null
 setup 0 uninstall --check </dev/null

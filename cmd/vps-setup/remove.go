@@ -177,7 +177,7 @@ func (a *app) removeAll(ctx context.Context, traces []trace, before report, work
 		}
 		after = end
 	}
-	return exitFailed, notGone(after, err, "this")
+	return exitFailed, notGone(after, err, "Run this again. What is gone already does no harm")
 }
 
 // clear removes these traces, and then looks at all of them again. One that fails is no reason to leave out the others.
@@ -209,8 +209,8 @@ func (a *app) clear(ctx context.Context, work, all []trace) (after report, err e
 	return after, err
 }
 
-// notGone also tells which command to run again.
-func notGone(r report, err error, again string) error {
+// notGone also tells what to do about it.
+func notGone(r report, err error, advice string) error {
 	var lines []string
 	for _, row := range append(r.there, r.unseen...) {
 		lines = append(lines, row.Name+": "+row.Text)
@@ -218,7 +218,22 @@ func notGone(r report, err error, again string) error {
 	if err != nil {
 		lines = append(lines, err.Error())
 	}
-	return errors.New("Not everything is gone. This is left:\n" + strings.Join(lines, "\n") + "\nRun " + again + " again. What is gone already does no harm")
+	return errors.New("Not everything is gone. This is left:\n" + strings.Join(lines, "\n") + "\n" + advice)
+}
+
+// deleteAgain says how to go on after a deletion that failed.
+func (a *app) deleteAgain(ctx context.Context, v vps) string {
+	name := filepath.Base(v.Folder) // another name is gone with the machine
+	if v.hasTwin {                  // that name leads to the other one
+		all, err := a.machine.list(ctx)
+		if err == nil && !slices.ContainsFunc(all, func(one vps) bool { return one.ID == v.ID }) {
+			return "Delete the folder " + v.Folder + " yourself. Do not run delete " + name + ": there is another VPS with a folder of that name"
+		}
+		if name = v.Name; strings.Contains(name, " ") {
+			name = `"` + name + `"`
+		}
+	}
+	return "Run delete " + name + " again. What is gone already does no harm"
 }
 
 func (a *app) farewell(rows []terminal.Row) {
@@ -261,7 +276,7 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 	for _, part := range a.machine.tracesOf(v) {
 		after, err := a.clear(ctx, part, part)
 		if err != nil || !after.isClean() {
-			return exitFailed, notGone(after, err, "delete "+filepath.Base(v.Folder)) // another name is gone with the machine
+			return exitFailed, notGone(after, err, a.deleteAgain(ctx, v))
 		}
 		stays = append(stays, after.stays...)
 	}

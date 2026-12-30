@@ -107,12 +107,19 @@ if ! command -v git >/dev/null || ! command -v ssh >/dev/null; then
   { apt-get update -qq && apt-get -o DPkg::Lock::Timeout=300 install -y -qq git openssh-client >/dev/null; } ||
     echo "Could not install git, so static sites cannot be downloaded yet. Run this again later." >&2
 fi
-# By default ZFS caches in up to half of the memory, and then Windows never gets it back.
+# By default ZFS caches in up to half of the memory, and then Windows never gets it back. A PC that is the VPS itself can have
+# ZFS disks of its owner. How much of them is cached stays his decision.
 cache=$((1024 * 1024 * 1024))
-echo "options zfs zfs_arc_max=$cache" >/etc/modprobe.d/vps-control.conf.new
-place 644 /etc/modprobe.d/vps-control.conf
+if [ ! -e /etc/modprobe.d/vps-control.conf ] &&
+  { grep -qs zfs_arc_max /etc/modprobe.d/*.conf || zpool list -H -o name 2>/dev/null | grep -qvx projects; }; then
+  cache=
+fi
+if [ -n "$cache" ]; then
+  echo "options zfs zfs_arc_max=$cache" >/etc/modprobe.d/vps-control.conf.new
+  place 644 /etc/modprobe.d/vps-control.conf
+fi
 modprobe zfs
-echo "$cache" >/sys/module/zfs/parameters/zfs_arc_max
+[ -z "$cache" ] || echo "$cache" >/sys/module/zfs/parameters/zfs_arc_max
 # Right after its first start Incus may not answer, or start and never finish. So this waits, and tries again.
 incus admin waitready --timeout=120 || true
 tries=0

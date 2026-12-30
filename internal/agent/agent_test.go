@@ -252,3 +252,14 @@ func TestReadingsReachTheDashboard(t *testing.T) {
 	}
 	t.Fatal("no reading arrived")
 }
+
+// On a computer that is the VPS itself there is nothing to share out, whatever an old dashboard asks for.
+func TestTheWholeComputer(t *testing.T) {
+	f := connect(t, func(a *Agent) { a.settings.Whole = true })
+	if _, err := f.hub.Configure(t.Context(), host.Config{CPU: 2, MinGB: 2, MaxGB: 4}, true); err == nil || !strings.Contains(err.Error(), "is the VPS itself") {
+		t.Errorf("%v", err)
+	}
+	if len(f.vm.calls) != 0 {
+		t.Errorf("changes: %v", f.vm.calls)
+	}
+}

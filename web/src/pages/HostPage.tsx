@@ -24,12 +24,12 @@ export function HostPage({ machine }: { machine: Machine | null }) {
       {error && <Notice tone="danger">{error}</Notice>}
       {!status ? (connected ? <Loading error={null} /> : <SetupGuide />) : (
         <>
-          {!connected && <Notice tone="warning">The host computer is off or vps-agent is not running there, so you cannot change resources now. The figures below are from the last connection.</Notice>}
-          {connected && !status.dynamicMemory && !status.fixedMemory && <Notice tone="info">The VPS is holding all of its RAM. Click Save once, and from then on it gives unused RAM back to the host computer.</Notice>}
-          <HostFigures status={status} />
-          {machine && <MachineFigures machine={machine} />}
-          <div className="grid shrink-0 gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-            <ResourceForm status={status} isConnected={connected} onSaved={reload} />
+          {!connected && <Notice tone="warning">{status.whole ? 'The program vps-agent is not running on this PC, so its figures are missing now.' : 'The host computer is off or vps-agent is not running there, so you cannot change resources now. The figures below are from the last connection.'}</Notice>}
+          {connected && !status.whole && !status.dynamicMemory && !status.fixedMemory && <Notice tone="info">The VPS is holding all of its RAM. Click Save once, and from then on it gives unused RAM back to the host computer.</Notice>}
+          {!status.whole && <HostFigures status={status} />}
+          {machine && <MachineFigures machine={machine} isVPS={status.whole} />}
+          <div className={status.whole ? 'contents' : 'grid shrink-0 gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]'}>
+            {!status.whole && <ResourceForm status={status} isConnected={connected} onSaved={reload} />}
             <Connection status={status} isConnected={connected} />
           </div>
         </>
@@ -109,16 +109,22 @@ function ResourceForm({ status, isConnected, onSaved }: { status: HostStatus; is
 
 function Connection({ status, isConnected }: { status: HostStatus; isConnected: boolean }) {
   return (
-    <Panel title="Host computer" bodyClass="flex flex-col gap-4 p-4" footer={<NewKeyButton isInUse system={status.os ?? 'windows'} />}
+    <Panel title={status.whole ? 'This PC is the VPS' : 'Host computer'} bodyClass="flex flex-col gap-4 p-4" footer={<NewKeyButton isInUse system={status.os ?? 'windows'} />}
       actions={<Status tone={isConnected ? 'success' : 'danger'}>{isConnected ? 'Connected' : 'Connection lost'}</Status>}>
       <Facts facts={[
-        ['Virtual machine', status.vmName],
+        [status.whole ? 'Name' : 'Virtual machine', status.vmName],
         ['Hardware', `${status.hostCPU} CPU threads, ${bytes(status.hostMemory, 0)} RAM`],
-        ['Most vCPU you can give', num(status.limitCPU)],
-        ['Most RAM you can give', `${num(status.limitMemoryGB)} GB`],
+        ...(status.whole ? [] : [
+          ['Most vCPU you can give', num(status.limitCPU)],
+          ['Most RAM you can give', `${num(status.limitMemoryGB)} GB`],
+        ] satisfies [string, string][]),
       ]} />
-      <p className="text-mini text-text-muted">These two limits are set on the host computer, so that it always has enough resources left. You cannot raise them here.</p>
-      <p className="text-mini text-text-muted">The program vps-agent on the host computer makes the changes from this page. If its key file is lost or someone else may have seen it, create a new one.</p>
+      {status.whole
+        ? <p className="text-mini text-text-muted">There is no virtual machine, so the VPS uses all of the CPU and RAM of this PC. The program vps-agent reads the temperature and updates the command vps. If its key file is lost or someone else may have seen it, create a new one.</p>
+        : <>
+          <p className="text-mini text-text-muted">These two limits are set on the host computer, so that it always has enough resources left. You cannot raise them here.</p>
+          <p className="text-mini text-text-muted">The program vps-agent on the host computer makes the changes from this page. If its key file is lost or someone else may have seen it, create a new one.</p>
+        </>}
     </Panel>
   )
 }

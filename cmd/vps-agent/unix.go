@@ -107,6 +107,9 @@ func ordersFolder(string) host.Folder {
 func nowFile(string) string { return filepath.Join(filepath.Dir(triggerFile), host.NowFile) }
 
 func newMachine(_ string, settings agent.Settings) (agent.VM, error) {
+	if settings.Whole {
+		return machine.Whole{Name: settings.VMName}, nil
+	}
 	return machine.Open(settings.VMName), nil
 }
 

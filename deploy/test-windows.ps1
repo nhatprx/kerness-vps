@@ -3,7 +3,7 @@
 # Puts on this computer what VPS Control leaves on Windows, and lets the real vps-setup.exe remove it. The tests in
 # cmd/vps-setup have a computer that is only made up. Here the service, the registry, the firewall and Hyper-V are real.
 #
-#   deploy/test-windows.ps1 -Setup vps-setup.exe -Agent vps-agent.exe -Connect vps-connect.exe [-Alone]
+#   deploy/test-windows.ps1 -Setup vps-setup.exe -Agent vps-agent.exe -Connect vps-connect.exe -Command vps.exe [-Alone]
 #
 # With -Alone each trace comes and goes by itself. Without it all of them are there together, and one file is in use.
 # Only for a computer that is thrown away afterwards. No virtual machine starts here, so the installation is not tested.
@@ -11,13 +11,14 @@ param(
   [Parameter(Mandatory)][string]$Setup,
   [Parameter(Mandatory)][string]$Agent,
   [Parameter(Mandatory)][string]$Connect,
+  [Parameter(Mandatory)][string]$Command,
   [switch]$Alone
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Set-StrictMode -Version Latest
 if ($env:CI -ne 'true') { throw 'This changes Windows everywhere. It is only for a computer that is thrown away (then set CI=true)' }
-$Setup, $Agent, $Connect = $Setup, $Agent, $Connect | ForEach-Object { (Resolve-Path -LiteralPath $_).Path }
+$Setup, $Agent, $Connect, $Command = $Setup, $Agent, $Connect, $Command | ForEach-Object { (Resolve-Path -LiteralPath $_).Path }
 
 $settings = "$env:ProgramData\VPS Control"
 $otherHome = "$env:SystemDrive\VPS Control" # for VPSs on another drive. Setup looks at the top of each one, also of this one
@@ -29,6 +30,7 @@ $agentSid = [regex]::Match((sc.exe showsid vps-agent | Out-String), 'S-1-5-80[-0
 if (-not $agentSid) { throw 'Windows does not say which number the account of the service has' }
 $agentProfile = "$env:SystemRoot\ServiceProfiles\vps-agent", "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$agentSid"
 $profileTask = 'vps-agent profile'
+$environment = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
 $apps = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $approved = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
@@ -138,6 +140,12 @@ function Machine($name, $folder) {
   New-VM -Name $name -Generation 2 -Path $folder -VHDPath "$folder\disk.vhdx" -MemoryStartupBytes 512MB | Out-Null
 }
 
+# RawPath is the PATH of this computer with what Windows replaces still in it, and its kind.
+function RawPath {
+  $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($environment)
+  try { [pscustomobject]@{ Value = $key.GetValue('Path', '', 'DoNotExpandEnvironmentNames'); Kind = $key.GetValueKind('Path') } } finally { $key.Close() }
+}
+
 $traces = [ordered]@{
   'a virtual machine' = {
     Settings 'vps\setup.iso', 'keys-vps\agent.conf'
@@ -165,6 +173,14 @@ $traces = [ordered]@{
       Start-Sleep -Seconds 1
     }
     (Get-Service vps-agent).WaitForStatus('Running', '00:00:30')
+  }
+  'the command vps' = {
+    New-Item -ItemType Directory -Force "$programs\bin" | Out-Null
+    Copy-Item $Command "$programs\bin\vps.exe"
+    $path = RawPath
+    $end = if ($path.Value.EndsWith(';')) { ';' } else { '' }
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($environment, $true)
+    try { $key.SetValue('Path', $path.Value.TrimEnd(';') + ";$programs\bin$end", $path.Kind) } finally { $key.Close() }
   }
   'the updater' = { Service vps-updater "$programs\vps-setup.exe" 'service' }
   'VPS Connect, which runs' = {
@@ -211,6 +227,8 @@ function Things {
     if (Test-Path $folder) { Get-ChildItem -Force -Recurse -LiteralPath $folder | ForEach-Object { "file $($_.FullName)" } }
   }
   if (Test-Path $origins) { "registry $origins" }
+  $path = RawPath
+  "PATH $($path.Kind) $($path.Value)"
   # Defender brings itself up to date at any time, and its version is in the path.
   Get-CimInstance Win32_Service | ForEach-Object { "service $($_.Name) $($_.PathName -replace 'Windows Defender\\Platform\\[^\\]+', 'Windows Defender\Platform\*')" }
   Get-ScheduledTask -TaskPath '\' | ForEach-Object { "task $($_.TaskName)" }
@@ -326,6 +344,20 @@ if ($Alone) {
   Setup 10 @('uninstall', '--yes') "$programs\vps-setup.exe"
   Setup 0 'uninstall', '--check'
   # A program cannot delete itself, so Windows does that when it starts the next time.
+  Remove-Item "$env:ProgramFiles\vps-setup-*.old"
+  Same $before
+
+  Say 'With the command vps, which runs until everything is gone'
+  & $traces['the entry in Apps']
+  & $traces['the command vps']
+  Push-Location $env:TEMP # which program it starts must not depend on this
+  try {
+    Setup 0 @('version') "$programs\bin\vps.exe"
+    Setup 3 @('uninstall', '--check') "$programs\bin\vps.exe" -says "$programs\bin in the PATH of Windows"
+    Setup 2 @('no-such-command') "$programs\bin\vps.exe"
+    Setup 10 @('uninstall', '--yes') "$programs\bin\vps.exe"
+  } finally { Pop-Location }
+  Setup 0 'uninstall', '--check'
   Remove-Item "$env:ProgramFiles\vps-setup-*.old"
   Same $before
 }

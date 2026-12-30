@@ -46,12 +46,13 @@ Installing the software takes 5 to 15 minutes. Then the dashboard opens at http:
 
 ## Commands
 
-Write each one after `npx @nhatprx/vps-controller`. Without a command, the program asks what you want to do.
+After the installation, open a new terminal and write each one after `vps`, for example `vps status`. Only `vps` asks what you want to do.
 
 | Command | Does |
 |---|---|
 | `status` | Shows how everything is |
-| `start`, `stop` | Turns the VPS on, or shuts it down. It also starts together with the computer |
+| `start`, `stop`, `restart` | Turns the VPS on, shuts it down, or both |
+| `autostart on`, `autostart off` | Lets the VPS start together with the computer, or not. At first it does not: after a power cut, your websites stay away until you run `vps start` |
 | `open` | Opens the dashboard |
 | `console` | Opens the screen of the VPS, for when the dashboard is broken. On Linux, Ctrl+] leaves it |
 | `connect KEY_FILE.conf` | Opens the dashboard of a VPS on another computer |
@@ -61,6 +62,11 @@ Write each one after `npx @nhatprx/vps-controller`. Without a command, the progr
 | `delete` | Deletes the VPS **with all of its data**, and keeps the programs |
 | `uninstall` | Removes everything, **with all data of the VPS** |
 | `help` | Shows all commands |
+
+On a computer without a VPS there is no `vps`. Write the command after `npx @nhatprx/vps-controller` there. This also works on the computer of the VPS, when `vps` is not found:
+
+- On Windows, open a new terminal. If that is not enough, sign out and in again. This can be so after an update that you started in the dashboard.
+- Setup never replaces another program called `vps`. It tells you where that is, and how to start this one.
 
 You have to type `delete` before anything is deleted. Then you are asked for the password of the dashboard, so that the VPS can take back its domains and its tunnel at Cloudflare. Press Enter to leave them there.
 
@@ -107,6 +113,7 @@ The VPS looks for a new version every 6 hours, and never installs one by itself.
 
 - The dashboard is away for a moment, and you sign in again. Projects keep running.
 - If the new version does not work, or the power goes out, the old one comes back with its data.
+- Version 1.0.1 switches off once that the VPS starts together with the computer. If you want that, run `vps autostart on` after the update.
 - Afterwards the VPS asks the computer that it runs on to update its programs too. They also go back when that fails.
 
 An older version does not replace a newer one: `add`, `update` and `connect` change nothing then, and name both. If you want the older one, add `--older`. Installing the same version again repairs its programs.
@@ -124,7 +131,7 @@ An older version does not replace a newer one: `add`, `update` and `connect` cha
 | See the logs on a Linux host | `sudo journalctl -u vps-agent -u vps-machine@vps -u vps-host-update` |
 | See the log of a device that connects | Windows: `%APPDATA%\VPS Control\vps-connect.log`. macOS: `~/Library/Application Support/VPS Control/vps-connect.log`. Linux: `journalctl --user -u vps-connect` |
 
-**Forgot the password of the dashboard?** Run `npx @nhatprx/vps-controller console` on the computer that runs the VPS, and sign in as `root`. Then:
+**Forgot the password of the dashboard?** Run `vps console` on the computer that runs the VPS, and sign in as `root`. Then:
 
 ```sh
 su - vps

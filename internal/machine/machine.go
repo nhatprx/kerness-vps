@@ -37,7 +37,7 @@ const (
 	Starting = "starting" // also while it waits to be started again
 	Running  = "running"
 	Stopping = "stopping"
-	Stopped  = "stopped" // somebody asked for that. It starts again with the computer
+	Stopped  = "stopped" // somebody asked for that. It is on again when the program that runs it starts the next time
 )
 
 // Status is what the supervisor tells.

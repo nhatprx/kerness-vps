@@ -69,7 +69,7 @@ func (s *server) caller(r *http.Request) (tunnel.Caller, error) {
 // request is being answered.
 type check func(r *http.Request) (session, error)
 
-// signedIn asks for a session that began on this device, and then for the rule.
+// signedIn asks for the cookie and the key of a session that began on this device, and then for the rule.
 func (s *server) signedIn(allowed rule) check {
 	return func(r *http.Request) (session, error) {
 		caller, err := s.caller(r)

@@ -692,8 +692,8 @@ func TestUnitsAreInstalledAndCanBePutBack(t *testing.T) {
 // that come later in the file of Ubuntu.
 func TestSSHSettings(t *testing.T) {
 	sshd, err := exec.LookPath("sshd")
-	if err != nil {
-		t.Skip("needs an SSH server")
+	if err != nil || runtime.GOOS == "windows" { // some computers of GitHub have one that ends its lines differently
+		t.Skip("needs an SSH server like that of the VPS")
 	}
 	script, err := os.ReadFile("../../deploy/install.sh")
 	if err != nil {

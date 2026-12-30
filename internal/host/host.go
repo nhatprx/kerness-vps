@@ -73,6 +73,8 @@ type Request struct {
 
 	Owner     *Owner     `json:"owner,omitempty"` // when the agent connects, and whenever it changes
 	OrderDone *OrderDone `json:"orderDone,omitempty"`
+
+	Guest *Guest `json:"guest,omitempty"` // only for an agent that wants it. It wants no answer either
 }
 
 // Reply answers a Request. The agent also sends replies with ID 0 on its own: a status when it connects, readings of the machine,
@@ -86,7 +88,8 @@ type Reply struct {
 	Error        string   `json:"error,omitempty"`
 	Notice       string   `json:"notice,omitempty"`
 	Machine      *Machine `json:"machine,omitempty"`
-	Order        *Order   `json:"order,omitempty"` // the VPS answers it with an OrderDone
+	Order        *Order   `json:"order,omitempty"`      // the VPS answers it with an OrderDone
+	WantsGuest   bool     `json:"wantsGuest,omitempty"` // the VPS may send how busy it is, every few seconds
 }
 
 var (
@@ -134,6 +137,9 @@ type link struct {
 	nextID  int64
 	waiting map[int64]chan Reply
 	closed  chan struct{}
+
+	wantsGuest bool        // guarded by mu of the hub
+	isSending  atomic.Bool // of a Guest
 
 	telling sync.Mutex // held while the owner is sent, so that the newest one is the last
 	told    *Owner
@@ -222,6 +228,22 @@ func (h *Hub) tell(ctx context.Context, l *link) {
 	}
 }
 
+// SetGuest passes on how busy the VPS is, to an agent that knows what that is: an older one would ask Hyper-V each time. It does
+// not wait, and leaves one out when the one before is still on its way.
+func (h *Hub) SetGuest(g Guest) {
+	h.mu.Lock()
+	l := h.link
+	wants := l != nil && l.wantsGuest
+	h.mu.Unlock()
+	if !wants || !l.isSending.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer l.isSending.Store(false)
+		_ = send(context.Background(), l, Request{Guest: &g})
+	}()
+}
+
 func send(ctx context.Context, l *link, r Request) error {
 	ctx, cancel := context.WithTimeout(ctx, pongWithin)
 	defer cancel()
@@ -248,6 +270,7 @@ func (h *Hub) carryOut(ctx context.Context, l *link, o Order) {
 
 func (h *Hub) receive(l *link, r Reply) {
 	h.mu.Lock()
+	l.wantsGuest = l.wantsGuest || r.WantsGuest
 	if r.Status != nil {
 		r.Status.Addresses = tunnel.HomeAddresses(r.Status.Addresses)
 		h.status, h.seen = r.Status, time.Now()

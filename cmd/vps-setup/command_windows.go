@@ -260,6 +260,7 @@ func isCommandPart(name string) bool {
 
 // lastSteps are those that must not make an installation fail, or an update.
 func (in installer) lastSteps(ctx context.Context, warn func(string)) {
+	_ = hostkey.Store{Folder: in.dir, Agent: in.agentDir()}.TellSpare()
 	if err := in.addCommand(); err != nil {
 		warn(noCommand + err.Error())
 	}

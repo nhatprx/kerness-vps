@@ -103,6 +103,9 @@ func ordersFolder(string) host.Folder {
 	return host.Folder(filepath.Join(filepath.Dir(triggerFile), "orders"))
 }
 
+// nowFile is not in the folder for orders, which only the agent can open. vps-setup makes it.
+func nowFile(string) string { return filepath.Join(filepath.Dir(triggerFile), host.NowFile) }
+
 func newMachine(_ string, settings agent.Settings) (agent.VM, error) {
 	return machine.Open(settings.VMName), nil
 }

@@ -57,6 +57,7 @@ type Updater interface {
 type Agent struct {
 	Updater Updater     // set before Run, or nil
 	Files   host.Folder // set before Run, or ""
+	NowFile string      // set before Run, or "". See now.go
 
 	settings Settings
 	vm       VM
@@ -66,6 +67,7 @@ type Agent struct {
 	started time.Time  // when the updater was last started, or could not start. Only for who holds busy
 
 	mu     sync.Mutex
+	seen   seen
 	hangUp func()      // ends the current connection
 	unsent *host.Reply // the result of a restart, told on the next connection
 	home   string      // the last known address of this computer
@@ -109,6 +111,9 @@ func (a *Agent) Run(ctx context.Context, key *tunnel.KeyFile) {
 	if a.Files != "" {
 		passing.Go(func() { a.passOrders(ctx) })
 	}
+	if a.NowFile != "" {
+		passing.Go(func() { a.showNow(ctx) })
+	}
 	lastError := ""
 	for ctx.Err() == nil {
 		err := a.session(ctx, key)
@@ -149,6 +154,7 @@ func (a *Agent) Serve(ctx context.Context, conn *websocket.Conn) error {
 	defer cancel()
 	defer conn.CloseNow()
 	hello := a.status(ctx)
+	hello.WantsGuest = a.NowFile != ""
 	if hello.Error != "" {
 		log.Printf("Could not read the virtual machine: %s", hello.Error)
 	} else {
@@ -157,6 +163,8 @@ func (a *Agent) Serve(ctx context.Context, conn *websocket.Conn) error {
 	if err := write(ctx, conn, hello); err != nil {
 		return err
 	}
+	a.setAnswers(true)
+	defer a.setAnswers(false)
 	a.mu.Lock()
 	a.hangUp = cancel
 	result := a.unsent
@@ -185,6 +193,10 @@ func (a *Agent) Serve(ctx context.Context, conn *websocket.Conn) error {
 		var r host.Request
 		if err := wsjson.Read(ctx, conn, &r); err != nil {
 			return err
+		}
+		if r.Guest != nil {
+			a.see(*r.Guest)
+			continue
 		}
 		if r.Owner != nil || r.OrderDone != nil {
 			a.receive(ctx, r, func(o host.Order) error { return write(ctx, conn, host.Reply{Order: &o}) })
@@ -292,6 +304,9 @@ func (a *Agent) status(ctx context.Context) host.Reply {
 	if err != nil {
 		return host.Reply{Error: err.Error()}
 	}
+	a.mu.Lock()
+	a.seen.maxGB = s.MaxGB
+	a.mu.Unlock()
 	n := a.news()
 	s.LimitCPU, s.LimitMemoryGB = a.settings.LimitCPU, a.settings.LimitMemoryGB
 	s.OS, s.Version = strings.Replace(runtime.GOOS, "darwin", "macos", 1), release.Version

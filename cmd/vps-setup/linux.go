@@ -542,8 +542,11 @@ func (l linux) prepare(ctx context.Context) error {
 		}
 	}
 	trigger := placesIn(l.root).trigger
-	if !exists(trigger) {
-		if err := h.place(trigger, nil, 0o644, agentAccount); err != nil {
+	for _, path := range []string{trigger, nowFile(trigger)} {
+		if exists(path) {
+			continue
+		}
+		if err := h.place(path, nil, 0o644, agentAccount); err != nil {
 			return err
 		}
 	}

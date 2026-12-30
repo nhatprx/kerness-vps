@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	wire "vps-control/internal/host"
 	"vps-control/internal/hostkey"
 	"vps-control/internal/terminal"
 )
@@ -23,23 +24,23 @@ func TestParse(t *testing.T) {
 		name string
 		o    options
 	}{
-		"add": {"add", options{}}, "/add": {"add", options{}}, "add web --port 51821": {"add", options{name: "web", port: 51821}}, "add --port=51821": {"add", options{port: 51821}},
-		"uninstall --check": {"uninstall", options{check: true}}, "/uninstall --yes": {"uninstall", options{yes: true}},
+		"add": {"add", options{}}, "add web --port 51821": {"add", options{name: "web", port: 51821}}, "add --port=51821": {"add", options{port: 51821}},
+		"uninstall --check": {"uninstall", options{check: true}}, "uninstall --yes": {"uninstall", options{yes: true}},
 		"delete vps": {"delete", options{name: "vps"}}, "connect key.conf --window": {"connect", options{keyFile: "key.conf", window: true}},
 		"connect": {"connect", options{}}, "--help": {"help", options{}}, "resume": {"resume", options{}},
 		"update --older": {"update", options{older: true}}, "add --older": {"add", options{older: true}}, "connect --older": {"connect", options{older: true}},
 		"service": {"service", options{}}, "service now": {"service", options{now: true}}, "programs": {"programs", options{}},
-		"temperature": {"temperature", options{}}, "temperature on": {"temperature", options{turn: "on"}}, "/temperature off": {"temperature", options{turn: "off"}},
-		"restart web": {"restart", options{name: "web"}}, "autostart": {"autostart", options{}}, "autostart on": {"autostart", options{turn: "on"}}, "/autostart off": {"autostart", options{turn: "off"}},
+		"temperature": {"temperature", options{}}, "temperature on": {"temperature", options{turn: "on"}}, "temperature off": {"temperature", options{turn: "off"}},
+		"restart web": {"restart", options{name: "web"}}, "autostart": {"autostart", options{}}, "autostart on": {"autostart", options{turn: "on"}}, "autostart off": {"autostart", options{turn: "off"}},
 	} {
-		c, o, err := parse(strings.Fields(line), "")
+		c, o, err := parse(strings.Fields(line))
 		if err != nil || c.name != want.name || o != want.o {
 			t.Errorf("%s: %s %+v, %v", line, c.name, o, err)
 		}
 	}
 	for line, want := range map[string]string{
 		"unistall":                "Did you mean uninstall?",
-		"/stauts":                 "Did you mean status?",
+		"stauts":                  "Did you mean status?",
 		"-remove":                 "To see all commands: help", // the flags of version 1611 are gone
 		"-resume":                 "There is no command",
 		"xyzzy":                   "To see all commands: help",
@@ -64,7 +65,7 @@ func TestParse(t *testing.T) {
 		"autostart vps":           "how to use it: autostart [on|off]", // it is for all of them
 		"autostart on off":        "how to use it: autostart [on|off]",
 	} {
-		_, _, err := parse(strings.Fields(line), "")
+		_, _, err := parse(strings.Fields(line))
 		wantError(t, err, want)
 	}
 	// The rights are asked before anything else happens.
@@ -75,11 +76,11 @@ func TestParse(t *testing.T) {
 		}
 	}
 	for line, want := range map[string]bool{"temperature": false, "temperature on": runtime.GOOS == "windows"} {
-		if c, o, _ := parse(strings.Fields(line), ""); c.needsRights(o) != want {
+		if c, o, _ := parse(strings.Fields(line)); c.needsRights(o) != want {
 			t.Errorf("%s needs rights: %v", line, !want)
 		}
 	}
-	if c, o, _ := parse([]string{"uninstall", "--check"}, ""); c.needsRights(o) {
+	if c, o, _ := parse([]string{"uninstall", "--check"}); c.needsRights(o) {
 		t.Error("a look needs rights")
 	}
 }
@@ -89,29 +90,6 @@ func TestNames(t *testing.T) {
 		strings.Repeat("a", 33): false, "keys-vps": false, "drive-vps": false, "agent-pool": false, "seed-1": false, "agent": true} {
 		if err := checkName(name); (err == nil) != isFine {
 			t.Errorf("%q: %v", name, err)
-		}
-	}
-}
-
-func TestSplit(t *testing.T) {
-	for line, want := range map[string][]string{
-		`/connect "C:\My keys\vps.conf" --window`: {"/connect", `C:\My keys\vps.conf`, "--window"},
-		"  /add   web ": {"/add", "web"},
-		`/add ""`:       {"/add", ""},
-		"":              nil,
-	} {
-		if got, err := split(line); err != nil || !slices.Equal(got, want) {
-			t.Errorf("%s: %q, %v", line, got, err)
-		}
-	}
-	if _, err := split(`/connect "C:\My keys`); err == nil {
-		t.Error("a quotation mark is missing")
-	}
-	if runtime.GOOS != "windows" { // how a file looks that is dragged into the window
-		for _, line := range []string{`/connect /home/me/my\ key.conf`, `/connect '/home/me/my key.conf'`} {
-			if got, err := split(line); err != nil || !slices.Equal(got, []string{"/connect", "/home/me/my key.conf"}) {
-				t.Errorf("%s: %q, %v", line, got, err)
-			}
 		}
 	}
 }
@@ -135,6 +113,7 @@ type computerOf struct {
 	cannotStop error
 	starts     map[string]bool // with the computer, by ID
 	note       string
+	seen       wire.Now
 }
 
 var errLies = errors.New("a removal that says it worked")
@@ -161,6 +140,7 @@ func (guestless) elsewhere() []terminal.Row {
 }
 
 func (c *computerOf) isHere() bool                        { return !c.isNew }
+func (c *computerOf) now() (wire.Now, bool)               { return c.seen, len(c.vpss) > 0 || c.seen.Name != "" }
 func (c *computerOf) isUnfinished() bool                  { return c.isHalf }
 func (c *computerOf) list(context.Context) ([]vps, error) { return c.vpss, c.listErr }
 func (c *computerOf) resume(context.Context) error        { c.did = append(c.did, "resume"); return nil }
@@ -269,6 +249,7 @@ func (c *computerOf) tracesOf(v vps) [][]trace {
 func appOn(m machine, s *terminal.Screen) *app {
 	return &app{screen: s, machine: m, dashboard: "http://127.0.0.1:1", lacksRights: func() bool { return false },
 		askPassword: func() (string, error) { return "", nil },
+		newest:      func(context.Context) (string, error) { return "", errors.New("no network") },
 		withRights:  func(...string) (int, error) { return 0, errors.New("not expected") },
 		runConnect:  func(...string) (int, error) { return 0, errors.New("not expected") }}
 }
@@ -422,7 +403,7 @@ func TestRights(t *testing.T) {
 	answer, problem := exitGone, error(nil)
 	a.lacksRights = func() bool { return true }
 	a.withRights = func(args ...string) (int, error) { asked = append(asked, args); return answer, problem }
-	if code, err := a.run(t.Context(), []string{"/uninstall", "--yes"}); code != exitGone || err != nil { // the code of the other window
+	if code, err := a.run(t.Context(), []string{"uninstall", "--yes"}); code != exitGone || err != nil { // the code of the other window
 		t.Errorf("%d, %v", code, err)
 	}
 	if !a.wasElsewhere {
@@ -505,34 +486,10 @@ func TestAutostart(t *testing.T) {
 	wantError(t, err, "There is no VPS")
 }
 
-func TestPrompt(t *testing.T) {
-	c := &computerOf{store: storeFor(t), there: []string{"Task"}, vpss: []vps{{Name: "vps", ID: "1", State: "off"}}}
-	s, shown := talk(t, exchange{"", "\nunknown\n/start \"\n/start vps\n/update\nuninstall\n"}, exchange{agree, "delete\n"})
-	a := appOn(c, s)
-	code, err := a.prompt(t.Context())
-	if code != exitGone || err != nil || !strings.Contains(strings.Join(c.did, " "), "start 1 obstacles  Task") {
-		t.Errorf("%d, %v, did %q\n%s", code, err, c.did, shown())
-	}
-	for _, part := range []string{`no command "unknown". To see all commands: /help`, "quotation mark", "vps runs", "no network", "does not answer"} {
-		if !strings.Contains(shown(), part) {
-			t.Errorf("%q is not in\n%s", part, shown())
-		}
-	}
-	s, _ = talk(t, exchange{"", "/exit\n"})
-	if code, err := appOn(c, s).prompt(t.Context()); code != exitDone || err != nil {
-		t.Errorf("exit: %d, %v", code, err)
-	}
-	// Without anybody to answer, there is no prompt.
-	s, shown = talk(t)
-	if code, err := appOn(c, s).run(t.Context(), nil); code != exitWrongUse || err != nil || !strings.Contains(shown(), "uninstall [--check] [--yes]") || strings.Contains(shown(), "resume") {
-		t.Errorf("%d, %v\n%s", code, err, shown())
-	}
-}
-
 func TestStatusAndOpen(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer server.Close()
-	c := &computerOf{vpss: []vps{{Name: "vps", State: "running", CPU: 4, MemoryGB: 3.5, DiskGB: 34, Folder: "V"}}}
+	c := &computerOf{vpss: []vps{{Name: "vps", State: "running", CPU: 4, MemoryGB: 3.5, DiskGB: 34, Folder: "V", IsMain: true}, {Name: "web", State: "off", CPU: 4, MemoryGB: 3.5, DiskGB: 34, Folder: "V"}}}
 	s, shown := talk(t)
 	a := appOn(c, s)
 	if code, err := a.run(t.Context(), []string{"open"}); code != exitFailed || err == nil {
@@ -552,7 +509,7 @@ func TestStatusAndOpen(t *testing.T) {
 	if code, err := a.run(t.Context(), []string{"status"}); code != exitDone || err != nil {
 		t.Errorf("%d, %v", code, err)
 	}
-	for _, part := range []string{"running, 4 vCPU, 3.5 GB of memory, 34 GB of disk, in V", server.URL + "\n", "Only visible with administrator rights"} {
+	for _, part := range []string{"off, 4 vCPU, 3.5 GB of memory, 34 GB of disk, in V", server.URL + "\n", "vps          running\n"} {
 		if !strings.Contains(shown(), part) {
 			t.Errorf("%q is not in\n%s", part, shown())
 		}

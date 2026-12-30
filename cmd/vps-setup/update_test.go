@@ -67,10 +67,10 @@ type updating struct {
 func newUpdating(t *testing.T, inVPS, here string) *updating {
 	t.Helper()
 	thisIs(t, here)
-	every, order, begins, silent := lookAtUpdateEvery, orderWithin, hostBeginsWithin, saysNothingFor
-	lookAtUpdateEvery, orderWithin, hostBeginsWithin = 20*time.Millisecond, 2*time.Second, 300*time.Millisecond
+	every, order, begins, silent := lookAtUpdateEvery, updateOrderWithin, hostBeginsWithin, saysNothingFor
+	lookAtUpdateEvery, updateOrderWithin, hostBeginsWithin = 20*time.Millisecond, 2*time.Second, 300*time.Millisecond
 	t.Cleanup(func() {
-		lookAtUpdateEvery, orderWithin, hostBeginsWithin, saysNothingFor = every, order, begins, silent
+		lookAtUpdateEvery, updateOrderWithin, hostBeginsWithin, saysNothingFor = every, order, begins, silent
 	})
 	u := &updating{t: t, computerOf: &computerOf{version: here, vpss: []vps{{Name: "vps", ID: "1", State: "running", IsMain: true}}}}
 	top := t.TempDir()

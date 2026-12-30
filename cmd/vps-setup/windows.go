@@ -21,6 +21,7 @@ import (
 
 	"vps-control/internal/agent"
 	"vps-control/internal/config"
+	wire "vps-control/internal/host"
 	"vps-control/internal/release"
 	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
@@ -68,6 +69,11 @@ func (in installer) isHere() bool {
 }
 
 func (in installer) needsRights() bool { return true }
+
+func (in installer) now() (n wire.Now, hasVPS bool) {
+	hasEntry, _ := in.pc.machine.has(appsKey)
+	return wire.ReadNow(filepath.Join(in.agentDir(), wire.NowFile)), hasEntry || exists(in.dir) || exists(in.agentDir())
+}
 
 func (in installer) hasConnect() bool {
 	folder, err := connectDir()

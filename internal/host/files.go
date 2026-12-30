@@ -55,6 +55,24 @@ func (f Folder) Repair() error {
 	return f.write(OwnerFile, bytes.TrimSpace(raw), 0)
 }
 
+// Owner is empty when the VPS has told nothing yet.
+func (f Folder) Owner() (o Owner) {
+	raw, err := f.read(OwnerFile, mostOwnerBytes)
+	if err != nil || json.Unmarshal(raw, &o) != nil {
+		return Owner{}
+	}
+	return o
+}
+
+// SpareKey is the public key that somebody has saved a spare one of, or "".
+func (f Folder) SpareKey() string {
+	raw, err := f.read(SpareFile, block)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
 // Order returns nil when there is none. It stays in its file, see RemoveOrder. at is when it was written.
 func (f Folder) Order() (o *Order, at time.Time, err error) {
 	info, err := os.Lstat(f.path(OrderFile))

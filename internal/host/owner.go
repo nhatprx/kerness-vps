@@ -15,6 +15,7 @@ const (
 	OwnerFile  = "vps.json"    // an Owner. The agent writes it
 	OrderFile  = "order.json"  // an Order. The administrator writes it, and the agent takes it away
 	AnswerFile = "answer.json" // an OrderDone. The agent writes it
+	SpareFile  = "spare-saved" // the public key of which somebody has saved a spare one. The administrator writes it
 )
 
 // MaxOrderBytes is more than any order needs.

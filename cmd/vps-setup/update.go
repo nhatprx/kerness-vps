@@ -24,7 +24,7 @@ import (
 // How long to wait for a sign of life. Tests can change these.
 var (
 	lookAtUpdateEvery = 500 * time.Millisecond
-	orderWithin       = time.Minute      // the VPS may have to ask GitHub first
+	updateOrderWithin = time.Minute      // the VPS may have to ask GitHub first
 	saysNothingFor    = 36 * time.Minute // a little more than internal/update and internal/hostupdate allow for one stage
 	awayFor           = 10 * time.Minute // more than the dashboard needs to stop, to start and to go back
 	hostBeginsWithin  = time.Minute
@@ -370,7 +370,7 @@ type vpsFollower struct {
 }
 
 func (f *vpsFollower) order(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, orderWithin)
+	ctx, cancel := context.WithTimeout(ctx, updateOrderWithin)
 	defer cancel()
 	if f.owner.HostKey == "" { // it has just come from version 1.0.0
 		if err := f.store.Offer(ctx); err != nil {

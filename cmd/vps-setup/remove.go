@@ -38,7 +38,7 @@ type report struct {
 
 // hostKeyFiles are what internal/hostkey keeps in the private folder of setup: the key with which this computer gives orders to
 // the VPS, and how often somebody typed a wrong password. They go with the VPS called usualName.
-var hostKeyFiles = []string{"host-key", "host-key.before", "tries.json", "host-key.lock", "tries.lock", "orders.lock"}
+var hostKeyFiles = []string{"host-key", "host-key.before", "tries.json", "spare-saved", "host-key.lock", "tries.lock", "orders.lock"}
 
 func isHostKeyFile(name string) bool {
 	return slices.Contains(hostKeyFiles, strings.TrimSuffix(name, newFile))

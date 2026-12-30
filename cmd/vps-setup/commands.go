@@ -26,9 +26,10 @@ type app struct {
 	withRights   func(args ...string) (int, error) // this program again
 	runConnect   func(args ...string) (int, error)
 	askPassword  func() (string, error)
-	slash        string                                         // commands begin with it in the prompt
+	newest       func(context.Context) (string, error)          // version at GitHub
 	latest       func(context.Context) (release.Release, error) // release.Latest when it is nil
 	wasElsewhere bool                                           // another window has shown the end
+	isHome       bool                                           // the home screen says how a command ended
 	undo         undo                                           // for when a removal stops before it begins
 }
 
@@ -52,7 +53,7 @@ type command struct {
 func always(options) bool { return true }
 func never(options) bool  { return false }
 
-// commands gives the prompt, the words after the name of the program, and the help.
+// commands gives the words after the name of the program, and the help.
 func commands() []command {
 	return []command{
 		{name: "add", args: "[NAME] [--port N] [--older]", text: "Makes a VPS on this computer", flags: []string{"--port", "--older"}, needsRights: always, run: (*app).add},
@@ -75,7 +76,6 @@ func commands() []command {
 			needsRights: func(o options) bool { return o.turn != "" && runtime.GOOS == "windows" }, run: (*app).temperature},
 		{name: "help", text: "Shows this list", needsRights: never, run: (*app).help},
 		{name: "version", text: "Shows the version", needsRights: never, run: (*app).version},
-		{name: "exit", text: "Ends this program", needsRights: never, run: func(*app, context.Context, options) (int, error) { return exitDone, nil }},
 		{name: "resume", flags: []string{"--older"}, isHidden: true, needsRights: always, run: (*app).resume},
 		{name: "programs", isHidden: true, needsRights: always, run: (*app).programs},
 		{name: "thermometer", isHidden: true, needsRights: never, run: (*app).thermometer}, // Windows starts it with the rights that it needs
@@ -85,6 +85,15 @@ func commands() []command {
 
 // run is the whole program.
 func (a *app) run(ctx context.Context, args []string) (int, error) {
+	code, err := a.chooseCommand(ctx, args)
+	if code == exitUnchanged && (!a.wasElsewhere || runtime.GOOS == "windows") { // sudo has said it in this window
+		a.screen.Say("", "Nothing was changed.")
+	}
+	return code, err
+}
+
+// chooseCommand is for somebody who has not said what to do.
+func (a *app) chooseCommand(ctx context.Context, args []string) (int, error) {
 	switch {
 	case len(args) > 0:
 		return a.do(ctx, args)
@@ -98,7 +107,7 @@ func (a *app) run(ctx context.Context, args []string) (int, error) {
 			return code, err
 		}
 	}
-	return a.prompt(ctx)
+	return a.home(ctx)
 }
 
 // letGo gives folders free that a command has kept for itself. Only Windows has these.
@@ -110,7 +119,7 @@ func (a *app) letGo() {
 
 // do runs one command, when needed in another window that has administrator rights.
 func (a *app) do(ctx context.Context, args []string) (int, error) {
-	c, o, err := parse(args, a.slash)
+	c, o, err := parse(args)
 	if err != nil {
 		return exitWrongUse, err
 	}
@@ -122,21 +131,33 @@ func (a *app) do(ctx context.Context, args []string) (int, error) {
 	if runtime.GOOS != "windows" {
 		what = "This needs the rights of root."
 	}
-	a.screen.Say("Administrator rights", what)
-	code, err := a.withRights(append([]string{c.name}, args[1:]...)...)
+	code := exitDone
+	ask := func() (err error) {
+		a.screen.Say("Administrator rights", what)
+		code, err = a.withRights(append([]string{c.name}, args[1:]...)...)
+		if a.isHome && runtime.GOOS != "windows" && (err != nil || code == exitFailed) {
+			a.screen.Wait("Press Enter to go back.") // the home screen covers what was said
+		}
+		return err
+	}
+	if runtime.GOOS == "windows" {
+		err = ask()
+	} else {
+		err = a.screen.Lend(ask) // sudo asks for a password
+	}
 	if err != nil {
 		return exitFailed, fmt.Errorf("This needs administrator rights. Try again, and agree when you are asked (%w)", err)
 	}
 	a.wasElsewhere = true
-	if code == exitFailed && runtime.GOOS == "windows" {
+	if code == exitFailed && runtime.GOOS == "windows" && !a.isHome {
 		a.screen.Warn("That did not work. The other window has said why")
 	}
 	return code, nil
 }
 
-func parse(args []string, slash string) (command, options, error) {
+func parse(args []string) (command, options, error) {
 	var o options
-	name := strings.TrimPrefix(args[0], "/")
+	name := args[0]
 	switch name {
 	case "-h", "-help", "--help":
 		name = "help"
@@ -146,14 +167,14 @@ func parse(args []string, slash string) (command, options, error) {
 	list := commands()
 	i := slices.IndexFunc(list, func(c command) bool { return c.name == name })
 	if i < 0 {
-		advice := "To see all commands: " + slash + "help"
+		advice := "To see all commands: help"
 		if near := nearest(name, list); near != "" {
-			advice = "Did you mean " + slash + near + "?"
+			advice = "Did you mean " + near + "?"
 		}
 		return command{}, o, fmt.Errorf("There is no command %q. %s", args[0], advice)
 	}
 	c := list[i]
-	usage := fmt.Errorf("This is how to use it: %s", strings.TrimSpace(slash+c.name+" "+c.args))
+	usage := fmt.Errorf("This is how to use it: %s", strings.TrimSpace(c.name+" "+c.args))
 	for rest := args[1:]; len(rest) > 0; rest = rest[1:] {
 		flag, value, hasValue := strings.Cut(rest[0], "=")
 		switch {
@@ -243,89 +264,15 @@ func distance(a, b string) int {
 	return row[len(b)]
 }
 
-// split takes a line of the prompt apart. A file that is dragged into the window comes in quotes when it has a space.
-func split(line string) ([]string, error) {
-	var words []string
-	var word strings.Builder
-	var quote rune
-	isWord, isEscaped := false, false
-	for _, r := range line {
-		switch {
-		case isEscaped:
-			word.WriteRune(r)
-			isEscaped = false
-		case quote == 0 && r == '\\' && runtime.GOOS != "windows": // what other terminals do with a space
-			isWord, isEscaped = true, true
-		case quote != 0 && r == quote:
-			quote = 0
-		case quote == 0 && (r == '"' || r == '\'' && runtime.GOOS != "windows"):
-			quote, isWord = r, true
-		case quote == 0 && (r == ' ' || r == '\t'):
-			if isWord {
-				words = append(words, word.String())
-			}
-			word.Reset()
-			isWord = false
-		default:
-			word.WriteRune(r)
-			isWord = true
-		}
-	}
-	if quote != 0 {
-		return nil, errors.New("A quotation mark is missing")
-	}
-	if isWord {
-		words = append(words, word.String())
-	}
-	return words, nil
-}
-
-// prompt has no more rights than the person who types. Each command asks for them when it needs them.
-func (a *app) prompt(ctx context.Context) (int, error) {
-	a.slash = "/"
-	a.screen.Card(product, release.Version, append(a.machine.status(), a.dashboardRow(ctx))...)
-	a.screen.Say("What do you want to do?", "Type a command, such as /status, /open, /update or /uninstall. /help shows all of them.")
-	var names []string
-	for _, c := range commands() {
-		if !c.isHidden {
-			names = append(names, "/"+c.name)
-		}
-	}
-	for {
-		line, err := a.screen.Prompt(names)
-		if err != nil {
-			return failed(err)
-		}
-		words, err := split(line)
-		if err != nil {
-			a.screen.Warn(err.Error())
-			continue
-		}
-		if len(words) == 0 {
-			continue
-		}
-		name := strings.TrimPrefix(words[0], "/")
-		code, err := a.do(ctx, words)
-		switch {
-		case err != nil:
-			a.screen.Fail("That did not work", err)
-		case name == "exit", code == exitGone && name != "disconnect", code == exitInterrupted:
-			return code, nil
-		}
-	}
-}
-
 func (a *app) help(context.Context, options) (int, error) {
 	var rows []terminal.Row
 	for _, c := range commands() {
-		if !c.isHidden && (c.name != "exit" || a.slash != "") {
-			rows = append(rows, terminal.Row{Name: strings.TrimSpace(a.slash + c.name + " " + c.args), Text: c.text})
+		if !c.isHidden {
+			rows = append(rows, terminal.Row{Name: strings.TrimSpace(c.name + " " + c.args), Text: c.text})
 		}
 	}
 	a.screen.Card(product, release.Version, rows...)
-	if a.slash == "" {
-		a.screen.Say("How to use it", "Put a command after the name of the program. Without one, it asks what you want to do.\n  "+a.machine.typed()+" status")
-	}
+	a.screen.Say("How to use it", "Put a command after the name of the program. Without one, it shows everything on one screen.\n  "+a.machine.typed()+" status")
 	return exitDone, nil
 }
 
@@ -490,54 +437,17 @@ func (a *app) answers(ctx context.Context) bool {
 	return response.StatusCode == http.StatusOK
 }
 
-func (a *app) dashboardRow(ctx context.Context) terminal.Row {
-	text := a.dashboard
-	if !a.answers(ctx) {
-		text += " does not answer"
-	}
-	return terminal.Row{Name: "Dashboard", Text: text}
-}
-
 func (a *app) open(ctx context.Context, o options) (int, error) {
 	if o.name != "" && !strings.EqualFold(o.name, usualName) {
 		return exitFailed, fmt.Errorf("This computer opens only one dashboard, and cannot switch to %s yet", o.name)
 	}
 	if !a.answers(ctx) {
-		return exitFailed, fmt.Errorf("The dashboard does not answer at %s. Is the VPS on, and is this computer connected to it? %sstatus shows more", a.dashboard, a.slash)
+		return exitFailed, fmt.Errorf("The dashboard does not answer at %s. Is the VPS on, and is this computer connected to it? %s status shows more", a.dashboard, a.machine.typed())
 	}
 	if err := a.machine.open(a.dashboard); err != nil {
 		return exitFailed, fmt.Errorf("Could not open the browser. Open %s yourself (%w)", a.dashboard, err)
 	}
 	return exitDone, nil
-}
-
-func (a *app) status(ctx context.Context, _ options) (int, error) {
-	rows := append(a.machine.status(), a.dashboardRow(ctx))
-	list, err := a.machine.list(ctx)
-	isHidden := err != nil && a.lacksRights() && a.machine.needsRights()
-	switch {
-	case isHidden:
-		rows = append(rows, terminal.Row{Name: "VPS", Text: "Only visible with administrator rights"})
-	case err != nil:
-		rows = append(rows, terminal.Row{Name: "VPS", Text: err.Error()})
-	case len(list) == 0:
-		rows = append(rows, terminal.Row{Name: "VPS", Text: "There is none on this computer"})
-	}
-	for _, v := range list {
-		rows = append(rows, terminal.Row{Name: v.Name, Text: v.String()})
-	}
-	a.screen.Card(product, release.Version, rows...)
-	if !isHidden || !a.screen.HasKeyboard() || !a.machine.isHere() {
-		return exitDone, nil
-	}
-	a.screen.Say("Show the VPS too?", "Then you are asked for administrator rights.")
-	chosen, err := a.screen.Choose([]terminal.Option{{Name: "No", Detail: "this is enough"}, {Name: "Yes", Detail: "show its state, CPU, memory and disk"}})
-	if err != nil || chosen == 0 {
-		return failed(err)
-	}
-	code, err := a.withRights("status")
-	a.wasElsewhere = err == nil
-	return code, err
 }
 
 func (v vps) String() string {

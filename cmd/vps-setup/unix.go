@@ -25,6 +25,7 @@ import (
 	"vps-control/internal/agent"
 	"vps-control/internal/config"
 	"vps-control/internal/elevate"
+	wire "vps-control/internal/host"
 	"vps-control/internal/hostupdate"
 	vm "vps-control/internal/machine"
 	"vps-control/internal/release"
@@ -260,6 +261,12 @@ type system interface {
 func (h host) hasHost() bool {
 	return h.hasCommand() || exists(h.programs) || exists(h.settings) || exists(h.data) || slices.ContainsFunc(h.system.serviceFiles(), exists)
 }
+
+// nowFile is next to the trigger, see cmd/vps-agent.
+func nowFile(trigger string) string { return filepath.Join(filepath.Dir(trigger), wire.NowFile) }
+
+func (g guest) now() (wire.Now, bool) { return wire.Now{}, false }
+func (h host) now() (wire.Now, bool)  { return wire.ReadNow(nowFile(h.trigger)), h.hasHost() }
 
 func (h host) isHere() bool       { return h.hasHost() || h.guest.isHere() }
 func (h host) isUnfinished() bool { return exists(h.key(usualName, "")) }

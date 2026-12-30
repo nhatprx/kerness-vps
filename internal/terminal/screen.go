@@ -45,8 +45,6 @@ type Screen struct {
 	discard      func()                       // throws away what was typed and not read yet
 	ownsWindow   func() bool                  // it closes together with the program
 	exit         func(int)
-	prompt       *term.Terminal // see Prompt
-	history      term.History
 
 	leavesInterrupts bool
 	stepsLock        sync.Mutex

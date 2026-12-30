@@ -100,3 +100,5 @@ func hyperV(dir, vmName string) (agent.HyperV, error) {
 }
 
 func ordersFolder(dir string) host.Folder { return host.Folder(dir) }
+
+func nowFile(dir string) string { return filepath.Join(dir, host.NowFile) }

@@ -293,8 +293,8 @@ func (p *pretendMac) do(want int, args ...string) error {
 	return err
 }
 
-// macAnswers are for the name, the password of the dashboard twice, the one of root, and the last question.
-const macAnswers = "server\nlong password\nlong password\n\n\n"
+// macAnswers are for the name, the password twice, the place of the spare key, and the last question.
+const macAnswers = "server\nlong password\nlong password\n2\n\n"
 
 func (p *pretendMac) isClean(before string) {
 	p.Helper()

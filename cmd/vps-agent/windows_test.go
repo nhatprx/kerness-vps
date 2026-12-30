@@ -19,30 +19,6 @@ import (
 	"vps-control/internal/tunnel"
 )
 
-func write(t *testing.T, path, content string) {
-	t.Helper()
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// key is for a VPS that nobody can reach.
-func key(t *testing.T) string {
-	t.Helper()
-	state, err := tunnel.LoadState(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := state.SetEndpoint("vps.invalid"); err != nil {
-		t.Fatal(err)
-	}
-	file, err := state.AddAgent()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return file
-}
-
 func TestOptions(t *testing.T) {
 	got, err := readOptions(strings.Fields("-no-wait -vm vps -max-cpu 4 -max-memory 16"))
 	if want := (options{vm: "vps", cpu: 4, memoryGB: 16, noWait: true}); err != nil || got != want {
@@ -54,10 +30,13 @@ func TestOptions(t *testing.T) {
 	if got, err := readOptions(strings.Fields("-no-wait -vm vps -update")); err != nil || got != (options{vm: "vps", noWait: true, update: true}) { // from cmd/vps-setup
 		t.Errorf("%+v, %v", got, err)
 	}
+	if got, err := readOptions(strings.Fields("-vm web -another -max-cpu 2 -max-memory 4")); err != nil || got.folder("root") != filepath.Join("root", "others", "web") || (options{vm: "web"}).folder("root") != "root" {
+		t.Errorf("%+v, %v", got, err)
+	}
 	if got, err := readOptions([]string{"-older"}); err != nil || got != (options{older: true}) {
 		t.Errorf("%+v, %v", got, err)
 	}
-	for _, args := range []string{"uninstall", "-max-cpu many", "-vm vps extra"} {
+	for _, args := range []string{"uninstall", "-max-cpu many", "-vm vps extra", "-another", `-another -vm ..\web`, "-another -vm ..", "-another -vm C:"} {
 		if _, err := readOptions(strings.Fields(args)); err == nil {
 			t.Errorf("%s: no error", args)
 		}

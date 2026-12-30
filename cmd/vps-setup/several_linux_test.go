@@ -15,6 +15,7 @@ import (
 	"testing/fstest"
 
 	"vps-control/internal/agent"
+	"vps-control/internal/hostkey"
 	vm "vps-control/internal/machine"
 	"vps-control/internal/release"
 	"vps-control/internal/tunnel"
@@ -40,6 +41,11 @@ func (p *pretend) but(paths ...string) string {
 	return tree
 }
 
+func (p *pretend) store(name string) hostkey.Store {
+	store, _ := p.keys(p.former(name))
+	return store
+}
+
 func (p *pretend) settingsFor(name string) vm.Settings {
 	p.Helper()
 	s, err := vm.Load(p.settingsOf(name))
@@ -60,12 +66,18 @@ func TestLinuxSecondVPS(t *testing.T) {
 	if s.Name != "web" || s.Port != tunnel.Port+1 || s.Folder != p.folder("web") || s.LimitCPU != anotherCPU || s.LimitMemoryGB != anotherMemory {
 		t.Errorf("%+v", s)
 	}
-	if did := strings.Join(p.did, "\n"); strings.Contains(did, agentService) || strings.Contains(did, machineService(usualName)) || strings.Contains(did, "daemon-reload") || !strings.Contains(did, "ufw allow 51821/udp") {
+	if did := strings.Join(p.did, "\n"); !strings.Contains(did, "restart "+agentService) || strings.Contains(did, machineService(usualName)) || strings.Contains(did, "daemon-reload") || !strings.Contains(did, "ufw allow 51821/udp") {
 		t.Errorf("it touched what is not its:\n%s", did)
 	}
-	// Only the main one has an agent, so web can ask this computer for nothing. Its key is not even here.
-	if text := p.read("etc/vps-host/agent.json"); !strings.Contains(text, `"vps"`) || strings.Contains(text, "web") || p.has("var/lib/vps-host/keys-web") {
-		t.Error(text)
+	// It has a part of the agent, an SSH key and a spare one of its own.
+	if main, web := p.read("etc/vps-host/agent.json"), p.read("etc/vps-host/others/web/agent.json"); !strings.Contains(main, `"vps"`) || strings.Contains(main, "web") || !strings.Contains(web, `"web"`) || p.has("var/lib/vps-host/keys-web") {
+		t.Error(main, web)
+	}
+	place := findPlaces()[0].folder
+	mainSSH, err1 := p.store(usualName).Find(nil)
+	webSSH, err2 := p.store("web").Find(nil)
+	if err := errors.Join(err1, err2); err != nil || mainSSH.Public == webSSH.Public || !p.store(usualName).IsSpare(filepath.Join(place, hostkey.SpareName)) || !p.store("web").IsSpare(filepath.Join(place, "vps-spare-key-web.txt")) {
+		t.Errorf("the SSH keys: %v", err)
 	}
 	key, err := readKey(filepath.Join(p.root, p.home, "vps-key-web.conf"))
 	main, err2 := readKey(filepath.Join(p.root, p.home, "vps-key.conf"))
@@ -131,15 +143,15 @@ func TestLinuxDeleteTheMainOneOfSeveral(t *testing.T) {
 	if shown := del(usualName, exitDone); strings.Contains(shown, "last VPS") {
 		t.Error(shown)
 	}
-	if p.has("var/run-agent") || p.has("etc/vps-host/agent.conf") || p.has("home/me/vps-key.conf") || p.servers["web"].control == nil || !p.has("home/me/vps-key-web.conf") {
+	if !p.has("var/run-agent") || p.has("etc/vps-host/agent.conf") || !p.has("etc/vps-host/others/web/agent.conf") || p.has("home/me/vps-key.conf") || p.servers["web"].control == nil || !p.has("home/me/vps-key-web.conf") {
 		t.Error(p.tree())
 	}
 	if rules := p.read("etc/ufw"); rules != "ufw allow 51821/udp comment 'VPS Control'\n" {
 		t.Error(rules)
 	}
-	// Its programs can still be new, and the agent does not come back with them.
+	// The programs can still be new for the one that stays.
 	p.payload.(fstest.MapFS)["payload/vps-agent"].Data = []byte("newer agent")
-	if err := p.do(exitDone, "update"); err != nil || p.read("usr/local/libexec/vps-host/vps-agent") != "newer agent" || p.has("var/run-agent") {
+	if err := p.do(exitDone, "update"); err != nil || p.read("usr/local/libexec/vps-host/vps-agent") != "newer agent" || !p.has("var/run-agent") {
 		t.Error(err)
 	}
 	wantError(t, p.do(exitFailed, "add", "shop"), "Make it with add alone")
@@ -298,7 +310,7 @@ func TestLinuxAnotherVPSWithOtherPrograms(t *testing.T) {
 	p.plant("1.10.0", "1.10.0")
 	before := release.Version
 	t.Cleanup(func() { release.Version = before })
-	for this, want := range map[string]string{"1.9.0": "which is older", "1.11.0": "Run update first"} {
+	for this, want := range map[string]string{"1.9.0": "which is older", "1.11.0": "Run vps update first"} {
 		release.Version = this
 		tree := p.tree()
 		if err := p.do(exitFailed, "add", "web"); err == nil || !strings.Contains(err.Error(), want) || p.tree() != tree {
@@ -567,7 +579,7 @@ func TestLinuxGoesOnWithTheSameVersion(t *testing.T) {
 	before := release.Version
 	t.Cleanup(func() { release.Version = before })
 	release.Version = "1.11.0"
-	wantError(t, p.do(exitFailed, "resume"), "Run update first")
+	wantError(t, p.do(exitFailed, "resume"), "Run vps update first")
 	release.Version = "1.10.0"
 	if err := p.do(exitDone, "resume"); err != nil {
 		t.Error(err)

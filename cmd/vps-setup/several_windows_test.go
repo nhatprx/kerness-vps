@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"vps-control/internal/hostkey"
 	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
 )
@@ -57,9 +58,23 @@ func newWorldWithVPS(t *testing.T) (w *world, mainStays func(when string)) {
 	write(t, agentFile, keyOf("main"))
 	write(t, device, ownKeyOf("me", "main"))
 	w.put(filepath.Join(me.roaming, "vps-connect.exe"))
-	if err := w.register(); err != nil {
+	// The main VPS has the keys of version 1.0.2, where one VPS was all that there was.
+	if _, err := (hostkey.Store{Folder: w.dir, Agent: w.agentDir()}).Make(); err != nil {
 		t.Fatal(err)
 	}
+	ssh, err := os.ReadFile(w.store(usualName).KeyFile())
+	if err := errors.Join(err, w.register()); err != nil {
+		t.Fatal(err)
+	}
+	// This plays the own installer of VPS Agent.
+	w.pc.agentProgram = func(folder string) (string, error) {
+		program := filepath.Join(folder, "play.cmd")
+		return program, os.WriteFile(program, fmt.Appendf(nil, "@echo off\r\nset to=%s\r\nif \"%%~4\"==\"-another\" set to=%[1]s\\others\\%%~3\r\n"+
+			">>\"%s\" echo %%*\r\nif not exist \"%%~dp0agent.conf\" exit /b 0\r\nif not exist \"%%to%%\" mkdir \"%%to%%\"\r\ncopy /y \"%%~dp0agent.conf\" \"%%to%%\" >nul\r\n",
+			w.agentDir(), w.agentLog()), 0o600)
+	}
+	w.pc.restartAgent = func(context.Context) error { return nil }
+	w.pc.registerUpdater = func(string) error { return nil }
 	w.pc.follow = func(string, time.Duration, *terminal.Step) (netip.Addr, error) {
 		return netip.MustParseAddr("192.0.2.8"), nil
 	}
@@ -79,7 +94,7 @@ func newWorldWithVPS(t *testing.T) (w *world, mainStays func(when string)) {
 		if !slices.ContainsFunc(s.Machines, func(m fakeMachine) bool { return m.ID == "main" }) || !s.HasSwitch || w.service != "running" || w.updater != "stopped" || !exists(filepath.Join(folder, "disk.vhdx")) {
 			t.Errorf("%s: a part of the main VPS is gone: %+v, agent %q, updater %q", when, s, w.service, w.updater)
 		}
-		for file, want := range map[string]string{agentFile: keyOf("main"), device: ownKeyOf("me", "main"), w.computerFile(): "x"} {
+		for file, want := range map[string]string{agentFile: keyOf("main"), device: ownKeyOf("me", "main"), w.computerFile(): "x", filepath.Join(w.dir, "host-key"): string(ssh)} {
 			if got, _ := os.ReadFile(file); string(got) != want {
 				t.Errorf("%s: %s is %q", when, file, got)
 			}
@@ -90,7 +105,10 @@ func newWorldWithVPS(t *testing.T) (w *world, mainStays func(when string)) {
 	}
 }
 
-var webAnswers = []exchange{{"Password of the dashboard", "long enough\nlong enough\n"}, {"Password of root", "\n"}, {"Press Enter to install", "\n"}}
+var webAnswers = []exchange{{"New password", "long enough\nlong enough\n"}, {"spare key be saved", "2\n"}, {"Press Enter to install", "\n"}}
+
+// agentLog is what the installer of VPS Agent was asked for, see newWorldWithVPS.
+func (w *world) agentLog() string { return w.stateFile + ".agent" }
 
 // nothingOfWeb looks for what a deletion of web has to take.
 func (w *world) nothingOfWeb(when string) {
@@ -101,7 +119,7 @@ func (w *world) nothingOfWeb(when string) {
 			w.t.Errorf("%s: %s is still there", when, entry.Name())
 		}
 	}
-	if _, isThere := w.recordedKey("web"); isThere || exists(w.drive("V")) || exists(filepath.Join(w.person(mySID).roaming, "web.conf")) || w.unfinished() != "" || len(w.saved().Machines) != 1 {
+	if _, isThere := w.recordedKey("web"); isThere || exists(w.sshDir("web")) || exists(filepath.Dir(w.agentFolder("web"))) || exists(w.drive("V")) || exists(filepath.Join(w.person(mySID).roaming, "web.conf")) || w.unfinished() != "" || len(w.saved().Machines) != 1 {
 		w.t.Errorf("%s: something of web is left: %q, %+v", when, w.unfinished(), w.saved().Machines)
 	}
 }
@@ -110,13 +128,23 @@ func (w *world) nothingOfWeb(when string) {
 func TestSecondVPS(t *testing.T) {
 	w, mainStays := newWorldWithVPS(t)
 	code, err, shown := w.run("add web", webAnswers...)
-	if code != exitDone || err != nil || !strings.Contains(shown, "The VPS web is ready") || strings.Contains(shown, "Name your server") {
+	if code != exitDone || err != nil || !strings.Contains(shown, "web runs") || strings.Contains(shown, "Name your server") {
 		t.Fatalf("%d, %v\n%s", code, err, shown)
 	}
 	mainStays("after add")
 	asked, _ := os.ReadFile(os.Getenv(fakeRequests))
 	if !strings.Contains(string(asked), `"action":"create","name":"web"`) || strings.Contains(string(asked), usualMAC) || strings.Contains(string(asked), `"awake"`) {
 		t.Errorf("Windows was asked for\n%s", asked)
+	}
+	// It has a part of the agent, an SSH key and a spare one of its own.
+	place := findPlaces()[0].folder
+	if raw, _ := os.ReadFile(w.agentLog()); !strings.HasPrefix(string(raw), "-no-wait -vm web -another -max-cpu 2 -max-memory 4") || !w.hasAgent("web") {
+		t.Errorf("the agent was asked for %s", raw)
+	}
+	mainSSH, err1 := w.store(usualName).Find(nil)
+	webSSH, err2 := w.store("web").Find(nil)
+	if err := errors.Join(err1, err2); err != nil || mainSSH.Public == webSSH.Public || !w.store("web").IsSpare(filepath.Join(place, "vps-spare-key-web.txt")) || exists(filepath.Join(place, hostkey.SpareName)) {
+		t.Errorf("the SSH keys: %v", err)
 	}
 	list, err := w.list(t.Context())
 	if err != nil || len(list) != 2 || list[1].Name != "web" || list[1].IsMain || list[1].Folder != w.drive("V", "web") || !isPrivateNow(t, w.drive("V")) {
@@ -214,8 +242,8 @@ func TestSecondVPSCutOff(t *testing.T) {
 					t.Fatalf("%q, %+v", w.unfinished(), w.status())
 				}
 				mainStays("cut off")
-				// An update of the programs is for the main one, which is complete. Here it gets as far as the agent.
-				if _, err, _ := w.run("programs"); err == nil || !strings.Contains(err.Error(), "not expected") {
+				// An update of the programs is for the main one, which is complete.
+				if _, err, _ := w.run("programs"); err != nil {
 					t.Errorf("no update meanwhile: %v", err)
 				}
 				switch then {
@@ -267,11 +295,12 @@ func TestUninstallSeveral(t *testing.T) {
 			if code, err, shown = w.delete(usualName); code != exitDone || err != nil || strings.Contains(shown, "last VPS") {
 				t.Fatalf("%d, %v\n%s", code, err, shown)
 			}
-			if file, isInUse, err := w.keyOf(t.Context(), "web"); !isInUse || err != nil || w.service != "" || exists(filepath.Join(w.person(mySID).roaming, firstKey)) {
+			if file, isInUse, err := w.keyOf(t.Context(), "web"); !isInUse || err != nil || w.service != "running" || !w.hasAgent("web") || w.hasAgent(usualName) || exists(filepath.Join(w.dir, "host-key")) || exists(filepath.Join(w.person(mySID).roaming, firstKey)) {
 				t.Errorf("web does not go on alone: %s, %v, agent %q", file, err, w.service)
 			}
-			_, err, _ = w.run("update")
-			wantError(t, err, "The main VPS is not on this PC")
+			if _, err, _ = w.run("programs"); err != nil {
+				t.Error("no update for web alone", err)
+			}
 			_, err, _ = w.run("add shop")
 			wantError(t, err, "Make it with add alone")
 			code, err, shown = w.delete("web", exchange{"last VPS", "2\n"}, exchange{"Hyper-V", "1\n"})
@@ -413,7 +442,7 @@ func TestTwoAtOnce(t *testing.T) {
 		_, err := appOn(slow, slow.screen).run(t.Context(), []string{"add", "shop"})
 		ended <- err
 	}()
-	fmt.Fprint(keyboard, "long enough\nlong enough\n\n")
+	fmt.Fprint(keyboard, "long enough\nlong enough\n2\n")
 	for end := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
 		if raw, _ := os.ReadFile(file); strings.Contains(string(raw), "Press Enter to install") {
 			break

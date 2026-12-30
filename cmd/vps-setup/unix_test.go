@@ -17,8 +17,9 @@ import (
 	"time"
 )
 
-// answersForWeb are for a VPS after the first one: its name is known.
-const answersForWeb = "long password\nlong password\n\n\n"
+// answersForWeb are for a VPS after the first one, whose name is known: the password twice, the place of the spare key, and the
+// last question.
+const answersForWeb = "long password\nlong password\n2\n\n"
 
 // differences are the lines that are only in one of two trees.
 func differences(before, after string) string {

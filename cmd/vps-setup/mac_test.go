@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -11,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -23,8 +21,11 @@ import (
 	"testing/fstest"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"vps-control/internal/agent"
 	vm "vps-control/internal/machine"
+	"vps-control/internal/setup"
 	"vps-control/internal/tunnel"
 )
 
@@ -44,7 +45,8 @@ type pretendMac struct {
 	vms     map[int]string  // the processes of vfkit
 	answers map[string]string
 	status  vm.Status
-	server  *http.Server
+	servers map[string]running // the VPSs that run
+	console string
 }
 
 const (
@@ -58,6 +60,7 @@ exit 10
 
 func newPretendMac(t *testing.T, exchanges ...exchange) (p *pretendMac, shown func() string) {
 	t.Helper()
+	setup.RootCost = bcrypt.MinCost
 	root, err := os.MkdirTemp("/tmp", "") // the path of a socket cannot be long, and that of t.TempDir can
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +72,8 @@ func newPretendMac(t *testing.T, exchanges ...exchange) (p *pretendMac, shown fu
 	t.Setenv("SUDO_UID", "")
 	s, shown := talk(t, exchanges...)
 	home := filepath.Join(root, "Users/me")
-	p = &pretendMac{T: t, root: root, home: home, loaded: map[string]bool{}, vms: map[int]string{}, status: vm.Status{State: vm.Running, CPU: 1, MemoryGB: 4},
+	p = &pretendMac{T: t, root: root, home: home, loaded: map[string]bool{}, vms: map[int]string{}, servers: map[string]running{},
+		console: "@@vps step Downloading Docker\n@@vps ready 10.213.76.2\n", status: vm.Status{State: vm.Running, CPU: 1, MemoryGB: 4},
 		answers: map[string]string{
 			"sw_vers -productVersion": "15.3.1\n", "sysctl -n kern.hv_support": "1\n", "sysctl -n hw.memsize": fmt.Sprintln(16 * gigabyte),
 			"fdesetup status": "FileVault is On.\n", "socketfilterfw --getglobalstate": "Firewall is enabled. (State = 1)\n",
@@ -178,8 +182,8 @@ func (p *pretendMac) run(_ context.Context, program string, args ...string) (str
 		return "", errors.New("Boot-out failed: 36: Operation now in progress")
 	case program == launchctl && (args[0] == "bootout" || args[0] == "kill" && p.isSlow):
 		delete(p.loaded, last)
-		if last == systemDomain+labelOf(usualName) {
-			p.turnOff()
+		if name, isMachine := machineIn(last); isMachine {
+			p.turnOffOne(name)
 		}
 	case program == firewall && args[0] == "--add":
 		write(p.T, p.path("firewall"), "1 : "+last+" \n \t ( Allow incoming connections ) \n")
@@ -194,11 +198,11 @@ func (p *pretendMac) path(path string) string { return filepath.Join(p.root, pat
 // launch is what launchd starts. The VPS is ready at once.
 func (p *pretendMac) launch(service string) error {
 	p.loaded[service] = true
-	switch {
-	case service == systemDomain+agentLabel && exists(filepath.Join(p.settings, agentKey)) && exists(p.settingsOf("agent")) && exists(p.program("vps-agent")):
+	if name, isMachine := machineIn(service); isMachine {
+		return p.turnOn(name)
+	}
+	if service == systemDomain+agentLabel && exists(filepath.Join(p.settings, agentKey)) && exists(p.settingsOf("agent")) && exists(p.program("vps-agent")) {
 		p.log("agent", "VPS Agent starts\n"+agent.ConnectedLog+"\n")
-	case service == systemDomain+labelOf(usualName) && p.server == nil:
-		return p.turnOn()
 	}
 	return nil
 }
@@ -214,41 +218,31 @@ func (p *pretendMac) log(name, text string) {
 	}
 }
 
-func (p *pretendMac) turnOn() error {
-	folder := p.path(filepath.Join(macSockets, usualName))
-	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return err
+func (p *pretendMac) turnOn(name string) error {
+	vps, err := turnOnIn(p.path(filepath.Join(macSockets, name)), func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(p.status) }, &p.console)
+	if err == nil {
+		p.servers[name] = vps
 	}
-	control, err1 := net.Listen("unix", filepath.Join(folder, "control.sock"))
-	console, err2 := net.Listen("unix", filepath.Join(folder, "console.sock"))
-	if err := errors.Join(err1, err2); err != nil {
-		return err
-	}
-	p.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _ = json.NewEncoder(w).Encode(p.status) })}
-	go p.server.Serve(control)
-	p.server.RegisterOnShutdown(func() { console.Close() })
-	go func() {
-		for {
-			conn, err := console.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer conn.Close()
-				if line, _ := bufio.NewReader(conn).ReadString('\n'); line == "all\n" {
-					_, _ = io.WriteString(conn, "@@vps step Downloading Docker\n@@vps ready 10.213.76.2\n")
-				}
-			}()
-		}
-	}()
-	return nil
+	return err
 }
 
 func (p *pretendMac) turnOff() {
-	if p.server != nil {
-		_ = p.server.Shutdown(context.Background())
-		p.server = nil
+	for name := range p.servers {
+		p.turnOffOne(name)
 	}
+}
+
+// turnOffOne leaves the folder of the sockets, as the supervisor does.
+func (p *pretendMac) turnOffOne(name string) {
+	if vps, isOn := p.servers[name]; isOn {
+		vps.turnOff()
+		delete(p.servers, name)
+	}
+}
+
+// machineIn is the VPS of a service.
+func machineIn(service string) (name string, isMachine bool) {
+	return strings.CutPrefix(service, systemDomain+machineLabel+".")
 }
 
 // powerCut ends everything that runs. What launchd has files of comes back with the computer.
@@ -277,7 +271,7 @@ func (p *pretendMac) tree() string {
 			return err
 		}
 		fmt.Fprintf(&all, "%s %s", strings.TrimPrefix(path, p.root), info.Mode())
-		if info.Mode().IsRegular() {
+		if info.Mode().IsRegular() && info.Size() < 1<<20 { // a disk has gigabytes of nothing
 			raw, _ := os.ReadFile(path)
 			fmt.Fprintf(&all, " %q", raw)
 		}

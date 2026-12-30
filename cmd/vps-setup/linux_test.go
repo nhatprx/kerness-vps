@@ -3,12 +3,10 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -47,11 +45,6 @@ type pretend struct {
 	console string
 	status  vm.Status
 	servers map[string]running // the VPSs that run
-}
-
-type running struct {
-	control *http.Server
-	console net.Listener
 }
 
 var errCut = errors.New("the power is gone")
@@ -296,38 +289,16 @@ func (p *pretend) turnOn(name string) error {
 	if _, isOn := p.servers[name]; isOn {
 		return nil
 	}
-	folder := filepath.Join(p.root, socketFolder, name)
-	if err := os.MkdirAll(folder, 0o755); err != nil {
-		return err
-	}
-	control, err1 := net.Listen("unix", filepath.Join(folder, "control.sock"))
-	console, err2 := net.Listen("unix", filepath.Join(folder, "console.sock"))
-	if err := errors.Join(err1, err2); err != nil {
-		return err
-	}
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	vps, err := turnOnIn(filepath.Join(p.root, socketFolder, name), func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			p.did = append(p.did, r.URL.Path)
 		}
 		_ = json.NewEncoder(w).Encode(p.status)
-	})}
-	p.servers[name] = running{server, console}
-	go server.Serve(control)
-	go func() {
-		for {
-			conn, err := console.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer conn.Close()
-				if line, _ := bufio.NewReader(conn).ReadString('\n'); line == "all\n" {
-					_, _ = io.WriteString(conn, p.console)
-				}
-			}()
-		}
-	}()
-	return nil
+	}, &p.console)
+	if err == nil {
+		p.servers[name] = vps
+	}
+	return err
 }
 
 func (p *pretend) turnOff() {
@@ -338,8 +309,7 @@ func (p *pretend) turnOff() {
 
 func (p *pretend) turnOffOne(name string) {
 	if vps, isOn := p.servers[name]; isOn {
-		_ = vps.control.Shutdown(context.Background())
-		_ = vps.console.Close() // here and not later, because it deletes the file, and that could be the next one by then
+		vps.turnOff()
 		delete(p.servers, name)
 		_ = os.RemoveAll(filepath.Join(p.root, socketFolder, name)) // systemd leaves the folder above
 	}

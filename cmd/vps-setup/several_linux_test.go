@@ -16,9 +16,6 @@ import (
 	"vps-control/internal/tunnel"
 )
 
-// answersForWeb are for a VPS after the first one: its name is known.
-const answersForWeb = "long password\nlong password\n\n\n"
-
 // newPretendWithVPS has the main VPS, and somebody who has opened its dashboard.
 func newPretendWithVPS(t *testing.T, exchanges ...exchange) (p *pretend, shown func() string) {
 	t.Helper()
@@ -37,19 +34,6 @@ func (p *pretend) but(paths ...string) string {
 		tree = without(path)(tree)
 	}
 	return tree
-}
-
-// differences are the lines that are only in one of two trees.
-func differences(before, after string) string {
-	var all strings.Builder
-	for _, side := range []struct{ sign, these, others string }{{"-", before, after}, {"+", after, before}} {
-		for line := range strings.Lines(side.these) {
-			if !strings.Contains(side.others, line) {
-				all.WriteString(side.sign + line)
-			}
-		}
-	}
-	return all.String()
 }
 
 func (p *pretend) settingsFor(name string) vm.Settings {

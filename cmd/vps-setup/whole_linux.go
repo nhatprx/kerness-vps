@@ -324,7 +324,7 @@ func (w whole) ask(ctx context.Context, atStop func(putBack func())) error {
 			{ask: func(canGoBack bool) error { return usb.ask(ctx, key, canGoBack) }},
 			{ask: func(canGoBack bool) error {
 				return key.window.Confirm(terminal.Page{Title: "Ready to install", CanGoBack: canGoBack,
-					Text: "It takes 5 to 15 minutes. Ubuntu, your files and your programs stay as they are."}, "install", f.summary(key.public, key.saved)...)
+					Text: "It takes 5 to 15 minutes. Ubuntu, your files and your programs stay as they are."}, "install", f.summary(key.public, usb.where(key.saved))...)
 			}},
 		})
 		if err != nil {

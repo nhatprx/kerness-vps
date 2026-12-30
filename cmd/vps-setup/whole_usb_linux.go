@@ -156,6 +156,27 @@ func (s *sticks) open(ctx context.Context, p stickPart) (folder string, err erro
 	return folder, nil
 }
 
+// where is for a file on a stick, whose folder is only there for a moment.
+func (s *sticks) where(file string) string {
+	for device, folder := range s.opened {
+		if filepath.Dir(file) == folder {
+			return filepath.Base(file) + " on the USB stick " + device
+		}
+	}
+	return file
+}
+
+// openAll opens every stick, to look for a key on it.
+func (s *sticks) openAll(ctx context.Context) (folders []string) {
+	all, _ := s.pc.disks(ctx)
+	for _, p := range stickParts(all) {
+		if folder, err := s.open(ctx, p); err == nil {
+			folders = append(folders, folder)
+		}
+	}
+	return folders
+}
+
 // ask ends when the copy is on another drive, and was the same when it came back from there.
 func (s *sticks) ask(ctx context.Context, k *spareKey, canGoBack bool) error {
 	page := terminal.Page{Title: "Which USB stick gets the copy of the key?", CanGoBack: canGoBack,
@@ -266,5 +287,11 @@ func (w whole) saveCopy(ctx context.Context, store hostkey.Store) (string, error
 	defer usb.letGo()
 	k := &spareKey{window: windowOf(w.screen), example: exampleFolder, store: &store}
 	err := w.screen.Full(cmp.Or(release.Version, "development"), func() error { return usb.ask(ctx, k, false) })
-	return k.saved, err
+	return usb.where(k.saved), err
+}
+
+// spares are the folders in which the key of this PC can be, also on sticks that nobody has opened.
+func (w whole) spares(ctx context.Context) (folders []string, letGo func()) {
+	usb := &sticks{pc: w.pc, isSmall: w.isSmall}
+	return append(hostkey.Spares(), usb.openAll(ctx)...), usb.letGo
 }

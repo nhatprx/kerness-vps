@@ -282,16 +282,17 @@ func (w whole) programsTrace() trace {
 			if err != nil {
 				return err
 			}
-			hadSSH, hadCache := exists(w.pc.path(sshRule)), exists(w.pc.path(cacheRule))
+			// Before the files go: the next try looks at them too.
+			if n, _ := w.readWhole(); exists(w.pc.path(cacheRule)) { // the module may be gone, and then the limit is too
+				_ = os.WriteFile(w.pc.path(cacheLimit), []byte(cmp.Or(n.Cache, "0")), 0o644) // 0 is what it has without anybody
+			}
+			hadSSH := exists(w.pc.path(sshRule))
 			for _, path := range w.ownPaths() {
 				err = errors.Join(err, os.RemoveAll(path))
 			}
 			_ = w.pc.systemctl(ctx, "reset-failed", "vps-control*") // nothing has to have failed
 			if hadSSH {
 				_ = w.pc.systemctl(ctx, "try-reload-or-restart", "ssh.service")
-			}
-			if n, _ := w.readWhole(); hadCache { // the module may be gone, and then the limit is too. 0 is what it has without anybody
-				_ = os.WriteFile(w.pc.path(cacheLimit), []byte(cmp.Or(n.Cache, "0")), 0o644)
 			}
 			return errors.Join(err, w.pc.systemctl(ctx, "daemon-reload"))
 		},

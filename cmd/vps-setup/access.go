@@ -39,7 +39,16 @@ func (a *app) findKey(ctx context.Context, v vps, title string) (store hostkey.S
 				return err
 			}
 		}
-		found, err = store.Find(hostkey.Spares())
+		if found, err = store.Find(hostkey.Spares()); err == nil {
+			return nil
+		}
+		if m, ok := a.machine.(interface {
+			spares(context.Context) ([]string, func())
+		}); ok {
+			places, letGo := m.spares(ctx)
+			defer letGo()
+			found, err = store.Find(places)
+		}
 		return err
 	})
 	if errors.Is(err, hostkey.ErrNoKey) || errors.Is(err, hostkey.ErrOtherKey) {

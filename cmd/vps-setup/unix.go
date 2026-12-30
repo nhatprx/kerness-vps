@@ -264,6 +264,19 @@ func (h host) isUnfinished() bool { return exists(h.key(usualName, "")) }
 // needsRights is false on a computer that is only connected to a VPS, which can also be that of somebody without sudo.
 func (h host) needsRights() bool { return h.hasHost() || !h.guest.isHere() }
 
+// installed is the version of the programs of root. Everything replaces the agent before vps-setup, so when that was cut off,
+// the agent is the newer one.
+func (h host) installed(ctx context.Context) string {
+	if version := hostupdate.Proven(h.workFolder()); version != "" {
+		return version // of what works. The programs are those of an update that is not finished, or can be
+	}
+	version, agent := hostupdate.VersionOf(ctx, h.program("vps-setup")), hostupdate.VersionOf(ctx, h.program("vps-agent"))
+	if version == "" || release.IsNewer(agent, version) {
+		return agent
+	}
+	return version
+}
+
 func (h host) status() []terminal.Row {
 	if owner, err := h.system.owner(context.Background()); err == nil && owner != nil { // VPS Connect is not that of root
 		h.guest.config, h.guest.unit = connectFolder(owner.home), h.system.connectUnit(owner.home)
@@ -873,7 +886,7 @@ func (h host) setUpConnect(ctx context.Context, s vm.Settings, step *terminal.St
 	}
 	if _, hasDesktop := h.system.as(ctx, owner, "true"); hasDesktop && owner.uid != 0 {
 		step.Detail("Installing VPS Connect, which opens the dashboard")
-		said, code, err := h.connectAs(ctx, owner, []byte(here(client, s.Port).String()), "connect")
+		said, code, err := h.connectAs(ctx, owner, []byte(here(client, s.Port).String()), "connect", keepNewer)
 		if err == nil && code == exitDone {
 			return []terminal.Row{{Name: "Dashboard", Text: "http://" + tunnel.LocalHost}}, nil
 		}
@@ -948,6 +961,10 @@ func readPlain(root *os.Root, name string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(file, 64<<10))
 }
 
+// keepNewer is for VPS Connect. It updates itself, so that of a person can be ahead of this program. Then it stays, and only
+// takes the key.
+const keepNewer = "--keep-newer"
+
 // connectAs runs VPS Connect with the rights of a person and not those of root. With a key, that is its last argument.
 func (h host) connectAs(ctx context.Context, p person, key []byte, args ...string) (said string, code int, err error) {
 	raw, err := h.ownFile("vps-connect")
@@ -998,7 +1015,7 @@ func (h host) connect(ctx context.Context, keyFile string) (isDone bool, err err
 	steps := h.screen.Steps(connecting)
 	defer steps.End()
 	return true, steps.Run(connecting, func(*terminal.Step) error {
-		said, code, err := h.connectAs(ctx, *owner, key, "connect")
+		said, code, err := h.connectAs(ctx, *owner, key, "connect", keepNewer)
 		if err == nil && code != exitDone {
 			err = errors.New(lastLines(said, 5))
 		}
@@ -1044,7 +1061,7 @@ func (h host) update(ctx context.Context) error {
 			return err
 		}
 		step.Detail("Updating VPS Connect")
-		if said, code, err := h.connectAs(ctx, *owner, nil, "connect"); err != nil || code != exitDone {
+		if said, code, err := h.connectAs(ctx, *owner, nil, "connect", keepNewer); err != nil || code != exitDone {
 			step.Warn("Could not update VPS Connect: " + cmp.Or(errorText(err), lastLines(said, 5)))
 		}
 		return nil

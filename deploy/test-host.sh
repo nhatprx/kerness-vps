@@ -247,11 +247,11 @@ within 600 hasEnded
 accounts | diff "$work/accounts" - || echo "The packages have made these accounts after that"
 # From here on it offers to go on, and Enter chooses that.
 echo | killAt "Download Ubuntu" sleep 3
-echo | killAt "Create the VPS" sleep 1
-echo | killAt "Install the software in the VPS" sleep 30
+echo | killAt "Create the virtual machine" sleep 1
+echo | killAt "Install the software" sleep 30
 say "And now to the end"
 echo | setup 0 add
-grep -q 'Your VPS is ready' "$log"
+grep -q 'vps runs' "$log"
 sudo test ! -e /var/lib/vps-host/vps/seed.iso || fail "The CD with the private key of the VPS is still there"
 sudo test -f /var/lib/vps-host/host-key || fail "This computer has no SSH key"
 sudo grep -q "OPENSSH PRIVATE KEY" "$work/spare/vps-spare-key.txt" || fail "There is no spare key"

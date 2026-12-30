@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/windows/registry"
+
+	"vps-control/internal/hostkey"
 )
 
 // newWorldToInstall is a world on which nothing of ours was ever installed. sleep is what Windows does now.
@@ -71,7 +73,7 @@ type roundTrip func(*http.Request) (*http.Response, error)
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // The answers for a new installation. The VPS can only be on one drive, so nobody asks for it.
-var newAnswers = []exchange{{"Name", "home\n"}, {"Password of the dashboard", "long enough\nlong enough\n"}, {"Password of root", "\n"}, {"Press Enter to install", "\n"}}
+var newAnswers = []exchange{{"Name", "home\n"}, {"New password", "long enough\nlong enough\n"}, {"spare key be saved", "2\n"}, {"Press Enter to install", "\n"}}
 
 const askedToGoOn = "did not get to its end"
 
@@ -127,6 +129,11 @@ func TestCutOff(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w, sleep := newWorldToInstall(t)
 			tc.until(t, w, sleep)
+			store, spareFile := hostkey.Store{Folder: w.dir, Agent: w.dir}, filepath.Join(findPlaces()[0].folder, hostkey.SpareName)
+			key, err := store.Find(nil)
+			if err != nil || !store.IsSpare(spareFile) {
+				t.Errorf("no key or no spare one: %v", err)
+			}
 			w.pc.isElevated = func() bool { return false }
 			if text, err := w.pc.machine.value(appsKey, "UninstallString"); err != nil || !strings.HasSuffix(text, `vps-setup.exe" uninstall`) || !w.isUnfinished() || !w.isHere() {
 				t.Errorf("nobody can see it: %s, %v", text, err)
@@ -148,6 +155,12 @@ func TestCutOff(t *testing.T) {
 				}
 				if again, _ := os.ReadFile(w.computerFile()); string(again) != string(record) {
 					t.Errorf("wrote down its own settings: %s", again)
+				}
+				if again, err := store.Find(nil); err != nil || again != key {
+					t.Errorf("another key: %+v, %v", again, err)
+				}
+				if p, _, err := w.savedPlan(); err != nil || p.HostKey != key.Public {
+					t.Errorf("the VPS would get another key: %s, %v", p.HostKey, err)
 				}
 				if raw, _ := os.ReadFile(w.planFile()); !strings.Contains(string(raw), `"server":"home"`) || !strings.Contains(string(raw), `"drive":"V"`) {
 					t.Errorf("the plan is lost: %s", raw)
@@ -193,7 +206,7 @@ func TestContinueWithoutTheMachine(t *testing.T) {
 		if wasReady {
 			write(t, w.key(plan{Name: usualName}, addressFile), "192.0.2.7")
 		}
-		code, err, shown := w.run("add", append([]exchange{{askedToGoOn, "1\n"}, {"give it its old name back", ""}}, newAnswers...)...)
+		code, err, shown := w.run("add", append([]exchange{{askedToGoOn, "1\n"}, {"Press Enter to begin again", "\n"}}, newAnswers...)...)
 		wantError(t, err, "download is damaged")
 		if code != exitFailed || exists(w.key(plan{Name: usualName}, windowsKey)) || !exists(w.planFile()) {
 			t.Errorf("ready %v: %d\n%s", wasReady, code, shown)
@@ -217,7 +230,7 @@ func TestContinueWithoutHyperV(t *testing.T) {
 	}
 	key := w.key(plan{Name: usualName}, windowsKey)
 	write(t, key, keyOf("this"))
-	code, err, shown := w.run("add", exchange{askedToGoOn, "1\n"}, exchange{"Press Enter to restart now", "\n"})
+	code, err, shown := w.run("add", exchange{askedToGoOn, "1\n"}, exchange{"Press Enter to turn it on", "\n"}, exchange{"Press Enter to restart now", "\n"})
 	if code != exitFailed || !errors.Is(err, errRestart) || !strings.Contains(shown, "Hyper-V is off") || strings.Contains(shown, "is gone") || strings.Contains(shown, "Password") {
 		t.Errorf("%d, %v\n%s", code, err, shown)
 	}

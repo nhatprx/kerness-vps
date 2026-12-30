@@ -35,11 +35,12 @@ type machine interface {
 	now() (n wire.Now, hasVPS bool) // what everybody may see of the VPS. hasVPS is false where only VPS Connect is
 	status() []terminal.Row         // what everybody can see
 	list(context.Context) ([]vps, error)
-	keys(vps) (hostkey.Store, error)    // makes sure that only administrators can use the folder
-	spareNote() string                  // the file that says that a spare key was saved. See hasSpare
-	installed(context.Context) string   // the version of the programs here that work, or "". Those of a person compare by themselves
-	add(context.Context, options) error // asks what it needs
-	resume(context.Context) error       // goes on with an installation, and asks nothing that was answered before
+	keys(vps) (hostkey.Store, error)  // makes sure that only administrators can use the folder
+	spareNote() string                // the file that says that a spare key was saved. See hasSpare
+	installed(context.Context) string // the version of the programs here that work, or "". Those of a person compare by themselves
+	// add asks what it needs. It tells atStop how to take back what it makes before the installation begins.
+	add(ctx context.Context, o options, atStop func(putBack func())) error
+	resume(ctx context.Context, atStop func(putBack func())) error // goes on with an installation, and asks nothing that was answered before
 	start(context.Context, vps) error
 	stop(context.Context, vps) error
 	autostart(context.Context, vps) (isOn bool, err error) // whether it starts with the computer

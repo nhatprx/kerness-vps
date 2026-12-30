@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -60,39 +61,41 @@ func pipeOf(p plan) string { return `\\.\pipe\vps-setup-` + p.Name }
 
 const (
 	stepDownload = "Download Ubuntu"
-	stepCreate   = "Create the VPS"
-	stepInside   = "Install the software in the VPS"
-	stepWindows  = "Set up this PC"
+	stepCreate   = "Create the virtual machine"
+	stepInside   = "Install the software"
+	stepWindows  = "Set up Windows"
+	stepCommand  = "Add the command vps"
+	stepConnect  = "Connect this computer"
 )
 
 // install makes the virtual machine. finish does the rest.
-func (in installer) install(ctx context.Context, p plan, f facts, d drive) error {
+func (in installer) install(ctx context.Context, p plan, f facts, d drive) (*ready, error) {
 	// There is no virtual machine with this name, so what is there comes from a try that failed.
 	folder := filepath.Join(in.homeOn(d), p.Name)
 	if err := errors.Join(in.prepareHome(p), in.pc.ownDir(in.homeOn(d))); err != nil { // or it could delete something behind a link
-		return err
+		return nil, err
 	}
 	if err := setup.ClearFailedTry(p.Name, in.folder(p), folder, in.key(p, "")); err != nil {
-		return err
+		return nil, err
 	}
 	if err := in.settle(p, d); err != nil {
-		return err
+		return nil, err
 	}
 	// S-1-5-83-0 stands for the virtual machines themselves.
 	if err := errors.Join(in.pc.privateDir(folder, "(A;OICI;GRGWGX;;;S-1-5-83-0)"), os.Mkdir(in.key(p, ""), 0o700)); err != nil {
-		return err
+		return nil, err
 	}
-	steps := in.screen.Steps(stepDownload, stepCreate, stepInside, stepWindows)
+	steps := in.screen.Work(installPage(p.Server.Name), stepDownload, stepCreate, stepInside, stepWindows, stepCommand, stepConnect)
 	defer steps.End()
 	image := filepath.Join(in.dir, "ubuntu.img")
 	if err := steps.Run(stepDownload, func(step *terminal.Step) error { return setup.Download(ctx, image, step.Transfer) }); err != nil {
-		return err
+		return nil, err
 	}
 	if err := steps.Run(stepCreate, func(step *terminal.Step) error { return in.create(ctx, p, f, d, image, step) }); err != nil {
-		return err
+		return nil, err
 	}
 	if err := removeFile(in.planFile()); err != nil { // from here on, the keys say what is still to do
-		return err
+		return nil, err
 	}
 	return in.finish(ctx, p, steps)
 }
@@ -165,7 +168,7 @@ func (in installer) machine(p plan, f facts, d drive, disk string) request {
 func (in installer) cd(p plan) string { return filepath.Join(in.folder(p), "setup.iso") }
 
 // finish may run again after it failed, and then goes on where it stopped.
-func (in installer) finish(ctx context.Context, p plan, steps *terminal.Steps) error {
+func (in installer) finish(ctx context.Context, p plan, steps *terminal.Steps) (*ready, error) {
 	var address netip.Addr
 	err := steps.Run(stepInside, func(step *terminal.Step) (err error) {
 		step.Detail("Starting. All of this takes 5 to 15 minutes")
@@ -182,15 +185,15 @@ func (in installer) finish(ctx context.Context, p plan, steps *terminal.Steps) e
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	windowsClient, err := in.client(p, windowsKey, address)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	agentClient, err := in.client(p, agentKey, address)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	err = steps.Run(stepWindows, func(step *terminal.Step) error {
 		if err := in.do(ctx, request{Action: "awake"}, nil); err != nil {
@@ -205,22 +208,22 @@ func (in installer) finish(ctx context.Context, p plan, steps *terminal.Steps) e
 				step.Warn("The dashboard cannot update the programs on this PC. To do it here, use the command update: " + e.Error())
 			}
 		}
-		in.lastSteps(ctx, step.Warn)
-		// One failing is no reason to leave out the other.
-		return errors.Join(err, openConnect(ctx, windowsClient.String(), step))
+		return err
 	})
+	// One failing is no reason to leave out the others.
+	_ = steps.Run(stepCommand, func(step *terminal.Step) error { noteSetupSpare(in); in.lastSteps(ctx, step.Warn); return nil })
+	err = errors.Join(err, steps.Run(stepConnect, func(step *terminal.Step) error { return openConnect(ctx, windowsClient.String(), step) }))
 	if err != nil {
-		return fmt.Errorf("%w\n\nThe VPS itself is ready, and its keys are safe. Open this setup again to go on", err)
+		return nil, fmt.Errorf("%w\n\nThe VPS itself is ready, and its keys are safe. Open this setup again to go on", err)
 	}
 	steps.End()
-	in.screen.Success("Your VPS is ready",
-		terminal.Row{Name: "Dashboard", Text: "http://" + tunnel.LocalHost},
-		terminal.Row{Name: "Mac or phone", Text: "On the page Devices, press Add device."},
-		terminal.Row{Name: "From outside", Text: fmt.Sprintf("In your router, reserve %s for the VPS and forward UDP port %d to it.", address, tunnel.Port)},
-		terminal.Row{Name: "With Windows", Text: "It stays off until you run: " + in.typed() + " start"},
-		terminal.Row{Name: "To remove it", Text: "In Windows, open Settings, Apps, VPS Control. Or run: " + in.typed() + " uninstall"})
 	// The key of Windows goes first: without it, nothing is unfinished any more, also when the power goes right now.
-	return errors.Join(removeFile(in.key(p, windowsKey)), os.RemoveAll(in.key(p, "")), in.markFinished())
+	if err := errors.Join(removeFile(in.key(p, windowsKey)), os.RemoveAll(in.key(p, "")), in.markFinished()); err != nil {
+		return nil, err
+	}
+	rows := append([]terminal.Row{{Name: "Dashboard", Text: "http://" + tunnel.LocalHost}}, useIt(in.typed())...)
+	return &ready{name: cmp.Or(p.Server.Name, p.Name), hasDashboard: true, rows: append(rows,
+		terminal.Row{Name: "From outside", Text: fmt.Sprintf("In your router, reserve %s for the VPS and forward UDP port %d to it.", address, tunnel.Port)})}, nil
 }
 
 // address waits until the VPS is ready. If an earlier try got that far, the router may have given the VPS another address

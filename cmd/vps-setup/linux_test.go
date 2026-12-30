@@ -27,6 +27,7 @@ import (
 
 	"vps-control/internal/agent"
 	orders "vps-control/internal/host"
+	"vps-control/internal/hostkey"
 	vm "vps-control/internal/machine"
 	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
@@ -80,6 +81,7 @@ exit 10
 func newPretend(t *testing.T, exchanges ...exchange) (p *pretend, shown func() string) {
 	t.Helper()
 	setup.RootCost = bcrypt.MinCost
+	spareDrive(t, t.TempDir())
 	root, err := os.MkdirTemp("", "") // the path of a socket cannot be long, and that of t.TempDir can
 	if err != nil {
 		t.Fatal(err)
@@ -381,8 +383,8 @@ func (p *pretend) do(want int, args ...string) error {
 	return err
 }
 
-// answers are for the name, the password of the dashboard twice, the one of root, and the last question.
-const answers = "server\nlong password\nlong password\n\n\n"
+// answers are for the name, the password twice, the drive for the spare key, and the last question.
+const answers = "server\nlong password\nlong password\n2\n\n"
 
 // isKnown is the VPS after its first connection. The key is there since the last steps of the installation.
 func (p *pretend) isKnown() {
@@ -463,6 +465,9 @@ func TestLinuxInstallAndRemove(t *testing.T) {
 	if to, err := os.Readlink(p.command); err != nil || to != p.program("vps-setup") || p.typed() != "vps" || !strings.Contains(shown(), "until you run: vps start") {
 		t.Errorf("the command vps: %s, %v", to, err)
 	}
+	if !hasSpare(p.host) {
+		t.Error("the first screen would advise to save a spare key")
+	}
 	if p.startsAtBoot() {
 		t.Error("nobody has asked that it starts with the computer")
 	}
@@ -536,10 +541,17 @@ func testCutOff(t *testing.T, how string, isResumed bool) {
 		}
 		p.turnOff()
 		p.cutAt = 0
+		key, err := (hostkey.Store{Folder: p.data, Agent: p.data}).Find(nil)
+		if err != nil {
+			t.Fatalf("%d: %v", at, err)
+		}
 		p.change("etc/group", func(s string) string { return s + others }) // somebody makes it before the next try
 		if isResumed {
 			if err := p.do(exitDone, "resume"); err != nil {
 				t.Fatalf("%d: %v\n%s", at, err, shown())
+			}
+			if again, err := (hostkey.Store{Folder: p.data, Agent: p.data}).Find(nil); err != nil || again != key {
+				t.Errorf("%d: another key, %v", at, err)
 			}
 			if p.isUnfinished() {
 				t.Errorf("%d: it is still not done", at)
@@ -821,7 +833,7 @@ func TestLinuxChecks(t *testing.T) {
 		p, _ := newPretend(t)
 		tc.how(p)
 		if name == "no room" {
-			if f, _ := p.look(t.Context(), tunnel.Port); f.memoryGB >= leastMemory && f.freeGB >= leastDisk {
+			if f, _ := p.look(t.Context(), tunnel.Port, func(_ string, part func() (string, error)) error { _, err := part(); return err }); f.memoryGB >= leastMemory && f.freeGB >= leastDisk {
 				continue
 			}
 		}

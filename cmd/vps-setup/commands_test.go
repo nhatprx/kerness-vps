@@ -143,7 +143,10 @@ func (c *computerOf) isHere() bool                        { return !c.isNew }
 func (c *computerOf) now() (wire.Now, bool)               { return c.seen, len(c.vpss) > 0 || c.seen.Name != "" }
 func (c *computerOf) isUnfinished() bool                  { return c.isHalf }
 func (c *computerOf) list(context.Context) ([]vps, error) { return c.vpss, c.listErr }
-func (c *computerOf) resume(context.Context) error        { c.did = append(c.did, "resume"); return nil }
+func (c *computerOf) resume(context.Context, func(func())) error {
+	c.did = append(c.did, "resume")
+	return nil
+}
 func (c *computerOf) installPrograms(context.Context) error {
 	c.did = append(c.did, "programs")
 	return nil
@@ -152,7 +155,10 @@ func (c *computerOf) runService(_ context.Context, now bool) error {
 	c.did = append(c.did, fmt.Sprintf("service %v", now))
 	return nil
 }
-func (c *computerOf) add(context.Context, options) error { c.did = append(c.did, "add"); return nil }
+func (c *computerOf) add(context.Context, options, func(func())) error {
+	c.did = append(c.did, "add")
+	return nil
+}
 func (c *computerOf) update(context.Context) error {
 	c.updates.isItself = true
 	return errors.New("no network")

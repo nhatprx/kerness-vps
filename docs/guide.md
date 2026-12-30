@@ -51,6 +51,8 @@ Installing the software takes 5 to 15 minutes. Then press Enter, and the dashboa
 
 ## Commands
 
+![The home screen of the command vps: the VPS runs, and below it is a list of actions](images/terminal.png)
+
 After the installation, open a new terminal and write each one after `vps`, for example `vps status`.
 
 `vps` alone opens a home screen: it shows the VPS and a list of actions. Choose with the arrow keys and Enter, and close it with Q. Every action there is one of these commands.
@@ -214,3 +216,7 @@ There are automatic tests, but nobody has tried these things for real. Look here
 - **Copies** to Cloudflare R2 or Backblaze B2. They were tested with a small S3 server.
 - **Agent Pool** with real accounts of Claude and Codex on a VPS.
 - **Phones,** and access from outside through a real router.
+
+## Names and pictures
+
+VPS Control is not made or endorsed by Jason A. Donenfeld, who owns the trademark WireGuard, nor by Anthropic, OpenAI, Cloudflare or the others named here. The pictures show made-up data. To change the [picture of the architecture](images/architecture.svg), open [architecture.excalidraw](architecture.excalidraw) at [excalidraw.com](https://excalidraw.com). It contains parts of the font [Excalifont](https://plus.excalidraw.com/excalifont), (c) 2024 Excalidraw, under the [OFL 1.1](https://openfontlicense.org). Programs and libraries of others keep their own licences, see [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).

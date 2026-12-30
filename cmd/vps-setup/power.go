@@ -304,7 +304,7 @@ func (a *app) restart(ctx context.Context, o options) (int, error) {
 
 // errTooOldForPassword names the way that every version has.
 var errTooOldForPassword = errors.New("This VPS is still of version 1.0.0, and does not take a new password from here. If you can still sign in, press Update in its dashboard. " +
-	"Otherwise its screen is the way: see \"Forgot the password of the dashboard?\" in the README of VPS Control")
+	"Otherwise its screen is the way: see \"Forgot the password of the dashboard?\" in the guide of VPS Control")
 
 func (a *app) resetPassword(ctx context.Context, o options) (int, error) {
 	v, err := a.choose(ctx, o.name, wish{title: "Which VPS needs a new password?", fits: func(vps) bool { return true }})

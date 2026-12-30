@@ -42,6 +42,8 @@ If Cloudflare ends the connection, websites keep working. New domains and *Auto-
 
 ## Projects
 
+![The page Projects, with made-up data](images/projects.png)
+
 - CPU, memory and disk can change while a project runs. The disk cannot get smaller than what is in use.
 - A project reaches the internet, but not other projects, the VPS or your home network.
 - Deleting a project deletes its data and its snapshots. Copies outside the VPS stay.

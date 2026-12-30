@@ -83,7 +83,7 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) (any, error) {
 }
 
 // sessionCookie is not marked Secure: the browser sees plain HTTP, and WireGuard does the encryption. Programs at other
-// ports of localhost get it too, but it is worth nothing without the key. See Security in README.md about a phone without
+// ports of localhost get it too, but it is worth nothing without the key. See Security in docs/guide.md about a phone without
 // WireGuard.
 func sessionCookie(value string, maxAge int) *http.Cookie {
 	return &http.Cookie{Name: cookieName, Value: value, Path: "/", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteStrictMode}

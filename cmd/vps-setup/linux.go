@@ -56,7 +56,7 @@ func newMachine(screen *terminal.Screen) machine {
 	return host{
 		guest:  newGuest(cache, filepath.Join(config, "systemd", "user", "vps-connect.service")),
 		places: placesIn("/"), system: linux{run: runProgram}, screen: screen, payload: payload,
-		supervisor: vm.Open, download: setup.Download, isRoot: isRoot, isSmall: os.Getenv(smallTest) == "1",
+		supervisor: vm.Open, download: setup.Download, isRoot: isRoot, isSmall: os.Getenv(smallTest) == "1", sparePlaces: sparePlaces,
 	}
 }
 

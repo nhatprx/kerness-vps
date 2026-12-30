@@ -20,8 +20,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"vps-control/internal/agent"
-	"vps-control/internal/config"
-	"vps-control/internal/release"
+	"vps-control/internal/hostkey"
 	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
@@ -142,90 +141,159 @@ func (in installer) prepareHome(p plan) error {
 	return nil
 }
 
-func (in installer) add(ctx context.Context, o options) error {
+func (in installer) add(ctx context.Context, o options, atStop func(putBack func())) error {
 	if o.port != 0 {
 		return errors.New("--port is for Linux and macOS. On Windows the VPS has an address of its own in your network")
 	}
-	return in.run(ctx, false)
+	return in.run(ctx, false, atStop)
 }
 
-func (in installer) resume(ctx context.Context) error { return in.run(ctx, true) }
+func (in installer) resume(ctx context.Context, atStop func(putBack func())) error {
+	return in.run(ctx, true, atStop)
+}
 
-func (in installer) run(ctx context.Context, resume bool) error {
+var setupParts = []string{"Computer", "Drive", "Name", "Password", "Spare key", "Ready", "Install"}
+
+func (in installer) run(ctx context.Context, resume bool, atStop func(putBack func())) error {
 	if exists(in.dir) { // nobody shall answer all questions before he hears that the folder is not ours
 		if err := in.prepare(); err != nil {
 			return err
 		}
 	}
-	screen := in.screen
-	screen.Card(product, release.Version, terminal.Row{Text: "Your own server, on this PC."})
+	spare := in.newSpareKey()
+	atStop(func() { spare.cancel() })
+	open := func() error { return in.open("http://" + tunnel.LocalHost) }
+	return spare.end(in.screen, inSetup(in.screen, setupParts, open, func(at func(int)) (*ready, error) { return in.setUp(ctx, at, spare, resume) }))
+}
+
+func (in installer) setUp(ctx context.Context, at func(int), spare *spareKey, resume bool) (*ready, error) {
+	const install = 6
 	p, hasPlan := plan{Name: usualName}, false
 	if resume {
 		var err error
 		if p, hasPlan, err = in.savedPlan(); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	facts, drives, isMade, err := in.look(ctx, p)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if isMade && hasPlan && exists(in.key(p, "")) && !exists(in.key(p, addressFile)) {
 		// It was cut off while the machine was made, so nobody has ever used it. See also setup.ClearFailedTry.
 		if err := in.do(ctx, request{Action: "remove", Name: p.Name, Folders: in.homes()}, nil); err != nil {
-			return fmt.Errorf("Could not take away what the last try has left: %w", err)
+			return nil, fmt.Errorf("Could not take away what the last try has left: %w", err)
 		}
 		if facts, drives, isMade, err = in.look(ctx, p); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if isMade {
 		_ = os.Remove(in.planFile())
+		at(install)
 		return in.goOn(ctx, p)
 	}
 	if resume && !hasPlan && exists(in.key(p, windowsKey)) && !facts.HyperV { // so nobody knows whether the machine is there
-		screen.Say("Hyper-V is off", "Without it, the VPS cannot run. Setup turns it on again. After the restart it goes on where it stopped.")
-		return in.enableHyperV(ctx)
+		err := in.screen.Confirm(terminal.Page{Title: "Hyper-V is off", Text: "Without it, the VPS cannot run. Setup turns it on again. After the restart it goes on where it stopped."}, "turn it on")
+		if err != nil {
+			return nil, err
+		}
+		at(install)
+		return nil, in.enableHyperV(ctx)
 	}
 	if resume && !hasPlan && exists(in.key(p, windowsKey)) { // the machine was deleted by hand, or a removal was cut off
-		screen.Say("The virtual machine of the last try is gone", "So the installation begins again. If you gave the machine another name in Hyper-V Manager, close this window and give it its old name back.")
+		err := in.screen.Confirm(terminal.Page{Title: "The virtual machine of the last try is gone", Text: "So the installation begins again. If you gave the machine another name in Hyper-V Manager, press Esc and give it its old name back."}, "begin again")
+		if err != nil {
+			return nil, err
+		}
 	} else if resume && !hasPlan { // somebody has removed it, and the task was still there
-		return cmp.Or(errors.Join(in.forget(ctx), in.markFinished()), errors.New("There is no installation to go on with. The command add makes a VPS"))
+		return nil, cmp.Or(errors.Join(in.forget(ctx), in.markFinished()), errors.New("There is no installation to go on with. The command add makes a VPS"))
 	}
 	if err := facts.fits(); err != nil {
-		return err
+		return nil, err
 	}
-	if p.Server.Name == "" {
-		if p.Server.Name, err = in.askName(); err != nil {
-			return err
-		}
-	}
-	drive, err := in.chooseDrive(drives, p)
+	drives, err = fitting(drives)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	p.Drive = drive.Letter
-	if p.RootHash == "" {
-		passwords, err := in.askPasswords(&p)
-		if err != nil {
+	chosen := max(0, slices.IndexFunc(drives, func(d drive) bool { return d.Letter == p.Drive }))
+	isComplete := drives[chosen].Letter == p.Drive && p.Server.Name != "" && p.RootHash != "" && spare.has(p.HostKey)
+	err = askAll(func(i int) { at(i + 1) }, []question{
+		{isAnswered: len(drives) == 1 || drives[chosen].Letter == p.Drive, ask: func(canGoBack bool) (err error) {
+			i, err := askDrive(spare.window, drives, chosen, canGoBack)
+			if err == nil {
+				chosen = i
+			}
 			return err
-		}
-		screen.Card("Ready", "", terminal.Row{Name: "Name", Text: p.Server.Name}, terminal.Row{Name: "Drive", Text: drive.Letter + ":  " + drive.String()},
-			terminal.Row{Name: "Passwords", Text: passwords})
-		screen.Wait("Press Enter to install, or close this window to stop.")
+		}},
+		{isAnswered: p.Server.Name != "", ask: func(canGoBack bool) error { return askName(spare.window, &p.Server, canGoBack) }},
+		{isAnswered: p.RootHash != "", ask: func(canGoBack bool) error { return askPasswords(spare.window, &p.Server, canGoBack) }},
+		{isAnswered: spare.has(p.HostKey), ask: func(canGoBack bool) error {
+			err := spare.ask(p.Server.Name, canGoBack)
+			p.HostKey = spare.public
+			return err
+		}},
+		{isAnswered: isComplete, ask: func(canGoBack bool) error {
+			return spare.window.Confirm(readyToInstall(canGoBack), "install", in.summary(p, facts, drives[chosen], spare.saved)...)
+		}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	p.Drive = drives[chosen].Letter
+	at(install)
+	if !spare.has(p.HostKey) {
+		return nil, errKeyIsGone
 	}
 	done, err := in.takeOver()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer done()
 	if err := in.begin(ctx, p, facts); err != nil {
-		return err
+		return nil, err
 	}
+	spare.keep()
 	if !facts.HyperV {
-		return in.enableHyperV(ctx)
+		return nil, in.enableHyperV(ctx)
 	}
-	return in.install(ctx, p, facts, drive)
+	return in.install(ctx, p, facts, drives[chosen])
+}
+
+func (in installer) summary(p plan, f facts, d drive, spare string) []terminal.Row {
+	r := in.machine(p, f, d, "")
+	rows := []terminal.Row{
+		{Name: "Name", Text: p.Server.Name},
+		{Name: "Drive", Text: fmt.Sprintf("%s:  up to %d GB, %d vCPU, %d to %d GB of memory", d.Letter, r.DiskGB, r.CPU, r.MinGB, r.MaxGB)},
+		{Name: "Dashboard", Text: "http://" + tunnel.LocalHost},
+	}
+	if spare != "" {
+		rows = append(rows, terminal.Row{Name: "Spare key", Text: spare})
+	}
+	rows = append(rows, terminal.Row{Name: "With the computer", Text: "stays off until you type " + commandName + " start"})
+	if !f.HyperV {
+		rows = append(rows, terminal.Row{Name: "Also", Text: "Windows has to restart once, to turn on Hyper-V"})
+	}
+	return rows
+}
+
+func (in installer) newSpareKey() *spareKey {
+	wasThere := exists(in.dir)
+	return &spareKey{
+		window: windowOf(in.screen), plugIn: "plug it in, then press Enter here", example: `E:\Backup`,
+		open: func() (hostkey.Store, error) { return in.keys(vps{}) }, places: in.pc.sparePlaces, notPlace: notOnThisPC,
+		isBegun: func(public string) bool {
+			p, _, _ := in.savedPlan()
+			return p.HostKey == public || exists(in.key(p, "")) || exists(filepath.Join(in.agentDir(), agentKey))
+		},
+		tidy: func() error {
+			if wasThere {
+				return nil
+			}
+			in.letGo() // or nobody can delete the folder
+			return cmp.Or(in.removeHome(in.dir), in.pc.machine.forgetFolders(func(_, folder string) bool { return in.isGone(folder) }))
+		},
+	}
 }
 
 // begin comes before the first change of Windows. Whatever stops the installation after this, it can go on, and Windows
@@ -291,74 +359,48 @@ func replaceFile(path string, content []byte) error {
 	return os.Rename(path+newFile, path)
 }
 
-const usualServer = "vps"
-
-func (in installer) askName() (string, error) {
-	in.screen.Say("Name your server", "It is shown in the dashboard. Small letters, digits and hyphens. Press Enter for "+usualServer+".")
-	for {
-		name, err := in.screen.Ask("Name")
-		if err != nil {
-			return "", err
-		}
-		if name == "" {
-			return usualServer, nil
-		}
-		if err := setup.CheckName(name); err == nil {
-			return name, nil
-		} else {
-			in.screen.Warn(err.Error())
-		}
-	}
-}
-
-// askPasswords also returns what to say about them.
-func (in installer) askPasswords(p *plan) (summary string, err error) {
-	in.screen.Say("Password of the dashboard", "For signing in with your browser. Write it down: nobody can show it to you again.")
-	dashboard, err := in.screen.NewPassword(config.MinPasswordLength, setup.MaxRootPassword, "")
-	if err != nil {
-		return "", err
-	}
-	in.screen.Say("Password of root", "For signing in at the window of the VPS in Hyper-V Manager, if the dashboard ever fails. It does not work over the network.")
-	root, err := in.screen.NewPassword(config.MinPasswordLength, setup.MaxRootPassword, "Press Enter to use the same one.")
-	if err != nil {
-		return "", err
-	}
-	summary = "one for the dashboard, one for root"
-	if root == "" {
-		root, summary = dashboard, "the same one for the dashboard and for root"
-	}
-	p.PasswordHash = config.HashPassword(dashboard)
-	p.RootHash, err = setup.HashRoot(root)
-	return summary, err
-}
-
 // look finds out what this PC is, and whether it has this VPS already.
 func (in installer) look(ctx context.Context, p plan) (f facts, drives []drive, exists bool, err error) {
-	const checking = "Check this PC"
-	steps := in.screen.Steps(checking)
+	const system, power, hyperV, cable, disks = "Windows", "Processor and memory", "Hyper-V", "Network cable", "Drives"
+	steps := in.screen.Work(terminal.Page{Title: "Is this computer ready?", Text: "Nothing is changed yet."}, system, power, hyperV, cable, disks)
 	defer steps.End()
-	err = steps.Run(checking, func(step *terminal.Step) (err error) {
-		if f, err = in.check(ctx); err != nil {
+	err = steps.Run(system, func(step *terminal.Step) (err error) {
+		f, err = in.check(ctx)
+		step.Result("fits")
+		return err
+	})
+	if err != nil {
+		return f, nil, false, err
+	}
+	say := func(name, text string) {
+		_ = steps.Run(name, func(step *terminal.Step) error { step.Result(text); return nil })
+	}
+	say(power, fmt.Sprintf("%d threads, %d GB", f.Threads, f.memoryGB()))
+	err = steps.Run(hyperV, func(step *terminal.Step) (err error) {
+		if !f.HyperV {
+			step.Result("is off now")
+			return nil
+		}
+		step.Detail("waiting for it")
+		// From here on the task has done its work, whatever happens next.
+		if err := errors.Join(in.do(ctx, request{Action: "ready"}, nil), in.forget(ctx)); err != nil {
 			return err
 		}
-		step.Result(fmt.Sprintf("%d threads, %d GB memory", f.Threads, f.memoryGB()))
-		if f.HyperV {
-			step.Detail("Waiting for Hyper-V")
-			// From here on the task has done its work, whatever happens next.
-			if err := errors.Join(in.do(ctx, request{Action: "ready"}, nil), in.forget(ctx)); err != nil {
-				return err
-			}
-			if exists, err = in.exists(ctx, p.Name); err != nil || exists {
-				return err
-			}
-			if err := in.do(ctx, request{Action: "shared"}, &f.IsShared); err != nil {
-				return err
-			}
+		step.Result("is on")
+		if exists, err = in.exists(ctx, p.Name); err != nil || exists {
+			return err
 		}
-		step.Detail("Looking at the drives")
-		return in.do(ctx, request{Action: "drives"}, &drives)
+		return in.do(ctx, request{Action: "shared"}, &f.IsShared)
 	})
-	return f, drives, exists, err
+	if err != nil || exists {
+		return f, nil, exists, err
+	}
+	say(cable, map[bool]string{true: "connected", false: "not connected"}[f.Cables > 0])
+	return f, drives, false, steps.Run(disks, func(step *terminal.Step) error {
+		err := in.do(ctx, request{Action: "drives"}, &drives)
+		step.Result(fmt.Sprintf("%d found", len(drives)))
+		return err
+	})
 }
 
 // unfinished is a value next to our entry in the list of apps, because everybody can read it there.
@@ -384,22 +426,22 @@ func (in installer) markUnfinished() error {
 func (in installer) markFinished() error { return in.pc.machine.deleteValue(appsKey, unfinished) }
 
 // goOn is for a computer that has the VPS already.
-func (in installer) goOn(ctx context.Context, p plan) error {
+func (in installer) goOn(ctx context.Context, p plan) (*ready, error) {
 	if !exists(in.key(p, windowsKey)) {
-		return cmp.Or(in.markFinished(), errors.New("This PC has a VPS already, and cannot have several yet. To bring its programs up to date, use the command update"))
+		return nil, cmp.Or(in.markFinished(), errors.New("This PC has a VPS already, and cannot have several yet. To bring its programs up to date, use the command update"))
 	}
 	if err := in.prepareHome(p); err != nil {
-		return err
+		return nil, err
 	}
 	done, err := in.takeOver()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer done()
 	if err := in.do(ctx, request{Action: "start", Name: p.Name}, nil); err != nil {
-		return err
+		return nil, err
 	}
-	steps := in.screen.Steps(stepInside, stepWindows)
+	steps := in.screen.Work(installing(p.Name), stepInside, stepWindows, stepCommand, stepConnect)
 	defer steps.End()
 	return in.finish(ctx, p, steps)
 }
@@ -546,10 +588,10 @@ func (f facts) fits() error {
 
 func (in installer) enableHyperV(ctx context.Context) error {
 	const enabling = "Turn on Hyper-V"
-	steps := in.screen.Steps(enabling)
+	steps := in.screen.Work(terminal.Page{Title: "Preparing Windows", Text: "Hyper-V is a part of Windows. It runs the VPS."}, enabling)
 	defer steps.End()
 	err := steps.Run(enabling, func(step *terminal.Step) error {
-		step.Detail("This is a part of Windows. It takes a few minutes")
+		step.Detail("it takes a few minutes")
 		// A copy, since the downloaded file may be gone after the restart, and other programs could change it there.
 		program, err := in.placeSetup()
 		if err != nil {
@@ -564,8 +606,14 @@ func (in installer) enableHyperV(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	in.screen.Say("Windows has to restart once", "Save your work first. After you sign in again, this setup goes on by itself. If it does not, type this into a terminal:\n  "+inTerminal)
-	in.screen.Wait("Press Enter to restart now.")
+	err = in.screen.Confirm(terminal.Page{Title: "Windows has to restart once", Careful: true,
+		Text: "Save your work first. After you sign in again, this setup goes on by itself. If it does not, type this into a terminal:\n  " + inTerminal}, "restart now")
+	if errors.Is(err, terminal.ErrBack) {
+		return errors.New("Windows has not restarted yet. Restart it when you are ready. After you sign in again, this setup goes on by itself")
+	}
+	if err != nil {
+		return err
+	}
 	if err := in.pc.restart(); err != nil {
 		return err
 	}

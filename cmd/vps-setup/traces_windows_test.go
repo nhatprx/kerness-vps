@@ -183,6 +183,7 @@ func installerIn(t *testing.T, dir string) installer {
 
 		ownFile:      func(name string) ([]byte, error) { return []byte(name), nil },
 		tellPrograms: func() {},
+		sparePlaces:  spareDrive(t.TempDir()),
 	}
 	p.isPresent = func(letter string) bool { return exists(p.root(letter)) }
 	p.people = func() ([]person, error) { return peopleIn(p.machine) }

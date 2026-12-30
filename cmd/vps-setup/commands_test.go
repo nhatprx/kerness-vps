@@ -161,8 +161,11 @@ func (guestless) elsewhere() []terminal.Row {
 func (c *computerOf) isHere() bool                        { return !c.isNew }
 func (c *computerOf) isUnfinished() bool                  { return c.isHalf }
 func (c *computerOf) list(context.Context) ([]vps, error) { return c.vpss, c.listErr }
-func (c *computerOf) resume(context.Context) error        { c.did = append(c.did, "resume"); return nil }
-func (c *computerOf) installed(context.Context) string    { return c.version }
+func (c *computerOf) resume(context.Context, func(func())) error {
+	c.did = append(c.did, "resume")
+	return nil
+}
+func (c *computerOf) installed(context.Context) string { return c.version }
 func (c *computerOf) installPrograms(context.Context) error {
 	c.did = append(c.did, "programs")
 	return nil
@@ -171,8 +174,11 @@ func (c *computerOf) runService(_ context.Context, now bool) error {
 	c.did = append(c.did, fmt.Sprintf("service %v", now))
 	return nil
 }
-func (c *computerOf) add(context.Context, options) error { c.did = append(c.did, "add"); return nil }
-func (c *computerOf) update(context.Context) error       { return errors.New("no network") }
+func (c *computerOf) add(context.Context, options, func(func())) error {
+	c.did = append(c.did, "add")
+	return nil
+}
+func (c *computerOf) update(context.Context) error { return errors.New("no network") }
 func (c *computerOf) start(_ context.Context, v vps) error {
 	c.did = append(c.did, "start "+v.ID)
 	return nil

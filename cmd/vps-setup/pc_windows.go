@@ -59,6 +59,7 @@ type pc struct {
 
 	ownFile      func(name string) ([]byte, error) // one of those that deploy/build.sh puts into this program
 	tellPrograms func()                            // that the PATH is another one
+	sparePlaces  func() []place
 }
 
 // hive is a part of the registry.
@@ -172,7 +173,7 @@ func newPC() (pc, error) {
 		return people, err
 	}
 	p.runOwn, p.hasOwn = p.runUnpacked, isUnpackable
-	p.ownFile, p.tellPrograms = ownFile, tellPrograms
+	p.ownFile, p.tellPrograms, p.sparePlaces = ownFile, tellPrograms, sparePlaces
 	p.profileGoes = func() (bool, error) { return elevate.GoesAtRestart(agentService) }
 	p.agentProgram = func(folder string) (string, error) { return unpack("vps-agent.exe", folder) }
 	p.restartAgent, p.registerUpdater, p.removeUpdater = restartAgent, registerUpdater, removeUpdater

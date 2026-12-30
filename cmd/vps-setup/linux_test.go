@@ -26,6 +26,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"vps-control/internal/agent"
+	"vps-control/internal/hostkey"
 	vm "vps-control/internal/machine"
 	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
@@ -101,7 +102,7 @@ func newPretend(t *testing.T, exchanges ...exchange) (p *pretend, shown func() s
 	t.Setenv("SUDO_UID", "")
 	p.host = host{
 		guest:  guest{config: filepath.Join(home, ".config", product), cache: filepath.Join(home, ".cache/vps-controller"), unit: filepath.Join(home, ".config/systemd/user/vps-connect.service"), self: filepath.Join(root, "download")},
-		places: placesIn(root), screen: s, isRoot: true, isSmall: true,
+		places: placesIn(root), screen: s, isRoot: true, isSmall: true, sparePlaces: spareDrive(t.TempDir()),
 		payload: fstest.MapFS{
 			"payload/vps-control": {Data: []byte("control")}, "payload/vps-sites": {Data: []byte("sites")}, "payload/install.sh": {Data: []byte("sh")}, "payload/vps-control.service": {Data: []byte("unit")},
 			"payload/vps-agent": {Data: []byte("agent")}, "payload/vps-connect": {Data: []byte(fakeConnect)}, "payload/agent-pool.tar": {Data: []byte("tar")},
@@ -380,8 +381,8 @@ func (p *pretend) do(want int, args ...string) error {
 	return err
 }
 
-// answers are for the name, the password of the dashboard twice, the one of root, and the last question.
-const answers = "server\nlong password\nlong password\n\n\n"
+// answers are for the name, the password twice, the drive for the spare key, and the last question.
+const answers = "server\nlong password\nlong password\n2\n\n"
 
 func TestLinuxInstallAndRemove(t *testing.T) {
 	p, shown := newPretend(t, exchange{"", answers})
@@ -521,10 +522,17 @@ func testCutOff(t *testing.T, how string, isResumed bool) {
 		}
 		p.turnOff()
 		p.cutAt = 0
+		key, err := (hostkey.Store{Folder: p.data, Agent: p.data}).Find(nil)
+		if err != nil {
+			t.Fatalf("%d: %v", at, err)
+		}
 		p.change("etc/group", func(s string) string { return s + others }) // somebody makes it before the next try
 		if isResumed {
 			if err := p.do(exitDone, "resume"); err != nil {
 				t.Fatalf("%d: %v\n%s", at, err, shown())
+			}
+			if again, err := (hostkey.Store{Folder: p.data, Agent: p.data}).Find(nil); err != nil || again != key {
+				t.Errorf("%d: another key, %v", at, err)
 			}
 			if p.isUnfinished() {
 				t.Errorf("%d: it is still not done", at)
@@ -805,7 +813,7 @@ func TestLinuxChecks(t *testing.T) {
 		p, _ := newPretend(t)
 		tc.how(p)
 		if name == "no room" {
-			if f, _ := p.look(t.Context(), tunnel.Port); f.memoryGB >= leastMemory && f.freeGB >= leastDisk {
+			if f, _ := p.look(t.Context(), tunnel.Port, func(_ string, part func() (string, error)) error { _, err := part(); return err }); f.memoryGB >= leastMemory && f.freeGB >= leastDisk {
 				continue
 			}
 		}

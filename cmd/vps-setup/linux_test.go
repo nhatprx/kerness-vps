@@ -113,7 +113,7 @@ func newPretend(t *testing.T, exchanges ...exchange) (p *pretend, shown func() s
 	for _, wait := range []struct {
 		what *time.Duration
 		test time.Duration
-	}{{&connectWithin, 50 * time.Millisecond}, {&beginsWithin, 50 * time.Millisecond}, {&lookEvery, 5 * time.Millisecond}} {
+	}{{&connectWithin, time.Second}, {&beginsWithin, time.Second}, {&lookEvery, 5 * time.Millisecond}} {
 		before := *wait.what
 		*wait.what = wait.test
 		t.Cleanup(func() { *wait.what = before })

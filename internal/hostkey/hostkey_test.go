@@ -119,7 +119,7 @@ func TestSpare(t *testing.T) {
 	onlyMe(t, filepath.Join(place, SpareName))
 	check(t, os.Remove(s.own(keyFile)))
 
-	if _, err := s.Find([]string{place}); !errors.Is(err, ErrNoKey) || exists(s.own(keyFile)) {
+	if _, err := s.Find([]string{place}); err != ErrNoKey || exists(s.own(keyFile)) { // nor does it say "for another VPS"
 		t.Fatalf("without vps.json nobody knows whether it fits: %v", err)
 	}
 	s.tell(t, host.Owner{HostKey: public + " a comment"})

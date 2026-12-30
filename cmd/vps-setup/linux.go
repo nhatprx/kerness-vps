@@ -227,9 +227,14 @@ func dnfTable(said, heading string) (list []string) {
 
 func (l linux) packager() (packager, bool) {
 	for _, p := range packagers {
-		if exists(l.path("/usr/bin/" + p.program)) {
-			return p, true
+		if !exists(l.path("/usr/bin/" + p.program)) {
+			continue
 		}
+		about, _ := os.ReadFile(l.path("/etc/os-release"))
+		if p.program == "dnf" && strings.Contains(string(about), "platform:el") { // Red Hat and those like it have only this one
+			p.packages = map[string][]string{"amd64": {"qemu-kvm-core"}, "arm64": {"qemu-kvm-core", "edk2-aarch64"}}
+		}
+		return p, true
 	}
 	return packager{}, false
 }

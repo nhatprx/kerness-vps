@@ -677,6 +677,14 @@ Transaction Summary:
 	if got := dnfTable(strings.NewReplacer("Installing", "Removing").Replace(dnf), "Removing"); len(got) != 2 {
 		t.Errorf("%q", got)
 	}
+	root := t.TempDir()
+	write(t, filepath.Join(root, "usr/bin/dnf"), "")
+	for about, want := range map[string]string{"PLATFORM_ID=\"platform:f43\"\n": "qemu-system-x86-core", "PLATFORM_ID=\"platform:el10\"\n": "qemu-kvm-core"} {
+		write(t, filepath.Join(root, "etc/os-release"), about)
+		if p, ok := (linux{root: root}).packager(); !ok || p.packages["amd64"][0] != want {
+			t.Errorf("%s: %q", about, p.packages)
+		}
+	}
 	if got := names(aptGone, "Remv a [1]\nPurg b* [1]\nInst c (1)\n"); len(got) != 2 {
 		t.Errorf("%q", got)
 	}

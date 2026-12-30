@@ -178,3 +178,21 @@ func TestUpdateKeepsLearnedAddresses(t *testing.T) {
 		t.Errorf("a new key: %q", got)
 	}
 }
+
+// The VPS may be off during an update, and only these files know its password then.
+func TestUpdateKeepsWhatTheVPSSaid(t *testing.T) {
+	dir := t.TempDir()
+	if got := keptLetters(dir, []byte("a key")); len(got) != 0 {
+		t.Errorf("the first time: %q", got)
+	}
+	write(t, filepath.Join(dir, keyFile), "a key")
+	if err := host.Folder(dir).SaveOwner(host.Owner{PasswordHash: "hash"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := keptLetters(dir, []byte("a key")); !strings.Contains(string(got["vps.json"]), "hash") {
+		t.Errorf("an update: %q", got)
+	}
+	if got := keptLetters(dir, []byte("a new key")); len(got) != 0 {
+		t.Errorf("another VPS: %q", got)
+	}
+}

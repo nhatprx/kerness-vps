@@ -174,6 +174,10 @@ func (s Store) Owner() (owner host.Owner, err error) {
 			return host.Owner{}, fmt.Errorf("Could not read what the VPS has told this computer: %w", err)
 		}
 		if owner = (host.Owner{}); json.Unmarshal(raw, &owner) == nil {
+			owner.Version, owner.HostKey = printable(owner.Version), printable(owner.HostKey)
+			if u := owner.Update; u != nil {
+				u.Version, u.From, u.Error = printable(u.Version), printable(u.From), printable(u.Error)
+			}
 			return owner, nil
 		}
 		time.Sleep(lookEvery / 4)

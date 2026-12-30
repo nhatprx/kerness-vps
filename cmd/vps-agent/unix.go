@@ -19,6 +19,7 @@ import (
 	"golang.org/x/term"
 
 	"vps-control/internal/agent"
+	"vps-control/internal/host"
 	"vps-control/internal/machine"
 	"vps-control/internal/release"
 )
@@ -95,6 +96,11 @@ func keepLog(name string) {
 func installPrograms([]string) (code int) {
 	fmt.Fprintln(os.Stderr, "This program is a part of VPS Control, and vps-setup starts it. There is nothing to do by hand.")
 	return 2
+}
+
+// ordersFolder is the only one that belongs to the agent. vps-setup makes it.
+func ordersFolder(string) host.Folder {
+	return host.Folder(filepath.Join(filepath.Dir(triggerFile), "orders"))
 }
 
 func newMachine(_ string, settings agent.Settings) (agent.VM, error) {

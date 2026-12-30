@@ -1,8 +1,6 @@
 import { useState } from 'react'
-import { api, bytes, dateTime, duration, num, time, usePoll } from '../lib.ts'
-import type { GuestMetrics, HistoryPoint, HistoryRange, PowerAction, SiteStatus, Snapshot } from '../types.ts'
-import { Button } from '../ui/Button.tsx'
-import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
+import { bytes, dateTime, duration, num, time, usePoll } from '../lib.ts'
+import type { GuestMetrics, HistoryPoint, HistoryRange, SiteStatus, Snapshot } from '../types.ts'
 import { Figures } from '../ui/Figures.tsx'
 import { LineChart } from '../ui/LineChart.tsx'
 import { Notice } from '../ui/Notice.tsx'
@@ -12,15 +10,12 @@ import { Tabs } from '../ui/Tabs.tsx'
 import { usage } from '../ui/usage.ts'
 import { MachineFigures } from './MachineFigures.tsx'
 
-export function OverviewPage({ snap: { vmName, guest, guestError, machine, activeAlerts, sites, newVersion } }: { snap: Snapshot }) {
+export function OverviewPage({ snap: { guest, guestError, machine, activeAlerts, sites, newVersion } }: { snap: Snapshot }) {
   return (
     <>
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-        <p className="text-mini text-text-secondary">
-          {guest ? [guest.os, `${guest.cores} CPU`, `${bytes(guest.memTotal)} RAM`, `running for ${duration(guest.uptimeSec)}`].join(' · ') : guestError ? 'No figures from the VPS yet' : 'Loading figures from the VPS…'}
-        </p>
-        <PowerButtons vpsName={vmName} />
-      </div>
+      <p className="shrink-0 text-mini text-text-secondary">
+        {guest ? [guest.os, `${guest.cores} CPU`, `${bytes(guest.memTotal)} RAM`, `running for ${duration(guest.uptimeSec)}`].join(' · ') : guestError ? 'No figures from the VPS yet' : 'Loading figures from the VPS…'}
+      </p>
       {newVersion && <Notice tone="info">Version {newVersion} is available. <a href="#settings" className="underline underline-offset-2">See what is new</a></Notice>}
       {guestError && <Notice tone="warning">Could not get figures from inside the VPS. {guestError}</Notice>}
       {activeAlerts.map(alert => <Notice key={alert} tone="danger">{alert}</Notice>)}
@@ -31,24 +26,6 @@ export function OverviewPage({ snap: { vmName, guest, guestError, machine, activ
         <Sites sites={sites} />
       </div>
     </>
-  )
-}
-
-function PowerButtons({ vpsName }: { vpsName: string }) {
-  const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
-  const power = (action: PowerAction, confirm?: string) => api('/vm/power', 'POST', { action, confirm })
-  return (
-    <div className="flex gap-2">
-      <Button onClick={() => setConfirmation({
-        title: 'Restart the VPS?', button: 'Restart', action: () => power('restart'),
-        text: 'All apps on the VPS and this dashboard will be down until the VPS is running again.',
-      })}>Restart</Button>
-      <Button onClick={() => setConfirmation({
-        title: 'Shut down the VPS?', button: 'Shut down', isDanger: true, typeName: vpsName, action: () => power('shutdown', vpsName),
-        text: 'The dashboard runs inside the VPS, so it goes off too. You must start the VPS again on the host computer. You cannot start it from here.',
-      })}>Shut down</Button>
-      {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
-    </div>
   )
 }
 

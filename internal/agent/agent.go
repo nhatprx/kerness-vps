@@ -1,5 +1,6 @@
 // Package agent runs on the computer that runs the VPS. It calls the VPS, and changes the VPS's share of the computer when asked.
-// It opens no port, touches no other virtual machine, and never goes beyond the limits set at installation.
+// It opens no port, touches no other virtual machine, and never goes beyond the limits set at installation. It also carries
+// orders of the administrator to the VPS, see orders.go.
 package agent
 
 import (
@@ -54,7 +55,8 @@ type Updater interface {
 }
 
 type Agent struct {
-	Updater Updater // set before Run, or nil
+	Updater Updater     // set before Run, or nil
+	Files   host.Folder // set before Run, or ""
 
 	settings Settings
 	vm       VM
@@ -67,6 +69,15 @@ type Agent struct {
 	hangUp func()      // ends the current connection
 	unsent *host.Reply // the result of a restart, told on the next connection
 	home   string      // the last known address of this computer
+
+	send        func(host.Order) error // nil until the VPS has said its challenge on this connection
+	challenge   string
+	lastProblem string // with the files, is only worth one line in the log
+
+	// Only for the goroutine that reads what the VPS says.
+
+	letters      int
+	lettersSince time.Time
 }
 
 func New(settings Settings, vm VM, sensors Sensors) *Agent {
@@ -93,6 +104,11 @@ var startEvery = time.Minute
 
 // Run keeps the agent connected until ctx ends, then waits for a change in progress.
 func (a *Agent) Run(ctx context.Context, key *tunnel.KeyFile) {
+	var passing sync.WaitGroup
+	defer passing.Wait()
+	if a.Files != "" {
+		passing.Go(func() { a.passOrders(ctx) })
+	}
 	lastError := ""
 	for ctx.Err() == nil {
 		err := a.session(ctx, key)
@@ -145,6 +161,11 @@ func (a *Agent) Serve(ctx context.Context, conn *websocket.Conn) error {
 	a.hangUp = cancel
 	result := a.unsent
 	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.send = nil
+	}()
 	if result != nil {
 		if err := write(ctx, conn, *result); err != nil {
 			return err
@@ -164,6 +185,10 @@ func (a *Agent) Serve(ctx context.Context, conn *websocket.Conn) error {
 		var r host.Request
 		if err := wsjson.Read(ctx, conn, &r); err != nil {
 			return err
+		}
+		if r.Owner != nil || r.OrderDone != nil {
+			a.receive(ctx, r, func(o host.Order) error { return write(ctx, conn, host.Reply{Order: &o}) })
+			continue
 		}
 		select {
 		case places <- struct{}{}:

@@ -15,6 +15,7 @@ import (
 
 	"vps-control/internal/disk"
 	"vps-control/internal/project"
+	"vps-control/internal/siteserver"
 )
 
 const (
@@ -139,7 +140,7 @@ func (m *Manager) settleSite(s site) error {
 	if s.Live > 0 {
 		return errors.Join(err, m.point(s))
 	}
-	if gone := os.Remove(filepath.Join(m.folder(s.Name), liveFile)); !errors.Is(gone, fs.ErrNotExist) {
+	if gone := os.Remove(filepath.Join(m.folder(s.Name), siteserver.LiveFile)); !errors.Is(gone, fs.ErrNotExist) {
 		err = errors.Join(err, gone)
 	}
 	return err
@@ -235,7 +236,7 @@ func (m *Manager) deploy(ctx context.Context, s site, number int) error {
 		err = m.builder.Build(ctx, project.Build{Source: code.tar, Script: script(s), Output: s.Output, Log: log, Receive: receive})
 	}
 	if err == nil {
-		if _, missing := os.Stat(unfinished + "/" + filesFolder + "/index.html"); missing != nil {
+		if _, missing := os.Stat(unfinished + "/" + siteserver.FilesFolder + "/index.html"); missing != nil {
 			err = errors.New("There is no index.html in the output folder, so the site would have no first page")
 		}
 	}

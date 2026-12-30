@@ -3,6 +3,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,7 +49,6 @@ type DynDNS interface {
 
 type Machine interface {
 	monitor.Machine
-	Power(ctx context.Context, action system.PowerAction) error
 	ContainerAction(ctx context.Context, name string, verb system.Verb) error
 	ContainerLogs(ctx context.Context, name string) (string, error)
 	Services(ctx context.Context) ([]system.Service, error)
@@ -62,6 +62,7 @@ type Machine interface {
 type Parts struct {
 	Network     Network
 	Accounts    *accounts.Manager
+	HostKey     HostKey
 	Machine     Machine
 	Projects    Projects
 	Windows     Windows
@@ -85,6 +86,7 @@ type server struct {
 	requests requests
 	previews previews
 	shells   shells
+	orders   orders
 
 	firstWithin time.Duration // the tests shorten it
 }
@@ -93,10 +95,18 @@ type server struct {
 type Sites struct{ Dashboard, PoolUI, PoolAPI, Previews http.Handler }
 
 // New builds the handlers. Sessions and open sockets end when ctx does.
-func New(ctx context.Context, parts Parts) Sites { return build(ctx, parts).sites() }
+func New(ctx context.Context, parts Parts) Sites {
+	s := build(ctx, parts)
+	go s.keepHostInformed(ctx)
+	return s.sites()
+}
 
 func build(ctx context.Context, parts Parts) *server {
-	return &server{Parts: parts, sessions: newSessions(ctx), requests: requests{open: map[*func()]struct{}{}}, firstWithin: firstWithin}
+	s := &server{Parts: parts, sessions: newSessions(ctx), requests: requests{open: map[*func()]struct{}{}}, firstWithin: firstWithin}
+	s.orders.challenge = rand.Text()
+	s.Windows.Obey(s.obey)
+	s.tellHost()
+	return s
 }
 
 func (s *server) sites() Sites {
@@ -144,7 +154,6 @@ func (s *server) routes() *router {
 	private.handle("PUT /api/endpoint", ownerOnly, api(s.setEndpoint))
 	private.handle("GET /api/dyndns", ownerOnly, api(s.dynDNS))
 	private.handle("PUT /api/dyndns", ownerOnly, api(s.setDynDNS))
-	private.handle("POST /api/vm/power", ownerOnly, api(s.power))
 	private.handle("GET /api/projects", anyMember, api(s.listProjects))
 	private.handle("POST /api/projects", ownerOnly, api(s.createProject))
 	private.handle("PUT /api/projects/{project}", ownerOnly, api(s.configureProject))

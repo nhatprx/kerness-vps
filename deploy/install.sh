@@ -35,6 +35,38 @@ unit() {
   systemctl start "$1"
 }
 
+# The web server for static sites changes without closing its door. A second one, "next", starts with the new program and
+# takes over the sockets, see internal/siteserver. Then there is time to exchange the usual one, which takes them back.
+sites() {
+  unit=vps-control-sites.service next=vps-control-sites-next.service program=/usr/local/lib/vps-control/vps-sites
+  if cmp -s "$here/vps-sites" $program && cmp -s "$here/$unit" /etc/systemd/system/$unit; then
+    unit $unit
+    return
+  fi
+  cp "$here/vps-sites" $program.new && chmod 755 $program.new && sync $program.new || exit 1
+  if systemctl is-active -q $unit; then
+    install -d -m 755 /run/systemd/system
+    # It ends by itself when this script is cut off.
+    sed "s|^ExecStart=.*|ExecStart=$program.new|; s|^Restart=.*|Restart=no|; /^\[Service\]/a RuntimeMaxSec=10min" "$here/$unit" >/run/systemd/system/$next
+    systemctl daemon-reload || exit 1
+    if systemctl start $next && [ "$(systemctl show -P Type $unit)" != notify ]; then
+      # The server from before version 1.0.1 would delete the new sockets at its end. Like this it cannot. It cuts off who it
+      # still answers, so it gets a moment for them.
+      sleep 3
+      systemctl kill -s KILL $unit || true
+    fi
+  fi
+  stop $unit # waits for who loads a large file
+  place 755 $program
+  copy_unit $unit
+  systemctl daemon-reload || exit 1
+  systemctl enable -q $unit
+  systemctl start $unit || true
+  stop $next
+  rm -f /run/systemd/system/$next
+  systemctl daemon-reload || exit 1
+}
+
 dashboard() {
   sed "s/@USER@/$user/" "$here/vps-control.service" >/etc/systemd/system/vps-control.service.new
   place 644 /etc/systemd/system/vps-control.service
@@ -43,8 +75,6 @@ dashboard() {
   place 755 /usr/local/bin/vps-control
   install -d -m 700 -o "$user" -g "$(id -gn "$user")" /var/lib/vps-control
   systemctl enable -q vps-control
-  stop vps-control-sites.service # after its program is there, so the sites are away for a moment only
-  unit vps-control-sites.service || true
   sync # or a power cut in the next half minute leaves empty files behind
 }
 if [ "$step" = dashboard ]; then
@@ -246,6 +276,7 @@ if ufw status 2>/dev/null | grep -q "^Status: active"; then ufw allow 51820/udp 
 getent passwd vps-control-sites >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin vps-control-sites
 install -d -m 2750 -o "$user" -g vps-control-sites /var/lib/vps-control-sites
 install -d -m 750 -o vps-control-sites -g vps-control-web /var/lib/vps-control-web/sites
+sites
 
 # vps-control-web lets the dashboard show a site that has no domain yet, and vps-control-pool the page of Agent Pool.
 for group in docker incus-admin systemd-journal vps-control-storage vps-control-web vps-control-pool; do
@@ -280,7 +311,7 @@ fi
 rule=$(mktemp)
 trap 'rm -f "$rule"' EXIT
 cat >"$rule" <<RULE
-$user ALL=(root) NOPASSWD: /usr/bin/systemctl start *, /usr/bin/systemctl stop *, /usr/bin/systemctl restart *, /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff
+$user ALL=(root) NOPASSWD: /usr/bin/systemctl start *, /usr/bin/systemctl stop *, /usr/bin/systemctl restart *
 RULE
 visudo -cqf "$rule" >/dev/null
 cp "$rule" /etc/sudoers.d/vps-control.new # sudo ignores names with a dot

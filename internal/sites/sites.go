@@ -22,6 +22,7 @@ import (
 
 	"vps-control/internal/deploykey"
 	"vps-control/internal/project"
+	"vps-control/internal/siteserver"
 )
 
 const (
@@ -240,7 +241,6 @@ func (m *Manager) save(sites []site) error {
 }
 
 var (
-	validName = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,28}[a-z0-9])?$`)
 	// Narrower than git, but wide enough for real branches. It never looks like an option.
 	validBranch   = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/@#+=-]{0,199}$`)
 	validVariable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,99}$`)
@@ -252,7 +252,7 @@ func isPrintable(s string) bool {
 
 func (c Config) check() error {
 	switch {
-	case !validName.MatchString(c.Name):
+	case !siteserver.ValidName.MatchString(c.Name):
 		return project.InputError("A site name has lowercase letters, digits and hyphens, starts with a letter, and has at most 30 characters")
 	case deploykey.Check(c.Repository) != nil:
 		return project.InputError(deploykey.ErrBadRepository.Error())
@@ -484,19 +484,13 @@ func (m *Manager) files(name string, number int) string {
 	return filepath.Join(m.public, name, strconv.Itoa(number))
 }
 
-// live tells the web server what to show.
-type live struct {
-	Deployment int  `json:"deployment"`
-	SinglePage bool `json:"singlePage"`
-}
-
 // point switches visitors over to s.Live, from one moment to the next.
 func (m *Manager) point(s site) error {
-	raw, err := json.Marshal(live{s.Live, s.SinglePage})
+	raw, err := json.Marshal(siteserver.Live{Deployment: s.Live, SinglePage: s.SinglePage})
 	if err != nil {
 		return err
 	}
-	file := filepath.Join(m.folder(s.Name), liveFile)
+	file := filepath.Join(m.folder(s.Name), siteserver.LiveFile)
 	if err := os.WriteFile(file+".new", raw, 0o640); err != nil {
 		return err
 	}

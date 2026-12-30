@@ -43,7 +43,6 @@ export interface Snapshot {
 export interface HistoryPoint { ts: number; cpu: number | null; mem: number | null; disk: number | null; rx: number | null; tx: number | null }
 export type HistoryRange = '1h' | '24h' | '7d'
 
-export type PowerAction = 'shutdown' | 'restart'
 export type Verb = 'start' | 'stop' | 'restart'
 
 /** A project is one Incus instance with its own network. */

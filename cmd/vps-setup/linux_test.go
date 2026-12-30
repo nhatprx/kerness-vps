@@ -103,7 +103,7 @@ func newPretend(t *testing.T, exchanges ...exchange) (p *pretend, shown func() s
 		guest:  guest{config: filepath.Join(home, ".config", product), cache: filepath.Join(home, ".cache/vps-controller"), unit: filepath.Join(home, ".config/systemd/user/vps-connect.service"), self: filepath.Join(root, "download")},
 		places: placesIn(root), screen: s, isRoot: true, isSmall: true,
 		payload: fstest.MapFS{
-			"payload/vps-control": {Data: []byte("control")}, "payload/install.sh": {Data: []byte("sh")}, "payload/vps-control.service": {Data: []byte("unit")},
+			"payload/vps-control": {Data: []byte("control")}, "payload/vps-sites": {Data: []byte("sites")}, "payload/install.sh": {Data: []byte("sh")}, "payload/vps-control.service": {Data: []byte("unit")},
 			"payload/vps-agent": {Data: []byte("agent")}, "payload/vps-connect": {Data: []byte(fakeConnect)}, "payload/agent-pool.tar": {Data: []byte("tar")},
 		},
 		supervisor: func(name string) vm.Client {
@@ -861,15 +861,27 @@ func TestLinuxUpdate(t *testing.T) {
 	if err := p.do(exitDone, "add"); err != nil {
 		t.Fatal(err)
 	}
+	orders := filepath.Join(p.root, "var/lib/vps-host-agent/orders")
+	if err := os.Remove(orders); err != nil { // as version 1.0.0 leaves it
+		t.Fatal(err)
+	}
 	p.payload.(fstest.MapFS)["payload/vps-agent"].Data = []byte("newer agent")
 	write(t, p.self, "newer setup")
-	for _, command := range []string{"update", "programs"} {
+	for i, command := range []string{"update", "programs"} {
 		p.did = nil
 		if err := p.do(exitDone, command); err != nil {
 			t.Fatal(err)
 		}
 		if p.read("usr/local/libexec/vps-host/vps-agent") != "newer agent" || p.read("usr/local/libexec/vps-host/vps-setup") != "newer setup" {
 			t.Error("the programs are old")
+		}
+		switch info, err := os.Stat(orders); {
+		case err != nil || info.Mode().Perm() != 0o700:
+			t.Errorf("the folder for orders: %v, %v", info, err)
+		case i == 0:
+			write(t, filepath.Join(orders, "vps.json"), "what the VPS said")
+		case p.read("var/lib/vps-host-agent/orders/vps.json") != "what the VPS said":
+			t.Error("an update lost what the VPS said")
 		}
 		if did := strings.Join(p.did, "\n"); !strings.Contains(did, "restart "+agentService) || strings.Contains(did, "vps-machine@") {
 			t.Errorf("the VPS does not have to stop for this:\n%s", did)

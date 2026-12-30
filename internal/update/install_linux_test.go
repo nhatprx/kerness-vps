@@ -50,7 +50,10 @@ case $name in
     [ "$(cat "$file")" = downloaded ] ;;
   systemctl)
     case $1 in
-      daemon-reload) rm -rf "$TOP/loaded" && cp -r "$TOP/etc/systemd/system" "$TOP/loaded" ;;
+      daemon-reload) rm -rf "$TOP/loaded" && cp -r "$TOP/etc/systemd/system" "$TOP/loaded" && { cp "$TOP"/run/systemd/system/* "$TOP/loaded/" 2>/dev/null || :; } ;;
+      is-active) [ -e "$TOP/running/$last" ] ;;
+      show) sed -n "s/^Type=//p" "$TOP/running/$last" ;;
+      kill) rm -f "$TOP/running/$last" ;;
       stop | disable) rm -f "$TOP/running/$last" ;;
       start)
         [ ! -e "$TOP/running/$last" ] || exit 0
@@ -68,7 +71,7 @@ type installer struct {
 
 func newInstaller(t *testing.T) installer {
 	in := installer{t, t.TempDir()}
-	for _, dir := range []string{"etc/systemd/system", "etc/sudoers.d", "etc/modprobe.d", "usr/local/bin", "sys/module/zfs/parameters", "var/lib", "running", "bin", "new"} {
+	for _, dir := range []string{"etc/systemd/system", "etc/sudoers.d", "etc/modprobe.d", "usr/local/bin", "sys/module/zfs/parameters", "run/systemd/system", "var/lib", "running", "bin", "new"} {
 		if err := os.MkdirAll(filepath.Join(in.top, dir), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -83,8 +86,9 @@ func newInstaller(t *testing.T) installer {
 		t.Fatal(err)
 	}
 	in.write("new/install.sh", "export SCRIPT=$$\n"+strings.NewReplacer(
-		"/etc/", here+"etc/", "/usr/local/", here+"usr/local/", "/var/lib/", here+"var/lib/", "/sys/", here+"sys/").Replace(string(script)))
+		"/etc/", here+"etc/", "/usr/local/", here+"usr/local/", "/var/lib/", here+"var/lib/", "/sys/", here+"sys/", "/run/systemd/", here+"run/systemd/").Replace(string(script)))
 	in.write("new/vps-control", "new program\n")
+	in.write("new/vps-sites", "new web server\n")
 	in.write("new/agent-pool.tar", "code of Agent Pool\n")
 	units, err := filepath.Glob("../../deploy/*.service")
 	if err != nil || len(units) == 0 {
@@ -126,7 +130,7 @@ func (in installer) run(step string, env ...string) (commands string, err error)
 // state is every file on the VPS, and what runs there.
 func (in installer) state() map[string]string {
 	files := map[string]string{}
-	for _, dir := range []string{"etc", "usr", "loaded", "running"} {
+	for _, dir := range []string{"etc", "usr", "run", "loaded", "running"} {
 		filepath.WalkDir(filepath.Join(in.top, dir), func(path string, e fs.DirEntry, err error) error {
 			if err == nil && e.Type().IsRegular() {
 				content, _ := os.ReadFile(path)
@@ -199,8 +203,7 @@ func TestInstallTwice(t *testing.T) {
 	if !maps.Equal(in.state(), first) {
 		t.Error("the second time has another result")
 	}
-	// Only the sites, because the dashboard is their program.
-	if got := regexp.MustCompile(`systemctl stop .*`).FindAllString(log, -1); len(got) != 1 || got[0] != "systemctl stop vps-control-sites.service" {
+	if got := regexp.MustCompile(`systemctl (stop|kill|restart|disable) vps-control-.*`).FindAllString(log, -1); len(got) != 0 {
 		t.Errorf("visitors would notice: %q", got)
 	}
 }
@@ -348,6 +351,41 @@ func TestInstallRestartsAgentPool(t *testing.T) {
 		}
 		if !maps.Equal(in.state(), after) {
 			t.Errorf("the old %s still runs", program)
+		}
+	}
+}
+
+// Visitors of static sites notice nothing: the old server ends only when another one answers.
+func TestInstallChangesTheServerForSitesWithoutAGap(t *testing.T) {
+	const running = "/running/vps-control-sites.service"
+	in := newInstaller(t)
+	if _, err := in.run("all"); err != nil {
+		t.Fatal(err)
+	}
+	after := in.state()
+	for name, isOld := range map[string]bool{"from version 1.0.0": true, "a new program": false} {
+		before := maps.Clone(after)
+		before["/usr/local/lib/vps-control/vps-sites"] = "old"
+		if isOld { // its unit had no Type, and its program was the one of the dashboard
+			before[running] = strings.Replace(after[running], "Type=notify\n", "", 1)
+			before["/etc/systemd/system/vps-control-sites.service"] = before[running]
+			delete(before, "/usr/local/lib/vps-control/vps-sites")
+		}
+		in.goBackTo(before)
+		log, err := in.run("parts") // while the dashboard still runs
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !maps.Equal(in.state(), after) {
+			t.Errorf("%s: another result than a new installation", name)
+		}
+		got := regexp.MustCompile(`systemctl (?:start|stop|kill) .*vps-control-sites.*`).FindAllString(log, -1)
+		want := []string{"systemctl start vps-control-sites-next.service", "systemctl stop vps-control-sites.service", "systemctl start vps-control-sites.service", "systemctl stop vps-control-sites-next.service"}
+		if isOld { // stopped as usual, it deletes the sockets of the new one
+			want = slices.Insert(want, 1, "systemctl kill -s KILL vps-control-sites.service")
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %q", name, got)
 		}
 	}
 }

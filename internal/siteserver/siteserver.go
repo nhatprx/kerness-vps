@@ -1,13 +1,14 @@
-package sites
+// Package siteserver is the web server for static sites, the program vps-sites. It is apart from package sites and from the
+// dashboard, so that an update only has to exchange it when it has changed itself. What it is built from must not contain
+// the version of a release.
+package siteserver
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,77 +21,29 @@ import (
 )
 
 const (
-	// Both are made by deploy/install.sh. Public holds what visitors see.
+	// Both are made by deploy/install.sh. Public holds what visitors see: a folder per site, and in it one per deployment.
 	Public  = "/var/lib/vps-control-sites"
 	Sockets = "/var/lib/vps-control-web/sites"
 
-	liveFile = "live.json"
+	LiveFile    = "live.json" // a Live
+	FilesFolder = "files"     // of a deployment
+	GzipFolder  = "gzip"      // smaller versions of the same files, where that helps
 )
+
+// Live tells which deployment visitors see.
+type Live struct {
+	Deployment int  `json:"deployment"`
+	SinglePage bool `json:"singlePage"`
+}
+
+// ValidName is for the name of a site.
+var ValidName = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,28}[a-z0-9])?$`)
 
 // Socket is where the web server answers for a site.
 func Socket(name string) string { return Sockets + "/" + name + ".sock" }
 
-// Serve is the web server for all sites. It runs as a user of its own that can read their files and nothing else, and
-// follows the folders in Public, so that nobody has to give it orders.
-func Serve(ctx context.Context, public, sockets string) error {
-	open := map[string]*http.Server{}
-	defer func() {
-		for _, srv := range open {
-			srv.Close()
-		}
-	}()
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	for {
-		folders, err := os.ReadDir(public)
-		if err != nil {
-			return err
-		}
-		found := map[string]bool{}
-		for _, f := range folders {
-			name := f.Name()
-			if !f.IsDir() || !validName.MatchString(name) {
-				continue
-			}
-			found[name] = true
-			if open[name] != nil {
-				continue
-			}
-			listener, err := listen(filepath.Join(sockets, name+".sock"))
-			if err != nil {
-				return err
-			}
-			srv := &http.Server{Handler: handler(filepath.Join(public, name)), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
-			open[name] = srv
-			go func() { _ = srv.Serve(listener) }()
-		}
-		for name, srv := range open {
-			if !found[name] {
-				srv.Close() // also deletes the socket
-				delete(open, name)
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-tick.C:
-		}
-	}
-}
-
-func listen(socket string) (net.Listener, error) {
-	if err := os.Remove(socket); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	listener, err := net.Listen("unix", socket)
-	if err != nil {
-		return nil, err
-	}
-	return listener, os.Chmod(socket, 0o660)
-}
-
-// handler serves the live deployment in a folder.
-func handler(folder string) http.Handler {
+// Handler serves the live deployment in a folder.
+func Handler(folder string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -98,8 +51,8 @@ func handler(folder string) http.Handler {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		var now live
-		raw, err := os.ReadFile(filepath.Join(folder, liveFile))
+		var now Live
+		raw, err := os.ReadFile(filepath.Join(folder, LiveFile))
 		if errors.Is(err, fs.ErrNotExist) {
 			http.Error(w, "This site has no content yet", http.StatusNotFound)
 			return
@@ -127,7 +80,7 @@ type deployment struct {
 }
 
 func (d deployment) has(name string) bool {
-	info, err := d.root.Stat(filesFolder + name)
+	info, err := d.root.Stat(FilesFolder + name)
 	return err == nil && info.Mode().IsRegular()
 }
 
@@ -158,7 +111,7 @@ func (d deployment) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d deployment) notFound(w http.ResponseWriter, r *http.Request) {
-	page, err := d.root.ReadFile(filesFolder + "/404.html")
+	page, err := d.root.ReadFile(FilesFolder + "/404.html")
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
 		return
@@ -175,11 +128,11 @@ func (d deployment) send(w http.ResponseWriter, r *http.Request, name string) {
 	h := w.Header()
 	h.Set("Content-Type", contentType(name))
 	h.Set("Cache-Control", caching(name))
-	folder := filesFolder
-	if isText(name) {
+	folder := FilesFolder
+	if IsText(name) {
 		h.Set("Vary", "Accept-Encoding")
-		if _, err := d.root.Stat(gzipFolder + name); err == nil && acceptsGzip(r) {
-			folder = gzipFolder
+		if _, err := d.root.Stat(GzipFolder + name); err == nil && acceptsGzip(r) {
+			folder = GzipFolder
 			h.Set("Content-Encoding", "gzip")
 		}
 	}
@@ -257,14 +210,14 @@ func contentType(name string) string {
 	switch {
 	case !ok:
 		return "application/octet-stream"
-	case isText(name):
+	case IsText(name):
 		return kind + "; charset=utf-8"
 	}
 	return kind
 }
 
-// isText is for files that become much smaller when they are compressed.
-func isText(name string) bool {
+// IsText is for files that become much smaller when they are compressed.
+func IsText(name string) bool {
 	kind := types[strings.ToLower(path.Ext(name))]
 	return strings.HasPrefix(kind, "text/") || strings.HasSuffix(kind, "json") || strings.HasSuffix(kind, "xml")
 }

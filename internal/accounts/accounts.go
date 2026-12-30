@@ -85,7 +85,7 @@ type Store interface {
 	SetPeople(value any) error
 }
 
-// account is never given out, because of the hash.
+// account is never given out, because of the hash. Only the owner's goes to one place, see OwnerHash.
 type account struct {
 	Person
 	PasswordHash string `json:"passwordHash"`
@@ -295,7 +295,27 @@ func (m *Manager) SetPassword(p Person, password string) (Person, error) {
 	if n := utf8.RuneCountInString(password); n < config.MinPasswordLength || n > config.MaxPasswordLength {
 		return Person{}, ErrBadPassword
 	}
-	hash := m.hash(password)
+	return m.setHash(p, m.hash(password))
+}
+
+// SetOwnerHash is for a new password that the computer that runs the VPS sends as a hash, see internal/host.
+func (m *Manager) SetOwnerHash(hash string) error {
+	if !config.IsHash(hash) {
+		return ErrBadPassword
+	}
+	p, _ := m.Find(Owner)
+	_, err := m.setHash(p, hash)
+	return err
+}
+
+// OwnerHash is for that same computer, which checks the password while the VPS is off. It must not go anywhere else.
+func (m *Manager) OwnerHash() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.owner.PasswordHash
+}
+
+func (m *Manager) setHash(p Person, hash string) (Person, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if now, ok := m.find(p.ID); !ok || now.Disabled || now.Epoch != p.Epoch {

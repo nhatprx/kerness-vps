@@ -47,7 +47,7 @@ The tests need Linux, Node 24, `git`, `ps`, `python3` and `unzip`. They run on w
 
 ```sh
 npm ci
-agent-pool/stage.sh /tmp/pool 1.2.3
+agent-pool/stage.sh /tmp/pool
 cp -R agent-pool/test /tmp/pool/
 cd /tmp/pool && npm test
 ```

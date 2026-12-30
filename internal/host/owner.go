@@ -2,7 +2,11 @@ package host
 
 import (
 	"crypto/ed25519"
+	"errors"
 	"strings"
+	"unicode"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // These files are next to the settings of the agent. The programs of the administrator on that computer talk with the VPS
@@ -23,6 +27,9 @@ type Owner struct {
 	HostKey      string `json:"hostKey"`      // public, as a line of authorized_keys. "" when the VPS has none yet
 	Challenge    string `json:"challenge"`    // the next order has to be signed with it. Each one works once
 	Version      string `json:"version"`      // of the VPS
+	// Update is how the last update of the VPS went, or how far the one is that goes on. While that is not at its end, Version
+	// can still go back.
+	Update *UpdateStatus `json:"update,omitempty"`
 }
 
 // What an Order can ask for.
@@ -57,4 +64,30 @@ func (o Order) SignedText() []byte {
 // IsSignedBy says whether the order comes from who has the private part of key.
 func (o Order) IsSignedBy(key ed25519.PublicKey) bool {
 	return len(key) == ed25519.PublicKeySize && ed25519.Verify(key, o.SignedText(), o.Signature)
+}
+
+// maxKeyLine is far more than an ed25519 key needs.
+const maxKeyLine = 400
+
+// ErrBadKey is for a key that is not one of the kind that all of this uses.
+var ErrBadKey = errors.New("This is not a public ed25519 key of SSH")
+
+// ParseKey reads a public key as it is in authorized_keys: one line, without options, and of the kind ed25519.
+func ParseKey(line string) (ed25519.PublicKey, error) {
+	if len(line) > maxKeyLine || strings.ContainsFunc(line, func(r rune) bool { return !unicode.IsPrint(r) }) || !strings.HasPrefix(line, ssh.KeyAlgoED25519+" ") {
+		return nil, ErrBadKey
+	}
+	parsed, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
+	if err != nil {
+		return nil, ErrBadKey
+	}
+	key, ok := parsed.(ssh.CryptoPublicKey)
+	if !ok {
+		return nil, ErrBadKey
+	}
+	public, ok := key.CryptoPublicKey().(ed25519.PublicKey)
+	if !ok {
+		return nil, ErrBadKey
+	}
+	return public, nil
 }

@@ -39,7 +39,7 @@ async function firstSignIn(page: Page, name: string, temporary: string) {
 const OWNERS = [
   ...['people', 'snapshot', 'history?range=1h', 'events', 'devices', 'endpoint', 'dyndns', 'backups', 'sites', 'storage', 'host', 'pool',
     'containers', 'services', 'processes', 'settings', 'update', 'cloudflare'].map(path => ['GET', path] as const),
-  ['POST', 'people'], ['POST', 'devices'], ['DELETE', 'devices/first'], ['PUT', 'endpoint'], ['POST', 'vm/power'], ['POST', 'projects'], ['PUT', 'projects/shop'],
+  ['POST', 'people'], ['POST', 'devices'], ['DELETE', 'devices/first'], ['PUT', 'endpoint'], ['POST', 'projects'], ['PUT', 'projects/shop'],
   ['DELETE', 'projects/shop'], ['PUT', 'projects/shop/domains/example.com'], ['POST', 'projects/shop/snapshots'], ['PUT', 'settings'], ['POST', 'update'], ['POST', 'update/check'], ['POST', 'update/programs'],
   ['PUT', 'projects/shop/pool'], ['POST', 'sites/blog/open'],
   ...['sign-in', 'finish', 'token', 'repair', 'disconnect'].map(path => ['POST', `cloudflare/${path}`] as const), ['PUT', 'cloudflare/client'],

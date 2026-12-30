@@ -181,6 +181,7 @@ type fakeMachine struct {
 	real               system.Machine
 	mu                 sync.Mutex
 	actions            []string
+	told               []host.Owner // to the host computer
 	isUpdating         bool
 	lastUpdate         *update.Status
 	programs           *host.Programs
@@ -219,9 +220,6 @@ func (f *fakeMachine) recorded() []string {
 func (*fakeMachine) Metrics() (system.Metrics, error) { return system.Metrics{}, nil }
 func (*fakeMachine) Containers(context.Context, bool) ([]system.Container, error) {
 	return []system.Container{}, nil
-}
-func (f *fakeMachine) Power(_ context.Context, action system.PowerAction) error {
-	return f.record("power", action)
 }
 func (f *fakeMachine) ContainerAction(_ context.Context, name string, verb system.Verb) error {
 	return f.record("container", name, verb)
@@ -310,7 +308,13 @@ func (f fakeWindows) Configure(_ context.Context, c host.Config, restart bool) (
 	}
 	return true, f.record("host", c)
 }
-func (f fakeWindows) Programs() *host.Programs { return f.programs }
+func (f fakeWindows) SetOwner(o host.Owner) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.told = append(f.told, o)
+}
+func (fakeWindows) Obey(func(context.Context, host.Order) error) {}
+func (f fakeWindows) Programs() *host.Programs                   { return f.programs }
 func (f fakeWindows) UpdatePrograms(context.Context) error {
 	if f.hostFails != nil {
 		return f.hostFails
@@ -324,6 +328,7 @@ type fixture struct {
 	machine *fakeMachine
 	store   *store.Store
 	server  *server
+	config  string // the folder of the settings
 	handler http.Handler
 	sites   Sites
 	pool    fakePool
@@ -347,7 +352,9 @@ func newHandler(t *testing.T) *fixture {
 	f := &fixture{t: t, network: &fakeNetwork{host: "vps.test", callers: map[string]tunnel.Caller{}, devices: []tunnel.Device{{Name: "mac", Person: accounts.Owner, Current: true}, {Name: "ipad", Person: accounts.Owner}}}, machine: &fakeMachine{}, store: st}
 	f.pool = fakePool{f.machine, make(chan struct{})}
 	ui := fstest.MapFS{"index.html": {Data: []byte("the page")}}
-	people, err := accounts.New(st, passwordHash(), func(string) error { return nil })
+	f.config = t.TempDir()
+	settings := config.Keep(f.config, config.Config{PasswordHash: passwordHash()})
+	people, err := accounts.New(st, passwordHash(), settings.SetPasswordHash)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +368,7 @@ func newHandler(t *testing.T) *fixture {
 	f.server = build(ctx, Parts{
 		PoolAccess: f.access,
 		Network:    f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, Cloudflare: noCloudflare(t), DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
-		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, UI: ui,
+		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, HostKey: settings, UI: ui,
 	})
 	f.sites = f.server.sites()
 	f.handler = f.sites.Dashboard
@@ -553,7 +560,7 @@ func TestUnknownHostsAndDevicesAreRefused(t *testing.T) {
 func TestCrossOriginIsRefused(t *testing.T) {
 	f := newLoggedInServer(t)
 	for _, header := range [][2]string{{"Origin", "https://evil.example"}, {"Sec-Fetch-Site", "cross-site"}} {
-		req := f.request("POST", "/api/vm/power", `{"action":"restart"}`)
+		req := f.request("POST", "/api/services", `{"name":"nginx.service","verb":"restart"}`)
 		req.Header.Set(header[0], header[1])
 		if res, _ := f.send(req); res.StatusCode != 403 {
 			t.Errorf("POST with %s = %d, want 403", header, res.StatusCode)
@@ -676,20 +683,12 @@ func TestLogoutEndsSessionAndSockets(t *testing.T) {
 	}
 }
 
-func TestPower(t *testing.T) {
+// The VPS goes off and on with the command vps on its host. From inside, nobody could turn it on again.
+func TestDashboardCannotTurnTheVPSOff(t *testing.T) {
 	f := newLoggedInServer(t)
-	for _, body := range []string{
-		`{"action":"shutdown"}`, `{"action":"shutdown","confirm":""}`, `{"action":"shutdown","confirm":"MY-VPS"}`, `{"action":"explode"}`, `{}`, `not json`,
-	} {
-		f.expect(400, "POST", "/api/vm/power", body)
-	}
+	f.expect(404, "POST", "/api/vm/power", `{"action":"restart"}`)
 	if got := f.machine.recorded(); len(got) != 0 {
-		t.Fatalf("invalid requests ran %q", got)
-	}
-	f.expect(200, "POST", "/api/vm/power", `{"action":"shutdown","confirm":"`+vpsName+`"}`)
-	f.expect(200, "POST", "/api/vm/power", `{"action":"restart"}`)
-	if got, want := f.machine.recorded(), []string{"power shutdown\n", "power restart\n"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("ran %q, want %q", got, want)
+		t.Errorf("ran %q", got)
 	}
 }
 

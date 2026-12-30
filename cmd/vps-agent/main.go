@@ -47,6 +47,7 @@ func openAgent(dir string) (*agent.Agent, *tunnel.KeyFile, error) {
 	}
 	a := agent.New(settings, vm, newSensors())
 	setUpdater(a)
+	a.Files = ordersFolder(dir)
 	return a, key, nil
 }
 

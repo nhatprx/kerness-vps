@@ -66,21 +66,25 @@ func (s *server) startUpdate(w http.ResponseWriter, r *http.Request) (any, error
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if s.Projects.IsBusy() {
-		return nil, failure{http.StatusConflict, "The VPS is working on a project. Wait until it is done, then update"}
-	}
-	if s.StaticSites.IsBuilding() {
-		return nil, failure{http.StatusConflict, "The VPS is building a site. Wait until it is done, then update"}
-	}
-	if s.Backups.IsBusy() {
-		return nil, failure{http.StatusConflict, "A backup or restore is running. Wait until it is done, then update"}
-	}
-	// Not logged when it is refused: the page shows the reason, and the version may be any text.
-	if err := s.Updates.Start(context.WithoutCancel(r.Context()), in.Version); err != nil {
+	if err := s.beginUpdate(r.Context(), in.Version); err != nil {
 		return nil, err
 	}
 	s.event(r, store.Action, "Started the update to version "+in.Version, true)
 	return s.updateState(w, r)
+}
+
+func (s *server) beginUpdate(ctx context.Context, version string) error {
+	if s.Projects.IsBusy() {
+		return failure{http.StatusConflict, "The VPS is working on a project. Wait until it is done, then update"}
+	}
+	if s.StaticSites.IsBuilding() {
+		return failure{http.StatusConflict, "The VPS is building a site. Wait until it is done, then update"}
+	}
+	if s.Backups.IsBusy() {
+		return failure{http.StatusConflict, "A backup or restore is running. Wait until it is done, then update"}
+	}
+	// Not logged when it is refused: the page shows the reason, and the version may be any text.
+	return s.Updates.Start(context.WithoutCancel(ctx), version)
 }
 
 // unlessUpdating holds changes back until the update has ended, see Updater.IsRunning.

@@ -8,7 +8,9 @@ User=vps-control-sites
 # The sockets get this group, so that cloudflared can open them. The other one is for reading the sites.
 Group=vps-control-web
 SupplementaryGroups=vps-control-sites
-ExecStart=/usr/local/bin/vps-control serve-sites
+ExecStart=/usr/local/lib/vps-control/vps-sites
+# It says when it answers. During an update, the one from before ends only then, see sites() in install.sh.
+Type=notify
 Restart=always
 RestartSec=5
 MemoryMax=512M

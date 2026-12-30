@@ -29,6 +29,9 @@ import (
 	"vps-control/internal/terminal"
 )
 
+// ordersFolder is next to the trigger, see internal/hostkey.
+const ordersFolder = "orders"
+
 //go:embed units
 var units embed.FS
 
@@ -546,6 +549,20 @@ func (l linux) prepare(ctx context.Context) error {
 		if err := h.place(trigger, nil, 0o644, agentAccount); err != nil {
 			return err
 		}
+	}
+	uid, gid, err := l.ids(agentAccount)
+	if err != nil {
+		return err
+	}
+	// The agent can put links and anything else in there, so this program writes nothing into it, and only internal/hostkey
+	// does, which knows that. Above it, the agent has no rights. What is in it stays: the VPS may be off now, and then
+	// nothing else here knows the password for it.
+	orders := filepath.Join(filepath.Dir(trigger), ordersFolder)
+	if err := os.Mkdir(orders, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	if err := os.Chown(orders, uid, gid); err != nil {
+		return err
 	}
 	return l.systemctl(ctx, "daemon-reload")
 }

@@ -11,7 +11,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -23,6 +25,10 @@ const (
 
 type Config struct {
 	PasswordHash string `json:"passwordHash"`
+	// HostKey is the public key of the computer that runs the VPS, as a line of authorized_keys, or "". It belongs to this
+	// one VPS, like its own keys: the restore of a backup leaves it alone, and an update that is undone puts back the one
+	// from right before.
+	HostKey string `json:"hostKey,omitempty"`
 }
 
 func path(dir string) string { return filepath.Join(dir, "config.json") }
@@ -47,6 +53,39 @@ func Load(dir string) (Config, error) {
 
 func Save(dir string, c Config) error { return WriteJSON(path(dir), c) }
 
+// Keeper lets several parts of the dashboard change the configuration.
+type Keeper struct {
+	dir string
+	mu  sync.Mutex
+	now Config
+}
+
+func Keep(dir string, now Config) *Keeper { return &Keeper{dir: dir, now: now} }
+
+func (k *Keeper) change(edit func(*Config)) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	next := k.now
+	edit(&next)
+	if err := Save(k.dir, next); err != nil {
+		return err
+	}
+	k.now = next
+	return nil
+}
+
+func (k *Keeper) SetPasswordHash(hash string) error {
+	return k.change(func(c *Config) { c.PasswordHash = hash })
+}
+
+func (k *Keeper) SetHostKey(line string) error { return k.change(func(c *Config) { c.HostKey = line }) }
+
+func (k *Keeper) HostKey() string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.now.HostKey
+}
+
 // WriteJSON replaces a private file. It writes then renames, so a crash never leaves half a file.
 func WriteJSON(path string, value any) error {
 	raw, err := json.MarshalIndent(value, "", "  ")
@@ -69,6 +108,11 @@ func HashPassword(password string) string {
 	rand.Read(salt) // never fails, see crypto/rand
 	return "argon2id:" + hex.EncodeToString(salt) + ":" + hex.EncodeToString(derive(password, salt))
 }
+
+var hashForm = regexp.MustCompile(`^argon2id:[0-9a-f]{32}:[0-9a-f]{64}$`)
+
+// IsHash is for a hash that comes from another computer.
+func IsHash(text string) bool { return hashForm.MatchString(text) }
 
 func VerifyPassword(password, stored string) bool {
 	parts := strings.Split(stored, ":")

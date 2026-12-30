@@ -274,7 +274,7 @@ func programsForVPS() (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	names := append([]string{"payload/vps-control", "payload/install.sh"}, units...)
+	names := append([]string{"payload/vps-control", "payload/vps-sites", "payload/install.sh"}, units...)
 	if _, err := fs.Stat(payload, agentPool); err == nil {
 		names = append(names, agentPool)
 	}

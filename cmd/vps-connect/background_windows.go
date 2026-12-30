@@ -118,7 +118,7 @@ func stopBackground() error {
 		return err
 	}
 	// Only the folder: while a new version has its try, the program that runs has another name.
-	if !strings.EqualFold(filepath.Dir(windows.UTF16ToString(name[:size])), dir) {
+	if !isSameFile(filepath.Dir(windows.UTF16ToString(name[:size])), dir) { // one of the paths can have short names
 		return nil // the number now belongs to another program
 	}
 	if err := windows.TerminateProcess(process, 0); err != nil {

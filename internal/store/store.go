@@ -62,6 +62,8 @@ const (
 	keyBackups       = "backups"
 	keyBackupResults = "backupResults"
 	keyStaticSites   = "staticSites"
+	keyHostPrograms  = "hostPrograms"
+	keyPoolAccess    = "poolAccess"
 )
 
 var ranges = map[string]struct{ span, bucket time.Duration }{
@@ -276,6 +278,14 @@ func (s *Store) SetUpdate(value any) error { return s.save(keyUpdate, value) }
 // Storage holds the access keys that Storage has paused.
 func (s *Store) Storage(value any) error    { return s.load(keyStorage, value) }
 func (s *Store) SetStorage(value any) error { return s.save(keyStorage, value) }
+
+// HostPrograms holds what the owner was told about updates of the programs on the computer that runs the VPS.
+func (s *Store) HostPrograms(value any) error    { return s.load(keyHostPrograms, value) }
+func (s *Store) SetHostPrograms(value any) error { return s.save(keyHostPrograms, value) }
+
+// PoolAccess holds which projects have a key for Agent Pool, but never a key.
+func (s *Store) PoolAccess(value any) error    { return s.load(keyPoolAccess, value) }
+func (s *Store) SetPoolAccess(value any) error { return s.save(keyPoolAccess, value) }
 
 // People holds the members and the hashes of their passwords.
 func (s *Store) People(value any) error    { return s.load(keyPeople, value) }

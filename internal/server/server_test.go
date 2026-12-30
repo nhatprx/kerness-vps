@@ -178,20 +178,28 @@ func (fakeUpdates) NewVersion() string { return "1.2.0" }
 
 // fakeMachine records actions instead of running them. Only OpenTerminal is real.
 type fakeMachine struct {
-	real        system.Machine
-	mu          sync.Mutex
-	actions     []string
-	isUpdating  bool
-	lastUpdate  *update.Status
-	programs    *host.Programs
-	hostFails   error // when it is asked for an update
-	isBusy      bool  // with a project
-	isBuilding  bool  // a site
-	isSaving    bool  // a backup
-	isPoolOn    bool
-	poolFails   error // when it is turned on, off or deleted
-	sharedAs    string
-	domainFails error
+	real               system.Machine
+	mu                 sync.Mutex
+	actions            []string
+	isUpdating         bool
+	lastUpdate         *update.Status
+	programs           *host.Programs
+	hostFails          error // when it is asked for an update
+	isBusy             bool  // with a project
+	isBuilding         bool  // a site
+	isSaving           bool  // a backup
+	isPoolOn           bool
+	poolFails          error          // when it is turned on, off or deleted
+	keyFails           error          // when a key is made or taken back
+	poolKeys           map[string]int // how often each name was given to a new key, 0 when it was taken back
+	made               int            // keys of projects
+	noPoolData         bool
+	saveFails          error // when a snapshot is restored
+	incusFails         error
+	usesPool           map[string]bool // by project
+	moreProjects, gone []string
+	sharedAs           string
+	domainFails        error
 }
 
 func (f *fakeMachine) record(parts ...any) error {
@@ -237,8 +245,31 @@ func (f *fakeMachine) OpenTerminal(cols, rows uint16, command ...string) (*syste
 // fakeProjects records actions on the machine that it belongs to.
 type fakeProjects struct{ *fakeMachine }
 
-func (fakeProjects) List(context.Context) (project.List, error) {
-	return project.List{Projects: []project.Project{{Name: "bank"}, {Name: "blog"}, {Name: "shop"}}, Capacity: project.Capacity{CPU: 77}}, nil
+func (f fakeProjects) List(context.Context) (project.List, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.incusFails != nil {
+		return project.List{}, f.incusFails
+	}
+	list := project.List{Capacity: project.Capacity{CPU: 77}}
+	for _, name := range append([]string{"bank", "blog", "shop"}, f.moreProjects...) {
+		if !slices.Contains(f.gone, name) {
+			list.Projects = append(list.Projects, project.Project{Name: name, Pool: f.usesPool[name]})
+		}
+	}
+	return list, nil
+}
+func (f fakeProjects) SetPool(_ context.Context, name string, on bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.incusFails != nil {
+		return f.incusFails
+	}
+	if f.usesPool == nil {
+		f.usesPool = map[string]bool{}
+	}
+	f.usesPool[name] = on
+	return nil
 }
 func (f fakeProjects) IsBusy() bool { return f.isBusy }
 func (f fakeProjects) Create(_ context.Context, name, image string, l project.Limits) error {
@@ -253,7 +284,10 @@ func (f fakeProjects) Configure(_ context.Context, name string, l project.Limits
 func (f fakeProjects) Start(_ context.Context, name string) error   { return f.record("start", name) }
 func (f fakeProjects) Stop(_ context.Context, name string) error    { return f.record("stop", name) }
 func (f fakeProjects) Restart(_ context.Context, name string) error { return f.record("restart", name) }
-func (f fakeProjects) Delete(_ context.Context, name string) error  { return f.record("delete", name) }
+func (f fakeProjects) Delete(_ context.Context, name string) error {
+	delete(f.usesPool, name)
+	return f.record("delete", name)
+}
 func (f fakeProjects) SetStorage(_ context.Context, name string, on bool) error {
 	return f.record("storage of", name, on)
 }
@@ -292,6 +326,7 @@ type fixture struct {
 	handler http.Handler
 	sites   Sites
 	pool    fakePool
+	access  *PoolAccess
 	url     string
 	client  *http.Client // trusts the test certificate and keeps cookies
 	key     string       // of the session, as the page would keep it
@@ -315,8 +350,16 @@ func newHandler(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.access, err = NewPoolAccess(PoolAccessParts{
+		Store: st, Projects: fakeProjects{f.machine}, Pool: f.pool, Accounts: people, HasData: func() bool { return !f.machine.noPoolData },
+		Notice: func(message string, ok bool) { f.server.Monitor.Event(store.Action, message, ok) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.server = build(ctx, Parts{
-		Network: f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, Cloudflare: noCloudflare(t), DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
+		PoolAccess: f.access,
+		Network:    f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, Cloudflare: noCloudflare(t), DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, UI: ui,
 	})
 	f.sites = f.server.sites()

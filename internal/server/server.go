@@ -68,6 +68,7 @@ type Parts struct {
 	Cloudflare  Cloudflare
 	DynDNS      DynDNS
 	Pool        Pool
+	PoolAccess  *PoolAccess
 	Domains     Domains
 	StaticSites StaticSites
 	Storage     Storage
@@ -197,6 +198,7 @@ func (s *server) routes() *router {
 	private.handle("PUT /api/storage/domains/{domain}", ownerOnly, api(s.setStorageDomain))
 	private.handle("DELETE /api/storage/domains/{domain}", ownerOnly, api(s.removeStorageDomain))
 	private.handle("PUT /api/projects/{project}/storage", ownerOnly, api(s.setProjectStorage))
+	private.handle("PUT /api/projects/{project}/pool", ownerOnly, api(s.setProjectPool))
 	private.handle("GET /api/host", ownerOnly, api(s.hostState))
 	private.handle("PUT /api/host", ownerOnly, api(s.configureHost))
 	private.handle("POST /api/host/agent", ownerOnly, api(s.replaceAgent))

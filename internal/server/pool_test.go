@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -42,14 +43,41 @@ func (f fakePool) TurnOff(context.Context) error {
 func (f fakePool) Erase(context.Context) error {
 	return errors.Join(f.record("pool erase"), f.poolFails)
 }
-func (fakePool) AddKey(_ context.Context, name string, weeklyUSD *float64) (string, error) {
+func (f fakePool) AddKey(_ context.Context, name string, weeklyUSD *float64) (string, error) {
 	if name == "" {
 		return "", pool.RefusedError{Reason: "no name"}
+	}
+	if isReserved(name) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.keyFails != nil {
+			return "", f.keyFails
+		}
+		if f.poolKeys[name] > 0 {
+			return "", pool.RefusedError{Reason: "already exists"}
+		}
+		if f.poolKeys == nil {
+			f.poolKeys = map[string]int{}
+		}
+		f.made++
+		f.poolKeys[name] = f.made
+		return fmt.Sprintf("key %d of %s", f.made, name), nil
 	}
 	if weeklyUSD != nil {
 		return "limited key of " + name, nil
 	}
 	return "key of " + name, nil
+}
+func (f fakePool) RemoveKey(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.isPoolOn {
+		return pool.ErrOff
+	}
+	if f.keyFails == nil {
+		delete(f.poolKeys, name)
+	}
+	return f.keyFails
 }
 func (f fakePool) SetAddress(_ context.Context, name string) error {
 	if !f.isPoolOn {
@@ -322,4 +350,10 @@ func TestPoolKeyIsNotLogged(t *testing.T) {
 		t.Errorf("events: %s", got)
 	}
 	f.expect(400, "POST", "/api/pool/keys", `{"name":""}`)
+	for _, name := range []string{"project shop", "  Project shop", "\ufeffproject shop"} { // see PoolAccess
+		if got := f.expect(400, "POST", "/api/pool/keys", fmt.Sprintf(`{"name":%q}`, name)); !strings.Contains(got, "are for the projects") {
+			t.Errorf("%q: %s", name, got)
+		}
+	}
+	f.expect(200, "POST", "/api/pool/keys", `{"name":"projector"}`)
 }

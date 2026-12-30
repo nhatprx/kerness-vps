@@ -203,21 +203,21 @@ func (s *server) setRights(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	var given []string
+	var given, more []string
 	for name, right := range in {
 		given = append(given, fmt.Sprintf("%s (%s)", name, right))
-		if _, had := p.Rights[name]; had {
-			continue // taking rights away must work even while Incus does not answer
-		}
-		list, err := s.Projects.List(r.Context())
-		if err != nil {
-			return nil, err
-		}
-		if !list.Has(name) { // or a later project of that name would be shared by surprise
-			return nil, badRequest("There is no project named " + name)
+		if _, had := p.Rights[name]; !had {
+			more = append(more, name)
 		}
 	}
-	if err := s.Accounts.SetRights(p.ID, in); err != nil {
+	give := func() error { return s.Accounts.SetRights(p.ID, in) }
+	if len(more) == 0 { // taking rights away must work even while Incus does not answer
+		err = give()
+	} else {
+		slices.Sort(more)
+		err = s.PoolAccess.Share(r.Context(), more, give)
+	}
+	if err != nil {
 		return nil, err
 	}
 	s.requests.checkAgain()

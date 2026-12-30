@@ -108,10 +108,20 @@ func (s *server) restoreProject(_ http.ResponseWriter, r *http.Request) (any, er
 				return err
 			}
 		}
-		if in.Snapshot != "" {
-			return s.Backups.RestoreSnapshot(ctx, name, in.Snapshot, in.As)
+		restore := func() error {
+			if in.Snapshot != "" {
+				return s.Backups.RestoreSnapshot(ctx, name, in.Snapshot, in.As)
+			}
+			return s.Backups.RestoreCopy(ctx, name, in.Copy, in.As)
 		}
-		return s.Backups.RestoreCopy(ctx, name, in.Copy, in.As)
+		if in.As != name {
+			return s.PoolAccess.Copy(ctx, name, in.As, in.Copy != "", restore)
+		}
+		err := restore()
+		if err == nil && in.Copy != "" {
+			s.PoolAccess.CameBack(ctx, name)
+		}
+		return err
 	})
 }
 
@@ -124,11 +134,17 @@ func (s *server) restoreFolder(_ http.ResponseWriter, r *http.Request) (any, err
 		return nil, err
 	}
 	name := r.PathValue("name")
-	return nil, s.logged(r, "Restore "+name, func(ctx context.Context) error { return s.Backups.RestoreFolder(ctx, name, in.Snapshot, in.Copy) })
+	return nil, s.logged(r, "Restore "+name, func(ctx context.Context) error {
+		defer s.PoolAccess.Check(ctx) // the dashboard brings people with it, who have rights on projects
+		return s.Backups.RestoreFolder(ctx, name, in.Snapshot, in.Copy)
+	})
 }
 
 func (s *server) restoreEverything(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return nil, s.logged(r, "Restore everything from outside the VPS", s.Backups.RestoreEverything)
+	return nil, s.logged(r, "Restore everything from outside the VPS", func(ctx context.Context) error {
+		defer s.PoolAccess.AllCameBack(ctx)
+		return s.Backups.RestoreEverything(ctx)
+	})
 }
 
 func (s *server) deleteCopies(_ http.ResponseWriter, r *http.Request) (any, error) {

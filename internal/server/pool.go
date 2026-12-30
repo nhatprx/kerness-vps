@@ -25,6 +25,7 @@ type Pool interface {
 	TurnOff(ctx context.Context) error
 	Erase(ctx context.Context) error
 	AddKey(ctx context.Context, name string, weeklyUSD *float64) (key string, err error)
+	RemoveKey(ctx context.Context, name string) error
 	SetAddress(ctx context.Context, hostname string) error
 	UI() http.Handler
 	API() http.Handler
@@ -68,7 +69,12 @@ func (s *server) erasePool(_ http.ResponseWriter, r *http.Request) (any, error) 
 	}
 	return nil, s.logged(r, "Delete everything of Agent Pool", func(ctx context.Context) error {
 		// The accounts go also when Cloudflare cannot be reached. The VPS keeps trying to remove the name, and only that.
-		return errors.Join(s.Domains.RemoveAll(ctx, domains.Domain{Pool: true}), s.Pool.Erase(ctx))
+		err := s.Domains.RemoveAll(ctx, domains.Domain{Pool: true})
+		erased := s.Pool.Erase(ctx)
+		if erased == nil {
+			s.PoolAccess.Erased(ctx)
+		}
+		return errors.Join(err, erased)
 	})
 }
 
@@ -79,6 +85,9 @@ func (s *server) addPoolKey(_ http.ResponseWriter, r *http.Request) (any, error)
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
+	}
+	if isReserved(in.Name) {
+		return nil, badRequest("Names that start with \"project\" and a space are for the projects. Choose another name")
 	}
 	// Not with the request: when the browser leaves, Agent Pool makes the key all the same, and the events must say so.
 	key, err := s.Pool.AddKey(context.WithoutCancel(r.Context()), in.Name, in.WeeklyUSD)

@@ -57,6 +57,11 @@ func TestNobodyExchangesAnOpenInstaller(t *testing.T) {
 			t.Errorf("%s: somebody else can", how)
 		}
 	}
+	again := exec.Command(path) // as the prompt for administrator rights does it
+	again.Env = append(os.Environ(), actAs+"=agent")
+	if err := again.Run(); err != nil {
+		t.Errorf("nobody can start it meanwhile: %v", err)
+	}
 	for range 2 { // more than one place gets a copy
 		if err := ReplaceWith(program, installed); err != nil || !isSame(self, installed) {
 			t.Errorf("not the program that is open: %v", err)

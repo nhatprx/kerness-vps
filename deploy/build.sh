@@ -38,7 +38,10 @@ wanted() {
 }
 # build PROGRAM OS ARCH FILE
 build() {
-  GOOS=$2 GOARCH=$3 go build -trimpath -buildvcs=false -ldflags="-s -w -X vps-control/internal/release.Version=$version" -o "$4" "./cmd/$1"
+  # An update only restarts the server for sites when its file is another one, so that one gets no version.
+  set -- "$@" "-X vps-control/internal/release.Version=$version"
+  [ "$1" != vps-sites ] || set -- "$1" "$2" "$3" "$4" ""
+  GOOS=$2 GOARCH=$3 go build -trimpath -buildvcs=false -ldflags="-s -w $5" -o "$4" "./cmd/$1"
   # The licences of others want to be told with the program. One that is missing here is a new library.
   for module in $(go version -m "$4" | awk '$1 == "dep" { print $2 }'); do
     grep -qxF "## $module" THIRD_PARTY_NOTICES.md || { echo "$module is not in THIRD_PARTY_NOTICES.md" >&2; exit 1; }

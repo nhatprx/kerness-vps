@@ -92,7 +92,7 @@ func (h host) questions(ctx context.Context, isQuiet bool) ([]trace, []terminal.
 	if !isKnown {
 		return nil, []terminal.Row{{Name: "Not known", Text: "Nothing says how this computer was before, so the programs for virtual machines and the settings of the firewall stay as they are."}}, nil
 	}
-	return h.system.aboutPackages(ctx, before.Packages, isQuiet, h.screen)
+	return h.system.aboutPackages(ctx, before, isQuiet, h.screen)
 }
 
 func (h host) foundVPSs(context.Context) (list []finding, err error) {

@@ -179,6 +179,9 @@ func (p *pretend) run(_ context.Context, program string, args ...string) (string
 		return "Purg qemu-system-x86 [1]\nPurg seabios [1]\n", nil
 	case strings.Contains(words, " install --no-install"):
 		write(p.T, filepath.Join(p.root, qemuHere), "")
+		p.change("etc/group", func(s string) string { return s + "rdma:x:101:\n" }) // purge leaves it
+	case program == "groupdel":
+		p.change("etc/group", without(last+":"))
 	case strings.Contains(words, " purge "):
 		_ = os.Remove(filepath.Join(p.root, qemuHere))
 	case program == "dpkg-query":
@@ -363,7 +366,7 @@ func TestLinuxInstallAndRemove(t *testing.T) {
 			t.Errorf("%s is still there", path)
 		}
 	}
-	if text := p.read("etc/vps-host/computer.json"); text != `{"packages":["qemu-system-x86","seabios"],"firewall":["ufw 51820/udp"],"folders":["`+p.root+`/usr/local/libexec"]}` {
+	if text := p.read("etc/vps-host/computer.json"); text != `{"packages":["qemu-system-x86","seabios"],"accounts":["group rdma"],"firewall":["ufw 51820/udp"],"folders":["`+p.root+`/usr/local/libexec"]}` {
 		t.Error(text)
 	}
 	if text := p.read("etc/systemd/system/vps-machine@.service"); strings.Contains(text, "@KVM@") || !strings.Contains(text, "User=vps-host") {
@@ -450,15 +453,6 @@ func TestLinuxTraces(t *testing.T) {
 		"downloads":        func(p *pretend) { write(t, filepath.Join(p.cache, "1.0.0", "vps-setup"), "x") },
 	} {
 		p, shown := newPretend(t)
-		if name == "group" { // userdel knows nothing of it
-			run := p.run
-			p.host.system = linux{root: p.root, run: func(ctx context.Context, program string, args ...string) (string, error) {
-				if program == "groupdel" {
-					p.change("etc/group", without(args[0]+":"))
-				}
-				return run(ctx, program, args...)
-			}}
-		}
 		before := p.tree()
 		plant(p)
 		_ = p.do(exitSomethingThere, "uninstall", "--check")
@@ -500,6 +494,12 @@ func TestLinuxStays(t *testing.T) {
 		if text != "Notes" && !strings.Contains(strings.Join(strings.Fields(shown()), " "), text) {
 			t.Errorf("nobody hears about %q:\n%s", text, shown())
 		}
+	}
+
+	// Somebody is in a group of a package by now.
+	write(t, filepath.Join(p.root, "etc/group"), "rdma:x:101:me\ntss:x:102:tss\n")
+	if got := (linux{root: p.root}).accounts(); slices.Contains(got, "group rdma") || !slices.Contains(got, "group tss") {
+		t.Errorf("%q", got)
 	}
 
 	// A link in the place of a folder leads to something that is not ours.
@@ -713,6 +713,20 @@ func TestLinuxKeyCopy(t *testing.T) {
 
 func TestLinuxPeople(t *testing.T) {
 	p, _ := newPretend(t)
+	write(t, p.guest.unit, "x")
+	p.guest.config, p.guest.unit = "/root/x", "/root/y" // what sudo would look at
+	if os.Geteuid() == 0 {
+		p.change("etc/passwd", func(string) string {
+			return "you:x:1234:1234::" + filepath.Join(p.root, p.home) + ":/bin/sh\n"
+		})
+		p.host.system = linux{root: p.root, run: func(context.Context, string, ...string) (string, error) { return p.read("etc/passwd"), nil }}
+		t.Setenv("SUDO_UID", "1234")
+		if rows := p.host.status(); rows[len(rows)-1].Text != "installed" {
+			t.Errorf("%+v", rows)
+		}
+		t.Setenv("SUDO_UID", "")
+		p, _ = newPretend(t)
+	}
 	p.change("etc/passwd", func(s string) string { return s + "daemon:x:1:1::/:/usr/sbin/nologin\nbroken\n+::::::\n" })
 	people, err := p.people(t.Context())
 	if err != nil || len(people) != 2 || people[0].name != "me" { // the other has no folder at all

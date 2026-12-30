@@ -254,7 +254,7 @@ func (l linux) simulate(ctx context.Context, p packager, args []string, packages
 	return said, err
 }
 
-func (l linux) install(ctx context.Context, detail func(string), note func([]string) error) error {
+func (l linux) install(ctx context.Context, detail func(string), note func(func(*computer)) error) error {
 	p, ok := l.packager()
 	if !ok {
 		return errors.New("Setup does not know how this system installs programs. Install QEMU 7.2 or newer, then run this again")
@@ -271,22 +271,51 @@ func (l linux) install(ctx context.Context, detail func(string), note func([]str
 	if err != nil {
 		return err
 	}
-	if err := note(p.news(said)); err != nil {
+	if err := note(func(c *computer) { c.Packages = append(c.Packages, p.news(said)...) }); err != nil {
 		return err
 	}
 	detail("Installing " + strings.Join(packages, ", "))
+	before := l.accounts()
 	_, err = l.run(ctx, p.program, slices.Concat(p.install, packages)...)
-	return err
+	made := slices.DeleteFunc(l.accounts(), func(account string) bool { return slices.Contains(before, account) })
+	return errors.Join(err, note(func(c *computer) { c.Accounts = append(c.Accounts, made...) }))
+}
+
+// accounts are "user NAME" and "group NAME". A group with members beside its own user is left out, because somebody has use
+// for it.
+func (l linux) accounts() (list []string) {
+	for _, kind := range []string{"user", "group"} {
+		raw, _ := os.ReadFile(l.path(map[string]string{"user": "/etc/passwd", "group": "/etc/group"}[kind]))
+		for line := range strings.Lines(string(raw)) {
+			fields := strings.Split(strings.TrimSpace(line), ":")
+			if len(fields) < 4 || kind == "group" && fields[3] != "" && fields[3] != fields[0] {
+				continue
+			}
+			list = append(list, kind+" "+fields[0])
+		}
+	}
+	return list
+}
+
+// removeAccounts is for those of packages that are gone. One that something still uses stays.
+func (l linux) removeAccounts(ctx context.Context, made []string) {
+	for _, kind := range []string{"user", "group"} { // most groups go with their users
+		for _, account := range made {
+			if name, isKind := strings.CutPrefix(account, kind+" "); isKind && slices.Contains(l.accounts(), account) {
+				_, _ = l.run(ctx, kind+"del", name)
+			}
+		}
+	}
 }
 
 // aboutPackages removes QEMU only when setup brought it, and when nothing else needs it by now.
-func (l linux) aboutPackages(ctx context.Context, before []string, isQuiet bool, screen *terminal.Screen) ([]trace, []terminal.Row, error) {
+func (l linux) aboutPackages(ctx context.Context, before computer, isQuiet bool, screen *terminal.Screen) ([]trace, []terminal.Row, error) {
 	p, ok := l.packager()
-	if len(before) == 0 || !ok {
+	if len(before.Packages) == 0 || !ok {
 		return nil, nil, nil
 	}
 	var ours []string // that are still there
-	for _, name := range before {
+	for _, name := range before.Packages {
 		if l.isInstalled(ctx, p, name) {
 			ours = append(ours, name)
 		}
@@ -317,8 +346,11 @@ func (l linux) aboutPackages(ctx context.Context, before []string, isQuiet bool,
 	}
 	return []trace{{name: "QEMU", remove: func(ctx context.Context, step *terminal.Step) error {
 		step.Detail("Removing " + strconv.Itoa(len(ours)) + " packages")
-		_, err := l.run(ctx, p.program, slices.Concat(p.remove, ours)...)
-		return err
+		if _, err := l.run(ctx, p.program, slices.Concat(p.remove, ours)...); err != nil {
+			return err
+		}
+		l.removeAccounts(ctx, before.Accounts)
+		return nil
 	}}}, nil, nil
 }
 

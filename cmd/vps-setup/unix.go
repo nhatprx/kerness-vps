@@ -219,8 +219,8 @@ type system interface {
 	check(ctx context.Context) error // whether a VPS can run here
 	memory() (int64, error)
 	hypervisor(ctx context.Context) (program, firmware string, err error)
-	// install gets the hypervisor. note is called with the names of what will be new, before anything changes.
-	install(ctx context.Context, detail func(string), note func(packages []string) error) error
+	// install gets the hypervisor. With note it writes down what will be new, before that changes.
+	install(ctx context.Context, detail func(string), note func(add func(*computer)) error) error
 	missing() string // what install is going to do, for the owner
 
 	prepare(ctx context.Context) error // accounts, services and folders. It may run again
@@ -249,7 +249,7 @@ type system interface {
 	firewallTrace(h host) trace
 	servicesTrace() trace
 	accountsTrace() trace
-	aboutPackages(ctx context.Context, before []string, isQuiet bool, screen *terminal.Screen) ([]trace, []terminal.Row, error)
+	aboutPackages(ctx context.Context, before computer, isQuiet bool, screen *terminal.Screen) ([]trace, []terminal.Row, error)
 }
 
 func (h host) hasHost() bool {
@@ -263,6 +263,9 @@ func (h host) isUnfinished() bool { return exists(h.key(usualName, "")) }
 func (h host) needsRights() bool { return h.hasHost() || !h.guest.isHere() }
 
 func (h host) status() []terminal.Row {
+	if owner, err := h.system.owner(context.Background()); err == nil && owner != nil { // VPS Connect is not that of root
+		h.guest.config, h.guest.unit = connectFolder(owner.home), h.system.connectUnit(owner.home)
+	}
 	if !h.hasHost() {
 		return h.guest.status()
 	}
@@ -443,6 +446,7 @@ func (h host) begin(p plan) error {
 // computer is what setup has added to the computer. Only that goes in a removal.
 type computer struct {
 	Packages []string `json:"packages"`
+	Accounts []string `json:"accounts,omitempty"` // that the packages have made. The system leaves them when it removes those
 	Firewall []string `json:"firewall"`
 	Folders  []string `json:"folders,omitempty"` // that were not there before, and are not for us alone
 }
@@ -477,7 +481,7 @@ func (h host) note(add func(*computer)) error {
 		return err
 	}
 	add(&c)
-	for _, list := range []*[]string{&c.Packages, &c.Firewall, &c.Folders} {
+	for _, list := range []*[]string{&c.Packages, &c.Accounts, &c.Firewall, &c.Folders} {
 		slices.Sort(*list)
 		*list = slices.Compact(*list)
 	}
@@ -552,9 +556,7 @@ func (h host) install(ctx context.Context, p plan, f facts) error {
 	defer steps.End()
 	if !f.hasHypervisor {
 		err := steps.Run(stepHypervisor, func(step *terminal.Step) error {
-			return h.system.install(ctx, step.Detail, func(packages []string) error {
-				return h.note(func(c *computer) { c.Packages = append(c.Packages, packages...) })
-			})
+			return h.system.install(ctx, step.Detail, h.note)
 		})
 		if err != nil {
 			return err

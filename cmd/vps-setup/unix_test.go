@@ -35,21 +35,21 @@ func differences(before, after string) string {
 
 // running is a supervisor with its VPS, on the two sockets that the real one has.
 type running struct {
-	control *http.Server
-	console net.Listener
+	server           *http.Server
+	control, console net.Listener
 }
 
 func turnOnIn(folder string, control http.HandlerFunc, says *string) (running, error) {
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return running{}, err
 	}
-	asked, err1 := net.Listen("unix", filepath.Join(folder, "control.sock"))
+	listener, err1 := net.Listen("unix", filepath.Join(folder, "control.sock"))
 	console, err2 := net.Listen("unix", filepath.Join(folder, "console.sock"))
 	if err := errors.Join(err1, err2); err != nil {
 		return running{}, err
 	}
 	server := &http.Server{Handler: control}
-	go server.Serve(asked)
+	go server.Serve(listener)
 	go func() {
 		for {
 			conn, err := console.Accept()
@@ -64,12 +64,13 @@ func turnOnIn(folder string, control http.HandlerFunc, says *string) (running, e
 			}()
 		}
 	}()
-	return running{server, console}, nil
+	return running{server, listener, console}, nil
 }
 
+// turnOff closes both sockets itself. The server does that late when it has only just begun, and also what RegisterOnShutdown
+// starts comes late. A socket deletes its file when it closes, and that could be the one of the next supervisor by then.
 func (r running) turnOff() {
-	_ = r.control.Shutdown(context.Background())
-	_ = r.console.Close() // here and not with RegisterOnShutdown, which is late: it deletes the file, and that could be the next one by then
+	_, _, _ = r.control.Close(), r.console.Close(), r.server.Close()
 }
 
 // The files of the version before are put back right after this, so nothing may still write new ones.

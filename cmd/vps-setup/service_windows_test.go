@@ -390,15 +390,16 @@ func (u *updateTest) nothingRuns() {
 
 func TestUpdateOfThePrograms(t *testing.T) {
 	for _, tc := range []struct {
-		role  string
-		stage hostupdate.Stage
-		why   string
+		role         string
+		stage        hostupdate.Stage
+		why          string
+		isRegistered bool // which is the last thing that the new version does
 	}{
-		{"works", hostupdate.Done, ""},
-		{"something stays", hostupdate.Done, ""},
-		{"the agent fails", hostupdate.Undone, "the VPS does not answer"},
-		{"the agent does not run", hostupdate.Undone, "VPS Agent does not run"},
-		{"the updater fails", hostupdate.Undone, "no more services"},
+		{"works", hostupdate.Done, "", true},
+		{"something stays", hostupdate.Done, "", true},
+		{"the agent fails", hostupdate.Undone, "the VPS does not answer", false},
+		{"the agent does not run", hostupdate.Undone, "VPS Agent does not run", true},
+		{"the updater fails", hostupdate.Undone, "no more services", false},
 	} {
 		t.Run(tc.role, func(t *testing.T) {
 			u := newUpdateTest(t, tc.role)
@@ -411,7 +412,7 @@ func TestUpdateOfThePrograms(t *testing.T) {
 			}
 			u.has(want, tc.stage, tc.why)
 			program, _ := os.ReadFile(u.file("updater"))
-			if isRegistered := string(program) == filepath.Join(u.programDir(), setupFile); isRegistered != (tc.stage == hostupdate.Done) {
+			if isRegistered := string(program) == filepath.Join(u.programDir(), setupFile); isRegistered != tc.isRegistered {
 				t.Errorf("registered %q", program)
 			}
 			if tc.role == "something stays" {
@@ -420,6 +421,7 @@ func TestUpdateOfThePrograms(t *testing.T) {
 			if key, _ := os.ReadFile(filepath.Join(u.agentDir(), agentKey)); string(key) != "a key" {
 				t.Errorf("the key is now %q", key)
 			}
+			release.Version = want                                 // of the program that is installed now
 			if err := u.runUpdate(t.Context(), true); err != nil { // the VPS asks again at once
 				t.Fatal(err)
 			}
@@ -554,12 +556,12 @@ func TestUpdateByHand(t *testing.T) {
 	registered := ""
 	w.pc.agentProgram, w.pc.registerUpdater = other.pc.agentProgram, func(program string) error { registered = program; return nil }
 	program := filepath.Join(w.programDir(), setupFile)
-	write(t, program, "old")
-	isOpen, err := os.Open(program) // the updater runs there
-	if err != nil {
+	write(t, program, string(programOf(t, v1)))
+	runs := exec.Command(program, "stay") // as the updater can do there
+	if err := runs.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer isOpen.Close()
+	defer func() { _ = runs.Process.Kill(); _ = runs.Wait() }()
 	_, err, shown := w.run("update")
 	wantError(t, err, "without vps-connect.exe in it") // this test has no more
 	if strings.Contains(err.Error(), "\n") {

@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -333,20 +332,12 @@ func (in installer) runAgent(p plan, key string, step *terminal.Step, more ...st
 // quietly runs one of our own programs without its window: what it does is the detail of the step.
 func quietly(cmd *exec.Cmd, step *terminal.Step) error {
 	var problems bytes.Buffer
-	cmd.Stderr = &problems
-	progress, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
+	cmd.Stdout, cmd.Stderr = &details{step: step}, &problems
+	cmd.WaitDelay = endsWithin // what it leaves running can hold its output
+	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) { // only without another error
+		err = nil
 	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	for lines := bufio.NewScanner(progress); lines.Scan(); {
-		if text := strings.TrimSpace(lines.Text()); text != "" {
-			step.Detail(text)
-		}
-	}
-	err = cmd.Wait()
 	text := strings.TrimSpace(problems.String())
 	switch {
 	case err != nil && text != "":
@@ -357,6 +348,26 @@ func quietly(cmd *exec.Cmd, step *terminal.Step) error {
 		step.Warn(text)
 	}
 	return nil
+}
+
+// details shows each line as the detail of a step.
+type details struct {
+	step *terminal.Step
+	rest []byte
+}
+
+func (d *details) Write(more []byte) (int, error) {
+	d.rest = append(d.rest, more...)
+	for {
+		line, rest, isWhole := bytes.Cut(d.rest, []byte("\n"))
+		if !isWhole {
+			return len(more), nil
+		}
+		if text := strings.TrimSpace(string(line)); text != "" {
+			d.step.Detail(text)
+		}
+		d.rest = rest
+	}
 }
 
 // openConnect installs vps-connect for the user at the screen. Going through Explorer sheds the administrator rights.

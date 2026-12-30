@@ -507,7 +507,9 @@ func (h host) reach(ctx context.Context, v vps, atStop func(putBack func())) (co
 			continue
 		}
 		rel, _ := filepath.Rel(p.home, connectFolder(p.home))
-		of := slices.DeleteFunc(append(keysIn(root, rel, ""), keysIn(root, ".", keyCopy)...), func(k keyFile) bool { return !k.isFor(ofVPS) })
+		mine, current := keysIn(root, rel, ""), currentIn(root, rel)
+		isInUse := slices.ContainsFunc(mine, func(k keyFile) bool { return k.name == current && k.isFor(ofVPS) })
+		of := slices.DeleteFunc(append(mine, keysIn(root, ".", keyCopy)...), func(k keyFile) bool { return !k.isFor(ofVPS) })
 		root.Close()
 		of = of[:min(len(of), mostKeys)]
 		for i := range of {
@@ -516,8 +518,10 @@ func (h host) reach(ctx context.Context, v vps, atStop func(putBack func())) (co
 		if len(of) == 0 {
 			continue
 		}
-		if err := h.system.pauseConnect(ctx, p, atStop); err != nil {
-			return conn, err
+		if isInUse { // with the key of another VPS it can run on, and nobody would start it again after a deletion
+			if err := h.system.pauseConnect(ctx, p, atStop); err != nil {
+				return conn, err
+			}
 		}
 		keys = append(keys, of...)
 	}

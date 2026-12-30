@@ -132,6 +132,19 @@ func TestRealLaunchd(t *testing.T) {
 		return len(now) == 1 && now[0] != first[0] && supervisor() != before
 	})
 
+	// Another VPS beside it. The end of one is not that of the other.
+	must(os.Mkdir(h.folder("web"), 0o700))
+	must(os.WriteFile(h.settingsOf("web"), []byte(`{"name":"web","port":51998,"folder":"`+h.folder("web")+`","hypervisor":"`+pretend+`","limitCPU":2,"limitMemoryGB":4}`), 0o600))
+	stays := vms()
+	for range 2 { // the second time, the service has to come back after its removal
+		must(m.killVPS(ctx, "web"))
+		must(m.startVPS(ctx, "web"))
+		must(h.supervised(ctx, "web", vm.Client.Start))
+		if awake, err := m.awakeVPSs(ctx); err != nil || !slices.Equal(awake, []string{usualName, "web"}) || !slices.Equal(vms(), stays) {
+			t.Fatal(awake, vms(), stays, err)
+		}
+	}
+
 	// The agent has no VPS to talk to, but it runs, and what it asks for is started.
 	state, err := tunnel.LoadState(t.TempDir())
 	must(err)
@@ -178,7 +191,7 @@ func TestRealLaunchd(t *testing.T) {
 	command(exitSomethingThere, "uninstall", "--check")
 	command(exitGone, "uninstall", "--yes")
 	command(exitDone, "uninstall", "--check")
-	if left := vms(); len(left) > 0 || supervisor() != "" {
+	if left, err := m.machines(); len(left) > 0 || err != nil || supervisor() != "" {
 		t.Errorf("still there: %v, %q", left, supervisor())
 	}
 }

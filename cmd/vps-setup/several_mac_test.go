@@ -3,6 +3,9 @@
 package main
 
 import (
+	"context"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -113,6 +116,34 @@ func TestMacDeleteTheMainOneOfSeveral(t *testing.T) {
 	onlyWeb("after a restart")
 	p.delete("web", exitGone, exchange{"last VPS", "2\n"})
 	p.isClean(before)
+}
+
+// VPS Connect only has to stop when it uses the VPS that is asked, and otherwise nobody starts it again.
+func TestMacConnectOfAnotherVPSRunsOn(t *testing.T) {
+	p, _ := newPretendMac(t, exchange{"", macAnswers + answersForWeb})
+	p.mustDo("add")
+	p.mustDo("add", "web")
+	if err := os.MkdirAll(p.guest.config, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for from, to := range map[string]string{"vps-key.conf": deviceKey, "vps-key-web.conf": "web.conf"} {
+		if err := os.Rename(filepath.Join(p.home, from), filepath.Join(p.guest.config, to)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	service := fmt.Sprintf("gui/%d/%s", os.Getuid(), connectLabel)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // nothing answers in this test
+	for _, inUse := range []string{deviceKey, "web.conf"} {
+		write(t, filepath.Join(p.guest.config, currentKey), inUse+"\n")
+		p.loaded[service] = true
+		if _, err := p.reach(ctx, p.former("web"), func(func()) {}); err == nil {
+			t.Error("who has answered?")
+		}
+		if p.loaded[service] != (inUse == deviceKey) {
+			t.Errorf("VPS Connect uses %s, and runs: %t", inUse, p.loaded[service])
+		}
+	}
 }
 
 // Whatever call is the last one before the power goes, a second VPS can go on or go, and the main one does not notice.

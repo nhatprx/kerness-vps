@@ -211,7 +211,8 @@ function Things {
     if (Test-Path $folder) { Get-ChildItem -Force -Recurse -LiteralPath $folder | ForEach-Object { "file $($_.FullName)" } }
   }
   if (Test-Path $origins) { "registry $origins" }
-  Get-CimInstance Win32_Service | ForEach-Object { "service $($_.Name) $($_.PathName)" }
+  # Defender brings itself up to date at any time, and its version is in the path.
+  Get-CimInstance Win32_Service | ForEach-Object { "service $($_.Name) $($_.PathName -replace 'Windows Defender\\Platform\\[^\\]+', 'Windows Defender\Platform\*')" }
   Get-ScheduledTask -TaskPath '\' | ForEach-Object { "task $($_.TaskName)" }
   Get-ChildItem $apps, 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' | ForEach-Object { "registry $($_.Name)" }
   foreach ($key in $run, $approved, $firewall, $origins) {

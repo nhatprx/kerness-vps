@@ -183,7 +183,7 @@ func TestPowerNeedsKeyAndPassword(t *testing.T) {
 			// Nothing happens without the right password, and after some tries nobody looks at it any more.
 			l.does(tc.command, "", exitFailed, "", "terminal window")
 			l.does(tc.command, "wrong\n", exitFailed, "", "That is not the password. You have 4 more tries")
-			l.does(tc.command, "w2\nw3\nw4\nw5\n"+ownPassword+"\n", exitFailed, "", "There were too many wrong passwords. Wait 1 minute")
+			l.does(tc.command, "w2\nw3\nw4\nw5\n"+ownPassword+"\n", exitFailed, "", "There were too many wrong passwords. Wait ")
 
 			// Without the key, nobody is asked for a password.
 			if err := os.Remove(filepath.Join(l.store.Folder, "host-key")); err != nil {

@@ -212,7 +212,7 @@ func TestThePlanOutlivesTheRestart(t *testing.T) {
 	if got := actions(requests()); got != "facts drives machines enable resume" {
 		t.Errorf("did %s", got)
 	}
-	program := filepath.Join(in.dir, "vps-setup.exe")
+	program := filepath.Join(in.programDir(), "vps-setup.exe")
 	if last := requests()[4]; last.Program != program || !isThere(program) {
 		t.Errorf("Windows would start %q", last.Program)
 	}

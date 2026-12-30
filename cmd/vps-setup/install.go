@@ -123,8 +123,13 @@ func (in installer) create(ctx context.Context, p plan, f facts, d drive, image 
 		return undo(err)
 	}
 	step.Detail("Connecting it to your home network. This PC may be offline for a few seconds")
-	vm := agent.HyperV{PowerShell: in.powerShell, Script: filepath.Join(in.dir, "hyperv.ps1"), VMName: p.Name}
-	if err := replaceFile(vm.Script, agent.Script); err != nil {
+	scripts, err := in.pc.newFolder()
+	if err != nil {
+		return undo(err)
+	}
+	defer os.RemoveAll(scripts)
+	vm := agent.HyperV{PowerShell: in.powerShell, Script: filepath.Join(scripts, "hyperv.ps1"), VMName: p.Name}
+	if err := os.WriteFile(vm.Script, agent.Script, 0o600); err != nil {
 		return undo(err)
 	}
 	if _, err := vm.JoinHomeNetwork(ctx); err != nil {
@@ -313,10 +318,17 @@ func follow(pipe string, wait time.Duration, step *terminal.Step) (netip.Addr, e
 	}
 }
 
+const unpackedAgent = "agent-"
+
 // removeUnpacked deletes the vps-agent that an installation has unpacked before it was cut off. Nobody installs at the same time.
 func (in installer) removeUnpacked() error {
-	folders, _ := filepath.Glob(filepath.Join(literal(in.dir), setup.AgentFolder+"*"))
-	return patiently(func() error { return in.deleteOurs(folders...) }) // one that was ended only just now can still hold its file
+	folders, _ := filepath.Glob(filepath.Join(literal(in.pc.programFiles), temporary+unpackedAgent+"*"))
+	return patiently(func() (err error) { // one that was ended only just now can still hold its file
+		for _, folder := range folders {
+			err = errors.Join(err, os.RemoveAll(folder)) // only administrators can change something there
+		}
+		return err
+	})
 }
 
 // installed is the version of what only administrators can change here. Each part can be newer than the others, when an
@@ -341,8 +353,8 @@ func (in installer) agentVersion(ctx context.Context) string {
 
 // runAgent runs the agent's own installer. Without a key it updates the agent that is there. more are options for it.
 func (in installer) runAgent(p plan, key string, step *terminal.Step, more ...string) error {
-	_ = in.removeUnpacked() // it only takes up room
-	dir, err := os.MkdirTemp(in.dir, setup.AgentFolder)
+	_ = in.removeUnpacked()                           // it only takes up room
+	dir, err := in.pc.newPrivateFolder(unpackedAgent) // the key of the agent is in it
 	if err != nil {
 		return err
 	}
@@ -480,17 +492,23 @@ const notRegistered = "VPS Control is not in the list of apps of Windows. To rem
 // administrators can change it.
 func (in installer) programDir() string { return filepath.Join(in.pc.programFiles, product) }
 
+// placeSetup makes sure that this program is there.
+func (in installer) placeSetup() (program string, err error) {
+	program = filepath.Join(in.programDir(), setupFile)
+	if strings.EqualFold(in.pc.self, program) {
+		return program, nil
+	}
+	if err := os.MkdirAll(in.programDir(), 0o755); err != nil {
+		return "", err
+	}
+	return program, in.pc.copySelf(program) // the updater can run there right now
+}
+
 // register puts VPS Control into the list of installed apps.
 func (in installer) register() error {
-	folder := in.programDir()
-	program := filepath.Join(folder, setupFile)
-	if !strings.EqualFold(in.pc.self, program) {
-		if err := os.MkdirAll(folder, 0o755); err != nil {
-			return err
-		}
-		if err := in.pc.copySelf(program); err != nil { // the updater can run there right now
-			return err
-		}
+	program, err := in.placeSetup()
+	if err != nil {
+		return err
 	}
 	key, _, err := registry.CreateKey(in.pc.machine.key, in.pc.machine.path+appsKey, registry.SET_VALUE)
 	if err != nil {
@@ -501,7 +519,7 @@ func (in installer) register() error {
 		key.SetStringValue("DisplayName", product),
 		key.SetStringValue("DisplayVersion", release.Version),
 		key.SetStringValue("DisplayIcon", program),
-		key.SetStringValue("InstallLocation", folder),
+		key.SetStringValue("InstallLocation", in.programDir()),
 		key.SetStringValue("UninstallString", `"`+program+`" uninstall`),
 		key.SetDWordValue("NoModify", 1),
 		key.SetDWordValue("NoRepair", 1))
@@ -569,10 +587,8 @@ func (in installer) canReplace(p plan) error {
 	return nil
 }
 
+// replacePrograms needs nothing out of the folder of setup. So it also works when others can change something there.
 func (in installer) replacePrograms(replace func(*terminal.Step) error) error {
-	if err := in.prepare(); err != nil {
-		return err
-	}
 	const updating = "Update the programs on this PC"
 	steps := in.screen.Steps(updating)
 	defer steps.End()

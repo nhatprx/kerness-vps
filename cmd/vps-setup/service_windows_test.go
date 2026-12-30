@@ -31,7 +31,6 @@ import (
 	"vps-control/internal/elevate"
 	"vps-control/internal/hostupdate"
 	"vps-control/internal/release"
-	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
 )
 
@@ -96,7 +95,8 @@ func (u updateWorld) installer() (installer, error) {
 			self: self, programFiles: u.file("Program Files"), machine: hive{registry.CURRENT_USER, u.Registry + `\machine\`},
 			isElevated: func() bool { return true },
 			privateDir: func(path, _ string) error { return os.MkdirAll(path, 0o700) },
-			ownDir:     func(path string) error { return os.MkdirAll(path, 0o700) },
+			ownDir:     func(path string) error { return errors.New("an update needs nothing in the folder of setup") },
+			letGo:      func() {},
 			isOurs:     statIsOurs,
 			service:    func(string) (string, error) { raw, err := os.ReadFile(u.file("state")); return string(raw), err },
 			restartAgent: func(context.Context) error {
@@ -117,6 +117,9 @@ func (u updateWorld) installer() (installer, error) {
 		}}
 	}
 	in.pc.agentProgram = func(folder string) (string, error) {
+		if filepath.Base(filepath.Dir(folder)) != "Program Files" { // others could have rights to any other one
+			return "", errors.New("unpacked the agent to " + folder)
+		}
 		raw, err := os.ReadFile(self)
 		program := filepath.Join(folder, "vps-agent.exe")
 		return program, errors.Join(err, os.WriteFile(program, raw, 0o700))
@@ -406,7 +409,7 @@ func TestUpdateOfThePrograms(t *testing.T) {
 			if isRegistered := string(program) == filepath.Join(u.programDir(), setupFile); isRegistered != tc.isRegistered {
 				t.Errorf("registered %q", program)
 			}
-			if left, _ := filepath.Glob(filepath.Join(u.dir, setup.AgentFolder+"*")); len(left) > 0 {
+			if left, _ := filepath.Glob(filepath.Join(u.pc.programFiles, temporary+"*")); len(left) > 0 {
 				t.Errorf("left %s", left)
 			}
 			if tc.role == "something stays" {
@@ -496,7 +499,7 @@ func TestPowerCutInAnUpdate(t *testing.T) {
 			if out, err := exec.Command(program, "service").CombinedOutput(); err != nil {
 				t.Fatalf("%v %s", err, out)
 			}
-			if left, _ := filepath.Glob(filepath.Join(u.dir, setup.AgentFolder+"*")); len(left) > 0 { // each cut would add one more
+			if left, _ := filepath.Glob(filepath.Join(u.pc.programFiles, temporary+"*")); len(left) > 0 { // each cut would add one more
 				t.Errorf("left %s", left)
 			}
 			// The new one has put another one in its own place, and says so in the list of apps.
@@ -566,6 +569,7 @@ func TestAnInstallationTakesOver(t *testing.T) {
 	}
 
 	w, _ = newWorldToInstall(t)
+	w.own(w.dir, w.drive("V"))
 	w.state.Feature, w.state.Fails = "Enabled", "start" // which is the next thing after it
 	w.machine("V", usualName)
 	w.save()
@@ -1132,4 +1136,39 @@ func askTheUpdater() (problem uint32) {
 		return 7
 	}
 	return 0
+}
+
+// Somebody has looked into the folder of setup with Explorer, which gives him rights there. The updater uses nothing in it.
+func TestAnUpdateDoesNotNeedTheFolderOfSetup(t *testing.T) {
+	w := newWorld(t)
+	w.useRealFolders()
+	w.own(w.dir)
+	keys := w.key(plan{Name: usualName}, "")
+	if err := os.Mkdir(keys, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	deny(t, keys, forUsers)
+	wantError(t, w.prepare(), keys)
+	w.pc.letGo()
+	if err := errors.Join(w.prepareUpdates(), w.replacePrograms(func(*terminal.Step) error { return nil })); err != nil {
+		t.Error(err)
+	}
+}
+
+// When the updater cannot even write its log, the dashboard says why.
+func TestAnUpdateThatCannotBegin(t *testing.T) {
+	for _, path := range []string{"", updateLog} { // the folder, or the log in it
+		w := newWorld(t)
+		thisIs(t, v1)
+		if path == "" {
+			w.put(w.updateDir())
+		} else if err := os.MkdirAll(filepath.Join(w.updateDir(), path, "x"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		err := w.runLogged(t.Context(), true)
+		s, e := hostupdate.ReadStatus(w.programDir())
+		if err == nil || e != nil || s == nil || s.Stage != hostupdate.Refused || s.From != v1 || !strings.Contains(s.Error, w.updateDir()) || s.At == 0 {
+			t.Errorf("%q: %v, status %+v, %v", path, err, s, e)
+		}
+	}
 }

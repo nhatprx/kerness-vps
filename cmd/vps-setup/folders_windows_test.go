@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,13 +16,13 @@ import (
 // useRealFolders works without administrator rights, because Windows then has this person own what the test makes. So here
 // the folders of somebody else have the right owner, as those that he renames on a real PC.
 func (w *world) useRealFolders() {
-	own := w.folders()
-	w.held = own.held
-	w.pc.isOurs = own.isOurs
+	w.held = map[string]windows.Handle{}
+	own := folders{machine: w.pc.machine, held: w.held}
+	w.pc.isOurs, w.pc.letGo = own.isOurs, own.letGo
 	w.pc.ownDir = func(path string) error {
 		return errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), own.own(path))
 	}
-	w.t.Cleanup(w.letGo)
+	w.t.Cleanup(own.letGo)
 }
 
 // own is for folders of an installation.
@@ -34,15 +33,7 @@ func (w *world) own(folders ...string) {
 			w.t.Fatal(err)
 		}
 	}
-	w.letGo()
-}
-
-// letGo is the end of a program.
-func (w *world) letGo() {
-	for path, handle := range w.held {
-		windows.CloseHandle(handle)
-		delete(w.held, path)
-	}
+	w.pc.letGo()
 }
 
 const (
@@ -79,7 +70,7 @@ func TestFolderOfSomebodyElse(t *testing.T) {
 		if err := w.pc.ownDir(folder); err != nil {
 			t.Fatal(err)
 		}
-		w.letGo()
+		w.pc.letGo()
 		if err := os.Rename(folder, folder+" before"); err != nil {
 			t.Fatal(err)
 		}
@@ -101,6 +92,14 @@ func TestFolderOfSomebodyElse(t *testing.T) {
 			}
 		},
 		"after an installation, for everybody": func(t *testing.T, w *world, folder string) { w.install(); deny(t, folder, forUsers) },
+		"after an installation, with the rights of ours": func(t *testing.T, w *world, folder string) {
+			w.install()
+			if folder != w.dir {
+				w.own(w.dir)
+				write(t, filepath.Join(w.dir, driveFile+usualName), "V")
+			}
+			deny(t, folder, "D:P"+private())
+		},
 		"instead of the one of an installation": func(t *testing.T, w *world, folder string) {
 			w.install()
 			if err := os.Rename(folder, folder+" his"); err != nil {
@@ -135,8 +134,8 @@ func TestFolderOfSomebodyElse(t *testing.T) {
 				plant(t, w, folder)
 				before, _ := w.pc.machine.foldersNoted()
 				err := w.pc.ownDir(folder)
-				if wantError(t, err, "did not make the folder"); !strings.Contains(err.Error(), folder) {
-					t.Errorf("which one? %v", err)
+				if wantError(t, err, "did not make the folder"); !strings.Contains(err.Error(), folder) || !strings.Contains(err.Error(), "Do not delete it") || strings.Contains(err.Error(), "rename or delete it") {
+					t.Errorf("bad advice: %v", err)
 				}
 				if this, isOurs, err := w.pc.isOurs(folder); this == nil || isOurs || err != nil {
 					t.Errorf("%s: a removal would use it: %v", where, err)
@@ -144,11 +143,21 @@ func TestFolderOfSomebodyElse(t *testing.T) {
 				if after, _ := w.pc.machine.foldersNoted(); !slices.Equal(before, after) {
 					t.Errorf("%s: wrote down %q", where, after)
 				}
-				w.letGo()
+				w.pc.letGo()
 				w.state.Machines = []fakeMachine{{ID: "his", Name: "his", Path: filepath.Join(folder, usualName, "his")}}
 				w.save()
-				if _, err, shown := w.uninstall("--yes"); err != nil || !strings.Contains(shown, madeByOthers) || len(w.saved().Machines) != 1 {
-					t.Errorf("%s: %v\n%s", where, err, shown)
+				// Only administrators can make a machine, so perhaps the owner has moved things around.
+				code, err, shown := w.uninstall("--yes")
+				if code != exitFailed || err == nil || !strings.Contains(err.Error(), "the virtual machine his in "+filepath.Join(folder, usualName)) || !strings.Contains(err.Error(), "Nothing was deleted") {
+					t.Errorf("%s: %d, %v\n%s", where, code, err, shown)
+				}
+				if code, _, shown := w.uninstall("--check"); code != exitSomethingThere || !strings.Contains(shown, "Do not delete it") {
+					t.Errorf("%s: %d\n%s", where, code, shown)
+				}
+				w.state.Machines = nil
+				w.save()
+				if code, err, shown := w.uninstall("--yes"); code != exitGone || err != nil || !strings.Contains(shown, madeByOthers) || !strings.Contains(shown, "Do not delete it") {
+					t.Errorf("%s: %d, %v\n%s", where, code, err, shown)
 				}
 				for _, path := range his {
 					if raw, _ := os.ReadFile(path); string(raw) != "x" {
@@ -209,7 +218,7 @@ func TestOwnFolder(t *testing.T) {
 		} else if !isPrivateNow(t, folder) {
 			t.Errorf("%s: others can change it", when)
 		}
-		w.letGo()
+		w.pc.letGo()
 		if _, isOurs, err := w.pc.isOurs(folder); !isOurs || err != nil {
 			t.Errorf("%s: %v, %v", when, isOurs, err)
 		}
@@ -271,7 +280,7 @@ func TestWhatOthersCanChange(t *testing.T) {
 		if err := w.prepare(); err != nil {
 			t.Fatal(err)
 		}
-		w.letGo()
+		w.pc.letGo()
 		path := filepath.Join(w.dir, tc.file)
 		w.put(path)
 		deny(t, path, tc.rights)
@@ -285,9 +294,10 @@ func TestWhatOthersCanChange(t *testing.T) {
 	if err := w.prepare(); err != nil {
 		t.Fatal(err)
 	}
-	w.letGo()
-	link(t, w.updateDir(), t.TempDir())
-	wantError(t, w.prepare(), w.updateDir())
+	w.pc.letGo()
+	keys := w.key(plan{Name: usualName}, "")
+	link(t, keys, t.TempDir())
+	wantError(t, w.prepare(), keys)
 
 	// Rights that the whole folder got go away again, also those that files have from it.
 	w = newWorld(t)
@@ -295,7 +305,7 @@ func TestWhatOthersCanChange(t *testing.T) {
 	if err := w.prepare(); err != nil {
 		t.Fatal(err)
 	}
-	w.letGo()
+	w.pc.letGo()
 	giveTo(t, w.dir, forUsers)
 	file := filepath.Join(w.dir, "keys-vps", agentKey)
 	w.put(file)
@@ -334,63 +344,19 @@ func TestFolderIsHeld(t *testing.T) {
 		if os.Rename(w.dir, w.dir+" before") == nil || os.Remove(w.dir) == nil {
 			t.Fatalf("%s: somebody can put another folder there", when)
 		}
-		if err := errors.Join(w.savePlan(plan{Name: usualName}), w.prepare(), w.pc.privateDir(w.updateDir(), "")); err != nil {
+		if err := errors.Join(w.savePlan(plan{Name: usualName}), w.prepare()); err != nil {
 			t.Errorf("%s: %v", when, err)
 		}
-		if err := w.deleteOurs(w.planFile(), w.updateDir()); err != nil || exists(w.planFile()) || exists(w.updateDir()) {
+		if err := w.deleteOurs(w.planFile()); err != nil || exists(w.planFile()) {
 			t.Errorf("%s: %v", when, err)
 		}
-		other := w.folders() // as the installer that the updater runs
+		other := folders{machine: w.pc.machine, held: map[string]windows.Handle{}}
 		if err := other.own(w.dir); err != nil {
 			t.Errorf("%s: a second program: %v", when, err)
 		}
-		for _, handle := range other.held {
-			windows.CloseHandle(handle)
-		}
-		w.letGo()
+		other.letGo()
+		w.pc.letGo()
 	}
-}
-
-// Versions before this one have written down no secret.
-func TestFoldersFromBefore(t *testing.T) {
-	begin := func(t *testing.T) *world {
-		w := newWorld(t)
-		w.useRealFolders()
-		w.put(filepath.Join(w.dir, "computer.json"), w.drive("V", usualName, "disk.vhdx"), w.drive("W", usualName, "disk.vhdx"))
-		write(t, filepath.Join(w.dir, driveFile+usualName), "V")
-		for _, folder := range []string{w.dir, w.drive("V"), w.drive("W")} {
-			deny(t, folder, "D:P"+private())
-		}
-		return w
-	}
-	are := func(t *testing.T, w *world, want map[string]bool) {
-		t.Helper()
-		for _, folder := range slices.Sorted(maps.Keys(want)) {
-			if _, isOurs, err := w.pc.isOurs(folder); isOurs != want[folder] || err != nil {
-				t.Errorf("%s: %v, %v", folder, isOurs, err)
-			}
-		}
-		for _, folder := range slices.Sorted(maps.Keys(want)) {
-			if err := w.pc.ownDir(folder); (err == nil) != want[folder] || err == nil && !exists(filepath.Join(folder, originFile)) {
-				t.Errorf("%s: %v", folder, err)
-			}
-		}
-		w.letGo()
-		for _, folder := range slices.Sorted(maps.Keys(want)) {
-			if _, isOurs, err := w.pc.isOurs(folder); isOurs != want[folder] || err != nil {
-				t.Errorf("%s, later: %v, %v", folder, isOurs, err)
-			}
-		}
-	}
-	w := begin(t)
-	w.install()
-	are(t, w, map[string]bool{w.dir: true, w.drive("V"): true, w.drive("W"): false}) // the file names V
-	w = begin(t)
-	are(t, w, map[string]bool{w.dir: false, w.drive("V"): false}) // there was no installation
-	w = begin(t)
-	w.install()
-	deny(t, w.drive("V"), forUsers)
-	are(t, w, map[string]bool{w.dir: true, w.drive("V"): false}) // no version made one like that
 }
 
 // The secret goes with the folder, and the registry forgets it.
@@ -403,7 +369,7 @@ func TestRemovalOfTheSecret(t *testing.T) {
 		if err := errors.Join(w.prepare(), os.MkdirAll(w.pc.root("V"), 0o700), w.pc.ownDir(w.drive("V")), replaceFile(w.computerFile(), []byte("{}"))); err != nil {
 			t.Fatal(err)
 		}
-		w.letGo()
+		w.pc.letGo()
 		w.machine("V", usualName)
 		w.save()
 		strange := w.drive("V", "mine.txt")
@@ -411,7 +377,7 @@ func TestRemovalOfTheSecret(t *testing.T) {
 			w.put(strange)
 		}
 		code, err, shown := w.uninstall("--yes")
-		if err != nil || code != exitGone || exists(w.dir) || strings.Contains(shown, originFile) {
+		if err != nil || code != exitGone || exists(w.dir) || strings.Contains(shown, originFile) != hasStrange || strings.Contains(shown, originKey) != hasStrange {
 			t.Errorf("%d, %v\n%s", code, err, shown)
 		}
 		noted, err := w.pc.machine.foldersNoted()
@@ -424,7 +390,7 @@ func TestRemovalOfTheSecret(t *testing.T) {
 			if err := w.pc.ownDir(w.drive("V")); err != nil {
 				t.Error(err)
 			}
-			w.letGo()
+			w.pc.letGo()
 		} else if exists(w.drive("V")) || hasKey {
 			t.Errorf("left: %q, %v", noted, err)
 		}
@@ -435,7 +401,7 @@ func TestRemovalOfTheSecret(t *testing.T) {
 	if err := w.prepare(); err != nil {
 		t.Fatal(err)
 	}
-	w.letGo()
+	w.pc.letGo()
 	if err := os.RemoveAll(w.dir); err != nil {
 		t.Fatal(err)
 	}
@@ -493,5 +459,99 @@ func TestReplaceFileMakesANewOne(t *testing.T) {
 	}
 	if raw, _ := os.ReadFile(target); string(raw) != "x" {
 		t.Errorf("wrote %q into his file", raw)
+	}
+}
+
+// The power can go while a folder is made. What is left is not from somebody else.
+func TestFolderThatWasHalfMade(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files  []string
+		isOurs bool
+	}{
+		"empty":                       {nil, true},
+		"the registry has no hash":    {[]string{originFile}, true},
+		"the secret was not complete": {[]string{originFile + newFile}, true},
+		"with something else":         {[]string{originFile, "plan.json"}, false},
+	} {
+		w := newWorld(t)
+		w.useRealFolders()
+		if err := os.MkdirAll(w.dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range tc.files {
+			w.put(filepath.Join(w.dir, file))
+		}
+		if _, isOurs, err := w.pc.isOurs(w.dir); isOurs != tc.isOurs || err != nil {
+			t.Errorf("%s: a removal would say %v, %v", name, isOurs, err)
+		}
+		if err := w.prepare(); (err == nil) != tc.isOurs {
+			t.Errorf("%s: %v", name, err)
+		} else if raw, _ := os.ReadFile(filepath.Join(w.dir, originFile)); err == nil && len(raw) < 26 {
+			t.Errorf("%s: the secret is still %q", name, raw)
+		}
+	}
+
+	w := newWorld(t)
+	w.useRealFolders()
+	real := flushKey
+	defer func() { flushKey = real }()
+	flushes := 0
+	flushKey = func(key registry.Key) error {
+		flushes++
+		noted, err := w.pc.machine.foldersNoted()
+		if entries, _ := os.ReadDir(w.dir); len(entries) > 0 || len(noted) != 1 || err != nil {
+			t.Errorf("%q in the registry, %v in the folder, %v", noted, entries, err)
+		}
+		return real(key)
+	}
+	if err := w.prepare(); err != nil || flushes != 1 {
+		t.Errorf("%d, %v", flushes, err)
+	}
+}
+
+// Another window waits in the middle of its work, and somebody uninstalls in Settings.
+func TestRemovalWhileAnotherWindowIsOpen(t *testing.T) {
+	quick(t)
+	w := newWorld(t)
+	w.useRealFolders()
+	w.install()
+	w.own(w.dir)
+	w.put(w.computerFile())
+	w.save()
+	other := folders{machine: w.pc.machine, held: map[string]windows.Handle{}}
+	if err := other.own(w.dir); err != nil {
+		t.Fatal(err)
+	}
+	defer other.letGo()
+	code, err, _ := w.uninstall("--yes")
+	wantError(t, err, "another window of VPS Control is open")
+	if has, _ := w.pc.machine.has(appsKey); code != exitFailed || !has || !exists(filepath.Join(w.programDir(), setupFile)) || !exists(w.computerFile()) {
+		t.Errorf("%d: nobody can try again", code)
+	}
+	if err := errors.Join(w.prepare(), os.Remove(w.computerFile())); err != nil { // the other one goes on
+		t.Errorf("the folder is not ours any more: %v", err)
+	}
+	w.pc.letGo()
+	other.letGo()
+	if code, err, _ := w.uninstall("--yes"); code != exitGone || err != nil || exists(w.dir) {
+		t.Errorf("%d, %v", code, err)
+	}
+}
+
+// Whoever types /add and then /uninstall is in one program.
+func TestACommandLetsGo(t *testing.T) {
+	quick(t)
+	noUbuntu(t)
+	w, _ := newWorldToInstall(t)
+	w.state.Feature = "Enabled"
+	w.save()
+	s, _ := talk(t, newAnswers...)
+	w.screen = s
+	_, err := appOn(w.installer, s).do(t.Context(), []string{"/add"}) // as the prompt does it
+	if wantError(t, err, "download is damaged"); len(w.held) > 0 {
+		t.Error("it still holds the folder")
+	}
+	if code, err, _ := w.uninstall("--yes"); code != exitGone || err != nil || exists(w.dir) || exists(w.drive("V")) {
+		t.Errorf("%d, %v", code, err)
 	}
 }

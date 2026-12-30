@@ -44,7 +44,6 @@ var errRestart = errors.New("this is where Windows restarts")
 
 func (w *world) run(args string, exchanges ...exchange) (int, error, string) {
 	w.t.Helper()
-	defer w.letGo() // a program ends here
 	s, shown := talk(w.t, exchanges...)
 	w.screen = s
 	code, err := appOn(w.installer, s).run(w.t.Context(), strings.Fields(args))
@@ -184,6 +183,7 @@ func TestContinueWithoutTheMachine(t *testing.T) {
 	noUbuntu(t)
 	for _, wasReady := range []bool{false, true} {
 		w, _ := newWorldToInstall(t)
+		w.own(w.dir)
 		w.state.Feature = "Enabled"
 		w.save()
 		if err := errors.Join(w.register(), w.markUnfinished()); err != nil {
@@ -209,6 +209,7 @@ func TestContinueWithoutTheMachine(t *testing.T) {
 // While Hyper-V is off, nobody can know whether the machine is there. So it is not called gone, and nothing begins again.
 func TestContinueWithoutHyperV(t *testing.T) {
 	w, _ := newWorldToInstall(t)
+	w.own(w.dir, w.drive("V"))
 	w.machine("V", usualName)
 	w.save()
 	if err := errors.Join(w.register(), w.markUnfinished()); err != nil {
@@ -317,6 +318,7 @@ func TestRecordComputer(t *testing.T) {
 func TestDeleteAnUnfinishedVPS(t *testing.T) {
 	for _, hasPlan := range []bool{false, true} {
 		w, _ := newWorldToInstall(t)
+		w.own(w.dir, w.drive("V"))
 		w.machine("V", usualName)
 		w.save()
 		write(t, w.key(plan{Name: usualName}, windowsKey), keyOf("this"))

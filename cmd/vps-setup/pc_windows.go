@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -35,6 +36,7 @@ type pc struct {
 	isPresent     func(letter string) bool                                       // the drive is connected and unlocked
 	privateDir    func(path, more string) error                                  // see there
 	ownDir        func(path string) error                                        // folders.own
+	letGo         func()                                                         // folders.letGo
 	isOurs        func(folder string) (this os.FileInfo, isOurs bool, err error) // folders.isOurs
 	people        func() ([]person, error)
 	service       func(name string) (string, error) // its state, or "" without it
@@ -209,6 +211,13 @@ func (p pc) newFolder() (string, error) {
 		return os.MkdirTemp(p.programFiles, temporary)
 	}
 	return os.MkdirTemp(p.temp, temporary)
+}
+
+// newPrivateFolder is the same for something that nobody else may read. It is not in the folder of setup: whoever had rights
+// to that once can still have it open, and give himself rights to what comes into it.
+func (p pc) newPrivateFolder(name string) (string, error) {
+	folder := filepath.Join(p.programFiles, temporary+name+strings.ToLower(rand.Text()))
+	return folder, p.privateDir(folder, "")
 }
 
 // peopleIn leaves out the accounts of Windows itself and of services.

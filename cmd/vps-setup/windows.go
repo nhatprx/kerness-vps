@@ -415,14 +415,13 @@ func newInstaller(screen *terminal.Screen) (installer, error) {
 	}
 	real, err := newPC()
 	in := installer{screen, filepath.Join(files, product), filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"), setup.Script, real}
-	own := in.folders()
-	in.pc.ownDir, in.pc.isOurs = own.own, own.isOurs
+	own := folders{machine: real.machine, held: map[string]windows.Handle{}}
+	in.pc.ownDir, in.pc.isOurs, in.pc.letGo = own.own, own.isOurs, own.letGo
 	return in, err
 }
 
-func (in installer) folders() folders {
-	return folders{dir: in.dir, programs: []string{in.programDir(), in.agentDir()}, root: in.pc.root, machine: in.pc.machine, held: map[string]windows.Handle{}}
-}
+// letGo is for app.do.
+func (in installer) letGo() { in.pc.letGo() }
 
 // privateDir gives a directory, and all that comes into it, to administrators and Windows itself only. It is for a folder in
 // one that only they can change, see folders for the others. more adds to who may use it.
@@ -552,11 +551,9 @@ func (in installer) enableHyperV(ctx context.Context) error {
 	err := steps.Run(enabling, func(step *terminal.Step) error {
 		step.Detail("This is a part of Windows. It takes a few minutes")
 		// A copy, since the downloaded file may be gone after the restart, and other programs could change it there.
-		program := filepath.Join(in.dir, setupFile)
-		if !strings.EqualFold(in.pc.self, program) {
-			if err := in.pc.copySelf(program); err != nil {
-				return err
-			}
+		program, err := in.placeSetup()
+		if err != nil {
+			return err
 		}
 		if err := in.do(ctx, request{Action: "enable"}, nil); err != nil {
 			return err

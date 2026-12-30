@@ -2,13 +2,19 @@
 # One step of a deployment. It runs as root inside a project, never on the VPS itself, and so do all the programs that it
 # starts. What comes from the repository has no more power here than its owner has in the project anyway.
 #
-# Results go to stdout, and everything for the log to stderr. The exit codes from 90 on are in machine.go.
+# Results go to stdout, and everything for the log to stderr. The exit codes from 90 on are in steps.go.
 set -eu
 export LC_ALL=C BUILDKIT_PROGRESS=plain
 umask 077
 dir=/var/lib/vps-app
 command=$1
 shift
+# A step can still run here after the dashboard has restarted, and two at once would undo each other's work.
+case $command in state | output) ;; *)
+  exec 9>/run/vps-app.lock
+  flock -w 120 9 || exit 97
+  ;;
+esac
 
 compose() { docker compose --progress plain "$@"; }
 fail() {
@@ -23,12 +29,15 @@ answers() {
   [ "$code" != 000 ]
 }
 
-# await PORT SECONDS PROJECT: until the app of this project of Compose answers.
+# await PORT SECONDS PROJECT [MODEL]: until the app of this project of Compose answers. It does not wait for one that has
+# ended, but nobody can tell when a container uses the network of the machine itself.
 await() {
   end=$(($(date +%s) + $2))
   gone=0
+  isHost=false
+  [ -z "${4:-}" ] || ! grep -q '"network_mode":"host"' "$4" || isHost=true
   until answers "$1"; do
-    if docker ps -q --filter status=running --filter "label=com.docker.compose.project=$3" --filter "publish=$1" | grep -q .; then
+    if $isHost || docker ps -q --filter status=running --filter "label=com.docker.compose.project=$3" --filter "publish=$1" | grep -q .; then
       gone=0
     else
       gone=$((gone + 1))
@@ -81,7 +90,7 @@ has_docker() { docker compose version && docker buildx version && command -v cur
 has_systemd() { [ -d /run/systemd/system ]; }
 
 case $command in
-setup) # reads this file, which also has to run when the project starts
+setup) # reads this script, which also has to run when the project starts
   mkdir -p "$dir/versions"
   chmod 755 "$dir"
   cat >"$dir/app.sh.new"
@@ -188,13 +197,14 @@ images) # reads a model, and gets all that it needs, so that the change itself i
   compose -p vps-app -f "$dir/next.json" pull --ignore-buildable --policy missing >&2
   ;;
 
-start) # SLOT PORT SECONDS IS_FIRST: reads the model of a container. It runs next to the one that visitors see
-  if [ "$4" = true ] && answers "$2"; then
-    fail 96 "Another program in the project answers on port $2 already"
-  fi
+free) # PORT: fails when a program answers there that is not from here
+  ! answers "$1" || fail 96 "Another program in the project answers on port $1 already"
+  ;;
+
+start) # SLOT SECONDS: reads the model of a container. It runs next to the one that visitors see
   docker volume create vps-app-data >/dev/null
   compose -p "vps-app-$1" -f - up -d --no-build --force-recreate --remove-orphans >&2
-  await "6100$1" "$3" "vps-app-$1"
+  await "6100$1" "$2" "vps-app-$1"
   ;;
 
 files) # VERSION
@@ -223,7 +233,7 @@ up) # PORT SECONDS: reads a model and runs it. Answers how many milliseconds nob
   # shellcheck disable=SC2064
   trap "kill $watch 2>/dev/null; rm -f '$lost'" EXIT
   compose -p vps-app -f "$dir/next.json" up -d --no-build --remove-orphans >&2
-  await "$1" "$2" vps-app
+  await "$1" "$2" vps-app "$dir/next.json"
   sleep 0.5 # for the one that watches
   cat "$lost"
   ;;
@@ -238,7 +248,7 @@ live) # KIND VERSION SLOT PORT: from here on, this is what runs
 back) # VERSION PORT SECONDS: runs the Compose app again that ran before
   files "$1"
   compose -p vps-app -f "$dir/live.json" up -d --no-build --remove-orphans >&2
-  await "$2" "$3" vps-app
+  await "$2" "$3" vps-app "$dir/live.json"
   ;;
 
 stop) # PROJECT SECONDS: ends the containers, but only after a moment for what visitors are loading. Volumes stay
@@ -266,8 +276,12 @@ tidy) # VERSION...: deletes what no version needs any more
   docker builder prune -f --filter until=72h >/dev/null || true
   ;;
 
-output) # PROJECT LINES: what the app writes
-  docker compose -p "$1" logs --no-color --timestamps --tail "$2"
+output) # LINES: what the app writes
+  [ -f "$dir/live" ] || exit 0
+  read -r kind _ slot _ <"$dir/live"
+  project=vps-app
+  [ "$kind" != docker ] || project=vps-app-$slot
+  docker compose -p "$project" logs --no-color --no-log-prefix --tail "$1"
   ;;
 
 database) # KIND SECONDS: reads a model

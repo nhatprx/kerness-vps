@@ -1,0 +1,646 @@
+package apps
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"vps-control/internal/deploykey"
+	"vps-control/internal/project"
+	"vps-control/internal/unixtest"
+)
+
+type memory struct {
+	mu  sync.Mutex
+	raw []byte
+}
+
+func (m *memory) Apps(v any) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.raw == nil {
+		return nil
+	}
+	return json.Unmarshal(m.raw, v)
+}
+func (m *memory) SetApps(v any) (err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.raw, err = json.Marshal(v)
+	return err
+}
+
+type exit int
+
+func (e exit) Error() string { return "exit" }
+func (e exit) ExitCode() int { return int(e) }
+
+// fakeMachine answers as the script would.
+type fakeMachine struct {
+	mu       sync.Mutex
+	isOff    bool
+	steps    []string          // with their arguments
+	input    map[string]string // the last one of each step
+	commands []string          // everything that others on the VPS could read
+	live     string
+	kind     Kind
+	model    string
+	says     string          // what each step writes into the log
+	fails    map[string]exit // by step
+	block    string          // the step that lasts until it is stopped
+	blocked  chan struct{}
+}
+
+func (f *fakeMachine) IsRunning(_ context.Context, name string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if name != "shop" && name != "blog" {
+		return false, project.ErrMissing
+	}
+	return !f.isOff, nil
+}
+
+func (f *fakeMachine) Run(ctx context.Context, name string, in io.Reader, out, log io.Writer, command ...string) error {
+	i := slices.Index(command, "app.sh")
+	step, args := command[i+1], command[i+2:]
+	raw, _ := io.ReadAll(in)
+	f.mu.Lock()
+	f.steps = append(f.steps, strings.Join(command[i+1:], " "))
+	f.commands = append(f.commands, strings.Join(command, " "))
+	if f.input == nil {
+		f.input = map[string]string{}
+	}
+	f.input[step] = string(raw)
+	says, code, isBlocked := f.says, f.fails[step], f.block == step
+	f.mu.Unlock()
+	if isBlocked {
+		close(f.blocked)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	if log != nil {
+		fmt.Fprintln(log, says)
+	}
+	if code != 0 {
+		return code
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	answer := map[string]string{"state": f.live, "code": string(f.kind) + "\n", "model": f.model, "up": "1700\n", "output": says}[step]
+	if step == "live" {
+		f.live = strings.Join(args, " ")
+	}
+	_, err := io.WriteString(out, answer)
+	return err
+}
+
+func (f *fakeMachine) did() (steps []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	steps, f.steps = f.steps, nil
+	return steps
+}
+
+type fixture struct {
+	*Manager
+	t       *testing.T
+	repo    string
+	store   *memory
+	machine *fakeMachine
+	mu      sync.Mutex
+	notices []string
+}
+
+func (f *fixture) git(args ...string) {
+	f.t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", f.repo, "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		f.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func (f *fixture) push(files map[string]string) {
+	f.t.Helper()
+	for name, text := range files {
+		path := filepath.Join(f.repo, name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(text), 0o644)); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	f.git("add", "-A")
+	f.git("commit", "-q", "--allow-empty", "-m", "Change the app")
+}
+
+func setup(t *testing.T) *fixture {
+	unixtest.Needs(t, "ulimit, for git")
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("needs git")
+	}
+	f := &fixture{t: t, repo: t.TempDir(), store: &memory{}, machine: &fakeMachine{kind: Docker, blocked: make(chan struct{})}}
+	f.git("init", "-q", "-b", "main")
+	f.push(map[string]string{"Dockerfile": "FROM scratch\n"})
+	f.open(filepath.Join(t.TempDir(), "apps"))
+	return f
+}
+
+func (f *fixture) open(dir string) {
+	f.t.Helper()
+	m, err := New(f.store, f.machine, dir, func(message string, _ bool) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.notices = append(f.notices, message)
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	m.repository = func(string, Config) deploykey.Repository { return deploykey.Repository{Address: "file://" + f.repo} }
+	f.Manager = m
+}
+
+// settle does everything that waits, as Run would.
+func (f *fixture) settle() {
+	f.t.Helper()
+	fetches := make(chan struct{}, 1)
+	for range 20 {
+		f.work(f.t.Context(), "shop", fetches)
+		f.Manager.mu.Lock()
+		now, isWorking := f.working["shop"]
+		f.Manager.mu.Unlock()
+		if !isWorking {
+			return
+		}
+		<-now.done
+	}
+	f.t.Fatal("there is always more to do")
+}
+
+func (f *fixture) step() {
+	f.t.Helper()
+	f.checkSoon("shop")
+	if a, _ := f.get("shop"); a.Follow || a.Ask {
+		f.look(f.t.Context(), "shop")
+	}
+	f.settle()
+}
+
+func (f *fixture) must(err error) {
+	f.t.Helper()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// last checks the newest deployment.
+func (f *fixture) last(state State, version, live int) Deployment {
+	f.t.Helper()
+	v := f.Get("shop")
+	if len(v.Deployments) == 0 {
+		f.t.Fatal("no deployment")
+	}
+	d := v.Deployments[0]
+	if d.State != state || d.Version != version || v.Live != live {
+		text, _ := f.Log("shop", d.Number)
+		f.t.Fatalf("deployment %+v, live %d; want %s, version %d, live %d\n%s", d, v.Live, state, version, live, text)
+	}
+	return d
+}
+
+func (f *fixture) didNot(steps ...string) {
+	f.t.Helper()
+	for _, one := range f.machine.did() {
+		if step, _, _ := strings.Cut(one, " "); slices.Contains(steps, step) {
+			f.t.Errorf("did %s", one)
+		}
+	}
+}
+
+func (f *fixture) didInOrder(want ...string) {
+	f.t.Helper()
+	did := f.machine.did()
+	i := 0
+	for _, one := range did {
+		if i < len(want) && strings.HasPrefix(one, want[i]) {
+			i++
+		}
+	}
+	if i < len(want) {
+		f.t.Errorf("did %q, and %q is missing", did, want[i])
+	}
+}
+
+var shop = Config{Repository: "someone/shop", Branch: "main", Folder: ".", Kind: Automatic, Port: 3000, Follow: true}
+
+func TestContainerFromPushToGoingBack(t *testing.T) {
+	f := setup(t)
+	f.must(f.Save(t.Context(), "shop", shop, nil))
+	f.step()
+	if d := f.last(Ready, 1, 1); d.WaitedMS != nil || d.Message != "Change the app" || !d.Kept {
+		t.Errorf("the first one: %+v", d)
+	}
+	f.didInOrder("setup", "state", "code 1 . auto", "image 1 .", "free 3000", "start 1", "live docker 1 1 3000", "tidy 1")
+	f.step()
+	if len(f.Get("shop").Deployments) != 1 {
+		t.Error("deployed again without a push")
+	}
+	f.push(nil)
+	f.step()
+	if d := f.last(Ready, 2, 2); d.WaitedMS == nil || *d.WaitedMS != 0 {
+		t.Errorf("the second one: %+v", d)
+	}
+	f.didInOrder("start 2", "live docker 2 2 3000", "stop vps-app-1 10")
+
+	// Neither a build that fails nor a version that does not answer takes the one away that runs.
+	for step, code := range map[string]exit{"image": 1, "start": 90} {
+		f.machine.fails = map[string]exit{step: code}
+		f.push(nil)
+		f.step()
+		if d := f.last(Failed, f.Get("shop").Last(), 2); d.Error == "" {
+			t.Error("no reason")
+		}
+		f.didNot("live", "stop vps-app-2")
+	}
+	f.machine.fails = nil
+
+	f.must(f.GoTo(t.Context(), "shop", 1))
+	f.settle()
+	f.last(Ready, 1, 1)
+	f.step()
+	f.last(Ready, 1, 1) // stays until the next push
+	f.didNot("code", "image")
+	if f.GoTo(t.Context(), "shop", 3) == nil || f.GoTo(t.Context(), "shop", 99) == nil {
+		t.Error("went to a version that does not exist")
+	}
+
+	// Without following, a push does nothing, but a person can.
+	c := shop
+	c.Follow = false
+	f.must(f.Save(t.Context(), "shop", c, nil))
+	f.push(nil)
+	f.step()
+	f.last(Ready, 1, 1)
+	f.must(f.Deploy(t.Context(), "shop"))
+	f.settle()
+	f.last(Ready, 6, 6)
+}
+
+// Last is the number of the newest deployment.
+func (v View) Last() int { return v.Deployments[0].Number }
+
+func TestCompose(t *testing.T) {
+	f := setup(t)
+	f.machine.kind = Compose
+	f.machine.model = `{"services":{"web":{"build":{"context":"/x"},"ports":[{"published":"3000","target":80,"protocol":"tcp"}]},"cache":{"image":"redis:8"}}}`
+	f.must(f.Save(t.Context(), "shop", shop, nil))
+	f.step()
+	f.last(Ready, 1, 1)
+	f.push(nil)
+	f.step()
+	if d := f.last(Ready, 2, 2); d.WaitedMS == nil {
+		t.Error("the page would say that nobody had to wait")
+	}
+	f.didInOrder("model build .", "images", "files 2", "model run .", "up 3000", "live compose 2 0 3000")
+
+	f.machine.fails = map[string]exit{"up": 90}
+	f.push(nil)
+	f.step()
+	f.last(Failed, 3, 2)
+	f.didInOrder("up 3000", "back 2 3000")
+	f.machine.fails = map[string]exit{"up": 90, "back": 90}
+	f.push(nil)
+	f.step()
+	if d := f.last(Failed, 4, 2); !strings.Contains(d.Error, "could not start again either") {
+		t.Errorf("does not say that nothing runs: %s", d.Error)
+	}
+
+	// The other way to build takes over without a gap, and Compose gives the place back to a container.
+	f.machine.fails, f.machine.kind = nil, Docker
+	f.push(nil)
+	f.step()
+	f.last(Ready, 5, 5)
+	f.didInOrder("live docker 5 1 3000", "stop vps-app 10")
+	f.machine.fails, f.machine.kind = map[string]exit{"up": 91}, Compose
+	f.push(nil)
+	f.step()
+	f.last(Failed, 6, 5)
+	f.didInOrder("up 3000", "stop vps-app 0", "live docker 5 1 3000")
+}
+
+func TestOldVersionsGo(t *testing.T) {
+	f := setup(t)
+	f.must(f.Save(t.Context(), "shop", shop, nil))
+	f.step()
+	for range keptHistory + 3 {
+		f.push(nil)
+		f.step()
+	}
+	v := f.Get("shop")
+	kept := 0
+	for _, d := range v.Deployments {
+		if d.Kept {
+			kept++
+		}
+	}
+	logs, _ := filepath.Glob(filepath.Join(f.private("shop"), "*.log"))
+	if kept != keptVersions || len(v.Deployments) != keptHistory || len(logs) != keptHistory {
+		t.Errorf("%d versions, %d deployments, %d logs", kept, len(v.Deployments), len(logs))
+	}
+	did := f.machine.did()
+	if last := did[len(did)-1]; last != "tidy 24 24 23 22 21 20" {
+		t.Errorf("the project keeps other files: %s", last)
+	}
+	// Going back many times must not push out what one can go back to, nor the version that runs.
+	for range keptHistory + 2 {
+		f.must(f.GoTo(t.Context(), "shop", 20))
+		f.settle()
+	}
+	f.last(Ready, 20, 20)
+	f.must(f.GoTo(t.Context(), "shop", 24))
+}
+
+const secret = "correct-horse-battery"
+
+func TestSecretsStayInside(t *testing.T) {
+	f := setup(t)
+	value := secret
+	f.machine.says = "the app says " + secret
+	f.must(f.Save(t.Context(), "shop", shop, map[string]*string{"API_KEY": &value}))
+	f.step()
+	f.must(f.AddDatabase(t.Context(), "shop", "postgres"))
+	f.settle()
+	f.last(Ready, 1, 1) // once more, with the address of the database
+	a, _ := f.get("shop")
+	password := a.Databases[0].Password
+	if len(password) < 20 || !strings.Contains(f.machine.input["start"], "postgres://app:"+password+"@vps-postgres") || !strings.Contains(f.machine.input["start"], secret) {
+		t.Fatalf("the app did not get its variables: %s", f.machine.input["start"])
+	}
+	f.machine.says += " and " + password
+	f.must(f.Deploy(t.Context(), "shop"))
+	f.settle()
+	view, _ := json.Marshal(f.Get("shop"))
+	log, _ := f.Log("shop", 3)
+	output, err := f.Output(t.Context(), "shop")
+	f.must(err)
+	if !strings.Contains(string(view), "API_KEY") || !strings.Contains(string(view), "DATABASE_URL") || !strings.Contains(log, "the app says ***") || !strings.Contains(output, "***") {
+		t.Errorf("view %s\nlog %s\noutput %s", view, log, output)
+	}
+	for what, text := range map[string]string{"the answer": string(view), "the log": log, "the output": output, "the events": strings.Join(f.notices, "\n"), "the list of processes": strings.Join(f.machine.commands, "\n")} {
+		if strings.Contains(text, secret) || strings.Contains(text, password) {
+			t.Errorf("a secret is in %s: %s", what, text)
+		}
+	}
+
+	// A value that is not sent stays, and one that is left out goes.
+	f.must(f.Save(t.Context(), "shop", shop, map[string]*string{"API_KEY": nil}))
+	if a, _ := f.get("shop"); a.Env["API_KEY"] != secret {
+		t.Error("lost the value")
+	}
+	if f.Save(t.Context(), "shop", shop, map[string]*string{"NEW": nil}) == nil {
+		t.Error("accepted a variable without a value")
+	}
+}
+
+func TestDatabases(t *testing.T) {
+	f := setup(t)
+	f.must(f.AddDatabase(t.Context(), "shop", "redis")) // also without an app
+	f.settle()
+	if f.AddDatabase(t.Context(), "shop", "redis") == nil || f.AddDatabase(t.Context(), "shop", "oracle") == nil {
+		t.Error("accepted a second one, or one that nobody knows")
+	}
+	f.machine.fails = map[string]exit{"database": 1}
+	f.must(f.AddDatabase(t.Context(), "shop", "mysql"))
+	f.settle()
+	v := f.Get("shop")
+	if v.Databases[0].State != Running || v.Databases[1].State != Broken || !slices.Equal(v.Added, []string{"REDIS_URL"}) {
+		t.Errorf("%+v", v)
+	}
+	f.machine.fails = nil
+	f.must(f.AddDatabase(t.Context(), "shop", "mysql"))
+	f.settle()
+	f.must(f.DropDatabase(t.Context(), "shop", "redis"))
+	f.settle()
+	if v := f.Get("shop"); len(v.Databases) != 1 || !slices.Equal(v.Added, []string{"DATABASE_URL", "MYSQL_URL"}) {
+		t.Errorf("%+v", v)
+	}
+	f.didInOrder("database redis", "database mysql", "database mysql", "drop redis")
+	for kind, e := range engines {
+		raw, _ := json.Marshal(e.model(kind, secret))
+		if strings.Contains(string(raw), `"ports"`) || strings.Contains(string(raw), "host") && strings.Contains(string(raw), "network_mode") {
+			t.Errorf("%s can be reached from outside of its network: %s", kind, raw)
+		}
+		var model struct {
+			Services map[string]struct{ Command, Healthcheck any }
+		}
+		_ = json.Unmarshal(raw, &model)
+		if said := fmt.Sprint(model.Services["database"]); strings.Contains(said, secret) {
+			t.Errorf("the password of %s is in the arguments of a program: %s", kind, said)
+		}
+	}
+}
+
+func TestVariablesThatChangeDuringADeployment(t *testing.T) {
+	f := setup(t)
+	f.must(f.Save(t.Context(), "shop", shop, nil))
+	f.look(t.Context(), "shop")
+	f.must(f.change("shop", func(a *app) error { a.Deployments[0].State = Building; return nil }))
+	value := "new value"
+	f.must(f.Save(t.Context(), "shop", shop, map[string]*string{"A": &value}))
+	f.must(f.change("shop", func(a *app) error { a.Deployments[0].State = Waiting; return nil }))
+	f.settle()
+	if d := f.Get("shop").Deployments; len(d) != 2 || d[0].Version != 1 {
+		t.Errorf("the app keeps its old variables: %+v", d)
+	}
+}
+
+func TestStoppedProject(t *testing.T) {
+	f := setup(t)
+	f.machine.isOff = true
+	f.must(f.Save(t.Context(), "shop", shop, nil))
+	f.look(t.Context(), "shop")
+	if v := f.Get("shop"); len(v.Deployments) != 0 || v.Error != errStopped.Error() {
+		t.Errorf("%+v", v)
+	}
+	for name, err := range map[string]error{"deploy": f.Deploy(t.Context(), "shop"), "go to": f.GoTo(t.Context(), "shop", 1), "database": f.AddDatabase(t.Context(), "shop", "redis")} {
+		if !errors.Is(err, errStopped) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := f.Save(t.Context(), "gone", shop, nil); !errors.Is(err, project.ErrMissing) || f.Exists("gone") {
+		t.Errorf("a project that does not exist: %v", err)
+	}
+	f.machine.isOff = false
+	f.step()
+	f.last(Ready, 1, 1)
+}
+
+// A new project of the same name must get nothing of the old one, also when a deployment goes on.
+func TestForget(t *testing.T) {
+	f := setup(t)
+	value := secret
+	f.must(f.Save(t.Context(), "shop", shop, map[string]*string{"API_KEY": &value}))
+	f.look(t.Context(), "shop")
+	f.machine.block = "image"
+	f.work(t.Context(), "shop", make(chan struct{}, 1))
+	<-f.machine.blocked
+	f.must(f.Forget("shop"))
+	if _, err := os.Stat(f.private("shop")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("the files stay")
+	}
+	if f.Exists("shop") || bytes.Contains(f.store.raw, []byte(secret)) || len(f.working) != 0 {
+		t.Error("something stays")
+	}
+	f.didNot("start", "live")
+	f.must(f.Forget("shop"))
+}
+
+func TestDisconnect(t *testing.T) {
+	f := setup(t)
+	f.must(f.Save(t.Context(), "shop", shop, nil))
+	f.step()
+	f.must(f.AddDatabase(t.Context(), "shop", "redis"))
+	f.settle()
+	f.must(f.Disconnect(t.Context(), "shop"))
+	f.didInOrder("remove")
+	if v := f.Get("shop"); v.Repository != "" || len(v.Deployments) != 0 || len(v.Databases) != 1 {
+		t.Errorf("%+v", v)
+	}
+	f.settle()
+	if !errors.Is(f.Disconnect(t.Context(), "shop"), errNoApp) || !errors.Is(f.Deploy(t.Context(), "shop"), errNoApp) {
+		t.Error("there is still an app")
+	}
+}
+
+func TestRestartOfTheDashboard(t *testing.T) {
+	f := setup(t)
+	f.must(f.Save(t.Context(), "shop", shop, nil))
+	f.look(t.Context(), "shop")
+	for _, want := range []State{Waiting, Failed} {
+		f.must(f.change("shop", func(a *app) error { a.Deployments[0].State = Building; return nil }))
+		f.open(f.dir)
+		if d := f.Get("shop").Deployments[0]; d.State != want {
+			t.Errorf("%+v, want %s", d, want)
+		}
+	}
+}
+
+func TestBackup(t *testing.T) {
+	f := setup(t)
+	private := shop
+	private.Private = true
+	value := secret
+	f.must(f.Save(t.Context(), "shop", private, map[string]*string{"API_KEY": &value}))
+	f.must(f.Save(t.Context(), "blog", shop, map[string]*string{"API_KEY": &value}))
+	key := f.Get("shop").Key
+	saved, old := t.TempDir(), &memory{raw: f.store.raw}
+	f.must(f.Export(saved))
+	f.store = &memory{}
+	f.open(filepath.Join(t.TempDir(), "apps"))
+	// There is a project "blog" here already, perhaps of somebody else.
+	f.must(f.Restore(old, saved, func(name string) bool { return name == "blog" }))
+	if got := f.Get("shop"); key == "" || got.Key != key || f.Exists("blog") {
+		t.Errorf("%+v, blog %v", got, f.Exists("blog"))
+	}
+	if a, _ := f.get("shop"); a.Env["API_KEY"] != secret {
+		t.Error("the variables did not come back")
+	}
+}
+
+func TestBadInput(t *testing.T) {
+	for name, edit := range map[string]func(*Config){
+		"an option as branch":     func(c *Config) { c.Branch = "--upload-pack=x" },
+		"another server":          func(c *Config) { c.Repository = "https://evil.example/a" },
+		"no repository":           func(c *Config) { c.Repository = "" },
+		"a folder outside":        func(c *Config) { c.Folder = "../x" },
+		"an absolute folder":      func(c *Config) { c.Folder = "/etc" },
+		"a folder with a newline": func(c *Config) { c.Folder = "a\nb" },
+		"no folder":               func(c *Config) { c.Folder = "" },
+		"another kind":            func(c *Config) { c.Kind = "sh" },
+		"no port":                 func(c *Config) { c.Port = 0 },
+		"the port of Storage":     func(c *Config) { c.Port = 3900 },
+	} {
+		c := shop
+		edit(&c)
+		if c.check() == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	if err := shop.check(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAnswersOfAProjectAreNotTrusted(t *testing.T) {
+	f := &fakeMachine{}
+	s := steps{f, "shop", io.Discard}
+	for _, bad := range []string{"docker", "docker 1 0 3000", "docker 1 3 3000", "docker -1 1 3000", "sh 1 1 3000", "docker 1 1 99999", "docker 1 1 3000 ;", "compose x 0 3000"} {
+		f.live = bad
+		if r, err := s.running(t.Context()); err != nil || r != (running{}) {
+			t.Errorf("%q = %+v, %v", bad, r, err)
+		}
+	}
+	f.live = strings.Repeat("a", maxAnswer+1)
+	if _, err := s.running(t.Context()); err == nil || !strings.Contains(err.Error(), "too much") {
+		t.Errorf("an answer without an end: %v", err)
+	}
+	for _, bad := range []string{"", "[]", "{", `{"services":3}`, `{"services":{}}`, `{"services":{"a":3}}`, `{"services":{"a":{"ports":3}}}`, `{"services":{"a":{"ports":[3]}}}`, `{"services":{"a":{"ports":[{"published":"3001"}]}}}`, `{"services":{"a":{"ports":[{"published":"3000","protocol":"udp"}]}}}`} {
+		if _, err := composed(bad, 1, 3000, nil, true); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}
+
+func TestComposedKeepsVariablesAsTheyAre(t *testing.T) {
+	text := `{"services":{"web":{"build":{},"image":"evil","environment":{"A":"own"},"ports":[{"published":"3000"}]},"db":{"image":"postgres:18","network_mode":"none"}},"networks":{"back":{}}}`
+	model, err := composed(text, 7, 3000, map[string]string{"A": "x", "B": "a$b${C}"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(model)
+	for _, want := range []string{`"A":"own"`, `"B":"a$$b$${C}"`, `"image":"vps-app:7-1"`, `"back":{}`, `"vps-app":{"external":true`} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("%s is missing in %s", want, raw)
+		}
+	}
+	db := model["services"].(object)["db"].(object)
+	if db["environment"] != nil || db["networks"] != nil || strings.Contains(string(raw), `"build"`) {
+		t.Errorf("%s", raw)
+	}
+	if got := envFile(map[string]string{"B": `a"b\$c`}); got != `B="a\"b\\\$c"`+"\n" {
+		t.Error(got)
+	}
+}
+
+func TestOneOutputAtATimeForEachReader(t *testing.T) {
+	f := setup(t)
+	f.must(f.Save(t.Context(), "shop", shop, nil))
+	f.outputs["shop"] = maxOutputs
+	if _, err := f.Output(t.Context(), "shop"); !errors.Is(err, errNoOutput) {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestRunDeploysByItself(t *testing.T) {
+	f := setup(t)
+	f.must(f.Save(t.Context(), "shop", shop, nil))
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); f.Run(ctx) }()
+	for until := time.Now().Add(20 * time.Second); f.Get("shop").Live != 1; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatalf("%+v", f.Get("shop"))
+		}
+	}
+	stop()
+	<-done
+}

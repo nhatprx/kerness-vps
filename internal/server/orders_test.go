@@ -1,11 +1,13 @@
 package server
 
 import (
+	"context"
 	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -110,6 +112,21 @@ func TestFirstKeyWins(t *testing.T) {
 	}
 	if err := first.order(host.OrderKey, first.line); !errors.Is(err, errUnknownKey) {
 		t.Errorf("the old key still works: %v", err)
+	}
+}
+
+// Whoever is in with the old password is often the reason for the new one.
+func TestPasswordByTheHostEndsTerminals(t *testing.T) {
+	useShell(t)
+	f, admin := registered(t)
+	shell := f.openShell("shop")
+	if err := admin.order(host.OrderPassword, config.HashPassword(otherPassword)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := readAll(ctx, shell); ctx.Err() != nil {
+		t.Errorf("the terminal still runs: %v", err)
 	}
 }
 

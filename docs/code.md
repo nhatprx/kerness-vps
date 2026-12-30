@@ -24,11 +24,11 @@ The host is the computer that runs the VPS, with Hyper-V on Windows and QEMU on 
 |---|---|
 | `cmd/` | The programs. In `vps-setup`: `commands.go` has the commands, `remove.go` the removal, `traces_*.go` the list of what may be there, `command_*.go` the command `vps` and the PATH, `units/` the services of a Linux host. In `vps-connect`: `update.go` gets new versions of itself and tries them |
 | `internal/server` | The API. Every route names who may use it, see `access.go` |
-| `internal/accounts` | People, passwords and access per project |
+| `internal/accounts` | People, passwords, access per project, and the limits of developers |
 | `internal/tunnel` | WireGuard and the list of devices |
 | `internal/project` | Projects and snapshots, through the API of Incus |
 | `internal/cloudflare` | The connection to the Cloudflare account. `cloudflaretest` in it is a small Cloudflare for tests |
-| `internal/domains`, `internal/dyndns` | Domain names, Auto-update IP |
+| `internal/domains`, `internal/dyndns` | Domain names, also the automatic ones in `automatic.go`, and Auto-update IP |
 | `internal/sites`, `internal/siteserver`, `internal/deploykey` | Static sites, the server that shows them, and reading their repositories at GitHub |
 | `internal/storage`, `internal/backups` | Storage, and backups with restic |
 | `internal/pool` | Agent Pool on and off, and the way to it |

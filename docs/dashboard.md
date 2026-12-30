@@ -54,6 +54,14 @@ If Cloudflare ends the connection, websites keep working. New domains and *Auto-
 - A name that is in use for something else is refused. A name of another VPS with VPS Control is only taken over after a question.
 - The app finds the address of the visitor in the header `CF-Connecting-IP`.
 
+**Automatic addresses:** when the VPS has a main domain, such as `example.com`, every project has an address under it. The project `shop` has `shop.example.com`.
+
+- A project is private until you press *Publish* and enter the port of the app. A second port gets `shop-8080.example.com`. A project can have 10 public ports.
+- Some names are never given, such as `www`, `mail` or `login`. If a name is reserved or in use, also at Cloudflare, the project gets `shop-2.example.com`, and the page says so. A record that is there already is never changed.
+- A name stays with whoever has it first. If there is a project `shop-8080`, port 8080 of `shop` gets `shop-8080-2.example.com`.
+- *Unpublish*, or deleting the project, removes the address. If Cloudflare cannot be reached at that moment, the VPS goes on trying.
+- A new site is public at its automatic address at once.
+
 ## Sites
 
 Static websites from GitHub: *Sites*, *Add site*. The VPS looks at the repository every minute, builds each new commit, and puts it online.
@@ -136,6 +144,15 @@ Then press *Turn on*, and add your accounts.
 | *View* | State, usage and domains |
 | *Manage* | Also start, stop, restart, and a terminal with all rights inside the project |
 
-Everything else is for the owner only. Give the person the temporary password and the key file in two different ways. The password works for 3 days, and they choose their own at the first sign-in.
+**Developers** make projects of their own. Give a person limits: how many projects, and how much CPU, memory and disk they can have together.
+
+- What counts is what a project may use, not what it does use, and a project that is off counts too.
+- Developers can change, start, stop, publish and delete their own projects, and open a terminal in them. They do not see the projects of others, or anything about the VPS.
+- They can publish at automatic addresses only. Other domain names, Storage, Agent Pool, snapshots and backups stay with the owner. They can also publish a project of yours, if they have *Manage* on it.
+- With lower limits, the projects that are there stay as they are, and only cannot grow.
+- When you remove the person, their projects stay and belong to you. They keep running and stay public until you change that.
+- All projects share the Linux kernel of the VPS. So only make somebody a developer whom you trust.
+
+A person without limits makes no projects. Everything else is for the owner only. Give the person the temporary password and the key file in two different ways. The password works for 3 days, and they choose their own at the first sign-in.
 
 Taking access away works at once. What the person left inside a project stays, such as a program or an SSH key, so look at the project afterwards.

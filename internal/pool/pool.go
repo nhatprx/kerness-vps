@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -63,6 +64,16 @@ const (
 type RefusedError struct{ Reason string }
 
 func (e RefusedError) Error() string { return "Agent Pool said no: " + e.Reason }
+
+// short is for texts that Agent Pool has a say in. They end up in the events, which somebody who has taken it over could
+// fill with them.
+func short(text string) string {
+	const most = 300
+	if len(text) > most {
+		text = text[:most] + "…"
+	}
+	return strings.ToValidUTF8(text, "")
+}
 
 type Condition string
 
@@ -349,13 +360,13 @@ func (p *Pool) call(ctx context.Context, method, path string, in, out any) error
 			if _ = json.Unmarshal(raw, &refused); refused.Error == "" {
 				refused.Error = fmt.Sprintf("error %d", status)
 			}
-			return RefusedError{refused.Error}
+			return RefusedError{short(refused.Error)}
 		}
 		if out == nil {
 			return nil
 		}
 		if err := json.Unmarshal(raw, out); err != nil {
-			return fmt.Errorf("The dashboard cannot read the answer of Agent Pool: %w", err)
+			return errors.New("The dashboard cannot read the answer of Agent Pool: " + short(err.Error()))
 		}
 		return nil
 	}
@@ -393,7 +404,7 @@ func (p *Pool) do(ctx context.Context, method, path, token string, body []byte) 
 		return nil, 0, ErrOff
 	}
 	if err != nil { // it runs, so "Turn it on first" would be wrong
-		return nil, 0, fmt.Errorf("Agent Pool did not answer. Try again: %w", errors.Unwrap(err))
+		return nil, 0, errors.New("Agent Pool did not answer. Try again: " + short(errors.Unwrap(err).Error()))
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))

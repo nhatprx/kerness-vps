@@ -36,6 +36,7 @@ type PoolAccess struct {
 	isRestoring bool   // the files of Agent Pool are being replaced
 	isUnsure    bool   // the projects have to be looked at, whatever keys says
 	told        string // the last failure in the events
+	toldAt      time.Time
 }
 
 type PoolAccessParts struct {
@@ -396,6 +397,8 @@ const (
 	checkEvery = time.Minute
 	// endEvery is for keys that have to end. Agent Pool may start at any moment, and they work from then on.
 	endEvery = time.Second
+	// tellEvery is for the events. Agent Pool itself writes the text of a failure, and could have another one each time.
+	tellEvery = time.Hour
 )
 
 // Run does what could not be done at once, and notices what was changed without the dashboard.
@@ -429,8 +432,8 @@ func (a *PoolAccess) Check(ctx context.Context) {
 	err := a.check(ctx)
 	if err == nil {
 		a.told = ""
-	} else if text := err.Error(); text != a.told && ctx.Err() == nil { // not every second
-		a.told = text
+	} else if text := err.Error(); text != a.told && time.Since(a.toldAt) >= tellEvery && ctx.Err() == nil {
+		a.told, a.toldAt = text, time.Now()
 		a.parts.Notice("A key for Agent Pool that has to end may still work. The VPS goes on trying: "+text, false)
 	}
 }

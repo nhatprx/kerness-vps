@@ -1,9 +1,11 @@
 package pool
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -17,6 +19,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	"vps-control/internal/domains"
 	"vps-control/internal/system"
@@ -389,6 +392,36 @@ func TestAnswersThatCannotBeRead(t *testing.T) {
 		key, err := p.AddKey(t.Context(), "laptop", nil)
 		if key != "" || err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%d %s: %q, %v", tc.status, tc.answer, key, err)
+		}
+	}
+}
+
+// What goes wrong with Agent Pool is told in the events, and somebody who has taken it over writes the text.
+func TestErrorsAreShort(t *testing.T) {
+	long := strings.Repeat("ü", 1<<19)
+	for name, answer := range map[string]func(net.Conn){
+		"refused":     func(c net.Conn) { fmt.Fprintf(c, "HTTP/1.1 409 No\r\n\r\n{\"error\":%q}", long) },
+		"not a key":   func(c net.Conn) { fmt.Fprintf(c, "HTTP/1.1 200 OK\r\n\r\n{\"key\":%s}", strings.Repeat("1", 1<<20)) },
+		"not an HTTP": func(c net.Conn) { fmt.Fprintf(c, "%s\r\n\r\n", long) },
+	} {
+		p, _ := newPool(t)
+		p.token = "known"
+		listener, err := net.Listen("unix", p.page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+		go func() {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			_, _ = http.ReadRequest(bufio.NewReader(conn))
+			answer(conn)
+		}()
+		if _, err := p.AddKey(t.Context(), "laptop", nil); err == nil || len(err.Error()) > 500 || !utf8.ValidString(err.Error()) {
+			t.Errorf("%s: %d bytes, %.200v", name, len(fmt.Sprint(err)), err)
 		}
 	}
 }

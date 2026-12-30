@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/pool"
 	"vps-control/internal/store"
 )
 
@@ -155,6 +157,38 @@ func TestFailuresOfTheKeyOfAProject(t *testing.T) {
 	f.refuses("Turn that on for a moment", "PUT", rights, `{"blog":"view"}`) // another project of that name
 	f.expect(200, "POST", "/api/pool/erase", `{"confirm":"delete"}`)         // the other way out
 	f.expect(200, "PUT", rights, `{"blog":"view"}`)
+}
+
+// Somebody who has taken over Agent Pool must not be able to fill the events, or to hide others among them.
+func TestAFailureIsNotToldAllTheTime(t *testing.T) {
+	passwordHash() // a sync.Once must not first run inside the bubble
+	synctest.Test(t, func(t *testing.T) {
+		f := newHandler(t)
+		f.machine.isPoolOn = true
+		f.access.keys.Of["shop"] = keyEnding
+		tell := func(looks int) (told int) {
+			t.Helper()
+			for i := range looks {
+				f.machine.keyFails = pool.RefusedError{Reason: fmt.Sprint("another text ", i)}
+				if i%10 == 9 { // it is away for a moment
+					f.machine.keyFails = pool.ErrOff
+				}
+				f.access.Check(t.Context())
+				time.Sleep(endEvery)
+			}
+			events, err := f.store.Events()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return len(events)
+		}
+		if told := tell(60); told != 1 {
+			t.Errorf("told %d times in a minute", told)
+		}
+		if told := tell(2 * 60 * 60); told != 3 {
+			t.Errorf("told %d times in two hours", told)
+		}
+	})
 }
 
 // The key of the first project is in the files of the new one. The first one has to go on working, so the new one stays

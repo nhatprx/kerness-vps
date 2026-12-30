@@ -3,10 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createTap } from '../src/server/tap.mjs';
-import { ask, DEVICE_KEY, openGateway, raw, remoteWorld, upgradeText } from './support/remote-world.mjs';
+import { ask, DEVICE_KEY, openGateway, raw, remoteWorld, upgradeText, WEBSOCKET } from './support/remote-world.mjs';
 
 const text = (method, headers = []) =>
-  [`${method} /v1/x HTTP/1.1`, 'host: h', `x-api-key: ${DEVICE_KEY}`, 'connection: close', ...headers, '', ''].join('\r\n');
+  [`${method} ${method === 'GET' ? '/v1/models' : '/v1/messages'} HTTP/1.1`, 'host: h', `x-api-key: ${DEVICE_KEY}`, 'connection: close', ...headers, '', ''].join('\r\n');
 
 async function gateway(t, options) {
   const world = await remoteWorld(t, options);
@@ -25,7 +25,7 @@ test('a request that announces trailers is passed on without the announcement', 
     assert.match(got.text, /^HTTP\/1\.1 200 /, method);
     assert.equal(world.proxy.requests.at(-1).headers.trailer, undefined);
   }
-  assert.match((await raw(port, upgradeText('/v1/x', ['x-api-key: k', 'trailer: x']))).text, /^HTTP\/1\.1 400 /);
+  assert.match((await raw(port, upgradeText(WEBSOCKET, ['x-api-key: k', 'trailer: x']))).text, /^HTTP\/1\.1 400 /);
   await goesOn();
 });
 
@@ -47,7 +47,7 @@ test('a port that cannot be one gives 502, for requests and upgrades', async t =
   for (const bad of [99999, -1, 'abc']) {
     world.port = bad;
     assert.equal((await ask(port)).status, 502, `${bad}`);
-    assert.match((await raw(port, upgradeText('/v1/x'))).text, /^HTTP\/1\.1 502 /, `${bad}`);
+    assert.match((await raw(port, upgradeText(WEBSOCKET))).text, /^HTTP\/1\.1 502 /, `${bad}`);
   }
   world.port = good;
   await goesOn();
@@ -61,7 +61,7 @@ test('events in a shape the tap does not know reach the device, and later answer
   for (const odd of ['null', '{"type":"response.completed","response":{"output":5}}']) {
     const events = `data: ${odd}\n\ndata: ${good}\n\n`;
     world.proxy.answer = (req, res) => res.writeHead(200, { 'content-type': 'text/event-stream' }).end(events);
-    for (const path of ['/v1/messages', '/v1/responses']) {
+    for (const path of ['/v1/messages', '/backend-api/codex/responses']) {
       assert.equal((await ask(port, { path, headers: { 'session-id': 's1' }, body: '{}' })).text, events);
     }
   }

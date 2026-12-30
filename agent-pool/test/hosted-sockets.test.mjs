@@ -95,8 +95,7 @@ test('the control routes are closed for devices, however they are written', asyn
   ];
   for (const path of paths) {
     const r = await ask(w.shareSocket, path, { headers: { 'x-api-key': key } });
-    // The proxy does not take // for a control route either: that one ends at the provider, which knows no such page.
-    assert([400, 403].includes(r.status) || (path.startsWith('//') && r.status === 404 && r.text === '{}'), `${path}: ${r.status} ${r.text}`);
+    assert([400, 403].includes(r.status), `${path}: ${r.status} ${r.text}`);
     // An upgrade is refused, or broken off.
     const up = await ask(w.shareSocket, path, { headers: { 'x-api-key': key, ...UPGRADE } }).catch(e => ({ status: e.code, text: '' }));
     assert([400, 403, 404, 'ECONNRESET'].includes(up.status) && !/account/.test(up.text), `${path}: ${up.status} ${up.text}`);
@@ -104,6 +103,20 @@ test('the control routes are closed for devices, however they are written', asyn
   await assert.rejects(ask(w.shareSocket, '\\teamclaude\\status', { headers: { 'x-api-key': key } }), { code: 'ECONNRESET' }, 'not even an address');
   const direct = await ask(w.port, '/teamclaude/status', { headers: { 'x-api-key': key } });
   assert([401, 403].includes(direct.status), `at the proxy itself: ${direct.status}`);
+});
+
+test('the accounts do nothing for a device but answer its requests to a model', async () => {
+  const key = await w.device('Phone');
+  for (const place of [w.shareSocket, w.port]) {
+    // The stand-in for the provider would answer the first ones.
+    for (const [path, status] of [['/api/oauth/profile', 404], ['//api/oauth/profile', 400], ['/%2fapi/oauth/profile', 400], ['/v1/files', 404],
+      ['//v1/code/sessions', 400], ['/v1/messages/batches', 404], ['/api/claude_code/user_settings', 404]]) {
+      const r = await ask(place, path, { headers: { 'x-api-key': key } });
+      assert.equal(r.status, status, `${path}: ${r.text}`);
+      assert.match(JSON.parse(r.text).error.message, /^Agent Pool: /);
+    }
+    assert.equal((await w.message(key, { place, path: '/v1/messages?beta=true' })).status, 200);
+  }
 });
 
 test('the address the VPS gives is kept, also after a restart, and nothing else is taken for one', async () => {

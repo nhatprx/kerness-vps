@@ -415,6 +415,12 @@ export function createConnectHandler({ config, accountManager, ensureLeaf, leafH
       clientSocket.destroy();
       return;
     }
+    // VPS Control: a key that is only for requests to a model opens no tunnel. One to a provider would lead past the
+    // list in model-requests.js, and any other would make this computer a relay.
+    if (/** @type {{ scope?: string }} */ (auth).scope === 'inference') {
+      refuseRaw(clientSocket, '403 Forbidden');
+      return;
+    }
 
     const authority = parseConnectAuthority(req.url);
     if (!authority) {

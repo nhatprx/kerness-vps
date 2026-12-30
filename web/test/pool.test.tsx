@@ -43,9 +43,23 @@ test('without Node it cannot be turned on, and says when it is tried again', asy
   expect(screen.queryByRole('button', { name: 'Turn on' })).toBeNull()
 })
 
-test('a version without Agent Pool offers nothing', async () => {
-  await poolPage({ condition: 'missing' }, {}, /comes without Agent Pool/)
-  expect(screen.queryAllByRole('button')).toEqual([])
+test('a version without Agent Pool still removes what an earlier one left', async () => {
+  const sent = await poolPage({ condition: 'missing' }, { 'DELETE /pool/domains/agents.example.com': { ok: true }, 'POST /pool/off': { ok: true }, 'POST /pool/erase': { ok: true } }, /comes without Agent Pool/)
+  expect(screen.queryByRole('button', { name: /Turn|log|Share/ })).toBeNull()
+  click('Remove this domain')
+  expect(await status()).toBe('agents.example.com is removed')
+  click('Delete everything')
+  type('Type "delete" to confirm', 'delete')
+  click('Delete', await dialog('Delete everything in Agent Pool?'))
+  await waitFor(() => expect(noDialog()).toBeNull())
+  expect(sent().map(({ method, path }) => `${method} ${path}`)).toEqual(['DELETE /pool/domains/agents.example.com', 'POST /pool/off', 'POST /pool/erase'])
+})
+
+test('the page in the frame can do its work, but not lead the dashboard away', async () => {
+  await poolPage()
+  const may = (await screen.findByTitle('Agent Pool')).getAttribute('sandbox')!.split(' ')
+  expect(may).toEqual(expect.arrayContaining(['allow-scripts', 'allow-same-origin', 'allow-popups', 'allow-popups-to-escape-sandbox']))
+  expect(may.filter(one => one.includes('top-navigation'))).toEqual([])
 })
 
 test('one that does not start shows its log, and can be turned off', async () => {

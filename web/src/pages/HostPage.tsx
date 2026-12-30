@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, ApiError, bytes, num, usePoll } from '../lib.ts'
-import type { Host, HostConfig, HostStatus, Machine } from '../types.ts'
+import type { Host, HostConfig, HostStatus, HostSystem, Machine } from '../types.ts'
 import { Button } from '../ui/Button.tsx'
 import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
 import { Figures } from '../ui/Figures.tsx'
@@ -24,8 +24,8 @@ export function HostPage({ machine }: { machine: Machine | null }) {
       {error && <Notice tone="danger">{error}</Notice>}
       {!status ? (connected ? <Loading error={null} /> : <SetupGuide />) : (
         <>
-          {!connected && <Notice tone="warning">The Windows computer is off or vps-agent is not running, so you cannot change resources now. The figures below are from the last connection.</Notice>}
-          {connected && !status.dynamicMemory && <Notice tone="info">The VPS is holding all of its RAM. Click Save once, and from then on it gives unused RAM back to Windows.</Notice>}
+          {!connected && <Notice tone="warning">The host computer is off or vps-agent is not running there, so you cannot change resources now. The figures below are from the last connection.</Notice>}
+          {connected && !status.dynamicMemory && !status.fixedMemory && <Notice tone="info">The VPS is holding all of its RAM. Click Save once, and from then on it gives unused RAM back to the host computer.</Notice>}
           <HostFigures status={status} />
           {machine && <MachineFigures machine={machine} />}
           <div className="grid shrink-0 gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
@@ -38,20 +38,20 @@ export function HostPage({ machine }: { machine: Machine | null }) {
   )
 }
 
-function HostFigures({ status: { cpu, maxGB, memoryAssigned, hostCPU } }: { status: HostStatus }) {
+function HostFigures({ status: { cpu, maxGB, memoryAssigned, hostCPU, fixedMemory } }: { status: HostStatus }) {
   return (
     <Figures label="Resources" figures={[
-      { name: 'RAM held by the VPS', value: `${num(memoryAssigned / GB, 1)} / ${num(maxGB, 1)} GB`, percent: (memoryAssigned / GB / maxGB) * 100, detail: 'Out of its maximum RAM' },
-      { name: 'vCPU of the VPS', value: num(cpu), percent: (cpu / hostCPU) * 100, detail: `Out of ${hostCPU} CPU threads on the Windows computer` },
+      { name: 'RAM held by the VPS', value: `${num(memoryAssigned / GB, 1)} / ${num(maxGB, 1)} GB`, percent: (memoryAssigned / GB / maxGB) * 100, detail: fixedMemory ? 'It always has all of its RAM' : 'Out of its maximum RAM' },
+      { name: 'vCPU of the VPS', value: num(cpu), percent: (cpu / hostCPU) * 100, detail: `Out of ${hostCPU} CPU threads on the host computer` },
     ]} />
   )
 }
 
 /** As typed. The server takes whole numbers only. */
 type Draft = Record<keyof HostConfig, string>
-const draftOf = ({ cpu, minGB, maxGB, dynamicMemory }: HostStatus): Draft => ({
-  // Fixed memory has no minimum of its own. A low one is suggested, or saving would give nothing back.
-  cpu: String(cpu), minGB: String(dynamicMemory ? Math.ceil(minGB) : Math.min(2, maxGB)), maxGB: String(Math.ceil(maxGB)),
+const draftOf = ({ cpu, minGB, maxGB, dynamicMemory, fixedMemory }: HostStatus): Draft => ({
+  // Hyper-V has no minimum while the memory is not dynamic. A low one is suggested, or saving would give nothing back.
+  cpu: String(cpu), minGB: String(dynamicMemory || fixedMemory ? Math.ceil(minGB) : Math.min(2, maxGB)), maxGB: String(Math.ceil(maxGB)),
 })
 
 function ResourceForm({ status, isConnected, onSaved }: { status: HostStatus; isConnected: boolean; onSaved: () => Promise<void> }) {
@@ -59,6 +59,7 @@ function ResourceForm({ status, isConnected, onSaved }: { status: HostStatus; is
   const [typed, setTyped] = useState<Draft | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const { isPending, run } = useAction()
+  const { limitCPU, limitMemoryGB, fixedMemory } = status
   const current = draftOf(status)
   const draft = typed ?? current
   const isChanged = draft.cpu !== current.cpu || draft.minGB !== current.minGB || draft.maxGB !== current.maxGB
@@ -79,19 +80,24 @@ function ResourceForm({ status, isConnected, onSaved }: { status: HostStatus; is
       })
     }
   })
-  const field = (key: keyof HostConfig) => ({ type: 'number', required: true, min: 1, step: 1, disabled: !isConnected, value: draft[key], onChange: (value: string) => setTyped({ ...draft, [key]: value }) })
+  const field = (...keys: (keyof HostConfig)[]) => ({
+    type: 'number', required: true, min: 1, step: 1, disabled: !isConnected, value: draft[keys[0]!],
+    onChange: (value: string) => setTyped(keys.reduce((all, key) => ({ ...all, [key]: value }), draft)),
+  })
   return (
     <>
       <form className="contents" onSubmit={e => { e.preventDefault(); void save() }}>
         <Panel title="Resources for the VPS" bodyClass="flex flex-col gap-5 p-4"
           footer={<>
             {isChanged && <Button disabled={isPending} onClick={() => setTyped(null)}>Undo</Button>}
-            <Button type="submit" look="primary" className="min-w-20" disabled={!isConnected || isPending || (!isChanged && status.dynamicMemory)}>{isPending ? 'Saving…' : 'Save'}</Button>
+            <Button type="submit" look="primary" className="min-w-20" disabled={!isConnected || isPending || (!isChanged && (status.dynamicMemory || fixedMemory))}>{isPending ? 'Saving…' : 'Save'}</Button>
           </>}>
           <div className="flex flex-col gap-3">
-            <SettingRow label="vCPU" hint={`At most ${status.limitCPU}`} unit="CPU" max={status.limitCPU} {...field('cpu')} />
-            <SettingRow label="Minimum RAM" hint="The VPS always has at least this much" unit="GB" {...field('minGB')} max={Math.min(config.maxGB || status.limitMemoryGB, status.limitMemoryGB)} />
-            <SettingRow label="Maximum RAM" hint={`At most ${status.limitMemoryGB} GB`} unit="GB" {...field('maxGB')} max={status.limitMemoryGB} />
+            <SettingRow label="vCPU" hint={`At most ${limitCPU}`} unit="CPU" max={limitCPU} {...field('cpu')} />
+            {fixedMemory ? <SettingRow label="RAM" hint={`At most ${limitMemoryGB} GB`} unit="GB" {...field('maxGB', 'minGB')} max={limitMemoryGB} /> : <>
+              <SettingRow label="Minimum RAM" hint="The VPS always has at least this much" unit="GB" {...field('minGB')} max={Math.min(config.maxGB || limitMemoryGB, limitMemoryGB)} />
+              <SettingRow label="Maximum RAM" hint={`At most ${limitMemoryGB} GB`} unit="GB" {...field('maxGB')} max={limitMemoryGB} />
+            </>}
           </div>
           <MemoryShare config={config} status={status} />
         </Panel>
@@ -103,7 +109,7 @@ function ResourceForm({ status, isConnected, onSaved }: { status: HostStatus; is
 
 function Connection({ status, isConnected }: { status: HostStatus; isConnected: boolean }) {
   return (
-    <Panel title="Windows computer" bodyClass="flex flex-col gap-4 p-4" footer={<NewKeyButton isInUse />}
+    <Panel title="Host computer" bodyClass="flex flex-col gap-4 p-4" footer={<NewKeyButton isInUse system={status.os ?? 'windows'} />}
       actions={<Status tone={isConnected ? 'success' : 'danger'}>{isConnected ? 'Connected' : 'Connection lost'}</Status>}>
       <Facts facts={[
         ['Virtual machine', status.vmName],
@@ -111,23 +117,30 @@ function Connection({ status, isConnected }: { status: HostStatus; isConnected: 
         ['Most vCPU you can give', num(status.limitCPU)],
         ['Most RAM you can give', `${num(status.limitMemoryGB)} GB`],
       ]} />
-      <p className="text-mini text-text-muted">These two limits are set on the Windows computer, so that Windows always has enough resources left. You cannot raise them here.</p>
-      <p className="text-mini text-text-muted">The program vps-agent on the Windows computer makes the changes from this page. If its key file is lost or someone else may have seen it, create a new one.</p>
+      <p className="text-mini text-text-muted">These two limits are set on the host computer, so that it always has enough resources left. You cannot raise them here.</p>
+      <p className="text-mini text-text-muted">The program vps-agent on the host computer makes the changes from this page. If its key file is lost or someone else may have seen it, create a new one.</p>
     </Panel>
   )
 }
 
+/** How vps-agent gets another key file. */
+const PLACES: Record<HostSystem, string> = {
+  windows: 'On Windows, copy vps-agent.exe from C:\\Program Files\\VPS Agent next to the file, open that copy, and choose Yes when Windows asks for administrator rights.',
+  linux: 'On Linux, run in the folder with the file:\nsudo install -m 400 -o vps-agent -g vps-agent agent.conf /etc/vps-host/agent.conf\nsudo systemctl restart vps-agent',
+  macos: 'On macOS, run in the folder with the file:\nsudo install -m 600 agent.conf "/Library/Application Support/VPS Control/agent.conf"\nsudo launchctl kickstart -k system/vps-control.agent',
+}
+
 const STEPS = [
-  ['Copy the folder', 'Copy the folder bin/windows from the Mac to the Windows computer that runs the VPS.'],
-  ['Open the program', 'On the Windows computer, open that folder and double-click vps-agent.exe.'],
-  ['Allow it', 'When Windows asks for administrator rights, choose Yes. This page shows the resources by itself after a few seconds.'],
+  ['Wait a moment', 'The installer connects the host computer by itself. That takes a minute after the first start of the VPS.'],
+  ['Create a key file', 'Does this page stay as it is? Then create a new key file here, and bring it to the host computer.'],
+  ['Give it to vps-agent', 'What to do with the file is shown together with it. This page shows the resources by itself a few seconds later.'],
 ] as const
 
 function SetupGuide() {
   return (
-    <Panel title="Connect the Windows computer" actions={<Status tone="neutral">Not connected</Status>} className="shrink-0"
-      footer={<><p className="mr-auto text-micro text-text-muted">No agent.conf in that folder? Create a new key file and put it next to vps-agent.exe.</p><NewKeyButton /></>}>
-      <p className="max-w-180 text-mini text-text-secondary">Connect the Windows computer that runs the VPS, to see and change the CPU and RAM of the VPS here. You only need to do this once.</p>
+    <Panel title="Connect the host computer" actions={<Status tone="neutral">Not connected</Status>} className="shrink-0"
+      footer={<NewKeyButton />}>
+      <p className="max-w-180 text-mini text-text-secondary">The host computer is the one that runs the VPS. Once it is connected, you see and change the CPU and RAM of the VPS here.</p>
       <ol className="mt-4 grid gap-3 md:grid-cols-3">
         {STEPS.map(([title, text], i) => (
           <li key={title} className="flex gap-3 rounded-control border border-line p-4">
@@ -140,8 +153,8 @@ function SetupGuide() {
   )
 }
 
-/** `isInUse`: a working key would stop working, so it asks first. */
-function NewKeyButton({ isInUse = false }: { isInUse?: boolean }) {
+/** `isInUse`: a working key would stop working, so it asks first. `system`: of the host computer, when it is known. */
+function NewKeyButton({ isInUse = false, system }: { isInUse?: boolean; system?: HostSystem }) {
   const [file, setFile] = useState<string | null>(null)
   const [isAsking, setIsAsking] = useState(false)
   const { isPending, run } = useAction()
@@ -151,10 +164,10 @@ function NewKeyButton({ isInUse = false }: { isInUse?: boolean }) {
       <Button disabled={isPending} onClick={() => { if (isInUse) setIsAsking(true); else void run(create) }}>Create new key file</Button>
       {isAsking && <ConfirmModal onClose={() => setIsAsking(false)} confirmation={{
         title: 'Create a new key file?', button: 'Create file', action: create,
-        text: 'The old key file stops working right away. The Windows computer connects again only after you copy the new file to it and open vps-agent.exe again.',
+        text: 'The old key file stops working right away. The host computer connects again only after you bring the new file to it.',
       }} />}
-      {file !== null && <KeyFileModal title="Key file of the Windows computer" file={file} fileName="agent.conf" onClose={() => setFile(null)}
-        text="This file is the key to your VPS and is shown only once. Download it and copy it to the Windows computer, next to vps-agent.exe, in place of the old file. Open vps-agent.exe again, then delete the copy on this computer." />}
+      {file !== null && <KeyFileModal title="Key file of the host computer" file={file} fileName="agent.conf" onClose={() => setFile(null)}
+        text={['This file is a key to your VPS and is shown only once. Download it and bring it to the host computer.', ...(system ? [PLACES[system]] : Object.values(PLACES)), 'Then delete the copies that are left.'].join('\n\n')} />}
     </>
   )
 }

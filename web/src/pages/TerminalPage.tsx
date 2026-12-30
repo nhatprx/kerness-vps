@@ -3,7 +3,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 import { ArrowLeft } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { wsUrl } from '../lib.ts'
+import { openSocket } from '../lib.ts'
 import { Button, buttonClass } from '../ui/Button.tsx'
 import { Panel } from '../ui/Panel.tsx'
 import { DotStatus } from '../ui/Status.tsx'
@@ -32,7 +32,7 @@ export function TerminalPage({ project }: { project: string | null }) {
     term.loadAddon(fit)
     term.open(box.current!)
     fit.fit()
-    const ws = new WebSocket(wsUrl(project ? `/ws/projects/${project}/terminal` : '/ws/terminal'))
+    const ws = openSocket(project ? `/ws/projects/${project}/terminal` : '/ws/terminal')
     ws.binaryType = 'arraybuffer'
     const send = (message: object) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message)) }
     const size = () => send({ t: 'size', cols: term.cols, rows: term.rows })

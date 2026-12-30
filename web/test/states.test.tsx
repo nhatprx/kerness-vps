@@ -89,7 +89,8 @@ test('a project stops using Agent Pool after a question, and a refusal is shown'
 test('projects do not offer Agent Pool when the VPS has none, or cannot change it', async () => {
   const { server } = await open(<ProjectsPage me={owner} />)
   const offers = () => screen.queryAllByRole('button', { name: /Agent Pool$/ })
-  expect(offers()).toEqual([])
+  // What uses it already can always stop.
+  expect(offers().map(({ textContent }) => textContent)).toEqual(['Stop using Agent Pool'])
   cleanup()
   server['GET /projects'] = { ...projects, projects: projects.projects.map(({ pool: _, ...rest }) => rest) }
   render(<ToastProvider><ProjectsPage me={owner} hasPool /></ToastProvider>)

@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { placeBefore } from '../src/app/routes.ts'
 import { SitePage } from '../src/pages/SitePage.tsx'
 import { SitesPage } from '../src/pages/SitesPage.tsx'
@@ -232,4 +232,20 @@ test('deleting a site from its own page leads back to the list', async () => {
   click('Delete', dialog())
   await waitFor(() => expect(location.hash).toBe('#sites'))
   expect(sent()).toEqual([{ method: 'DELETE', path: '/sites/docs', body: { confirm: 'docs' } }])
+})
+
+test('a preview opens in a tab of its own, with an address that is asked for each time', async () => {
+  const tab = { opener: window as unknown, close: vi.fn(), location: { replace: vi.fn() } }
+  const opened = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window)
+  let passes = 0
+  const sent = start(<SitePage name="docs" />, { 'POST /sites/docs/open': () => ({ url: `http://docs.vps.localhost:8790/open?pass=${++passes}` }) })
+  await screen.findByRole('table', { name: 'Deployments' })
+  for (const press of screen.getAllByRole('button', { name: 'Open preview' })) {
+    press.click()
+    await waitFor(() => expect(tab.location.replace).toHaveBeenCalledTimes(passes))
+  }
+  expect(tab.location.replace.mock.calls).toEqual([['http://docs.vps.localhost:8790/open?pass=1'], ['http://docs.vps.localhost:8790/open?pass=2']])
+  expect(opened.mock.calls).toEqual([['', '_blank'], ['', '_blank']])
+  expect(tab.opener).toBeNull()
+  expect(sent()).toEqual(Array(2).fill({ method: 'POST', path: '/sites/docs/open', body: undefined }))
 })

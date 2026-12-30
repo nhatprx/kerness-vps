@@ -6,7 +6,7 @@ import { NoAnswer } from './app/Entrance.tsx'
 import { Login } from './app/Login.tsx'
 import { ChoosePassword } from './app/Password.tsx'
 import { Shell } from './app/Shell.tsx'
-import { api, reloadIfChanged, type ApiError } from './lib.ts'
+import { api, KEY, reloadIfChanged, type ApiError } from './lib.ts'
 import type { Me } from './types.ts'
 import { ToastProvider } from './ui/toast.tsx'
 
@@ -28,8 +28,11 @@ function App() {
     load()
     // A new version of the dashboard knows no old sessions, so this is also where an update shows.
     const signOut = () => { setMe(null); void reloadIfChanged() }
+    // Signed in in another tab, which has the same session. This one may be waiting at the sign-in page.
+    const follow = ({ key, newValue }: StorageEvent) => { if (key === KEY && newValue) load() }
     window.addEventListener('signed-out', signOut)
-    return () => window.removeEventListener('signed-out', signOut)
+    window.addEventListener('storage', follow)
+    return () => { window.removeEventListener('signed-out', signOut); window.removeEventListener('storage', follow) }
   }, [load])
   if (me === undefined) return error ? <NoAnswer error={error} /> : null
   if (!me) return <Login onDone={() => { load(); void reloadIfChanged() }} />

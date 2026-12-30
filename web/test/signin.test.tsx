@@ -3,6 +3,7 @@ import { expect, test, vi } from 'vitest'
 import { Login } from '../src/app/Login.tsx'
 import { ChoosePassword } from '../src/app/Password.tsx'
 import { answers, member, projects } from './samples.ts'
+import { remember } from '../src/lib.ts'
 import { refuse, serve, type Answers } from './server.ts'
 
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
@@ -10,7 +11,7 @@ const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', {
 
 test('a device of the owner is only asked for the password', async () => {
   const onDone = vi.fn()
-  const requests = serve({ 'GET /login': { asksName: false }, 'POST /login': { ok: true } })
+  const requests = serve({ 'GET /login': { asksName: false }, 'POST /login': { key: 'KEY1' } })
   render(<Login onDone={onDone} />)
   await screen.findByRole('heading', { name: 'Sign in' })
   expect(screen.queryByLabelText('Name')).toBeNull()
@@ -58,7 +59,7 @@ test('asks again what to ask for, instead of leaving out the name', async () => 
 
 test('a new password is only sent when it was typed the same twice', async () => {
   const onDone = vi.fn()
-  const requests = serve({ 'PUT /me/password': { ok: true } })
+  const requests = serve({ 'PUT /me/password': { key: 'KEY1' } })
   render(<ChoosePassword onDone={onDone} />)
   type('Temporary password', 'temporary')
   type('New password', 'long enough 1')
@@ -77,19 +78,19 @@ test('from the sign-in to the dashboard and back', async () => {
   document.body.innerHTML = '<div id="root"></div>'
   const server: Answers = {
     'GET /domains': answers['GET /domains']!, 'GET /projects': { ...projects, capacity: { cpu: 0, memoryGB: 0, diskGB: 0, diskFreeGB: 0 } },
-    'GET /me': refuse(401, 'Sign in first'), 'GET /login': { asksName: true }, 'POST /login': { ok: true }, 'PUT /me/password': { ok: true },
+    'GET /me': refuse(401, 'Sign in first'), 'GET /login': { asksName: true }, 'POST /login': { key: 'KEY1' }, 'PUT /me/password': { key: 'KEY2' },
   }
   serve(server)
   await act(() => import('../src/main.tsx'))
   await screen.findByRole('heading', { name: 'Sign in' })
   type('Name', 'lan')
   type('Password', 'temporary')
-  server['GET /me'] = { ...member, mustChoosePassword: true }
+  server['GET /me'] = (_: unknown, key: string | null) => (key === 'KEY1' ? { ...member, mustChoosePassword: true } : refuse(401, 'Sign in first')())
   fireEvent.click(button('Sign in'))
 
   await screen.findByRole('heading', { name: 'Choose your password' })
   for (const label of ['Temporary password', 'New password', 'New password again']) type(label, 'long enough 1')
-  server['GET /me'] = member
+  server['GET /me'] = (_: unknown, key: string | null) => (key === 'KEY2' ? member : refuse(401, 'Sign in first')())
   fireEvent.click(button('Save'))
 
   await screen.findByRole('table', { name: 'Project' })
@@ -103,4 +104,9 @@ test('from the sign-in to the dashboard and back', async () => {
   fireEvent.click(button('Save'))
   await screen.findByRole('heading', { name: 'Sign in' })
   expect(screen.queryByRole('table')).toBeNull()
+
+  // Somebody signs in in another tab. The browser tells this one.
+  remember('vps-key', 'KEY2')
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'vps-key', newValue: 'KEY2' })) })
+  await screen.findByRole('table', { name: 'Project' })
 })

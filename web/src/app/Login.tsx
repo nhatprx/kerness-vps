@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api } from '../lib.ts'
+import { api, startSession } from '../lib.ts'
 import { LabelledField } from '../ui/LabelledField.tsx'
 import { Entrance, NoAnswer } from './Entrance.tsx'
 
@@ -20,7 +20,7 @@ export function Login({ onDone }: { onDone: () => void }) {
   }, [])
   const submit = async () => {
     setIsPending(true)
-    try { await api('/login', 'POST', { name, password }); onDone() } catch (e) { setError((e as Error).message); setPassword('') } finally { setIsPending(false) }
+    try { await startSession('/login', 'POST', { name, password }); onDone() } catch (e) { setError((e as Error).message); setPassword('') } finally { setIsPending(false) }
   }
   if (asksName === null) return error ? <NoAnswer error={error} /> : null
   return (

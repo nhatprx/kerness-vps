@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, test } from 'vitest'
 import { groupsFor } from '../src/app/routes.ts'
 import { Shell } from '../src/app/Shell.tsx'
@@ -56,15 +56,32 @@ describe('every page', () => {
 
 describe('Agent Pool', () => {
   const texts: Record<PoolState['condition'], RegExp> = {
-    missing: /^This version of VPS Control comes without Agent Pool/, incomplete: /^Agent Pool is not complete$/, off: /^Agent Pool is off$/, starting: /^Agent Pool is starting/,
+    missing: /^This version comes without Agent Pool$/, incomplete: /^Agent Pool is not complete$/, off: /^Agent Pool is off$/, starting: /^Agent Pool is starting/,
     running: /^3 accounts, ready for your devices/, failed: /^Agent Pool does not start$/,
   }
   test.for(Object.keys(texts) as PoolState['condition'][])('%s, and in the menu unless the VPS comes without it', async condition => {
-    const main = await open('pool', { ...answers, 'GET /pool': { ...pool, condition } })
+    const main = await open('pool', { ...answers, 'GET /pool': { ...pool, domain: '', condition }, 'GET /backups': emptyAnswers['GET /backups']! })
     main.getByText(texts[condition])
     const links = menu().getAllByRole('link').map(({ textContent }) => textContent)
     expect(links.includes('Agent Pool')).toBe(condition !== 'missing')
     expect(links).toContain('Services')
+  })
+
+  test.for([['its domain', pool.domain, emptyAnswers], ['its accounts', '', answers]] as const)('of an earlier version stays in the menu while there is %s', async ([, domain, { 'GET /backups': backups }]) => {
+    await open('overview', { ...answers, 'GET /pool': { ...pool, domain, condition: 'missing' }, 'GET /backups': backups! })
+    await waitFor(() => menu().getByRole('link', { name: 'Agent Pool' }))
+  })
+
+  test('is in the menu from the start only when it was there the last time', async () => {
+    const answer = Promise.withResolvers<PoolState>()
+    const links = () => menu().queryAllByRole('link', { name: 'Agent Pool' })
+    await open('overview', { ...answers, 'GET /pool': () => answer.promise })
+    expect(links()).toHaveLength(0)
+    await act(async () => answer.resolve(pool))
+    await waitFor(() => expect(links()).toHaveLength(1))
+    cleanup()
+    await open('overview', { ...answers, 'GET /pool': () => new Promise(() => {}) })
+    expect(links()).toHaveLength(1)
   })
 
   test('stays in the menu while nobody knows', async () => {

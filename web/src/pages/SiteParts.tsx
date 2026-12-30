@@ -5,12 +5,13 @@ import type { Action } from '../ui/ActionMenu.tsx'
 import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
 import { Status } from '../ui/Status.tsx'
 import { useAction } from '../ui/useAction.ts'
+import { useOpenTab } from './openTab.ts'
 import { DomainsModal } from './ProjectDomains.tsx'
 import { DeployKeyModal, SiteModal } from './SiteForms.tsx'
 
 /** Without a domain, a site opens at an address of vps-connect. The WireGuard apps do not have that. */
 export const canPreview = location.hostname === 'localhost'
-export const previewOf = (name: string) => `/api/sites/${name}/open`
+export const previewOf = (name: string) => `/sites/${name}/open`
 
 export function SiteState({ site: { live, error, deployments: [last] } }: { site: Site }) {
   if (last?.state === 'waiting') return <Status tone="info">Waiting to build</Status>
@@ -27,6 +28,7 @@ interface Props { sites: Site[] | null; web: DomainState | null; reload: () => P
 /** What can be done with a site, the same in the list and on its own page. */
 export function useSiteActions({ sites, web, reload, reloadWeb, onDeleted }: Props) {
   const { run } = useAction()
+  const { openTab } = useOpenTab()
   const [open, setOpen] = useState<Open | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   /** The site that was just saved, with the deploy key it had before. */
@@ -38,7 +40,7 @@ export function useSiteActions({ sites, web, reload, reloadWeb, onDeleted }: Pro
   const actionsOf = (site: Site): Action[] => {
     const { name } = site
     return [
-      ...(canPreview && site.live ? [{ name: 'Open preview', onSelect: () => { window.open(previewOf(name), '_blank', 'noreferrer') } }] : []),
+      ...(canPreview && site.live ? [{ name: 'Open preview', onSelect: () => openTab(previewOf(name)) }] : []),
       { name: 'Deploy again', onSelect: () => { void run(() => api(`/sites/${name}/deploy`, 'POST'), `${name} is built from its newest commit`).then(reload) } },
       { name: 'Domains', onSelect: () => setOpen({ kind: 'domains', site }) },
       { name: 'Change', onSelect: () => setOpen({ kind: 'change', site }) },

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, wsUrl } from '../lib.ts'
+import { api, openSocket } from '../lib.ts'
 import type { Snapshot } from '../types.ts'
 import { useToast } from '../ui/toast.tsx'
 
@@ -27,14 +27,14 @@ export function useLive() {
       setIsOnline(false)
       retry = setTimeout(() => {
         // An expired session also closes the socket; this call then shows the login form. Not at once, because a new
-        // password closes it too, a moment before the browser gets the cookie of the new session.
+        // password closes it too, a moment before the browser gets the cookie and the key of the new session.
         api('/snapshot').catch(() => {})
         connect()
       }, 3000)
     }
     const listen = () => { clearTimeout(silence); silence = setTimeout(lose, MAX_SILENCE) }
     const connect = () => {
-      ws = new WebSocket(wsUrl('/ws/live'))
+      ws = openSocket('/ws/live')
       ws.onmessage = e => { listen(); setIsOnline(true); setSnap(JSON.parse(e.data) as Snapshot) }
       ws.onclose = lose
       listen()

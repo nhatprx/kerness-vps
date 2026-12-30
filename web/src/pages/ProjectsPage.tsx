@@ -62,7 +62,7 @@ export function ProjectsPage({ me: { isOwner, rights }, hasPool = false }: { me:
     const limits = { name: 'Change resources', onSelect: () => setChanging(project) }
     const domains = { name: 'Domains', onSelect: () => setPublishing(name) }
     const changePool = { name: project.pool ? 'Stop using Agent Pool' : 'Use Agent Pool', onSelect: () => askPool(project) }
-    const settings = isOwner ? [limits, domains, ...(hasPool && project.pool !== undefined ? [changePool] : [])] : []
+    const settings = isOwner ? [limits, domains, ...(project.pool || (hasPool && project.pool !== undefined) ? [changePool] : [])] : []
     const remove = { name: 'Delete', onSelect: () => ask({
       title: `Delete project ${name}?`, button: 'Delete', isDanger: true, typeName: name,
       text: 'This Linux machine and all data in it are deleted for good. This cannot be undone.',

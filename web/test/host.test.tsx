@@ -90,6 +90,25 @@ test('with fixed memory, saving as it is gives memory back', async () => {
   await waitFor(() => expect(sent().map(({ body }) => body)).toEqual([{ cpu: 4, minGB: 2, maxGB: 8, restart: false }]))
 })
 
+test('where the VPS always has all of its memory, there is one field for it', async () => {
+  const fixed = { ...sample, status: { ...sample.status!, os: 'linux', dynamicMemory: false, fixedMemory: true, minGB: 4, maxGB: 4 } }
+  const sent = await host({ 'GET /host': fixed, 'PUT /host': { ok: true }, 'POST /host/agent': { file: 'PrivateKey = agent' } })
+  expect([field('RAM').value, field('RAM').max]).toEqual(['4', '24'])
+  expect(screen.queryByLabelText(/^M..imum RAM$/)).toBeNull()
+  expect(document.body.textContent).not.toMatch(/Click Save once|lower minimum|Windows/)
+  screen.getByText('The VPS always holds exactly 4 GB and gives nothing back.')
+  expect(button('Save').disabled).toBe(true)
+  type('RAM', '25')
+  click('Save')
+  expect(sent()).toEqual([])
+  type('RAM', '6')
+  click('Save')
+  await waitFor(() => expect(sent().map(({ body }) => body)).toEqual([{ cpu: 4, minGB: 6, maxGB: 6, restart: false }]))
+  click('Create new key file')
+  click('Create file', await dialog('Create a new key file?'))
+  expect((await dialog('Key file of the host computer')).textContent).toMatch(/On Linux.*systemctl restart vps-agent/s)
+})
+
 test('without the agent nothing can be changed', async () => {
   const sent = await host({ 'GET /host': { ...sample, connected: false } })
   for (const label of ['vCPU', 'Minimum RAM', 'Maximum RAM']) expect(field(label).disabled, label).toBe(true)
@@ -110,9 +129,12 @@ test('a working key of the agent is replaced only after that is confirmed, and t
   click('Create file', ask)
   expect(button('Create file', ask).disabled).toBe(true)
   create.resolve({ file: 'PrivateKey = agent' })
-  const key = await dialog('Key file of the Windows computer')
+  const key = await dialog('Key file of the host computer')
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Create a new key file?' })).toBeNull())
   expect(sent()).toEqual([{ method: 'POST', path: '/host/agent', body: undefined }])
+  // An agent that does not say its system is from before the others were there.
+  expect(key.textContent).toContain('vps-agent.exe')
+  expect(key.textContent).not.toContain('sudo')
   expect(await offered.text()).toBe('PrivateKey = agent')
   const link = within(key).getByRole('link', { name: 'Download agent.conf' })
   click('Close', key)
@@ -122,7 +144,7 @@ test('a working key of the agent is replaced only after that is confirmed, and t
 
 test('the first key file is made without a question, and a failure is said', async () => {
   const create = held()
-  const sent = await host({ 'GET /host': { connected: false, status: null }, 'POST /host/agent': create.answer }, 'Connect the Windows computer')
+  const sent = await host({ 'GET /host': { connected: false, status: null }, 'POST /host/agent': create.answer }, 'Connect the host computer')
   click('Create new key file')
   expect(button('Create new key file').disabled).toBe(true)
   create.resolve(refuse(500, 'No free address')())

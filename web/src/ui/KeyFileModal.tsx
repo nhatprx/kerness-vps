@@ -10,7 +10,7 @@ export function KeyFileModal({ title, text, file, fileName, onClose }: Props) {
   useEffect(() => () => URL.revokeObjectURL(url), [url])
   return (
     <Modal title={title} onClose={onClose} footer={<a className={buttonClass('primary')} href={url} download={fileName}>Download {fileName}</a>}>
-      <p>{text}</p>
+      <p className="whitespace-pre-line wrap-anywhere">{text}</p>
     </Modal>
   )
 }

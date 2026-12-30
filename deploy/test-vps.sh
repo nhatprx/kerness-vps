@@ -233,6 +233,9 @@ if [ -e "$work/first/agent-pool.tar" ]; then
 fi
 # Each system for projects on one kind of computer.
 system=ubuntu/26.04
+# GitHub has MySQL on its computers, whose AppArmor profile goes by the path of the program. It also counts in projects, and
+# keeps the MySQL there from starting. The Ubuntu of a VPS does not have that profile.
+for profile in /etc/apparmor.d/*mysqld*; do [ ! -e "$profile" ] || sudo apparmor_parser -R "$profile" || true; done
 [ "$(uname -m)" = x86_64 ] || system=debian/13
 say "An app from a repository, and databases, in a project with $system"
 sudo env HOME=/root APPS_PROJECT=$system APPS_DATABASES="postgres mysql redis" "$work/apps.test" -test.run '^TestReal$' -test.v -test.timeout 25m

@@ -692,7 +692,7 @@ func TestUnitsAreInstalledAndCanBePutBack(t *testing.T) {
 // that come later in the file of Ubuntu.
 func TestSSHSettings(t *testing.T) {
 	sshd, err := exec.LookPath("sshd")
-	if err != nil || runtime.GOOS == "windows" { // some computers of GitHub have one that ends its lines differently
+	if err != nil || runtime.GOOS != "linux" { // the settings are only for the Ubuntu of the VPS, and others write them down differently
 		t.Skip("needs an SSH server like that of the VPS")
 	}
 	script, err := os.ReadFile("../../deploy/install.sh")
@@ -720,7 +720,6 @@ func TestSSHSettings(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v: %s", err, out)
 		}
-		out = bytes.ReplaceAll(out, []byte("\r"), nil) // that of macOS 26 has them
 		for _, want := range []string{"clientaliveinterval " + interval, "clientalivecountmax 3", "printmotd no"} {
 			if !strings.Contains(string(out), want+"\n") {
 				t.Errorf("from %s: no %q", from, want)

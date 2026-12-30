@@ -178,6 +178,7 @@ func (m *Manager) workOn(ctx context.Context, a app, d database) {
 	var err error
 	if d.State == Making {
 		if err = s.setUp(ctx); err == nil {
+			said.lines = nil // that worked, so it is no reason
 			_, err = s.send(ctx, databaseWithin+time.Minute, engines[d.Kind].model(d.Kind, d.Password), "database", d.Kind, fmt.Sprint(int(databaseWithin.Seconds())))
 		}
 	} else {

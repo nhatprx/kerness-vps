@@ -81,6 +81,7 @@ For a PC that is only a server. Install [Ubuntu](https://ubuntu.com/download) 24
 - Setup only removes programs that it installed and that nothing else needs. When you use Incus or ZFS yourself, or another program needs a part of them, they stay, and `uninstall` names them.
 - A PC is the VPS itself, or it has [VPSs in virtual machines](#more-than-one-vps), never both. So `vps add NAME` says no here. To change from one to the other, copy your data out, run `vps uninstall`, and start again.
 - Setup says no when Incus or ZFS already has a storage called `projects`, or when another program, such as WireGuard, uses UDP port 51820.
+- When MySQL from Ubuntu is installed on this PC, its AppArmor profile also counts in the projects, and a MySQL there may not start. PostgreSQL works.
 - **The dashboard has all rights on this PC.** Read [Security](#security) before you put it on a PC with other things on it.
 
 ## Commands

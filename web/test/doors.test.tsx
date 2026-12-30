@@ -55,7 +55,7 @@ test('the first run leads from nothing to both addresses', async () => {
   within(codes).getByText(recovery[9]!)
   // They are shown once, so nobody goes on by accident.
   expect(button('Next').disabled).toBe(true)
-  expect(screen.queryByRole('button', { name: 'Later' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /later$/i })).toBeNull()
   fireEvent.click(screen.getByLabelText('I have saved them'))
   click('Next')
   await region('Allow your network')
@@ -162,9 +162,9 @@ test('the second step is turned off with password and code', async () => {
   click('Change', await region('Addresses under example.com'))
   const form = await dialog('Second step')
   type('Your password', 'my password')
-  type('Code from the app', '123456')
+  type('Code from the app, or a recovery code', recovery[0]!)
   click('Turn off', form)
-  await waitFor(() => expect(requestsOf(sent)).toEqual([['DELETE /second-step', { password: 'my password', code: '123456' }]]))
+  await waitFor(() => expect(requestsOf(sent)).toEqual([['DELETE /second-step', { password: 'my password', code: recovery[0] }]]))
 })
 
 async function signIn(more: Answers) {

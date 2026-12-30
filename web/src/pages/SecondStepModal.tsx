@@ -5,7 +5,7 @@ import { Button } from '../ui/Button.tsx'
 import { LabelledField } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
 import { useAction, useWhileShown } from '../ui/useAction.ts'
-import { CodeField, codeOf, useSecondStepSetup } from './SecondStepParts.tsx'
+import { useSecondStepSetup } from './SecondStepParts.tsx'
 
 interface Props { state: SecondStep; isOwner: boolean; onChanged: () => unknown; onClose: () => void }
 
@@ -40,7 +40,7 @@ function TurnOff({ left, isOwner, onChanged, onClose }: Omit<Props, 'state'> & {
   const { isPending, run } = useAction()
   const close = useWhileShown(onClose)
   const submit = async () => {
-    if (!await run(() => api('/second-step', 'DELETE', { password, code: codeOf(code) }), 'The second step is off')) return
+    if (!await run(() => api('/second-step', 'DELETE', { password, code: code.trim() }), 'The second step is off')) return
     await onChanged()
     close()
   }
@@ -50,7 +50,7 @@ function TurnOff({ left, isOwner, onChanged, onClose }: Omit<Props, 'state'> & {
       <p>{isOwner ? 'Without it, the address of your VPS on the internet opens for nobody. http://localhost:8787 keeps working on your connected devices.'
         : 'Without it, you set it up again the next time you sign in over the internet.'}</p>
       <LabelledField label="Your password" type="password" required autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} />
-      <CodeField value={code} onChange={setCode} />
+      <LabelledField label="Code from the app, or a recovery code" required autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} className="[&_input]:font-mono" value={code} onChange={e => setCode(e.target.value)} />
     </Modal>
   )
 }

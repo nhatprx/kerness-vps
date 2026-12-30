@@ -25,6 +25,8 @@ export function FirstRun({ onClose }: { onClose: () => void }) {
   const { data: cloudflare, error: cloudflareError, reload: reloadCloudflare } = usePoll<CloudflareState>('/cloudflare', 30_000)
   /** null until the first step that is not done is known. It is not looked for again, because a step may still have something to show, such as recovery codes. */
   const [step, setStep] = useState<number | null>(null)
+  /** Recovery codes are on the page, and never again. */
+  const [isKept, setIsKept] = useState(false)
   const reloadAll = async () => { await Promise.all([reload(), reloadCloudflare()]) }
   const { isFinishing, failure, setFailure } = useReturn(reloadAll)
   const isKnown = !!own && !!cloudflare
@@ -58,7 +60,7 @@ export function FirstRun({ onClose }: { onClose: () => void }) {
             <h1 ref={heading} tabIndex={-1} className="text-display outline-none">Give your VPS an address</h1>
             <p className="mt-1 text-mini text-text-secondary">Then you open this dashboard in any browser, without a key file, and your projects get addresses too. It takes about 5 minutes.</p>
           </div>
-          {step !== DONE && <Button onClick={onClose}>Do this later</Button>}
+          {step !== DONE && !isKept && <Button onClick={onClose}>Do this later</Button>}
         </div>
         <Progress step={step} done={done} />
         {failure && <Notice tone="danger">{failure}</Notice>}
@@ -66,7 +68,7 @@ export function FirstRun({ onClose }: { onClose: () => void }) {
           : !isKnown || step === null ? <Loading error={error ?? cloudflareError} />
           : step === CLOUDFLARE ? <ConnectPanel state={cloudflare} onCancel={later(CLOUDFLARE)} cancelName="Later" onChanged={reloadCloudflare} onConnected={async () => { setFailure(''); await reloadAll(); setStep(DOMAIN!) }} />
           : step === DOMAIN ? <Domain own={own} onLater={later(DOMAIN)} onReload={reloadAll} onDone={async () => { await reload(); goOn(DOMAIN!) }} />
-          : step === APP ? <App onLater={later(APP)} onDone={async () => { await reload(); goOn(APP!) }} />
+          : step === APP ? <App onLater={later(APP)} onCodes={() => setIsKept(true)} onDone={async () => { setIsKept(false); await reload(); goOn(APP!) }} />
           : step === NETWORK ? <Network own={own} onLater={later(NETWORK)} onDone={async () => { await reload(); goOn(NETWORK!) }} />
           : <Done own={own} done={done} onClose={onClose} />}
       </main>
@@ -119,10 +121,11 @@ function Domain({ own, onReload, onLater, onDone }: StepProps & { own: Addresses
   )
 }
 
-function App({ onLater, onDone }: StepProps) {
+function App({ onCodes, onLater, onDone }: StepProps & { onCodes: () => void }) {
   const { stage, submit, fields, isSaved, button } = useSecondStepSetup()
   const { isPending, run } = useAction()
   const isShowingCodes = stage === 'codes'
+  useEffect(() => { if (isShowingCodes) onCodes() }, [isShowingCodes])
   return (
     <Form title={isShowingCodes ? 'Recovery codes' : 'Authenticator app'} button={isShowingCodes ? 'Next' : button} isDisabled={isPending || (isShowingCodes && !isSaved)}
       onSubmit={() => (isShowingCodes ? onDone() : run(submit))} onLater={isShowingCodes ? undefined : onLater}>

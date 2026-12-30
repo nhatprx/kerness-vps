@@ -49,21 +49,21 @@ export function useBaseForm({ base, doors, zones }: Addresses, onSaved: () => un
   )
   const fields = (
     <>
-      <div className="flex flex-col gap-2">
-        <LabelledField label="Your domain" hint={error ? undefined : 'The main domain, as it is in your Cloudflare account.'} placeholder="example.com" required readOnly={!!base} aria-invalid={!!error} autoComplete="off" autoCapitalize="none" spellCheck={false}
+      {base ? error && <p role="alert" className="text-danger wrap-anywhere">{error}</p> : <div className="flex flex-col gap-2">
+        <LabelledField label="Your domain" hint={error ? undefined : 'The main domain, as it is in your Cloudflare account.'} placeholder="example.com" required aria-invalid={!!error} autoComplete="off" autoCapitalize="none" spellCheck={false}
           value={domain} onChange={e => { setDomain(e.target.value); setError('') }} />
         {error && <p role="alert" className="text-danger wrap-anywhere">{error}</p>}
-        {!base && zones.length > 0 && <div className="flex flex-wrap items-center gap-2">
+        {zones.length > 0 && <div className="flex flex-wrap items-center gap-2">
           <span className="text-text-muted">In your account:</span>
           {zones.map(zone => <Button key={zone} aria-pressed={zone === host} onClick={() => { setDomain(zone); setError('') }}>{zone}</Button>)}
         </div>}
-      </div>
+      </div>}
       <ul className="flex flex-col gap-3">
         <NameFor name={`${vps.trim() || 'vps'}.${shown}`}>For you alone. It opens only from networks that you allow, with your password and a code.</NameFor>
         <NameFor name={`${dev.trim() || 'dev'}.${shown}`}>For developers. Everybody can open its sign-in page, but only people that you add get in.</NameFor>
         <NameFor name={`project.${shown}`}>For each project and site that you publish without a domain of its own.</NameFor>
       </ul>
-      {isNaming ? <div className="grid grid-cols-2 gap-4">{first('First part for you', vps, setVps)}{first('First part for developers', dev, setDev)}</div>
+      {isNaming ? <div className="grid grid-cols-2 items-end gap-4">{first('First part for you', vps, setVps)}{first('First part for developers', dev, setDev)}</div>
         : <button type="button" className="w-fit text-micro text-text-muted underline underline-offset-2" onClick={() => setIsNaming(true)}>Use other first parts than vps and dev</button>}
     </>
   )

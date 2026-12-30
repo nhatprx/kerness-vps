@@ -91,7 +91,7 @@ export const newAddresses: Addresses = {
   ...addresses, base: '', secondStep: false, allowed: [], isNew: true, doors: addresses.doors.map(door => ({ ...door, name: '', isOn: false, state: 'off' })),
 }
 export const secret = { secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', uri: 'otpauth://totp/VPS%20Control:admin?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=VPS%20Control' }
-export const recovery = Array.from({ length: 10 }, (_, i) => `k7wq-${1000 + i}-x2mz`)
+export const recovery = Array.from({ length: 10 }, (_, i) => `K7WQ-${2222 + i}-X2MZ-Q5RT`)
 
 const deployment = { commit: '0123456789abcdef', message: 'Change the title', createdAt: NOW, startedAt: NOW, finishedAt: NOW + 65_000, error: '', kept: true }
 const sites: Site[] = [

@@ -45,8 +45,8 @@ export function RecoveryCodes({ codes, isSaved, onSaved }: { codes: string[]; is
   return (
     <>
       <p>If you lose your phone, each of these codes lets you in once in place of a code from the app. Keep them where you keep your passwords. They are shown only now.</p>
-      <ul aria-label="Recovery codes" className="grid grid-cols-2 gap-x-6 gap-y-1 rounded-control border border-line bg-control px-4 py-3 font-mono text-small text-text select-all">
-        {codes.map(code => <li key={code}>{code}</li>)}
+      <ul aria-label="Recovery codes" className="grid grid-cols-[repeat(auto-fill,minmax(19ch,1fr))] gap-x-4 gap-y-1 rounded-control border border-line bg-control px-4 py-3 font-mono text-mini text-text select-all">
+        {codes.map(code => <li key={code} className="whitespace-nowrap">{code}</li>)}
       </ul>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Checkbox isChecked={isSaved} onChange={onSaved}>I have saved them</Checkbox>

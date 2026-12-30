@@ -26,9 +26,9 @@ func TestOpenDoors(t *testing.T) {
 				restarts++
 				return nil
 			},
-			HasDoors: func(context.Context) (bool, error) {
+			HasDoors: func(context.Context) bool {
 				asked++
-				return asked <= len(has) && has[asked-1], nil
+				return asked <= len(has) && has[asked-1]
 			},
 		}
 		if err := c.OpenDoors(t.Context()); err != nil || (restarts == 1) != (has == nil) {

@@ -15,8 +15,10 @@ interface Fixtures {
   openWith: (keyFile: string, expected?: RegExp) => Promise<Page>
 }
 
-export const test = base.extend<Fixtures, { vps: Vps }>({
-  vps: [async ({}, use) => {
+export const test = base.extend<Fixtures, { vps: Vps; ownVps: string }>({
+  /** A file that sets this gets a VPS that no other file has used. */
+  ownVps: ['', { option: true, scope: 'worker' }],
+  vps: [async ({ ownVps: _ }, use) => {
     const vps = new Vps()
     try {
       await vps.start()

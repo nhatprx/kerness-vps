@@ -22,6 +22,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"vps-control/internal/agent"
+	"vps-control/internal/hostupdate"
 	"vps-control/internal/release"
 	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
@@ -315,6 +316,26 @@ func (in installer) removeUnpacked() error {
 	return patiently(func() error { return in.deleteOurs(folders...) }) // one that was ended only just now can still hold its file
 }
 
+// installed is the version of what only administrators can change here. Each part can be newer than the others, when an
+// installation failed in the middle.
+func (in installer) installed(ctx context.Context) string {
+	if version := hostupdate.Proven(in.updateDir()); version != "" {
+		return version // of what works. The programs are those of an update that is not finished, or can be
+	}
+	version := hostupdate.VersionOf(ctx, filepath.Join(in.programDir(), setupFile))
+	if version == "" { // it is broken, or gone
+		version, _ = in.pc.machine.value(appsKey, "DisplayVersion")
+	}
+	if agent := in.agentVersion(ctx); !release.Valid(version) || release.IsNewer(agent, version) {
+		return agent
+	}
+	return version
+}
+
+func (in installer) agentVersion(ctx context.Context) string {
+	return hostupdate.VersionOf(ctx, filepath.Join(in.agentDir(), agentProgram))
+}
+
 // runAgent runs the agent's own installer. Without a key it updates the agent that is there. more are options for it.
 func (in installer) runAgent(p plan, key string, step *terminal.Step, more ...string) error {
 	_ = in.removeUnpacked() // it only takes up room
@@ -331,6 +352,9 @@ func (in installer) runAgent(p plan, key string, step *terminal.Step, more ...st
 		if err := os.WriteFile(filepath.Join(dir, "agent.conf"), []byte(key), 0o600); err != nil {
 			return err
 		}
+	}
+	if release.Version != "" && release.IsNewer(in.agentVersion(context.Background()), release.Version) {
+		more = append(more, "-older") // it compares too. But mayInstall has asked already, and knows about an update that is not finished
 	}
 	return quietly(exec.Command(program, append([]string{"-no-wait", "-vm", p.Name}, more...)...), step)
 }
@@ -393,6 +417,10 @@ func openConnect(ctx context.Context, key string, step *terminal.Step) error {
 			return err
 		}
 	}
+	answer := filepath.Join(dir, staysFile)
+	if err := os.WriteFile(answer, nil, 0o600); err != nil {
+		return err
+	}
 	_ = exec.Command("explorer.exe", program).Run() // reports failure even when it worked
 	installed, err := connectDir()
 	if err != nil {
@@ -401,18 +429,34 @@ func openConnect(ctx context.Context, key string, step *terminal.Step) error {
 	installed = filepath.Join(installed, "vps-connect.exe")
 	client := http.Client{Timeout: 2 * time.Second}
 	for deadline := time.Now().Add(connectWithin); time.Now().Before(deadline); time.Sleep(time.Second) {
-		if !sameFile(program, installed) { // an older one may still be answering
+		stays := versionIn(answer)
+		if stays == "" && !sameFile(program, installed) { // an older one may still be answering
 			continue
 		}
 		if res, err := client.Get("http://" + tunnel.LocalHost); err == nil {
 			res.Body.Close()
 			if res.StatusCode == http.StatusOK {
 				time.Sleep(3 * time.Second) // until it has opened the browser and let go of its files
+				if stays != "" {
+					step.Warn(fmt.Sprintf("VPS Connect stays at version %s, which is newer than the one in this program, %s", stays, release.Version))
+				}
 				return nil
 			}
 		}
 	}
 	return errors.New("The VPS runs, but this PC could not connect to it yet")
+}
+
+// staysFile is where vps-connect answers that the installed version is newer than itself, and stays. A person can use it for a
+// VPS on another computer, and it updates itself, so it can be ahead of the programs here.
+const staysFile = "newer-version-stays"
+
+func versionIn(file string) string {
+	raw, _ := os.ReadFile(file)
+	if version := string(raw); release.Valid(version) {
+		return version
+	}
+	return ""
 }
 
 // connectDir is where vps-connect puts itself, for the person who runs setup.

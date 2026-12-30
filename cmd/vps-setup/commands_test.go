@@ -26,6 +26,7 @@ func TestParse(t *testing.T) {
 		"uninstall --check": {"uninstall", options{check: true}}, "/uninstall --yes": {"uninstall", options{yes: true}},
 		"delete vps": {"delete", options{name: "vps"}}, "connect key.conf --window": {"connect", options{keyFile: "key.conf", window: true}},
 		"connect": {"connect", options{}}, "--help": {"help", options{}}, "resume": {"resume", options{}},
+		"update --older": {"update", options{older: true}}, "add --older": {"add", options{older: true}}, "connect --older": {"connect", options{older: true}},
 		"service": {"service", options{}}, "service now": {"service", options{now: true}}, "programs": {"programs", options{}},
 	} {
 		c, o, err := parse(strings.Fields(line), "")
@@ -52,6 +53,9 @@ func TestParse(t *testing.T) {
 		"add --port 65536":        "from 1 to 65535",
 		"service soon":            "how to use it: service [now]",
 		"connect a.conf b.conf":   "connect [KEY_FILE] [--window]",
+		"programs --older":        "does not know --older", // nobody types these two
+		"service now --older":     "does not know --older",
+		"uninstall --older":       "does not know --older",
 	} {
 		_, _, err := parse(strings.Fields(line), "")
 		wantError(t, err, want)
@@ -109,6 +113,7 @@ type computerOf struct {
 	vpss     []vps
 	listErr  error
 	obstacle error
+	version  string
 	isNew    bool
 	isHalf   bool // an installation did not get to its end
 	work     []trace
@@ -120,9 +125,10 @@ var errLies = errors.New("a removal that says it worked")
 // guestless has what the tests here do not need.
 type guestless struct{}
 
-func (guestless) needsRights() bool                             { return true }
-func (guestless) status() []terminal.Row                        { return []terminal.Row{{Name: "Service", Text: "running"}} }
-func (guestless) installPrograms(context.Context) error         { return nil }
+func (guestless) needsRights() bool                     { return true }
+func (guestless) status() []terminal.Row                { return []terminal.Row{{Name: "Service", Text: "running"}} }
+func (guestless) installPrograms(context.Context) error { return nil }
+
 func (guestless) console(context.Context, vps) error            { return nil }
 func (guestless) open(string) error                             { return nil }
 func (guestless) connect(context.Context, string) (bool, error) { return false, nil }
@@ -139,6 +145,11 @@ func (c *computerOf) isHere() bool                        { return !c.isNew }
 func (c *computerOf) isUnfinished() bool                  { return c.isHalf }
 func (c *computerOf) list(context.Context) ([]vps, error) { return c.vpss, c.listErr }
 func (c *computerOf) resume(context.Context) error        { c.did = append(c.did, "resume"); return nil }
+func (c *computerOf) installed(context.Context) string    { return c.version }
+func (c *computerOf) installPrograms(context.Context) error {
+	c.did = append(c.did, "programs")
+	return nil
+}
 func (c *computerOf) runService(_ context.Context, now bool) error {
 	c.did = append(c.did, fmt.Sprintf("service %v", now))
 	return nil
@@ -530,7 +541,7 @@ func TestAnUnfinishedInstallation(t *testing.T) {
 			var code int
 			var err error
 			if len(args) == 0 {
-				code, _, err = a.offer(t.Context()) // run wants a keyboard for this
+				code, _, err = a.offer(t.Context(), options{}) // run wants a keyboard for this
 			} else {
 				code, err = a.run(t.Context(), args)
 			}
@@ -541,7 +552,7 @@ func TestAnUnfinishedInstallation(t *testing.T) {
 	}
 	c := &computerOf{isHalf: true}
 	s, _ := talk(t, exchange{asked, "3\n"})
-	if _, isDone, err := appOn(c, s).offer(t.Context()); isDone || err != nil {
+	if _, isDone, err := appOn(c, s).offer(t.Context(), options{}); isDone || err != nil {
 		t.Errorf("there is no prompt after \"Nothing\": %v, %v", isDone, err)
 	}
 }

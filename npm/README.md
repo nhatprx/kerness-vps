@@ -34,6 +34,8 @@ It is only a small launcher, without code of others. At each start it:
 
 So there is always the newest version, and nothing to update here. A changed file, or a version older than the last one on your computer, is refused. Without a connection it starts the version of the last time.
 
+The programs look by themselves, too: an older version does not replace a newer one that is installed, and names both. If you want the older one, add `--older`, for example to `update`.
+
 The signature protects you from files that somebody exchanged. It does not protect you from somebody who takes over the GitHub account of the owner, because new versions are signed there.
 
 The programs are kept in this folder:

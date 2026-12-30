@@ -147,8 +147,13 @@ func (u updateWorld) hang() error {
 
 // playProgram is for a copy of this test that one of our programs has started. It does not return then.
 func playProgram(args []string) {
-	if !slices.Contains([]string{"programs", "service", "-no-wait", "agent", "stay"}, args[0]) {
+	if !slices.Contains([]string{"programs", "service", "-no-wait", "agent", "stay", "version"}, args[0]) {
 		return
+	}
+	if args[0] == "version" {
+		self, _ := os.Executable()
+		fmt.Println(versionOf(self))
+		os.Exit(0)
 	}
 	fail := func(err error) {
 		fmt.Fprintln(os.Stderr, err)

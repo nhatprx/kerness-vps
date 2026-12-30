@@ -36,6 +36,7 @@ type options struct {
 	port               int
 	check, yes, window bool
 	now                bool
+	older              bool // somebody has typed that he wants this version, see mayInstall
 }
 
 type command struct {
@@ -52,7 +53,7 @@ func never(options) bool  { return false }
 // commands gives the prompt, the words after the name of the program, and the help.
 func commands() []command {
 	return []command{
-		{name: "add", args: "[NAME] [--port N]", text: "Makes a VPS on this computer", flags: []string{"--port"}, needsRights: always, run: (*app).add},
+		{name: "add", args: "[NAME] [--port N] [--older]", text: "Makes a VPS on this computer", flags: []string{"--port", "--older"}, needsRights: always, run: (*app).add},
 		{name: "delete", args: "[NAME]", text: "Deletes one VPS with all of its data", needsRights: always, run: (*app).delete},
 		{name: "uninstall", args: "[--check] [--yes]", text: "Removes everything: VPS, programs and settings. --check only looks", flags: []string{"--check", "--yes"},
 			needsRights: func(o options) bool { return !o.check }, run: (*app).uninstall},
@@ -61,13 +62,13 @@ func commands() []command {
 		{name: "stop", args: "[NAME]", text: "Shuts a VPS down", needsRights: always, run: (*app).stop},
 		{name: "console", args: "[NAME]", text: "Opens the screen of a VPS, for when the dashboard is broken", needsRights: always, run: (*app).console},
 		{name: "open", args: "[NAME]", text: "Opens the dashboard", needsRights: never, run: (*app).open},
-		{name: "update", text: "Puts the programs of this version on this computer", needsRights: always, run: (*app).update},
-		{name: "connect", args: "[KEY_FILE] [--window]", text: "Connects this computer to a VPS", flags: []string{"--window"}, needsRights: never, run: (*app).connect},
+		{name: "update", args: "[--older]", text: "Puts the programs of this version on this computer. --older also replaces newer ones", flags: []string{"--older"}, needsRights: always, run: (*app).update},
+		{name: "connect", args: "[KEY_FILE] [--window] [--older]", text: "Connects this computer to a VPS", flags: []string{"--window", "--older"}, needsRights: never, run: (*app).connect},
 		{name: "disconnect", text: "Undoes connect", needsRights: never, run: (*app).disconnect},
 		{name: "help", text: "Shows this list", needsRights: never, run: (*app).help},
 		{name: "version", text: "Shows the version", needsRights: never, run: (*app).version},
 		{name: "exit", text: "Ends this program", needsRights: never, run: func(*app, context.Context, options) (int, error) { return exitDone, nil }},
-		{name: "resume", isHidden: true, needsRights: always, run: (*app).resume},
+		{name: "resume", flags: []string{"--older"}, isHidden: true, needsRights: always, run: (*app).resume},
 		{name: "programs", isHidden: true, needsRights: always, run: (*app).programs},
 		{name: "service", args: "[now]", isHidden: true, needsRights: always, run: (*app).service},
 	}
@@ -84,7 +85,7 @@ func (a *app) run(ctx context.Context, args []string) (int, error) {
 	case !a.machine.isHere():
 		return a.do(ctx, []string{"add"})
 	case a.machine.isUnfinished():
-		if code, isDone, err := a.offer(ctx); isDone || err != nil {
+		if code, isDone, err := a.offer(ctx, options{}); isDone || err != nil {
 			return code, err
 		}
 	}
@@ -162,6 +163,8 @@ func parse(args []string, slash string) (command, options, error) {
 			o.yes = true
 		case "--window":
 			o.window = true
+		case "--older":
+			o.older = true
 		case "--port":
 			if !hasValue && len(rest) > 1 {
 				rest = rest[1:]
@@ -321,14 +324,32 @@ func (a *app) add(ctx context.Context, o options) (int, error) {
 		}
 	}
 	if a.machine.isUnfinished() {
-		code, _, err := a.offer(ctx)
+		code, _, err := a.offer(ctx, o)
 		return code, err
+	}
+	if err := a.mayInstall(ctx, o); err != nil {
+		return exitFailed, err
 	}
 	return failed(a.machine.add(ctx, o))
 }
 
+// mayInstall refuses to replace programs that are newer than this one. This program can be an old download, or somebody can
+// show the launcher an old release, and then holes would come back that were closed since. Everything that installs asks this
+// before it changes anything. The way back of the updater does not need it: that puts files back and installs nothing.
+func (a *app) mayInstall(ctx context.Context, o options) error {
+	if o.older || release.Version == "" { // a build for development is for those who know
+		return nil
+	}
+	has := a.machine.installed(ctx)
+	if !release.IsNewer(has, release.Version) {
+		return nil
+	}
+	return fmt.Errorf("Version %s is installed on this computer, and this is version %s, which is older. So nothing was changed. An older version can have a hole that is closed by now.\n"+
+		"Try again later: %s starts the newest version, unless it cannot reach GitHub. If you still want the older one, add --older to the command", has, release.Version, npx)
+}
+
 // offer is for an installation that did not get to its end. isDone is false when everything is to stay as it is.
-func (a *app) offer(ctx context.Context) (code int, isDone bool, err error) {
+func (a *app) offer(ctx context.Context, o options) (code int, isDone bool, err error) {
 	a.screen.Say("The installation did not get to its end", "What do you want to do? Use the arrows, then Enter.")
 	chosen, err := a.screen.Choose([]terminal.Option{{Name: "Continue", Detail: "go on where it stopped"}, {Name: "Remove", Detail: "delete everything that it has put on this computer"},
 		{Name: "Nothing", Detail: "leave everything as it is"}})
@@ -339,20 +360,36 @@ func (a *app) offer(ctx context.Context) (code int, isDone bool, err error) {
 	if chosen == 2 {
 		return exitDone, false, nil
 	}
-	code, err = a.do(ctx, []string{[]string{"resume", "uninstall"}[chosen]})
+	words := []string{"uninstall"}
+	if chosen == 0 {
+		words = []string{"resume"}
+		if o.older {
+			words = append(words, "--older")
+		}
+	}
+	code, err = a.do(ctx, words)
 	return code, true, err
 }
 
-func (a *app) resume(ctx context.Context, _ options) (int, error) {
+func (a *app) resume(ctx context.Context, o options) (int, error) {
+	if err := a.mayInstall(ctx, o); err != nil {
+		return exitFailed, err
+	}
 	return failed(a.machine.resume(ctx))
 }
-func (a *app) programs(ctx context.Context, _ options) (int, error) {
+func (a *app) programs(ctx context.Context, o options) (int, error) {
+	if err := a.mayInstall(ctx, o); err != nil {
+		return exitFailed, err
+	}
 	return failed(a.machine.installPrograms(ctx))
 }
 func (a *app) service(ctx context.Context, o options) (int, error) {
 	return failed(a.machine.runService(ctx, o.now))
 }
-func (a *app) update(ctx context.Context, _ options) (int, error) {
+func (a *app) update(ctx context.Context, o options) (int, error) {
+	if err := a.mayInstall(ctx, o); err != nil {
+		return exitFailed, err
+	}
 	return failed(a.machine.update(ctx))
 }
 
@@ -504,6 +541,12 @@ func (a *app) connect(ctx context.Context, o options) (int, error) {
 		}
 		o.keyFile = path
 		args = append(args, path)
+	}
+	if o.older {
+		if a.machine.needsRights() && !a.lacksRights() { // see machine.connect
+			return exitWrongUse, errors.New("VPS Connect belongs to you, and not to the administrator. Use --older without administrator rights")
+		}
+		args = append(args, "--older")
 	}
 	if o.window {
 		args = append(args, "--window")

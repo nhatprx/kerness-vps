@@ -230,6 +230,9 @@ func TestReal(t *testing.T) {
 	stop = r.visit(t)
 	f.realStep(Ready, first+1, first+1)
 	t.Logf("Compose, a new version: %v", stop())
+	if d := f.Get("shop").Deployments[0]; d.WaitedMS == nil || *d.WaitedMS == 0 {
+		t.Error("the dashboard says that nobody waited, which nobody can know")
+	}
 	shows("four")
 	if got := r.sh(t, "docker exec vps-app-web-1 cat /files/file /named/file"); got != "kept\nkept" {
 		t.Errorf("the data: %q", got)

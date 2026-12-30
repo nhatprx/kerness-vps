@@ -113,7 +113,7 @@ The project gets Docker the first time, which takes a few minutes. Give it at le
 | The build fails | The old version goes on | The old version goes on |
 | No answer at the port within 90 seconds | The old version goes on | The old version is started again. Visitors wait until then |
 
-- The column *Visitors waited* says how long nobody got an answer. Any answer in HTTP counts, also an error.
+- The column *Visitors waited* says how long nobody got an answer. Any answer in HTTP counts, also an error. *Under 1 s* means that the gap was too short to measure well.
 - The last five versions that worked are kept, and *Go back to this* starts one again. That does not change your database back. With *Deploy each push* on, the next push is deployed as usual.
 - Data that has to stay belongs into a volume. An app with a Dockerfile has one at `/data`. While versions change, the old and the new one use it at the same time for some seconds.
 - Nobody can read the values of variables in the dashboard again, and logs do not show them. A log cannot hide a value that the app has changed first, for example with Base64.

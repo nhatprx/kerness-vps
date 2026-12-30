@@ -215,7 +215,7 @@ up) # PORT SECONDS: reads a model and runs it. Answers how many milliseconds nob
   cat >"$dir/next.json"
   redirect "$1" 0
   lost=$(mktemp)
-  echo 0 >"$lost"
+  echo 1 >"$lost" # never 0: a gap can be shorter than what the loop sees
   (
     sum=0 good=$(date +%s%3N) bad=
     while :; do

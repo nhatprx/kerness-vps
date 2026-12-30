@@ -36,8 +36,8 @@ function AppState({ app: { live, error, deployments: [last] } }: { app: App }) {
   return <Status tone="success">Live</Status>
 }
 
-/** Zero is worth saying: nobody noticed. */
-const waitOf = ({ waitedMs }: AppDeployment) => waitedMs === null ? '–' : waitedMs === 0 ? 'None' : `${num(waitedMs / 1000, 1)} s`
+/** Zero is worth saying: nobody noticed. It is only sent when that is certain, and the rest is measured coarsely. */
+const waitOf = ({ waitedMs }: AppDeployment) => waitedMs === null ? '–' : waitedMs === 0 ? 'None' : waitedMs < 1000 ? 'Under 1 s' : `${num(waitedMs / 1000, 1)} s`
 const timeOf = ({ startedAt, finishedAt }: AppDeployment) => startedAt && finishedAt ? duration(Math.max(1, (finishedAt - startedAt) / 1000)) : '–'
 
 /** What a project runs from GitHub, at `#projects/NAME`. For whoever may manage the project. */

@@ -48,7 +48,7 @@ test('the page says what visitors see, how long they waited, and why the last on
   const states = screen.getAllByRole('row').slice(1).map(one => within(one).getAllByRole('cell')[1]!.textContent)
   expect(states).toEqual(['StateFailed', 'StateLive', 'StateReady', 'StateReady'])
   const waited = screen.getAllByRole('row').slice(1).map(one => within(one).getAllByRole('cell')[4]!.textContent)
-  expect(waited).toEqual(['Visitors waited–', 'Visitors waitedNone', 'Visitors waited2.3 s', 'Visitors waited–'])
+  expect(waited).toEqual(['Visitors waited–', 'Visitors waitedNone', 'Visitors waited2.3 s', 'Visitors waitedUnder 1 s'])
   click('Open its log')
   expect(await screen.findByText(/The last line/)).toBeTruthy()
 })

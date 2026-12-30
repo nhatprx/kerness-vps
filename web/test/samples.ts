@@ -107,7 +107,7 @@ export const app: App = {
   repository: 'someone/shop', branch: 'main', private: true, folder: '.', kind: 'auto', port: 3000, follow: true, env: ['API_KEY'], added: ['DATABASE_URL', 'POSTGRES_URL'], key: 'ssh-ed25519 AAAA shop', live: 1, error: '',
   deployments: [
     { ...appDeployment, number: 4, version: 4, state: 'failed', error: 'The new version did not answer on its port within 90 seconds', kept: false, waitedMs: null },
-    { ...appDeployment, number: 3, version: 1 }, { ...appDeployment, number: 2, version: 2, waitedMs: 2300 }, { ...appDeployment, number: 1, version: 1, message: '', waitedMs: null },
+    { ...appDeployment, number: 3, version: 1 }, { ...appDeployment, number: 2, version: 2, waitedMs: 2300 }, { ...appDeployment, number: 1, version: 1, message: '', waitedMs: 1 },
   ],
   databases: [{ kind: 'postgres', state: 'running', error: '', createdAt: NOW }],
 }

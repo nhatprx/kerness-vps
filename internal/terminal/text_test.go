@@ -5,14 +5,13 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 )
 
 func TestWidthAndPad(t *testing.T) {
 	for _, tc := range []struct {
 		in   string
 		want int
-	}{{"", 0}, {"abc", 3}, {"mật khẩu", 8}, {"✓ ok", 4}, {bold + white + "ab" + reset, 2}, {"\x1b[?25la\x1b[2Ab\x1b[K", 2}} {
+	}{{"", 0}, {"abc", 3}, {"mật khẩu", 8}, {"● ok", 4}, {"漢字", 4}, {"e\u0301", 1}, {bold + white + "ab" + reset, 2}, {"\x1b[?25la\x1b[2Ab\x1b[K", 2}} {
 		if got := width(tc.in); got != tc.want {
 			t.Errorf("width(%q) = %d, want %d", tc.in, got, tc.want)
 		}
@@ -78,10 +77,10 @@ func FuzzCut(f *testing.F) {
 	f.Add("mật khẩu\xff", 3)
 	f.Fuzz(func(t *testing.T, s string, to int) {
 		got := cut(s, to)
-		if utf8.RuneCountInString(s) <= to && got != s {
+		if width(s) <= to && got != s {
 			t.Errorf("cut(%q, %d) = %q changed a short text", s, to, got)
 		}
-		if to >= 1 && utf8.RuneCountInString(got) > to {
+		if to >= 1 && width(got) > to {
 			t.Errorf("cut(%q, %d) = %q is too long", s, to, got)
 		}
 	})
@@ -109,10 +108,10 @@ func TestProgressBar(t *testing.T) {
 		now, total int64
 		percent    string // empty without a bar
 		full       int
-	}{{0, 100, "0%", 0}, {50, 100, "50%", barWidth / 2}, {100, 100, "100%", barWidth}, {300, 100, "100%", barWidth}, {5, 0, "", 0}} {
+	}{{0, 100, "0%", 0}, {50, 100, "50%", 22}, {100, 100, "100%", 44}, {300, 100, "100%", 44}, {5, 0, "", 0}} {
 		p := &Step{of: &Steps{s: s}, name: "Download", state: running, part: -1, started: time.Now()}
 		p.Progress(tc.now, tc.total)
-		lines := p.lines(s.room())
+		lines := p.lines(8, s.room())
 		if tc.percent == "" {
 			if len(lines) != 1 {
 				t.Errorf("%d of %d: %q", tc.now, tc.total, lines)
@@ -123,7 +122,7 @@ func TestProgressBar(t *testing.T) {
 			t.Fatalf("%d of %d: %q", tc.now, tc.total, lines)
 		}
 		full, rest, _ := strings.Cut(lines[1], subtle) // a full bar has no empty part to paint
-		if !strings.Contains(plain(lines[1]), " "+tc.percent) || strings.Count(full, s.signs.bar) != tc.full || strings.Count(rest, s.signs.bar) != barWidth-tc.full {
+		if !strings.Contains(plain(lines[1]), " "+tc.percent) || strings.Count(full, signFull) != tc.full || strings.Count(rest, signEmpty) != 44-tc.full {
 			t.Errorf("%d of %d: %q", tc.now, tc.total, lines[1])
 		}
 	}

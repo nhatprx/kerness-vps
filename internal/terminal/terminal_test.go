@@ -16,10 +16,12 @@ import (
 func window(typed string, isLive bool) (*Screen, *bytes.Buffer, *bytes.Buffer) {
 	var out, errOut bytes.Buffer
 	nothing := func() {}
-	return &Screen{out: &out, errOut: &errOut, in: bufio.NewReader(strings.NewReader(typed)), isLive: isLive, signs: modern,
-		columns: func() int { return 60 }, prepare: nothing, restore: nothing, hasKeyboard: true, discard: nothing, ownsWindow: func() bool { return false },
-		raw: func() (func() error, error) { return func() error { return nil }, nil }}, &out, &errOut
+	return &Screen{out: &out, errOut: &errOut, in: bufio.NewReader(strings.NewReader(typed)), isLive: isLive,
+		size: func() (int, int) { return 60, 30 }, comesMore: func(time.Duration) bool { return false }, prepare: nothing, restore: nothing, hasKeyboard: true, discard: nothing, ownsWindow: func() bool { return false },
+		raw: noMode, quiet: noMode}, &out, &errOut
 }
+
+func noMode() (func() error, error) { return func() error { return nil }, nil }
 
 func plain(s string) string { return control.ReplaceAllString(s, "") }
 
@@ -82,7 +84,8 @@ func TestNothingIsWiderThanTheWindow(t *testing.T) {
 	}
 	p.state, p.result = done, long
 	st.draw()
-	for line := range strings.Lines(out.String()) {
+	shown := strings.ReplaceAll(out.String(), "\x1b[J", "\n") // draws the next one over it
+	for line := range strings.Lines(shown) {
 		if n := width(strings.TrimRight(line, "\r\n")); n > 60 {
 			t.Errorf("%d columns: %q", n, plain(line))
 		}
@@ -166,7 +169,7 @@ func TestStepsInAWindow(t *testing.T) {
 	steps.End()
 	frames := strings.Split(out.String(), "\x1b[?2026h")
 	last := plain(frames[len(frames)-1])
-	if !strings.Contains(last, "✓ One  fine") || !strings.Contains(last, "✕ Two") {
+	if !strings.Contains(last, "● One   fine") || !strings.Contains(last, "● Two   failed") {
 		t.Errorf("%s", last)
 	}
 	if !strings.HasSuffix(out.String(), "\x1b[?25h") {

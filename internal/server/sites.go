@@ -211,7 +211,7 @@ func (s *server) withPass(site string) check {
 
 func (s *server) stillAllowed(old session, caller tunnel.Caller, r *http.Request, allowed rule) bool {
 	now, ok := s.Accounts.Find(old.person.ID)
-	return ok && old.ctx.Err() == nil && old.device == caller.Device && old.person.ID == caller.Person && now.Epoch == old.person.Epoch && allowed(now, r)
+	return ok && old.ctx.Err() == nil && old.from == (origin{device: caller.Device}) && old.person.ID == caller.Person && now.Epoch == old.person.Epoch && allowed(now, r)
 }
 
 // previewProxy asks the same web server that visitors get.

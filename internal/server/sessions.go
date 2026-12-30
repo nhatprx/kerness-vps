@@ -1,11 +1,13 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -19,6 +21,7 @@ import (
 
 const (
 	cookieName  = "vps_session"
+	doorCookie  = "__Host-vps_session" // browsers take it only from this very name, and send it only with HTTPS
 	sessionLife = 7 * 24 * time.Hour
 
 	// A browser sends the cookie to every port of localhost, so each program there gets to see it. The key it gives to nobody
@@ -44,8 +47,16 @@ type session struct {
 	end    context.CancelFunc
 	key    string          // what a request needs besides the cookie
 	person accounts.Person // as they were when they signed in
-	device string          // the only one that can use it
+	from   origin          // the only place where it can be used
 	began  time.Time
+}
+
+// origin is where a session began: on a device in the tunnel, or at a door to the internet. A session of one place is worth
+// nothing at another.
+type origin struct {
+	device string // "" at a door
+	door   string // "" in the tunnel
+	entry  string // of the list of allowed addresses, at the door of the owner
 }
 
 type sessions struct {
@@ -54,23 +65,35 @@ type sessions struct {
 	mu   sync.Mutex
 	live map[string]session
 
-	loginMu  sync.Mutex      // for what follows; not held during a check, which is slow
-	checking map[string]bool // devices with a password being checked
-	devices  limiter
+	devices gate
+}
+
+// gate counts the tries of a way in. Each way has its own, so that nobody can lock somebody out at another one.
+type gate struct {
+	mu       sync.Mutex      // not held during a check, which is slow
+	checking map[string]bool // places with a password being checked
+	places   limiter         // devices, or addresses
 	people   limiter
 	signIns  limiter
 }
 
-func newSessions(base context.Context) *sessions {
-	return &sessions{base: base, live: map[string]session{}, checking: map[string]bool{},
-		devices: limiter{most: maxFailures}, people: limiter{most: maxFailuresOfPerson}, signIns: limiter{most: maxSignIns}}
+func newGate() gate {
+	return gate{checking: map[string]bool{}, places: limiter{most: maxFailures}, people: limiter{most: maxFailuresOfPerson}, signIns: limiter{most: maxSignIns}}
 }
 
-// limiter counts wrong passwords, or sign-ins. Most of them within lockTime lock the key for as long.
-type limiter struct {
-	most int
-	keys map[string]tries
+func newSessions(base context.Context) *sessions {
+	return &sessions{base: base, live: map[string]session{}, devices: newGate()}
 }
+
+// limiter counts wrong passwords, or sign-ins. Most of them within a time lock the key for as long.
+type limiter struct {
+	most   int
+	within time.Duration // 0 for lockTime
+	keys   map[string]tries
+}
+
+// maxKeys is far more than there are devices, and than there can be slow checks of a password within lockTime.
+const maxKeys = 5000
 
 type tries struct {
 	count int
@@ -88,15 +111,34 @@ func (l *limiter) count(key string, now time.Time) (justLocked bool) {
 	if l.keys == nil {
 		l.keys = map[string]tries{}
 	}
+	l.makeRoom(key, now)
+	within := cmp.Or(l.within, lockTime)
 	f := l.keys[key]
 	if !now.Before(f.until) {
-		f = tries{until: now.Add(lockTime)}
+		f = tries{until: now.Add(within)}
 	}
 	if f.count++; f.count == l.most {
-		f.until, justLocked = now.Add(lockTime), true
+		f.until, justLocked = now.Add(within), true
 	}
 	l.keys[key] = f
 	return justLocked
+}
+
+// makeRoom forgets what is over, because on the internet there is no end of new keys.
+func (l *limiter) makeRoom(key string, now time.Time) {
+	if _, ok := l.keys[key]; ok || len(l.keys) < maxKeys {
+		return
+	}
+	maps.DeleteFunc(l.keys, func(_ string, f tries) bool { return !now.Before(f.until) })
+	for len(l.keys) >= maxKeys {
+		first := ""
+		for one, f := range l.keys {
+			if first == "" || f.until.Before(l.keys[first].until) {
+				first = one
+			}
+		}
+		delete(l.keys, first)
+	}
 }
 
 type lockedError struct {
@@ -105,62 +147,70 @@ type lockedError struct {
 }
 
 func (e lockedError) Error() string {
+	if e.wait > 2*time.Minute {
+		return fmt.Sprintf("Too many %s. Try again in %.0f minutes.", e.of, math.Ceil(e.wait.Minutes()))
+	}
 	return fmt.Sprintf("Too many %s. Try again in %.0f seconds.", e.of, math.Ceil(e.wait.Seconds()))
 }
 
 var errChecking = errors.New("Another password from this device is being checked. Try again in a moment.")
 
-// attempt checks a password within the limits of the device and its person. justLocked is true on the attempt that
-// triggers a lock. A device has one check at a time: its guesses are then all counted, and it cannot fill the queue in
-// which everybody waits for the next check.
+// attempt is for a device in the tunnel.
 func (s *sessions) attempt(caller tunnel.Caller, verify func() (accounts.Person, error)) (p accounts.Person, justLocked bool, err error) {
-	if err := s.begin(caller); err != nil {
+	return s.devices.attempt(caller.Device, caller.Person, verify)
+}
+
+// attempt checks a password within the limits of the place and the person. justLocked is true on the attempt that
+// triggers a lock. A place has one check at a time: its guesses are then all counted, and it cannot fill the queue in
+// which everybody waits for the next check.
+func (g *gate) attempt(place, person string, verify func() (accounts.Person, error)) (p accounts.Person, justLocked bool, err error) {
+	if err := g.begin(place, person); err != nil {
 		return p, false, err
 	}
 	defer func() {
-		s.loginMu.Lock()
-		defer s.loginMu.Unlock()
-		delete(s.checking, caller.Device)
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		delete(g.checking, place)
 		now := time.Now()
 		switch {
 		case errors.Is(err, accounts.ErrWrongPassword):
-			device, person := s.devices.count(caller.Device, now), s.people.count(caller.Person, now)
-			justLocked = device || person
+			ofPlace, ofPerson := g.places.count(place, now), g.people.count(person, now)
+			justLocked = ofPlace || ofPerson
 		case err == nil:
-			delete(s.devices.keys, caller.Device)
-			delete(s.people.keys, caller.Person)
-			s.signIns.count(caller.Device, now)
+			delete(g.places.keys, place)
+			delete(g.people.keys, person)
+			g.signIns.count(place, now)
 		}
 	}()
 	p, err = verify()
 	return p, false, err
 }
 
-// begin takes the turn of a device, unless it has to wait.
-func (s *sessions) begin(caller tunnel.Caller) error {
-	s.loginMu.Lock()
-	defer s.loginMu.Unlock()
+// begin takes the turn of a place, unless it has to wait.
+func (g *gate) begin(place, person string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	now := time.Now()
-	if wait := max(s.devices.wait(caller.Device, now), s.people.wait(caller.Person, now)); wait > 0 {
+	if wait := max(g.places.wait(place, now), g.people.wait(person, now)); wait > 0 {
 		return lockedError{"wrong passwords", wait}
 	}
-	if wait := s.signIns.wait(caller.Device, now); wait > 0 {
+	if wait := g.signIns.wait(place, now); wait > 0 {
 		return lockedError{"sign-ins", wait}
 	}
-	if s.checking[caller.Device] {
+	if g.checking[place] {
 		return errChecking
 	}
-	s.checking[caller.Device] = true
+	g.checking[place] = true
 	return nil
 }
 
 // create returns the token for the cookie, and the key for the page.
-func (s *sessions) create(p accounts.Person, device string) (token, key string) {
+func (s *sessions) create(p accounts.Person, from origin) (token, key string) {
 	token, key = rand.Text(), rand.Text()
 	ctx, end := context.WithTimeout(s.base, sessionLife)
 	s.mu.Lock()
 	s.makeRoom(p.ID)
-	s.live[token] = session{ctx, end, key, p, device, time.Now()}
+	s.live[token] = session{ctx, end, key, p, from, time.Now()}
 	s.mu.Unlock()
 	context.AfterFunc(ctx, func() {
 		s.mu.Lock()
@@ -186,12 +236,15 @@ func (s *sessions) makeRoom(person string) {
 
 // find needs the cookie and the key of the same session.
 func (s *sessions) find(r *http.Request) (session, bool) {
-	key := []byte(keyOf(r))
+	key, name := []byte(keyOf(r)), cookieName
+	if _, ok := visitOf(r); ok {
+		name = doorCookie
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// A page on another port of localhost can add a cookie of the same name, which the browser may send first. It must not
 	// lock the owner out.
-	for _, cookie := range r.CookiesNamed(cookieName) {
+	for _, cookie := range r.CookiesNamed(name) {
 		found, ok := s.live[cookie.Value]
 		if ok && subtle.ConstantTimeCompare(key, []byte(found.key)) == 1 && found.ctx.Err() == nil {
 			return found, true
@@ -218,7 +271,7 @@ func (s *sessions) newestOn(device string) (newest session, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, one := range s.live {
-		if one.device == device && one.ctx.Err() == nil && (!ok || one.began.After(newest.began)) {
+		if one.from == (origin{device: device}) && one.ctx.Err() == nil && (!ok || one.began.After(newest.began)) {
 			newest, ok = one, true
 		}
 	}

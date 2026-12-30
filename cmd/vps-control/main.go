@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/allowed"
 	"vps-control/internal/backups"
 	"vps-control/internal/cloudflare"
 	"vps-control/internal/config"
@@ -30,6 +31,7 @@ import (
 	"vps-control/internal/monitor"
 	"vps-control/internal/pool"
 	"vps-control/internal/project"
+	"vps-control/internal/secondstep"
 	"vps-control/internal/server"
 	"vps-control/internal/sites"
 	"vps-control/internal/siteserver"
@@ -121,6 +123,9 @@ func setup(dir string) error {
 		return err
 	}
 	if password != "" {
+		if err := forgetSecondStep(dir); err != nil {
+			return err
+		}
 		current.PasswordHash = config.HashPassword(password)
 	}
 	return config.Save(dir, current)
@@ -153,7 +158,7 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	st, err := store.Open(filepath.Join(dir, "dashboard.db"))
+	st, err := openStore(dir)
 	if err != nil {
 		return err
 	}
@@ -226,6 +231,11 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	steps, err1 := secondstep.New(st)
+	addresses, err2 := allowed.New(st)
+	if err := errors.Join(err1, err2); err != nil {
+		return err
+	}
 	static, err := sites.New(st, projects, filepath.Join(dir, "sites"), siteserver.Public, notice)
 	if err != nil {
 		return err
@@ -258,6 +268,11 @@ func serve(ctx context.Context, dir string) error {
 				return err
 			}
 			defer old.Close()
+			// Before the people, because only those who are not here yet get theirs back.
+			isHere := func(person string) bool { _, ok := people.Find(person); return ok }
+			if err := steps.Restore(old, isHere); err != nil {
+				return err
+			}
 			// The names of now are only in memory after the import, so they are saved before all that takes longer.
 			if err := errors.Join(st.Import(filepath.Join(saved, "dashboard.db")), names.Reload(), webs.Reload(), people.Restore(old), poolAccess.Import(ctx, old), static.Restore(old, filepath.Join(saved, "sites"))); err != nil {
 				return err
@@ -272,6 +287,7 @@ func serve(ctx context.Context, dir string) error {
 	handlers := server.New(ctx, server.Parts{
 		Network: tun, Machine: machine, Projects: projects, Windows: programs, Cloudflare: cloud, DynDNS: names, Domains: webs, StaticSites: static, Storage: files, Backups: saver, Updates: updates,
 		Pool: agentPool, PoolAccess: poolAccess, Store: st, Monitor: mon, Accounts: people, HostKey: settings, UI: ui,
+		SecondSteps: steps, Allowed: addresses, PublicAddresses: dyndns.PublicAddresses,
 	})
 	monitoring := make(chan struct{})
 	go func() { defer close(monitoring); mon.Run(ctx) }()
@@ -313,6 +329,8 @@ func serve(ctx context.Context, dir string) error {
 	go serveHTTP(ctx, poolListener, handlers.PoolUI)
 	go serveHTTP(ctx, apiListener, handlers.PoolAPI)
 	go serveHTTP(ctx, previewListener, handlers.Previews)
+	doors := map[string]http.Handler{domains.OwnerDoor: handlers.OwnerDoor, domains.DevDoor: handlers.DevDoor}
+	openDoors(func(kind string, listener net.Listener) { serveHTTP(ctx, listener, doors[kind]) }, notice)
 	log.Printf("Waiting for devices on UDP port %d", tunnel.Port)
 	err = serveHTTP(ctx, listener, handlers.Dashboard)
 	stop()

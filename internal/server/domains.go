@@ -21,6 +21,7 @@ type Domains interface {
 	Accepts(ctx context.Context, client cloudflare.Client, zones []cloudflare.Zone) error
 	Repair(ctx context.Context) error
 	Disconnect(ctx context.Context) (left []string, err error)
+	Doors
 }
 
 // takeOver is the answer to the question whether a name of another VPS shall lead here.

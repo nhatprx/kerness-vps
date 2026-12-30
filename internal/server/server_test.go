@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -25,6 +26,7 @@ import (
 	"github.com/coder/websocket"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/allowed"
 	"vps-control/internal/cloudflare"
 	"vps-control/internal/config"
 	"vps-control/internal/domains"
@@ -32,6 +34,7 @@ import (
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
 	"vps-control/internal/project"
+	"vps-control/internal/secondstep"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
 	"vps-control/internal/tunnel"
@@ -120,6 +123,17 @@ func (fakeNames) Disconnect(context.Context, bool) (string, error)              
 
 type fakeDomains struct{ *fakeMachine }
 
+// goal is what the tests compare: without the fields that only a door has.
+func goal(d domains.Domain) any {
+	return struct {
+		Name, Project string
+		Port          int
+		Storage       bool
+		Site          string
+		Pool          bool
+	}{d.Name, d.Project, d.Port, d.Storage, d.Site, d.Pool}
+}
+
 func (f fakeDomains) State() domains.State {
 	s := domains.State{Error: new("secret-bank.example.com fails"), Domains: []domains.Domain{{Name: "shop.example.com", Project: "shop", Port: 80}, {Name: "secret-bank.example.com", Project: "bank", Port: 80}}}
 	if f.sharedAs != "" {
@@ -134,7 +148,7 @@ func (f fakeDomains) Set(_ context.Context, d domains.Domain, takeOver bool) err
 	if d.Pool {
 		f.sharedAs = d.Name
 	}
-	return f.record("domain", d)
+	return f.record("domain", goal(d))
 }
 func (f fakeDomains) Remove(_ context.Context, d domains.Domain) error {
 	if f.domainFails != nil {
@@ -143,7 +157,7 @@ func (f fakeDomains) Remove(_ context.Context, d domains.Domain) error {
 	if d.Pool {
 		f.sharedAs = ""
 	}
-	return f.record("remove domain", d)
+	return f.record("remove domain", goal(d))
 }
 func (f fakeDomains) RemoveAll(_ context.Context, of domains.Domain) error {
 	if f.domainFails != nil {
@@ -152,13 +166,23 @@ func (f fakeDomains) RemoveAll(_ context.Context, of domains.Domain) error {
 	if of.Pool {
 		f.sharedAs = ""
 	}
-	return f.record("remove domains of", of)
+	return f.record("remove domains of", goal(of))
 }
 func (fakeDomains) Accepts(context.Context, cloudflare.Client, []cloudflare.Zone) error { return nil }
 func (f fakeDomains) Repair(context.Context) error                                      { return f.record("repair") }
 func (f fakeDomains) Disconnect(context.Context) ([]string, error) {
 	return nil, f.record("disconnect")
 }
+
+// Without a main domain. The tests of the doors have the real ones.
+func (fakeDomains) Base() string           { return "" }
+func (fakeDomains) DoorName(string) string { return "" }
+func (fakeDomains) Doors() []domains.Door  { return nil }
+func (f fakeDomains) SetBase(context.Context, string, map[string]string, bool) error {
+	return f.record("base")
+}
+func (f fakeDomains) SetDoor(context.Context, string, bool, bool) error { return f.record("door") }
+func (f fakeDomains) RemoveBase(context.Context) error                  { return f.record("no base") }
 
 type fakeUpdates struct{ *fakeMachine }
 
@@ -359,6 +383,11 @@ func newHandler(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	steps, err1 := secondstep.New(st)
+	list, err2 := allowed.New(st)
+	if err := errors.Join(err1, err2); err != nil {
+		t.Fatal(err)
+	}
 	f.access, err = NewPoolAccess(PoolAccessParts{
 		Store: st, Projects: fakeProjects{f.machine}, Pool: f.pool, Accounts: people, HasData: func() bool { return !f.machine.noPoolData },
 		Notice: func(message string, ok bool) { f.server.Monitor.Event(store.Action, message, ok) },
@@ -370,6 +399,7 @@ func newHandler(t *testing.T) *fixture {
 		PoolAccess: f.access,
 		Network:    f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, Cloudflare: noCloudflare(t), DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, HostKey: settings, UI: ui,
+		SecondSteps: steps, Allowed: list, PublicAddresses: func(context.Context) []netip.Addr { return []netip.Addr{netip.MustParseAddr(homeAddress)} },
 	})
 	f.sites = f.server.sites()
 	f.handler = f.sites.Dashboard

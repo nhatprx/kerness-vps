@@ -55,6 +55,9 @@ var (
 
 // caller names the device of a request, and refuses unknown ones and those of people who are disabled or gone.
 func (s *server) caller(r *http.Request) (tunnel.Caller, error) {
+	if _, ok := visitOf(r); ok {
+		return tunnel.Caller{}, errors.New("this came through a door, and from no device")
+	}
 	caller, err := s.Network.Authorize(r.RemoteAddr)
 	if err != nil || caller.Agent {
 		return caller, err
@@ -69,15 +72,15 @@ func (s *server) caller(r *http.Request) (tunnel.Caller, error) {
 // request is being answered.
 type check func(r *http.Request) (session, error)
 
-// signedIn asks for the cookie and the key of a session that began on this device, and then for the rule.
+// signedIn asks for the cookie and the key of a session that began in this place, and then for the rule.
 func (s *server) signedIn(allowed rule) check {
 	return func(r *http.Request) (session, error) {
-		caller, err := s.caller(r)
+		from, isTheirs, err := s.cameFrom(r)
 		if err != nil {
 			return session{}, errBadDevice
 		}
 		found, ok := s.sessions.find(r)
-		if !ok || found.device != caller.Device || found.person.ID != caller.Person {
+		if !ok || found.from != from || !isTheirs(found.person) {
 			return session{}, errNotSignedIn
 		}
 		// As the person is now, not as they were when they signed in.
@@ -91,6 +94,16 @@ func (s *server) signedIn(allowed rule) check {
 		}
 		return found, nil
 	}
+}
+
+// cameFrom names the place of a request. isTheirs tells who may be signed in there.
+func (s *server) cameFrom(r *http.Request) (from origin, isTheirs func(accounts.Person) bool, err error) {
+	if v, ok := visitOf(r); ok {
+		from, err = s.enter(v, r.Host)
+		return from, func(p accounts.Person) bool { return s.mayUseDoor(p, v.door) }, err
+	}
+	caller, err := s.caller(r)
+	return origin{device: caller.Device}, func(p accounts.Person) bool { return p.ID == caller.Person }, err
 }
 
 // ownersDevice is for programs, which have no session.

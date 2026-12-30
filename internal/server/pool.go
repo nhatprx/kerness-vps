@@ -142,6 +142,9 @@ func (s *server) namePool(ctx context.Context) {
 
 // openPool gives the address of the page of Agent Pool for the way that this browser came. It works once.
 func (s *server) openPool(_ http.ResponseWriter, r *http.Request) (any, error) {
+	if _, ok := visitOf(r); ok {
+		return nil, badRequest("Agent Pool opens only on a device that is connected with WireGuard")
+	}
 	host := cmp.Or(map[string]string{tunnel.LocalHost: tunnel.LocalPool}[r.Host], s.poolHost())
 	return map[string]string{"url": "http://" + host + "/?pass=" + s.previews.add(pass{session: currentSession(r), isLink: true})}, nil
 }

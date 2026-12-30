@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"vps-control/internal/cloudflare"
+	"vps-control/internal/project"
 )
 
 // The doors are names under the owner's main domain through which the dashboard can be reached from the internet: one for
@@ -35,6 +36,11 @@ type Door struct {
 	Name        string // "" without a main domain
 	IsOn        bool
 }
+
+// TakenError says that a name is in use for something else, and that another first part would help.
+type TakenError string
+
+func (e TakenError) Error() string { return string(e) }
 
 var validLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
@@ -149,9 +155,14 @@ func (m *Manager) SetBase(ctx context.Context, base string, labels map[string]st
 	// All of them first: with only one in the way, nothing shall have changed.
 	for _, d := range wanted {
 		if at := before.index(d.Name); at >= 0 && before.Domains[at].Door == "" {
-			return refuse("%s is already used here for something else. Choose another name", d.Name)
+			return TakenError(d.Name + " is already used here for something else. Choose another name")
 		}
-		if _, err := before.find(ctx, client, zone.ID, d.Name, takeOver); err != nil {
+		_, err := before.find(ctx, client, zone.ID, d.Name, takeOver)
+		var used project.InputError
+		if errors.As(err, &used) {
+			return TakenError(used.Error())
+		}
+		if err != nil {
 			return err
 		}
 	}

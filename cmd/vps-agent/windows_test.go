@@ -166,8 +166,12 @@ func TestWritePrivate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + user.User.Sid.String() + ")"
-	if got := security.String(); strings.Replace(got, "D:PAI", "D:P", 1) != want {
+	// Windows writes some accounts in another way, such as LA for its own Administrator, so want goes through it too.
+	want, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + user.User.Sid.String() + ")")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := security.String(); strings.Replace(got, "D:PAI", "D:P", 1) != want.String() {
 		t.Errorf("who may use it: %s, want %s", got, want)
 	}
 

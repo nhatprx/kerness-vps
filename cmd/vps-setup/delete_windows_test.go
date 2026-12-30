@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 
@@ -145,9 +146,38 @@ func deny(t *testing.T, path, rights string) {
 	}
 }
 
+// withoutBackupRights is for administrators who run the tests in Git Bash. It turns on the rights to back up and to restore, and
+// with these a program reads every folder, whatever its owner says. Windows leaves them off, also in setup.
+func withoutBackupRights(t *testing.T) {
+	t.Helper()
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { token.Close() })
+	for _, name := range []string{"SeBackupPrivilege", "SeRestorePrivilege"} {
+		var id windows.LUID
+		if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr(name), &id); err != nil {
+			t.Fatal(err)
+		}
+		off := windows.Tokenprivileges{PrivilegeCount: 1, Privileges: [1]windows.LUIDAndAttributes{{Luid: id}}}
+		var before windows.Tokenprivileges // empty when nothing changed, also when somebody does not have this right at all
+		var size uint32
+		if err := windows.AdjustTokenPrivileges(token, false, &off, uint32(unsafe.Sizeof(before)), &before, &size); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := windows.AdjustTokenPrivileges(token, false, &before, 0, nil, nil); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
 // A folder that does not say whose it is, is not from setup, which gives administrators all rights.
 func TestFolderWithASecretOwner(t *testing.T) {
 	quick(t)
+	withoutBackupRights(t)
 	w := newWorld(t)
 	w.pc.isOurs = isOurs // the real one
 	target := filepath.Join(t.TempDir(), "protected")

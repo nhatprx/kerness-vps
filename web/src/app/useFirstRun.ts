@@ -9,6 +9,7 @@ export function useFirstRun({ isOwner, door }: Me) {
   const [isShown, setIsShown] = useState<boolean | null>(canShow ? null : false)
   const { run } = useAction()
   useEffect(() => { if (canShow) api<Addresses>('/addresses').then(({ isNew }) => setIsShown(isNew === true), () => setIsShown(false)) }, [canShow])
-  const close = () => { setIsShown(false); void run(() => api('/addresses/seen', 'POST')) }
+  // The VPS knows it first: whoever reloads the page right after closing would get it again. If that fails, it closes all the same.
+  const close = () => { void run(() => api('/addresses/seen', 'POST')).finally(() => setIsShown(false)) }
   return { isShown, close }
 }

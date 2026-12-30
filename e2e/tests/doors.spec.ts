@@ -41,7 +41,7 @@ for (const look of Object.keys(LOOKS)) {
     await owner.getByLabel('API token').fill('cfat_1')
     await owner.keyboard.press('Enter')
     await step('Your domain')
-    await owner.getByLabel('Your domain').fill('example.com')
+    await owner.getByRole('textbox', { name: 'Your domain' }).fill('example.com')
     await check('2-domain')
     await owner.keyboard.press('Enter')
     await step('Authenticator app')

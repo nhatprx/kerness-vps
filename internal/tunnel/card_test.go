@@ -54,7 +54,8 @@ func (s *shares) count() int {
 }
 
 // A device can open connections and then keep silent for ever, also after the dashboard has closed them. What waits for its
-// answer then costs a place as well. At the limit each new one ends an older one, and the other devices notice nothing.
+// answer then costs a place as well. At the limit a new one ends an older one, but not thousands of times. The other
+// devices notice nothing.
 func TestSilentConnectionsMakeRoomForNewOnes(t *testing.T) {
 	server, one, two := newVPS(t)
 	web, err := server.HTTP()
@@ -67,6 +68,7 @@ func TestSilentConnectionsMakeRoomForNewOnes(t *testing.T) {
 	answers := make(chan header.TCP, 10000)
 	r := rawDevice(t, one, func(p header.TCP) { answers <- append(header.TCP(nil), p...) })
 	const calls = 2000
+	started := time.Now()
 	go func() {
 		for i := range calls {
 			r.out <- r.segment(uint16(2000+i), httpPort, 1000, 0, header.TCPFlagSyn, nil, nil)
@@ -89,9 +91,21 @@ func TestSilentConnectionsMakeRoomForNewOnes(t *testing.T) {
 			t.Fatalf("%d got in, %d were refused", len(in), refused)
 		}
 	}
-	time.Sleep(time.Second) // the dashboard has answered and closed them all
-	if open, held := server.card.open.count(), len(server.card.endpoints()); len(in) != calls || open != 171 || held != 171 {
-		t.Errorf("%d connections got in, %d have a place, and %d take memory", len(in), open, held)
+	if most := 171 * (2 + int(time.Since(started)/young)); len(in) < 171 || len(in) > most || refused == 0 {
+		t.Errorf("%d connections got in, and %d were refused", len(in), refused)
+	}
+	time.Sleep(young) // the dashboard has answered and closed them all
+	if open, held := server.card.open.count(), len(server.card.endpoints()); open != 171 || held != 171 {
+		t.Errorf("%d connections have a place, and %d take memory", open, held)
+	}
+	r.out <- r.segment(9000, httpPort, 1000, 0, header.TCPFlagSyn, nil, nil)
+	for p := range answers {
+		if p.DestinationPort() == 9000 {
+			if !p.Flags().Contains(header.TCPFlagSyn) {
+				t.Error("a new connection was refused")
+			}
+			break
+		}
 	}
 	if got, err := get(t, two, 5*time.Second); got != "hello" {
 		t.Errorf("another device got %q, %v", got, err)

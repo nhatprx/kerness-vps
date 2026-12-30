@@ -41,6 +41,9 @@ const (
 	stuck = 3 * time.Second
 	// quiet is longer than the pause between two questions of vps-connect, which starts over when their connection ends.
 	quiet = 20 * time.Second
+	// A connection this young does not make room, so that a device cannot begin thousands in a second. http.Server needs
+	// half a second for each one that ended, and its memory for as long.
+	young = time.Second
 	// Each packet costs some 700 bytes besides what is in it, so a device must not ask for tiny ones.
 	smallestPacket = 500
 )
@@ -182,7 +185,7 @@ func (c *card) makeRoom(device tcpip.Address) bool {
 	var last *call
 	var most int
 	for k := range c.conns {
-		if k.device != device {
+		if k.device != device || time.Since(began)-k.opened < young {
 			continue
 		}
 		rank := k.rank()

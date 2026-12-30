@@ -12,7 +12,7 @@
 
 ## Overview
 
-What the VPS uses, and below it the computer that runs it. The temperature is the one of the CPU of that computer. Without one, the tile says why: on Windows it is [off until you turn it on](../README.md#temperature-of-the-cpu).
+What the VPS uses, and below it the computer that runs it. The temperature is the one of the CPU of that computer. Without one, the tile says why: on Windows it is [off until you turn it on](guide.md#temperature-of-the-cpu).
 
 The dashboard does not turn the VPS off or restart it. On the computer that runs it, use `vps stop` and `vps restart`.
 

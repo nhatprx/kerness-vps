@@ -124,7 +124,7 @@ linux() {
   getent passwd | sed 's/^/user /'
   getent group | sed 's/^/group /'
   dpkg-query -W -f 'package ${Package}:${Architecture} ${db:Status-Status}\n' # no version: QEMU can need a newer library, which then stays
-  systemctl list-unit-files --no-legend --plain | awk '{ print "unit", $1, $2 }'
+  systemctl list-unit-files --no-legend --plain | awk '$2 != "transient" { print "unit", $1, $2 }' # those come and go. Ours are in the next list
   systemctl list-units --all --no-legend --plain 'vps*' | awk '{ print "loaded", $1, $3 }'
   pgrep -l '^(vps-|qemu)' | sed 's/^[0-9]*/process/' || true
   sudo ufw status | sed 's/^/firewall /'

@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"vps-control/internal/buildlog"
 	"vps-control/internal/deploykey"
 	"vps-control/internal/project"
 	"vps-control/internal/siteserver"
@@ -289,7 +290,7 @@ func TestSecretsStayInside(t *testing.T) {
 	if raw, _ := json.Marshal(f.List()); strings.Contains(string(raw), "secret") || !strings.Contains(string(raw), "API_KEY") {
 		t.Errorf("view %s", raw)
 	}
-	log, err := newBuildLog(filepath.Join(t.TempDir(), "log"), map[string]string{"A": secret, "B": other})
+	log, err := buildlog.Create(filepath.Join(t.TempDir(), "log"), map[string]string{"A": secret, "B": other})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +320,7 @@ func TestSecretsStayInside(t *testing.T) {
 }
 
 func TestLogIsLimited(t *testing.T) {
-	log, err := newBuildLog(filepath.Join(t.TempDir(), "log"), nil)
+	log, err := buildlog.Create(filepath.Join(t.TempDir(), "log"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +336,7 @@ func TestLogIsLimited(t *testing.T) {
 }
 
 func TestLogKeepsLinesOfTwoWritersApart(t *testing.T) {
-	log, err := newBuildLog(filepath.Join(t.TempDir(), "log"), nil)
+	log, err := buildlog.Create(filepath.Join(t.TempDir(), "log"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

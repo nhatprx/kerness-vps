@@ -98,7 +98,7 @@ const (
 	errTaken   = InputError("A project with this name already exists")
 	ErrMissing = InputError("This project does not exist")
 	ErrBusy    = InputError("The project is busy. Wait until it is done, then try again")
-	errStopped = InputError("The project is stopped")
+	ErrStopped = InputError("The project is stopped")
 )
 
 // MaxName is how long a name can be, see validName.
@@ -576,7 +576,7 @@ func (m *Manager) Shell(ctx context.Context, name string) ([]string, error) {
 		return nil, err
 	}
 	if i.Status != "Running" {
-		return nil, errStopped
+		return nil, ErrStopped
 	}
 	return []string{"incus", "exec", name, "--", "su", "-l"}, nil
 }

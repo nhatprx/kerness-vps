@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"vps-control/internal/buildlog"
+	"vps-control/internal/deploykey"
 	"vps-control/internal/disk"
 	"vps-control/internal/project"
 	"vps-control/internal/siteserver"
@@ -125,7 +127,7 @@ func (m *Manager) settle() {
 }
 
 func (m *Manager) settleSite(s site) error {
-	left, err := filepath.Glob(filepath.Join(m.private(s.Name), codePrefix+"*"))
+	left, err := filepath.Glob(filepath.Join(m.private(s.Name), deploykey.CodePrefix+"*"))
 	entries, err2 := os.ReadDir(m.folder(s.Name))
 	err = errors.Join(err, err2)
 	for _, e := range entries {
@@ -200,7 +202,7 @@ func (m *Manager) buildNext(ctx context.Context) bool {
 
 // deploy makes the files of a deployment ready to be served.
 func (m *Manager) deploy(ctx context.Context, s site, number int) error {
-	log, err := newBuildLog(m.logFile(s.Name, number), s.Env)
+	log, err := buildlog.Create(m.logFile(s.Name, number), s.Env)
 	if err != nil {
 		return err
 	}
@@ -216,13 +218,13 @@ func (m *Manager) deploy(ctx context.Context, s site, number int) error {
 	fmt.Fprintf(log, "Getting branch %s of %s\n", s.Branch, s.Repository)
 	code, err := m.fetch(ctx, s)
 	if err == nil {
-		defer code.tar.Close()
-		fmt.Fprintf(log, "Commit %.7s: %s\n", code.commit, code.message)
+		defer code.Tar.Close()
+		fmt.Fprintf(log, "Commit %.7s: %s\n", code.Commit, code.Message)
 		err = m.change(s.Name, func(s *site) error {
 			d := s.deployment(number)
-			d.Commit, d.Message = code.commit, code.message
+			d.Commit, d.Message = code.Commit, code.Message
 			if s.Seen != "" { // "" asks for another deployment
-				s.Seen = code.commit
+				s.Seen = code.Commit
 			}
 			return nil
 		})
@@ -230,10 +232,10 @@ func (m *Manager) deploy(ctx context.Context, s site, number int) error {
 	switch {
 	case err != nil:
 	case s.Command == "":
-		err = receive(code.tar)
+		err = receive(code.Tar)
 	default:
 		_ = m.builder.CleanBuilds(ctx)
-		err = m.builder.Build(ctx, project.Build{Source: code.tar, Script: script(s), Output: s.Output, Log: log, Receive: receive})
+		err = m.builder.Build(ctx, project.Build{Source: code.Tar, Script: script(s), Output: s.Output, Log: log, Receive: receive})
 	}
 	if err == nil {
 		if _, missing := os.Stat(unfinished + "/" + siteserver.FilesFolder + "/index.html"); missing != nil {

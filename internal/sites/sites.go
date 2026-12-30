@@ -240,11 +240,7 @@ func (m *Manager) save(sites []site) error {
 	return nil
 }
 
-var (
-	// Narrower than git, but wide enough for real branches. It never looks like an option.
-	validBranch   = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/@#+=-]{0,199}$`)
-	validVariable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,99}$`)
-)
+var validVariable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,99}$`)
 
 func isPrintable(s string) bool {
 	return !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) })
@@ -256,8 +252,8 @@ func (c Config) check() error {
 		return project.InputError("A site name has lowercase letters, digits and hyphens, starts with a letter, and has at most 30 characters")
 	case deploykey.Check(c.Repository) != nil:
 		return project.InputError(deploykey.ErrBadRepository.Error())
-	case !validBranch.MatchString(c.Branch) || strings.Contains(c.Branch, "..") || strings.Contains(c.Branch, "//") || strings.HasSuffix(c.Branch, "/"):
-		return project.InputError("The branch name is not valid")
+	case deploykey.CheckBranch(c.Branch) != nil:
+		return project.InputError(deploykey.ErrBadBranch.Error())
 	case len(c.Command) > 1000 || !isPrintable(c.Command):
 		return project.InputError("The build command must be one line with at most 1000 characters")
 	case c.Output == "" || len(c.Output) > 200 || !isPrintable(c.Output) || strings.ContainsAny(c.Output, `\:`) || path.Clean(c.Output) != c.Output || !filepath.IsLocal(c.Output):
@@ -266,10 +262,10 @@ func (c Config) check() error {
 	return nil
 }
 
-// merge returns the variables that are wanted. A nil value keeps the one that is stored.
-func merge(stored map[string]string, wanted map[string]*string) (map[string]string, error) {
+// Merge returns the variables that are wanted. A nil value keeps the one that is stored.
+func Merge(stored map[string]string, wanted map[string]*string) (map[string]string, error) {
 	if len(wanted) > 100 {
-		return nil, project.InputError("A site can have at most 100 variables")
+		return nil, project.InputError("There can be at most 100 variables")
 	}
 	merged := map[string]string{}
 	for name, value := range wanted {
@@ -305,7 +301,7 @@ func (m *Manager) Create(ctx context.Context, c Config, env map[string]*string) 
 	}
 	s := site{Config: c}
 	var err error
-	if s.Env, err = merge(nil, env); err != nil {
+	if s.Env, err = Merge(nil, env); err != nil {
 		return err
 	}
 	if !c.Private {
@@ -342,7 +338,7 @@ func (m *Manager) Update(ctx context.Context, c Config, env map[string]*string) 
 	if err := c.check(); err != nil {
 		return err
 	}
-	merged, err := merge(before.Env, env)
+	merged, err := Merge(before.Env, env)
 	if err != nil {
 		return err
 	}

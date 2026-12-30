@@ -140,7 +140,7 @@ func TestLinuxOlderVersion(t *testing.T) {
 	works(v1, "service")
 	p.plant(v2, v2)
 	p.cutOffUpdate()
-	works(v1, "update")
+	works(v1, "update", "--older")
 	if hostupdate.Proven(p.workFolder()) != "" {
 		t.Error("the next start would replace the programs again")
 	}

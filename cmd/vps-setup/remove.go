@@ -97,7 +97,23 @@ func (a *app) uninstall(ctx context.Context, o options) (int, error) {
 			return failed(err)
 		}
 	}
-	return a.removeAll(ctx, traces, before, o.yes)
+	vpss, err := a.machine.list(ctx)
+	if err != nil {
+		return exitFailed, fmt.Errorf("Nothing was deleted. %w", err)
+	}
+	// All questions come first. Whoever stops at one of them still has his domains, and the connection to the VPS.
+	work, settings, err := a.machine.questions(ctx, o.yes)
+	if err != nil {
+		return failed(err)
+	}
+	rows, err := a.leaveCloudflare(ctx, o.yes, vpss...)
+	if err != nil {
+		return failed(err)
+	}
+	if len(rows) > 0 && !o.yes {
+		before = a.lookWithSign(ctx, stepLook, traces) // the connection can have left a rule of the firewall
+	}
+	return a.removeAll(ctx, traces, before, work, append(rows, settings...))
 }
 
 var errNothingDeleted = errors.New("Nothing was deleted")
@@ -138,11 +154,9 @@ func (a *app) check(ctx context.Context, r report) int {
 	return exitDone
 }
 
-func (a *app) removeAll(ctx context.Context, traces []trace, before report, isQuiet bool) (int, error) {
-	work, rows, err := a.machine.questions(ctx, isQuiet)
-	if err != nil {
-		return failed(err)
-	}
+// removeAll asks nothing. work and rows come from the questions before.
+func (a *app) removeAll(ctx context.Context, traces []trace, before report, work []trace, rows []terminal.Row) (int, error) {
+	a.undo.forget()
 	var here, all, last []trace
 	for _, t := range traces {
 		switch {
@@ -232,14 +246,18 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 	if !left.isClean() {
 		text, rows = "The VPS itself is not here any more. What is left of it on this computer goes as well.", append(left.there, left.unseen...)
 	} else if v.IsMain {
-		text += " This computer also loses its connection to it.\nDomains and the tunnel at Cloudflare stay. It is easier to remove them in the dashboard first than at Cloudflare afterwards."
+		text += " This computer also loses its connection to it."
 	}
 	a.screen.Card("Delete "+v.Name, "", rows...)
 	a.screen.Say("This cannot be undone", text)
 	if err := a.agree(); err != nil {
 		return failed(err)
 	}
-	var stays []terminal.Row
+	stays, err := a.leaveCloudflare(ctx, false, v)
+	if err != nil {
+		return failed(err)
+	}
+	a.undo.forget()
 	for _, part := range a.machine.tracesOf(v) {
 		after, err := a.clear(ctx, part, part)
 		if err != nil || !after.isClean() {
@@ -260,8 +278,12 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 	if err := a.machine.obstacles(ctx, ""); err != nil { // until now it was only about the one VPS
 		return exitFailed, fmt.Errorf("The programs and settings stay. %w", err)
 	}
+	work, rows, err := a.machine.questions(ctx, false)
+	if err != nil {
+		return failed(err)
+	}
 	traces := a.machine.traces()
-	return a.removeAll(ctx, traces, a.lookWithSign(ctx, stepLook, traces), false)
+	return a.removeAll(ctx, traces, a.lookWithSign(ctx, stepLook, traces), work, rows)
 }
 
 // findAll is found for files and folders.

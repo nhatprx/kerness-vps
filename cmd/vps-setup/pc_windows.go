@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +21,7 @@ import (
 // pc is what exists only once on a computer, so tests put something else in its place.
 type pc struct {
 	self          string // this program
+	sid           string // of the person who runs this
 	programFiles  string
 	temp          string // of the person who runs this
 	profiles      string // the folder that Windows has for the accounts of services
@@ -36,6 +39,9 @@ type pc struct {
 	atRestart     func(file string) error           // deletes it then
 	goesAtRestart func(file string) (bool, error)
 	sleep         sleepSettings
+	restart       func() error // of Windows, in a moment
+	connectTo     func(ctx context.Context, keyFile string) (connection, error)
+	openProgram   func(path string) error // without administrator rights
 }
 
 // hive is a part of the registry.
@@ -123,7 +129,8 @@ func newPC() (pc, error) {
 		machine: hive{key: registry.LOCAL_MACHINE}, users: hive{key: registry.USERS},
 		isElevated: func() bool { return !elevate.IsNeeded() },
 		root:       func(letter string) string { return letter + `:\` },
-		privateDir: privateDir, isOurs: isOurs, service: serviceState, isInGroups: isAgentInGroups, atRestart: deleteAtRestart, goesAtRestart: isDeletedAtRestart, sleep: windowsSleep,
+		privateDir: privateDir, isOurs: isOurs, service: serviceState, isInGroups: isAgentInGroups, atRestart: deleteAtRestart, goesAtRestart: isDeletedAtRestart, sleep: windowsSleep, connectTo: connectTo, openProgram: openInExplorer,
+		restart: func() error { return exec.Command("shutdown.exe", "/r", "/t", "3").Run() },
 	}
 	p.isPresent = func(letter string) bool {
 		root, err := windows.UTF16PtrFromString(p.root(letter))
@@ -135,10 +142,13 @@ func newPC() (pc, error) {
 	}
 	me := windows.GetCurrentProcessToken()
 	user, err4 := me.GetTokenUser()
+	if err4 == nil {
+		p.sid = user.User.Sid.String()
+	}
 	p.people = func() ([]person, error) {
 		people, err := peopleIn(p.machine)
 		for i := range people { // somebody may have moved these folders, but only the person himself can see that
-			if roaming, e := os.UserConfigDir(); e == nil && people[i].sid == user.User.Sid.String() {
+			if roaming, e := os.UserConfigDir(); e == nil && people[i].sid == p.sid {
 				people[i].roaming, people[i].temp = filepath.Join(roaming, product), p.temp
 			}
 		}
@@ -148,7 +158,8 @@ func newPC() (pc, error) {
 	return p, errors.Join(err1, err2, err3, err4)
 }
 
-// newFolder is for a moment. With administrator rights it is where only administrators can write.
+// newFolder is for a moment. With administrator rights it is where only administrators can write. Everybody can read
+// it there, see reach.
 func (p pc) newFolder() (string, error) {
 	if p.isElevated() {
 		return os.MkdirTemp(p.programFiles, temporary)

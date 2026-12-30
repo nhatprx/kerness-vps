@@ -33,10 +33,8 @@ const (
 )
 
 func (in installer) warning() string {
-	return "This cannot be undone. A VPS goes with ALL data in it: projects, files, settings, and the backups that are on this PC.\n" + allKeysGo + "\n" + cloudflareStays
+	return "This cannot be undone. A VPS goes with ALL data in it: projects, files, settings, and the backups that are on this PC.\n" + allKeysGo
 }
-
-const cloudflareStays = "Domains and the tunnel at Cloudflare stay. It is easier to remove them in the dashboard first than at Cloudflare afterwards."
 
 func (in installer) elsewhere() []terminal.Row {
 	return []terminal.Row{
@@ -73,7 +71,7 @@ func (in installer) tracesOf(v vps) [][]trace {
 					break
 				}
 			}
-			if in.isForeign(in.dir) {
+			if v.hasTwin || in.isForeign(in.dir) {
 				return list, err
 			}
 			name := filepath.Base(v.Folder)
@@ -158,6 +156,7 @@ func (in installer) firewallTrace(mayStay bool) trace {
 					first, _, isFolder := strings.Cut(rel, `\`)
 					return err == nil && isFolder && strings.HasPrefix(strings.ToLower(first), "vps-connect-")
 				})
+			isFromUs = isFromUs || strings.EqualFold(program, in.pc.self) // see leaveCloudflare
 			if mayStay && exists(program) && slices.ContainsFunc(people, func(p person) bool { return isBelow(program, p.roaming) }) {
 				continue
 			}
@@ -315,7 +314,11 @@ func (in installer) list(ctx context.Context) ([]vps, error) {
 		}
 	}
 	for i := range all {
-		all[i].IsMain = strings.EqualFold(filepath.Base(all[i].Folder), usualName)
+		name := filepath.Base(all[i].Folder)
+		isTwin := func(v vps) bool { return v.Folder != all[i].Folder && strings.EqualFold(filepath.Base(v.Folder), name) }
+		// Somebody can rename a machine and make another VPS on another drive. The file with the drive is about the new one.
+		all[i].hasTwin = slices.ContainsFunc(all, isTwin) && !strings.EqualFold(all[i].Folder, in.folder(plan{Name: name}))
+		all[i].IsMain = strings.EqualFold(name, usualName) && !all[i].hasTwin
 	}
 	return all, err
 }
@@ -482,11 +485,23 @@ func (in installer) removeVPS(ctx context.Context, v vps, step *terminal.Step) e
 	if !isInHome {
 		return nil // the machine was right in one of the homes, and other things are there too
 	}
-	if err := errors.Join(deleteFolder(), in.deleteOurs(filepath.Join(in.dir, keysFolder+name))); err != nil {
+	err := deleteFolder()
+	if !v.hasTwin {
+		err = errors.Join(err, in.deleteOurs(filepath.Join(in.dir, keysFolder+name)))
+	}
+	if err != nil {
 		return err
 	}
 	if home != in.dir {
 		_ = os.Remove(home) // when it is empty now
+	}
+	if v.hasTwin {
+		return nil
+	}
+	if strings.EqualFold(name, usualName) && !exists(in.planFile()) {
+		if err := in.markFinished(); err != nil { // there is nothing to go on with any more
+			return err
+		}
 	}
 	return in.deleteOurs(in.driveFile(plan{Name: name}))
 }
@@ -547,7 +562,7 @@ func (in installer) files() (ours []file, strange []string, err error) {
 	_, others, e := in.contents(in.dir)
 	for _, path := range others {
 		switch name := filepath.Base(path); {
-		case slices.Contains([]string{"ubuntu.img", "plan.json", "hyperv.ps1", "setup.ps1", setupFile}, name),
+		case slices.Contains([]string{"ubuntu.img", "plan.json", "hyperv.ps1", "setup.ps1", setupFile}, strings.TrimSuffix(name, newFile)), name == filepath.Base(in.computerFile())+newFile,
 			strings.HasPrefix(name, setup.SeedFolder), strings.HasPrefix(name, setup.AgentFolder):
 			ours = append(ours, file{path, func() error { return in.deleteOurs(path) }})
 		case strings.HasPrefix(name, keysFolder), strings.HasPrefix(name, driveFile), path == in.computerFile():
@@ -712,7 +727,7 @@ func (in installer) aboutHyperV(ctx context.Context, isQuiet bool, before comput
 	if err := in.do(ctx, request{Action: "facts"}, &f); err != nil {
 		return nil, nil, err
 	}
-	if isKnown && before.HyperVWasOn || f.Feature != "Enabled" && f.Feature != "EnablePending" {
+	if isKnown && before.HyperVWasOn || !isOn(f.Feature) {
 		return nil, nil, nil
 	}
 	stays := []terminal.Row{{Name: "Hyper-V", Text: "It is a part of Windows and stays on. You can turn it off under \"Turn Windows features on or off\"."}}

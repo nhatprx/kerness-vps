@@ -23,6 +23,7 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"vps-control/internal/agent"
+	"vps-control/internal/release"
 	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
@@ -87,6 +88,9 @@ func (in installer) install(ctx context.Context, p plan, f facts, d drive) error
 	if err := steps.Run(stepCreate, func(step *terminal.Step) error { return in.create(ctx, p, f, d, image, step) }); err != nil {
 		return err
 	}
+	if err := removeFile(in.planFile()); err != nil { // from here on, the keys say what is still to do
+		return err
+	}
 	return in.finish(ctx, p, steps)
 }
 
@@ -124,8 +128,8 @@ func (in installer) create(ctx context.Context, p plan, f facts, d drive, image 
 		return undo(fmt.Errorf("Could not connect the VPS to your home network: %w", err))
 	}
 	err = errors.Join(
-		os.WriteFile(in.key(p, agentKey), []byte(seed.Agent.String()), 0o600),
-		os.WriteFile(in.key(p, windowsKey), []byte(seed.Windows.String()), 0o600))
+		replaceFile(in.key(p, agentKey), []byte(seed.Agent.String())),
+		replaceFile(in.key(p, windowsKey), []byte(seed.Windows.String())))
 	if err != nil {
 		return undo(err)
 	}
@@ -199,7 +203,8 @@ func (in installer) finish(ctx context.Context, p plan, steps *terminal.Steps) e
 		terminal.Row{Name: "Mac or phone", Text: "On the page Devices, press Add device."},
 		terminal.Row{Name: "From outside", Text: fmt.Sprintf("In your router, reserve %s for the VPS and forward UDP port %d to it.", address, tunnel.Port)},
 		terminal.Row{Name: "To remove it", Text: "In Windows, open Settings, Apps, VPS Control. Or run: " + npx + " uninstall"})
-	return os.RemoveAll(in.key(p, ""))
+	// The key of Windows goes first: without it, nothing is unfinished any more, also when the power goes right now.
+	return errors.Join(removeFile(in.key(p, windowsKey)), os.RemoveAll(in.key(p, "")), in.markFinished())
 }
 
 // address waits until the VPS is ready. If an earlier try got that far, the router may have given the VPS another address
@@ -244,13 +249,20 @@ func writeDisk(image, disk string, progress func(done, total int64)) error {
 	return errors.Join(setup.WriteVHD(in, out, progress), out.Close())
 }
 
+// agentPool is not in a build without that folder.
+const agentPool = "payload/agent-pool.tar"
+
 func programsForVPS() (map[string][]byte, error) {
 	files := map[string][]byte{}
 	units, err := fs.Glob(payload, "payload/*.service")
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range append([]string{"payload/vps-control", "payload/install.sh"}, units...) {
+	names := append([]string{"payload/vps-control", "payload/install.sh"}, units...)
+	if _, err := fs.Stat(payload, agentPool); err == nil {
+		names = append(names, agentPool)
+	}
+	for _, name := range names {
 		raw, err := payload.ReadFile(name)
 		if err != nil {
 			return nil, err
@@ -417,7 +429,7 @@ func (in installer) register() error {
 	defer key.Close()
 	return errors.Join(
 		key.SetStringValue("DisplayName", product),
-		key.SetStringValue("DisplayVersion", version),
+		key.SetStringValue("DisplayVersion", release.Version),
 		key.SetStringValue("DisplayIcon", program),
 		key.SetStringValue("InstallLocation", folder),
 		key.SetStringValue("UninstallString", `"`+program+`" uninstall`),
@@ -436,7 +448,23 @@ func (in installer) update(ctx context.Context) error {
 		return err
 	case !facts.HyperV || !isThere:
 		return errors.New("There is no VPS on this PC, so there is nothing to update. The command add makes one")
-	case in.isUnfinished(p):
+	}
+	if err := in.replacePrograms(p, func(step *terminal.Step) error { return openConnect(ctx, "", step) }); err != nil {
+		return err
+	}
+	in.screen.Success("Everything is up to date", terminal.Row{Name: "Dashboard", Text: "http://" + tunnel.LocalHost},
+		terminal.Row{Name: "The VPS", Text: "It has an Update button of its own, on the page Settings."})
+	return nil
+}
+
+// installPrograms leaves VPS Connect out: it is in the folder of a person, who may not be the one that runs this.
+func (in installer) installPrograms(context.Context) error {
+	return in.replacePrograms(plan{Name: usualName}, func(*terminal.Step) error { return nil })
+}
+
+// replacePrograms is for an installation that got to its end. more is what comes after the programs for all people.
+func (in installer) replacePrograms(p plan, more func(*terminal.Step) error) error {
+	if in.isUnfinished() {
 		return errors.New("The installation did not get to its end. The command add goes on with it")
 	}
 	if _, err := os.Stat(filepath.Join(in.agentDir(), agentKey)); errors.Is(err, fs.ErrNotExist) {
@@ -448,17 +476,10 @@ func (in installer) update(ctx context.Context) error {
 	const updating = "Update the programs on this PC"
 	steps := in.screen.Steps(updating)
 	defer steps.End()
-	err = steps.Run(updating, func(step *terminal.Step) error {
+	return steps.Run(updating, func(step *terminal.Step) error {
 		if err := in.register(); err != nil {
 			step.Warn(notRegistered + err.Error())
 		}
-		return errors.Join(in.runAgent(p, "", step), openConnect(ctx, "", step))
+		return errors.Join(in.runAgent(p, "", step), more(step))
 	})
-	steps.End()
-	if err != nil {
-		return err
-	}
-	in.screen.Success("Everything is up to date", terminal.Row{Name: "Dashboard", Text: "http://" + tunnel.LocalHost},
-		terminal.Row{Name: "The VPS", Text: "It has an Update button of its own, on the page Settings."})
-	return nil
 }

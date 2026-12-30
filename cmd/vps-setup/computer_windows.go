@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -21,6 +24,53 @@ type computer struct {
 }
 
 func (in installer) computerFile() string { return filepath.Join(in.dir, "computer.json") }
+
+// recordComputer writes only once, and only on a computer that has nothing of ours: later, or after a version that did not
+// write it down, Hyper-V and the sleep settings can be as setup has made them.
+func (in installer) recordComputer(ctx context.Context, f facts) error {
+	if exists(in.computerFile()) {
+		return nil
+	}
+	if hasTraces, err := in.hasTraces(ctx); hasTraces || err != nil {
+		return err
+	}
+	scheme, err := in.pc.sleep.scheme()
+	if err != nil {
+		return nil // the removal asks, as after older versions
+	}
+	c := computer{HyperVWasOn: f.HyperV || isOn(f.Feature), PowerScheme: strings.Trim(scheme, "{}")}
+	for into, id := range map[*uint32]setting{&c.SleepAfter: sleepAfter, &c.HibernateAfter: hibernateAfter} {
+		if seconds, err := in.pc.sleep.read(scheme, id); err == nil { // otherwise there is nothing to put back
+			*into = seconds
+		}
+	}
+	raw, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	return replaceFile(in.computerFile(), raw)
+}
+
+// isOn is also true when only the restart is missing.
+func isOn(feature string) bool { return feature == "Enabled" || feature == "EnablePending" }
+
+// hasTraces is about what an installation leaves. VPS Connect alone changes no settings.
+func (in installer) hasTraces(ctx context.Context) (bool, error) {
+	entries, err := os.ReadDir(in.dir)
+	if err != nil {
+		return false, err
+	}
+	hasEntry, err := in.pc.machine.has(appsKey)
+	if err != nil {
+		return false, err
+	}
+	isOurs := func(e os.DirEntry) bool { return !strings.HasSuffix(e.Name(), newFile) } // cut off, right here
+	if hasEntry || exists(in.agentDir()) || slices.ContainsFunc(entries, isOurs) {
+		return true, nil
+	}
+	all, err := in.list(ctx) // one can also be on another drive
+	return len(all) > 0, err
+}
 
 // computerBefore is not known when the file is missing or damaged.
 func (in installer) computerBefore() (c computer, isKnown bool, err error) {

@@ -22,23 +22,11 @@ type guest struct {
 	runConnect    func(args ...string) (int, error)
 }
 
-func newMachine(*terminal.Screen) machine {
-	home, _ := os.UserHomeDir()
+// newGuest needs the folder for caches of this person, and the file that starts VPS Connect. They differ per system.
+func newGuest(cache, unit string) guest {
 	config, _ := os.UserConfigDir()
 	self, _ := os.Executable()
-	g := guest{config: filepath.Join(config, product), self: self, runConnect: runConnect}
-	if runtime.GOOS == "darwin" {
-		g.unit = filepath.Join(home, "Library", "LaunchAgents", "vps-control.connect.plist")
-		g.cache = filepath.Join(home, "Library", "Caches", "vps-controller")
-		return g
-	}
-	g.unit = filepath.Join(config, "systemd", "user", "vps-connect.service")
-	caches := os.Getenv("XDG_CACHE_HOME")
-	if !filepath.IsAbs(caches) { // like the launcher in npm/ does it
-		caches = filepath.Join(home, ".cache")
-	}
-	g.cache = filepath.Join(caches, "vps-controller")
-	return g
+	return guest{config: filepath.Join(config, product), cache: filepath.Join(cache, "vps-controller"), unit: unit, self: self, runConnect: runConnect}
 }
 
 var (
@@ -47,17 +35,22 @@ var (
 	errNone = errors.New("There is no VPS on this computer")
 )
 
-func (g guest) isHere() bool                                  { return exists(g.config) || exists(g.unit) }
-func (g guest) needsRights() bool                             { return false }
-func (g guest) list(context.Context) ([]vps, error)           { return nil, nil }
-func (g guest) add(context.Context, options) error            { return errNotYet }
-func (g guest) resume(context.Context) error                  { return errNotYet }
-func (g guest) start(context.Context, vps) error              { return errNone }
-func (g guest) stop(context.Context, vps) error               { return errNone }
-func (g guest) console(context.Context, vps) error            { return errNone }
-func (g guest) tracesOf(vps) [][]trace                        { return nil }
-func (g guest) former(name string) vps                        { return vps{Name: name} }
-func (g guest) obstacles(context.Context, string) error       { return nil }
+func (g guest) isHere() bool                            { return exists(g.config) || exists(g.unit) }
+func (g guest) isUnfinished() bool                      { return false }
+func (g guest) needsRights() bool                       { return false }
+func (g guest) list(context.Context) ([]vps, error)     { return nil, nil }
+func (g guest) add(context.Context, options) error      { return errNotYet }
+func (g guest) resume(context.Context) error            { return errNotYet }
+func (g guest) installPrograms(context.Context) error   { return errNotYet }
+func (g guest) start(context.Context, vps) error        { return errNone }
+func (g guest) stop(context.Context, vps) error         { return errNone }
+func (g guest) console(context.Context, vps) error      { return errNone }
+func (g guest) tracesOf(vps) [][]trace                  { return nil }
+func (g guest) former(name string) vps                  { return vps{Name: name} }
+func (g guest) obstacles(context.Context, string) error { return nil }
+func (g guest) reach(context.Context, vps, func(func())) (connection, error) {
+	return connection{}, errNoKey
+}
 func (g guest) connect(context.Context, string) (bool, error) { return false, nil }
 
 func (g guest) questions(context.Context, bool) ([]trace, []terminal.Row, error) {

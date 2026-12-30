@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,7 +55,19 @@ func answerFrom(file string, r request) string {
 	var result any
 	switch r.Action {
 	case "facts":
-		result = map[string]any{"feature": s.Feature}
+		result = map[string]any{"feature": s.Feature, "edition": "Professional", "memory": 32 * int64(gigabyte), "threads": 20, "virtualization": true, "hyperV": s.Feature == "Enabled", "cables": 1}
+	case "drives":
+		result = []any{map[string]any{"letter": "C", "kind": "SSD", "free": 20 * int64(gigabyte), "size": 99 * int64(gigabyte), "isSystem": true},
+			map[string]any{"letter": "V", "kind": "SSD", "free": 100 * int64(gigabyte), "size": 100 * int64(gigabyte)}}
+	case "enable":
+		s.Feature = "EnablePending"
+	case "resume":
+		s.Task = true
+	case "ready", "start":
+	case "shared":
+		result = false
+	case "exists":
+		result = slices.ContainsFunc(s.Machines, func(m fakeMachine) bool { return m.Name == r.Name })
 	case "task":
 		result = s.Task
 	case "forget":
@@ -85,7 +99,9 @@ func answerFrom(file string, r request) string {
 		}
 		result = map[string]any{"mine": mine, "strangers": strangers, "others": others}
 	case "remove":
-		i := slices.IndexFunc(s.Machines, func(m fakeMachine) bool { return m.ID == r.ID && isOurs(m.Path) })
+		i := slices.IndexFunc(s.Machines, func(m fakeMachine) bool {
+			return m.ID == r.ID && m.Name != r.Name && isOurs(m.Path) || r.ID == "" && m.Name == r.Name && isOurs(m.Path)
+		})
 		if i < 0 {
 			return `{"error":"not ours"}`
 		}
@@ -99,6 +115,13 @@ func answerFrom(file string, r request) string {
 		return `{"error":"no answer"}`
 	}
 	return string(answer)
+}
+
+// noDashboard is for the many tests in which nobody types the password.
+type noDashboard struct{}
+
+func (noDashboard) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("not expected")
 }
 
 const mySID, otherSID = "S-1-5-21-1-2-3-1001", "S-1-5-21-1-2-3-1002"
@@ -115,7 +138,7 @@ func installerIn(t *testing.T, dir string) installer {
 	t.Cleanup(func() { deleteKey(path) })
 	drives := filepath.Join(dir, "drives")
 	p := pc{
-		self: filepath.Join(dir, "download.exe"), programFiles: filepath.Join(drives, "C", "Program Files"), temp: t.TempDir(), profiles: filepath.Join(drives, "C", "Windows", "ServiceProfiles"),
+		self: filepath.Join(dir, "download.exe"), sid: mySID, programFiles: filepath.Join(drives, "C", "Program Files"), temp: t.TempDir(), profiles: filepath.Join(drives, "C", "Windows", "ServiceProfiles"),
 		machine: hive{registry.CURRENT_USER, path + `\machine\`}, users: hive{registry.CURRENT_USER, path + `\users\`},
 		isElevated: func() bool { return true },
 		root:       func(letter string) string { return filepath.Join(drives, letter) },
@@ -124,9 +147,12 @@ func installerIn(t *testing.T, dir string) installer {
 			this, err := os.Lstat(folder)
 			return this, err == nil, err
 		},
-		service:    func(string) (string, error) { return "", nil },
-		isInGroups: func() (bool, error) { return false, nil },
-		runOwn:     func(string, ...string) error { return errors.New("not expected") },
+		service:     func(string) (string, error) { return "", nil },
+		isInGroups:  func() (bool, error) { return false, nil },
+		runOwn:      func(string, ...string) error { return errors.New("not expected") },
+		connectTo:   func(context.Context, string) (connection, error) { return connection{noDashboard{}, func() {}}, nil },
+		openProgram: func(string) error { return errors.New("not expected") },
+		restart:     func() error { return errors.New("not expected") },
 	}
 	p.isPresent = func(letter string) bool { return exists(p.root(letter)) }
 	p.people = func() ([]person, error) { return peopleIn(p.machine) }
@@ -669,7 +695,8 @@ func TestDeleteOneVPS(t *testing.T) {
 	w.machine("V", usualName)
 	w.machine("V", "vps-test")
 	w.service = "running"
-	w.put(filepath.Join(w.dir, "keys-vps", windowsKey), filepath.Join(w.dir, "keys-vps-test", windowsKey), filepath.Join(w.dir, "ubuntu.img"))
+	w.put(filepath.Join(w.dir, "keys-vps-test", windowsKey), filepath.Join(w.dir, "ubuntu.img"))
+	write(t, filepath.Join(w.dir, "keys-vps", windowsKey), keyOf("this"))
 	write(t, filepath.Join(w.agentDir(), agentKey), keyOf("this"))
 	write(t, filepath.Join(w.person(mySID).roaming, "device.conf"), keyOf("this"))
 	w.state.HasSwitch = true
@@ -700,8 +727,12 @@ func TestDeleteOneVPS(t *testing.T) {
 
 // keyOf is a key file for the VPS with this name.
 func keyOf(server string) string {
+	return ownKeyOf("private", server)
+}
+
+func ownKeyOf(private, server string) string {
 	text := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf("%-32s", s))) }
-	return "[Interface]\nPrivateKey = " + text("private") + "\nAddress = 10.213.77.2/32\n[Peer]\nPublicKey = " + text(server) + "\nEndpoint = 192.0.2.1:51820\n"
+	return "[Interface]\nPrivateKey = " + text(private) + "\nAddress = 10.213.77.2/32\n[Peer]\nPublicKey = " + text(server) + "\nEndpoint = 192.0.2.1:51820\n"
 }
 
 // VPS Connect can have keys for VPSs on other computers, and a file may be the only copy.

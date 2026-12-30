@@ -8,16 +8,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 
 	"vps-control/internal/agent"
 	"vps-control/internal/config"
+	"vps-control/internal/release"
 	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
 	"vps-control/internal/tunnel"
@@ -26,6 +30,9 @@ import (
 const (
 	// usualMAC lets the settings in the modem survive a new installation.
 	usualMAC = "00155D010401"
+
+	// inTerminal works everywhere. Without .cmd, PowerShell refuses to run it on most PCs.
+	inTerminal = "npx.cmd @nhatprx/vps-controller"
 
 	gigabyte    = 1 << 30
 	leastMemory = 8 // GB
@@ -71,6 +78,9 @@ func (in installer) status() []terminal.Row {
 	installed, err := in.pc.machine.value(appsKey, "DisplayVersion")
 	if err != nil || installed == "" {
 		installed = "not known"
+	}
+	if in.isUnfinished() {
+		installed += ", but the installation did not get to its end"
 	}
 	service, err := in.pc.service(agentService)
 	if err != nil {
@@ -140,25 +150,35 @@ func (in installer) run(ctx context.Context, resume bool) error {
 		}
 	}
 	screen := in.screen
-	screen.Card(product, version, terminal.Row{Text: "Your own server, on this PC."})
-	p := plan{Name: usualName}
-	saved := filepath.Join(in.dir, "plan.json")
+	screen.Card(product, release.Version, terminal.Row{Text: "Your own server, on this PC."})
+	p, hasPlan := plan{Name: usualName}, false
 	if resume {
-		raw, err := os.ReadFile(saved)
-		if err != nil {
-			return err
-		}
-		if err := json.Unmarshal(raw, &p); err != nil {
+		var err error
+		if p, hasPlan, err = in.savedPlan(); err != nil {
 			return err
 		}
 	}
-	facts, drives, exists, err := in.look(ctx, p)
+	facts, drives, isMade, err := in.look(ctx, p)
 	if err != nil {
 		return err
 	}
-	if exists {
-		_ = os.Remove(saved)
+	if isMade && hasPlan && exists(in.key(p, "")) && !exists(in.key(p, addressFile)) {
+		// It was cut off while the machine was made, so nobody has ever used it. See also setup.ClearFailedTry.
+		if err := in.do(ctx, request{Action: "remove", Name: p.Name, Folders: in.homes()}, nil); err != nil {
+			return fmt.Errorf("Could not take away what the last try has left: %w", err)
+		}
+		if facts, drives, isMade, err = in.look(ctx, p); err != nil {
+			return err
+		}
+	}
+	if isMade {
+		_ = os.Remove(in.planFile())
 		return in.goOn(ctx, p)
+	}
+	if resume && !hasPlan && exists(in.key(p, windowsKey)) { // the machine was deleted by hand, or a removal was cut off
+		screen.Say("The virtual machine of the last try is gone", "So the installation begins again. If you gave the machine another name in Hyper-V Manager, close this window and give it its old name back.")
+	} else if resume && !hasPlan { // somebody has removed it, and the task was still there
+		return cmp.Or(errors.Join(in.forget(ctx), in.markFinished()), errors.New("There is no installation to go on with. The command add makes a VPS"))
 	}
 	if err := facts.fits(); err != nil {
 		return err
@@ -182,21 +202,72 @@ func (in installer) run(ctx context.Context, resume bool) error {
 			terminal.Row{Name: "Passwords", Text: passwords})
 		screen.Wait("Press Enter to install, or close this window to stop.")
 	}
-	if err := in.prepare(); err != nil {
+	if err := in.begin(ctx, p, facts); err != nil {
 		return err
 	}
 	if !facts.HyperV {
-		raw, err := json.Marshal(p)
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(saved, raw, 0o600); err != nil {
-			return err
-		}
 		return in.enableHyperV(ctx)
 	}
-	_ = os.Remove(saved)
 	return in.install(ctx, p, facts, drive)
+}
+
+// begin comes before the first change of Windows. Whatever stops the installation after this, it can go on, and Windows
+// has it in the list of installed apps, so that it can be removed too.
+func (in installer) begin(ctx context.Context, p plan, f facts) error {
+	if err := in.prepare(); err != nil {
+		return err
+	}
+	if err := in.recordComputer(ctx, f); err != nil {
+		return err
+	}
+	if err := in.savePlan(p); err != nil {
+		return err
+	}
+	if err := in.register(); err != nil {
+		return fmt.Errorf("Could not put VPS Control into the list of installed apps: %w", err)
+	}
+	return in.markUnfinished()
+}
+
+// The plan stays until there is a virtual machine. From then on, its keys say that something is still to do.
+func (in installer) planFile() string { return filepath.Join(in.dir, "plan.json") }
+
+func (in installer) savePlan(p plan) error {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	return replaceFile(in.planFile(), raw)
+}
+
+// savedPlan leaves everything open that is not in the file, and then somebody is asked again.
+func (in installer) savedPlan() (p plan, isThere bool, err error) {
+	raw, err := os.ReadFile(in.planFile())
+	if errors.Is(err, fs.ErrNotExist) {
+		return plan{Name: usualName}, false, nil
+	}
+	if err != nil {
+		return p, false, err
+	}
+	if json.Unmarshal(raw, &p) != nil || p.Name != usualName { // damaged
+		p = plan{Name: usualName}
+	}
+	return p, true, nil
+}
+
+const newFile = ".new" // the end of a file that is not complete yet
+
+// replaceFile leaves the old file or the new one, also when the power goes. Only administrators can read it.
+func replaceFile(path string, content []byte) error {
+	file, err := os.OpenFile(path+newFile, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(content)
+	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(path+newFile, path)
 }
 
 const usualServer = "vps"
@@ -269,18 +340,32 @@ func (in installer) look(ctx context.Context, p plan) (f facts, drives []drive, 
 	return f, drives, exists, err
 }
 
-// isUnfinished says that the VPS is there, and that its installation did not get to its end.
-func (in installer) isUnfinished(p plan) bool { return exists(in.key(p, windowsKey)) }
+// unfinished is a value next to our entry in the list of apps, because everybody can read it there.
+const unfinished = "Unfinished"
+
+func (in installer) isUnfinished() bool {
+	isMarked, _ := in.pc.machine.hasValue(appsKey, unfinished)
+	return isMarked || slices.ContainsFunc([]string{in.planFile(), in.key(plan{Name: usualName}, windowsKey)}, func(path string) bool {
+		_, err := os.Lstat(path) // versions before 1.0.0 left only these, and without administrator rights nobody can see them
+		return err == nil
+	})
+}
+
+func (in installer) markUnfinished() error {
+	key, err := in.pc.machine.open(appsKey, registry.SET_VALUE)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	return key.SetDWordValue(unfinished, 1)
+}
+
+func (in installer) markFinished() error { return in.pc.machine.deleteValue(appsKey, unfinished) }
 
 // goOn is for a computer that has the VPS already.
 func (in installer) goOn(ctx context.Context, p plan) error {
-	if !in.isUnfinished(p) {
-		return errors.New("This PC has a VPS already, and cannot have several yet. To bring its programs up to date, use the command update")
-	}
-	in.screen.Say("This installation did not get to its end", "What do you want to do? Use the arrows, then Enter. To start over, delete the VPS first, with the command delete.")
-	chosen, err := in.screen.Choose([]terminal.Option{{Name: "Continue", Detail: "go on where it stopped"}, {Name: "Nothing", Detail: "leave everything as it is"}})
-	if err != nil || chosen == 1 {
-		return err
+	if !exists(in.key(p, windowsKey)) {
+		return cmp.Or(in.markFinished(), errors.New("This PC has a VPS already, and cannot have several yet. To bring its programs up to date, use the command update"))
 	}
 	if err := in.do(ctx, request{Action: "start", Name: p.Name}, nil); err != nil {
 		return err
@@ -434,6 +519,7 @@ type facts struct {
 	HyperV         bool   `json:"hyperV"`
 	Cables         int    `json:"cables"`
 	OtherUser      bool   `json:"otherUser"`
+	IsArm          bool   `json:"arm"`
 	IsShared       bool   `json:"-"` // a cable, by a switch of Hyper-V. Known only once that runs
 }
 
@@ -445,6 +531,8 @@ func (in installer) check(ctx context.Context) (facts, error) {
 		return f, err
 	}
 	switch {
+	case f.IsArm: // this program starts there as well, because Windows translates it
+		return f, errors.New("This PC has an ARM processor. Its Hyper-V cannot run this VPS, which needs one from Intel or AMD")
 	case strings.HasPrefix(f.Edition, "Core"):
 		return f, errors.New("Windows Home has no Hyper-V. This needs Windows Pro")
 	case f.OtherUser:
@@ -499,9 +587,9 @@ func (in installer) enableHyperV(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	in.screen.Say("Windows has to restart once", "Save your work first. After you sign in again, this setup goes on by itself.")
+	in.screen.Say("Windows has to restart once", "Save your work first. After you sign in again, this setup goes on by itself. If it does not, type this into a terminal:\n  "+inTerminal)
 	in.screen.Wait("Press Enter to restart now.")
-	if err := exec.Command("shutdown.exe", "/r", "/t", "3").Run(); err != nil {
+	if err := in.pc.restart(); err != nil {
 		return err
 	}
 	time.Sleep(time.Minute)

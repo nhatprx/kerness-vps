@@ -121,6 +121,7 @@ func TestCheck(t *testing.T) {
 		{`"otherUser":true`, "not an administrator"},
 		{`"virtualization":false`, "BIOS"},
 		{`"memory":4294967296`, "at least 8 GB"},
+		{`"arm":true`, "ARM processor"},
 	} {
 		// In JSON, the last one counts.
 		in, _ := onPC(t, "", map[string]string{"facts": strings.TrimSuffix(goodPC, "}}") + "," + tc.change + "}}"})
@@ -205,12 +206,13 @@ func TestThePlanOutlivesTheRestart(t *testing.T) {
 	if err := os.Remove(in.dir); err != nil { // the first time, there is none
 		t.Fatal(err)
 	}
+	write(t, in.pc.self, "this program")
 	wantError(t, in.run(t.Context(), false), "broken")
-	if got := actions(requests()); got != "facts drives enable resume" {
+	if got := actions(requests()); got != "facts drives machines enable resume" {
 		t.Errorf("did %s", got)
 	}
 	program := filepath.Join(in.dir, "vps-setup.exe")
-	if last := requests()[3]; last.Program != program || !isThere(program) {
+	if last := requests()[4]; last.Program != program || !isThere(program) {
 		t.Errorf("Windows would start %q", last.Program)
 	}
 	raw, err := os.ReadFile(filepath.Join(in.dir, "plan.json"))
@@ -229,6 +231,7 @@ func TestThePlanOutlivesTheRestart(t *testing.T) {
 	// Nobody types now, so a question would be another error.
 	dir := in.dir
 	in, requests = onPC(t, "", answers)
+	write(t, in.pc.self, "this program")
 	in.dir = dir
 	wantError(t, in.run(t.Context(), true), "broken")
 	if got := actions(requests()); got != "facts drives enable resume" {

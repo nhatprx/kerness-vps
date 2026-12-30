@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,6 +26,7 @@ func TestParse(t *testing.T) {
 		"uninstall --check": {"uninstall", options{check: true}}, "/uninstall --yes": {"uninstall", options{yes: true}},
 		"delete vps": {"delete", options{name: "vps"}}, "connect key.conf --window": {"connect", options{keyFile: "key.conf", window: true}},
 		"connect": {"connect", options{}}, "--help": {"help", options{}}, "resume": {"resume", options{}},
+		"service": {"service", options{}}, "service now": {"service", options{now: true}}, "programs": {"programs", options{}},
 	} {
 		c, o, err := parse(strings.Fields(line), "")
 		if err != nil || c.name != want.name || o != want.o {
@@ -48,6 +50,7 @@ func TestParse(t *testing.T) {
 		"add --port":              "from 1 to 65535",
 		"add --port 0":            "from 1 to 65535",
 		"add --port 65536":        "from 1 to 65535",
+		"service soon":            "how to use it: service [now]",
 		"connect a.conf b.conf":   "connect [KEY_FILE] [--window]",
 	} {
 		_, _, err := parse(strings.Fields(line), "")
@@ -55,7 +58,7 @@ func TestParse(t *testing.T) {
 	}
 	// The rights are asked before anything else happens.
 	for _, c := range commands() {
-		want := slices.Contains([]string{"add", "delete", "uninstall", "start", "stop", "console", "update", "resume"}, c.name)
+		want := slices.Contains([]string{"add", "delete", "uninstall", "start", "stop", "console", "update", "resume", "programs", "service"}, c.name)
 		if c.needsRights(options{}) != want {
 			t.Errorf("%s needs rights: %v", c.name, !want)
 		}
@@ -107,7 +110,9 @@ type computerOf struct {
 	listErr  error
 	obstacle error
 	isNew    bool
+	isHalf   bool // an installation did not get to its end
 	work     []trace
+	problem  error // of the questions about settings
 }
 
 var errLies = errors.New("a removal that says it worked")
@@ -117,20 +122,29 @@ type guestless struct{}
 
 func (guestless) needsRights() bool                             { return true }
 func (guestless) status() []terminal.Row                        { return []terminal.Row{{Name: "Service", Text: "running"}} }
-func (guestless) resume(context.Context) error                  { return nil }
+func (guestless) installPrograms(context.Context) error         { return nil }
 func (guestless) console(context.Context, vps) error            { return nil }
 func (guestless) open(string) error                             { return nil }
 func (guestless) connect(context.Context, string) (bool, error) { return false, nil }
-func (guestless) mayUninstall() error                           { return nil }
-func (guestless) warning() string                               { return "All of it goes." }
+func (guestless) reach(context.Context, vps, func(func())) (connection, error) {
+	return connection{}, errNoKey
+}
+func (guestless) mayUninstall() error { return nil }
+func (guestless) warning() string     { return "All of it goes." }
 func (guestless) elsewhere() []terminal.Row {
 	return []terminal.Row{{Name: "Elsewhere", Text: "the router"}}
 }
 
 func (c *computerOf) isHere() bool                        { return !c.isNew }
+func (c *computerOf) isUnfinished() bool                  { return c.isHalf }
 func (c *computerOf) list(context.Context) ([]vps, error) { return c.vpss, c.listErr }
-func (c *computerOf) add(context.Context, options) error  { c.did = append(c.did, "add"); return nil }
-func (c *computerOf) update(context.Context) error        { return errors.New("no network") }
+func (c *computerOf) resume(context.Context) error        { c.did = append(c.did, "resume"); return nil }
+func (c *computerOf) runService(_ context.Context, now bool) error {
+	c.did = append(c.did, fmt.Sprintf("service %v", now))
+	return nil
+}
+func (c *computerOf) add(context.Context, options) error { c.did = append(c.did, "add"); return nil }
+func (c *computerOf) update(context.Context) error       { return errors.New("no network") }
 func (c *computerOf) start(_ context.Context, v vps) error {
 	c.did = append(c.did, "start "+v.ID)
 	return nil
@@ -149,7 +163,7 @@ func (c *computerOf) questions(_ context.Context, isQuiet bool) ([]trace, []term
 	if isQuiet {
 		return nil, []terminal.Row{{Name: "Sleep", Text: "stays off"}}, nil
 	}
-	return c.work, nil, nil
+	return c.work, nil, c.problem
 }
 
 func (c *computerOf) trace(name string) trace {
@@ -205,8 +219,9 @@ func (c *computerOf) tracesOf(v vps) [][]trace {
 
 func appOn(m machine, s *terminal.Screen) *app {
 	return &app{screen: s, machine: m, dashboard: "http://127.0.0.1:1", lacksRights: func() bool { return false },
-		withRights: func(...string) (int, error) { return 0, errors.New("not expected") },
-		runConnect: func(...string) (int, error) { return 0, errors.New("not expected") }}
+		askPassword: func() (string, error) { return "", nil },
+		withRights:  func(...string) (int, error) { return 0, errors.New("not expected") },
+		runConnect:  func(...string) (int, error) { return 0, errors.New("not expected") }}
 }
 
 const agree = "Type delete to agree"
@@ -484,5 +499,49 @@ func TestAddOnlyMakesTheFirstOneYet(t *testing.T) {
 	}
 	if strings.Join(c.did, " ") != "add add" {
 		t.Errorf("did %q", c.did)
+	}
+}
+
+// Somebody who starts the program again after a try that was cut off is asked what to do with it, and only once.
+func TestAnUnfinishedInstallation(t *testing.T) {
+	const asked = "did not get to its end"
+	for _, tc := range []struct {
+		name, args string
+		talk       []exchange
+		code       int
+		did        string
+	}{
+		{name: "go on", talk: []exchange{{asked, "1\n"}}, did: "resume"},
+		{name: "with add", args: "add", talk: []exchange{{asked, "\n"}}, did: "resume"},
+		{name: "remove", talk: []exchange{{asked, "2\n"}, {agree, "delete\n"}}, code: exitGone, did: "obstacles |Task|Apps"},
+		{name: "remove, but not really", talk: []exchange{{asked, "2\n"}, {agree, "no\n"}}, code: exitFailed, did: "obstacles "},
+		{name: "nothing, with add", args: "add", talk: []exchange{{asked, "3\n"}}},
+		{name: "nobody answers", args: "add", talk: []exchange{{asked, ""}}, code: exitFailed},
+		{name: "another command", args: "stop", did: "stop 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := &computerOf{there: []string{"Task", "Apps"}, isHalf: true}
+			if tc.args == "stop" {
+				c.vpss = []vps{{Name: "vps", ID: "1"}}
+			}
+			s, shown := talk(t, tc.talk...)
+			a, args := appOn(c, s), strings.Fields(tc.args)
+			var code int
+			var err error
+			if len(args) == 0 {
+				code, _, err = a.offer(t.Context()) // run wants a keyboard for this
+			} else {
+				code, err = a.run(t.Context(), args)
+			}
+			if code != tc.code || (err != nil) != (tc.code == exitFailed) || strings.Join(c.did, "|") != tc.did {
+				t.Errorf("%d, %v, did %q\n%s", code, err, c.did, shown())
+			}
+		})
+	}
+	c := &computerOf{isHalf: true}
+	s, _ := talk(t, exchange{asked, "3\n"})
+	if _, isDone, err := appOn(c, s).offer(t.Context()); isDone || err != nil {
+		t.Errorf("there is no prompt after \"Nothing\": %v, %v", isDone, err)
 	}
 }

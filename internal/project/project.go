@@ -101,6 +101,9 @@ const (
 	errStopped = InputError("The project is stopped")
 )
 
+// MaxName is how long a name can be, see validName.
+const MaxName = 30
+
 var validName = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,28}[a-z0-9])?$`)
 
 // Manager carries out one action per project at a time.

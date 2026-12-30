@@ -259,11 +259,18 @@ func TestADeveloperGetsNothingOfAFormerProject(t *testing.T) {
 	f.access.keys.Of["pooled"] = keyEnding                  //
 	f.access.keys.In["copied"] = []string{"none", "pooled"} //
 	for _, name := range []string{"bank", "old", "shop", "pooled", "copied"} {
-		lan.says(400, "POST", "/api/projects", newProject(name, 1, 1, 5), "not available")
+		lan.says(409, "POST", "/api/projects", newProject(name, 1, 1, 5), "The name "+name+" is taken. "+name+"-2 is free")
 	}
 	if p, _ := f.server.Accounts.Find(id); len(p.Rights) != 0 || len(f.machine.recorded()) != 0 {
 		t.Errorf("rights %v, did %q", p.Rights, f.machine.recorded())
 	}
+	// The suggestion is free in every sense, also when the name has the greatest length.
+	long := strings.Repeat("a", 28)
+	f.machine.moreProjects = []string{"app", "app-2", long + "bb"}
+	f.machine.saved = append(f.machine.saved, backups.Item{Kind: "project", Name: "app-3"})
+	lan.says(409, "POST", "/api/projects", newProject("app", 1, 1, 5), "app-4 is free")
+	lan.says(409, "POST", "/api/projects", newProject(long+"bb", 1, 1, 5), long+"-2 is free")
+	f.machine.moreProjects = nil
 	// Somebody had a right on a project that was deleted without the dashboard.
 	if err := f.server.Accounts.SetRights(minhID, map[string]accounts.Right{"app": accounts.Manage}); err != nil {
 		t.Fatal(err)

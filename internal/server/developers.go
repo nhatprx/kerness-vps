@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/backups"
+	"vps-control/internal/domains"
 	"vps-control/internal/project"
 	"vps-control/internal/store"
 )
@@ -16,8 +19,7 @@ import (
 // not what they do use, and also that of a project which is off.
 
 var (
-	errNameInUse = badRequest("This name is not available. Choose another one")
-	errWorking   = failure{http.StatusConflict, project.ErrBusy.Error()}
+	errWorking = failure{http.StatusConflict, project.ErrBusy.Error()}
 )
 
 // changes are the projects that are being made, changed, published or deleted right now. What a new one shall have counts
@@ -56,6 +58,13 @@ func (c *changes) get(name string) change {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.of[name]
+}
+
+func (c *changes) has(name string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, isBusy := c.of[name]
+	return isBusy
 }
 
 func developer(p accounts.Person, _ *http.Request) bool { return p.IsOwner() || p.IsDeveloper() }
@@ -187,24 +196,37 @@ func (s *server) reserveNew(r *http.Request, name string, limits project.Limits)
 	if err := fits(p.Limits, sum, project.Limits{}, limits); err != nil {
 		return nil, err
 	}
-	if list.Has(name) || s.hasNames(name) || s.PoolAccess.mayHaveKeys(name) {
-		return nil, errNameInUse
-	}
 	// The copies outside the VPS go by the name, and those of a new project would push out the old ones.
 	saved, err := s.Backups.State(r.Context())
 	if err != nil {
 		return nil, err
 	}
-	for _, item := range saved.Items {
-		if item.Kind == "project" && item.Name == name {
-			return nil, errNameInUse
+	isTaken := func(name string) bool {
+		return list.Has(name) || s.hasNames(name) || s.PoolAccess.mayHaveKeys(name) ||
+			slices.ContainsFunc(saved.Items, func(i backups.Item) bool { return i.Kind == "project" && i.Name == name })
+	}
+	if !isTaken(name) {
+		if release, ok := s.changes.begin(name, change{p.ID, limits}); ok {
+			return release, nil
 		}
 	}
-	release, ok = s.changes.begin(name, change{p.ID, limits})
-	if !ok {
-		return nil, errNameInUse
+	return nil, s.nameTaken(name, list, isTaken)
+}
+
+// nameTaken suggests a name whose address is free too, as far as the VPS knows. It does not say why the first one is
+// taken: that may be about somebody else.
+func (s *server) nameTaken(name string, list project.List, isTaken func(string) bool) error {
+	base, names, others := s.base(), s.Domains.State().Domains, s.taken(list)
+	for i := 2; i < 100; i++ {
+		end := fmt.Sprintf("-%d", i)
+		next := strings.TrimRight(name[:min(len(name), project.MaxName-len(end))], "-") + end
+		if isTaken(next) || s.changes.has(next) || domains.IsReserved(next) || slices.Contains(others, next) ||
+			slices.ContainsFunc(names, func(d domains.Domain) bool { return d.Name == next+"."+base }) {
+			continue
+		}
+		return conflict("The name %s is taken. %s is free", name, next)
 	}
-	return release, nil
+	return conflict("The name %s is taken. Choose another one", name)
 }
 
 // configureOwn changes a project within the limits of the member whose it is.

@@ -43,7 +43,8 @@ const (
 var reserved = strings.Fields(`vps dev www mail smtp imap pop ftp ns ns1 ns2 api admin administrator login signin auth sso
 	account accounts support help status billing pay secure webmail autodiscover autoconfig mx root cloudflare dashboard`)
 
-func isReserved(label string) bool {
+// IsReserved says whether a label is never given to a project or a site by itself.
+func IsReserved(label string) bool {
 	// Browsers show xn-- as letters of other alphabets, which can look like any other name.
 	return slices.Contains(reserved, label) || strings.HasPrefix(label, "_") || strings.HasPrefix(label, "xn--")
 }
@@ -79,7 +80,7 @@ func candidates(list []Domain, of Domain, base string, others []string) (names [
 		}
 		name := label + "." + base
 		isElsewhere := label != of.called() && slices.Contains(others, label)
-		if !isElsewhere && !isReserved(label) && !slices.ContainsFunc(list, func(d Domain) bool { return d.Name == name }) {
+		if !isElsewhere && !IsReserved(label) && !slices.ContainsFunc(list, func(d Domain) bool { return d.Name == name }) {
 			names = append(names, name)
 		}
 	}

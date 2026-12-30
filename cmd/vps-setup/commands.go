@@ -73,7 +73,7 @@ func commands() []command {
 		{name: "exit", text: "Ends this program", needsRights: never, run: func(*app, context.Context, options) (int, error) { return exitDone, nil }},
 		{name: "resume", flags: []string{"--older"}, isHidden: true, needsRights: always, run: (*app).resume},
 		{name: "programs", isHidden: true, needsRights: always, run: (*app).programs},
-		{name: "thermometer", isHidden: true, needsRights: always, run: (*app).thermometer},
+		{name: "thermometer", isHidden: true, needsRights: never, run: (*app).thermometer}, // Windows starts it with the rights that it needs
 		{name: "service", args: "[now]", isHidden: true, needsRights: always, run: (*app).service},
 	}
 }

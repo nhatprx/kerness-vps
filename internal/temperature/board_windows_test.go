@@ -145,3 +145,19 @@ func TestThisCPU(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 }
+
+// Without the driver this only shows that Windows understands the question. With it, only administrators get further.
+func TestOpenWithoutTheDriver(t *testing.T) {
+	d, err := open([]byte("not a module"), true)
+	if err == nil {
+		d.close()
+		t.Error("the driver took something that is not a module")
+	} else if !errors.Is(err, windows.STATUS_OBJECT_NAME_NOT_FOUND) {
+		t.Logf("PawnIO is on this computer: %v", err)
+	}
+	lock, err := sharedLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = windows.CloseHandle(lock)
+}

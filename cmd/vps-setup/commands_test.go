@@ -65,7 +65,7 @@ func TestParse(t *testing.T) {
 	}
 	// The rights are asked before anything else happens.
 	for _, c := range commands() {
-		want := slices.Contains([]string{"add", "delete", "uninstall", "start", "stop", "console", "update", "resume", "programs", "service", "thermometer"}, c.name)
+		want := slices.Contains([]string{"add", "delete", "uninstall", "start", "stop", "console", "update", "resume", "programs", "service"}, c.name)
 		if c.needsRights(options{}) != want {
 			t.Errorf("%s needs rights: %v", c.name, !want)
 		}

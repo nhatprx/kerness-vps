@@ -625,7 +625,7 @@ delete_web() {
   # A password can only be typed in a real terminal, and there is nothing at Cloudflare.
   within 120 grep -F 'did not take back what it has at Cloudflare' "$log"
   sleep 2
-  echo Go on
+  echo 2 # go on
 }
 : >"$log"
 delete_web | setup 0 delete web

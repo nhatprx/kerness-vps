@@ -7,4 +7,4 @@ Forgot the password? vps reset-password.
 vps update brings the VPS and the programs of the computer to the newest version.
 The temperature on Overview is now the one of the CPU. On Windows, turn it on with: vps temperature on
 A new look in the terminal, and a new setup.
-Not everything has been tried on real computers yet. The README says what.
+Not everything has been tried on real computers yet. docs/guide.md says what.

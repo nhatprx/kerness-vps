@@ -1,212 +1,91 @@
 # VPS Control
 
-VPS Control makes a Linux server (a VPS) on your own computer at home, and gives it a dashboard. Each of your projects gets a small Linux machine of its own. You open the dashboard from your devices through an encrypted tunnel that is part of the program, so there is no account to create and no company in between.
+VPS Control turns your own PC into the home of a Linux server (a VPS), with a dashboard that you open from your devices through an encrypted tunnel.
 
-- **Projects:** separate machines with their own CPU, memory and disk. Docker works in them.
-- **Domain names** for your apps, and **websites** built from GitHub, without an open web port at home.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
+  <img alt="The dashboard: what the VPS and its computer use, charts, and watched websites" src="docs/images/overview-light.png">
+</picture>
+
+*The pictures show made-up data.*
+
+## What you get
+
+- **Projects:** small Linux machines with their own CPU, memory and disk. Docker works in them.
+- **Websites and domain names:** static sites built from GitHub, and domains for your apps through Cloudflare, without an open web port at home.
 - **Storage** for the files of your apps, like Amazon S3.
 - **Backups:** snapshots every night, and encrypted copies to a place outside your home.
-- **Agent Pool:** your own Claude and Codex accounts behind one address. Off until you turn it on.
+- **People:** give others access to single projects.
+- **Agent Pool:** your own Claude and Codex accounts behind one address. Off until you turn it on. It is for one person, and a provider can end an account because of it: [read this first](docs/dashboard.md#agent-pool).
 
-> Version 1.0.0 is the first one. If [Releases](https://github.com/nhatprx/vps-controller/releases) is still empty, it is not out yet, and the commands below do not work. Read [Not tried yet](#not-tried-yet) before you trust it with something important.
+![The page Projects, with five projects](docs/images/projects.png)
 
-## What you need
+## Quick start
 
-| Your computer | Needs |
-|---|---|
-| **Windows** 10 or 11 Pro, with an Intel or AMD processor | A network cable to your router. Setup turns on Hyper-V, a part of Windows |
-| **Linux** with systemd | QEMU 7.2 or newer. Setup installs it with `apt` or `dnf`. Wi-Fi is fine |
-
-Both need 8 GB of memory, 60 GB of free disk space, and virtualization turned on in the BIOS (Intel VT-x or AMD SVM). On Windows the space has to be on a built-in drive.
-
-These **cannot** be the home of a VPS: Windows Home, Windows on Arm (setup refuses it), Linux inside Windows (WSL), and macOS, which comes later. A Mac can open the dashboard of a VPS on another computer.
-
-## Install
+You need **Windows 10 or 11 Pro** with an Intel or AMD processor and a network cable, or **Linux** with systemd. Both need 8 GB of memory, 60 GB of free disk space, and virtualization turned on in the BIOS. [More about this](docs/guide.md#what-you-need)
 
 1. Install [Node.js](https://nodejs.org) 20 or newer.
-2. Open a terminal and run:
+2. Run this once, in a terminal:
 
    ```sh
    npx @nhatprx/vps-controller
    ```
 
-3. Agree when it asks for administrator rights, and answer the questions: on Windows the drive, a name, a password, and where to save the [spare key](#ssh-key-and-password). The password is for the dashboard, and `root` in the VPS gets the same one. Write it down.
-4. Windows restarts once to turn on Hyper-V. Sign in again, and setup goes on by itself.
+3. Agree to administrator rights. Choose a name, a password, and a place for the [spare key](docs/guide.md#ssh-key-and-password). On Windows it may also ask for a drive, and Windows restarts once if Hyper-V is off.
 
-Installing the software takes 5 to 15 minutes. Then the dashboard opens at http://localhost:8787. On a Linux server without a desktop, setup puts a key file called `vps-key.conf` into your home folder instead: [connect another computer](#connect-a-device) with it.
+After 5 to 15 minutes, the dashboard is at http://localhost:8787. From then on, open a new terminal and type `vps`.
 
-- Always type the whole name. `vps-controller` without `@nhatprx/` is a package of somebody else.
-- PowerShell says that *running scripts is disabled*? Type `npx.cmd` instead of `npx`.
-- On Linux, do not put `sudo` in front. Setup asks for your password when it needs it.
-- The programs have no paid code signature. If Windows warns about an unknown program, choose *More info*, *Run anyway*. *Smart App Control*, if it is on, blocks them.
-- Without Node.js: download the file that begins with `vps-setup` for your system from [Releases](https://github.com/nhatprx/vps-controller/releases/latest) and start it. Nothing checks its signature then.
-- Was setup cut off? Run the same command again. It offers to continue, or to remove everything.
-- Setup says that it did not make a folder called *VPS Control*? Somebody else may have put it there. Look into it, then rename or delete it, and try again. Do not delete it when it has the disk of a VPS that you still need.
-- Does another program on a Linux computer use UDP port 51820? Choose another port: `npx @nhatprx/vps-controller add --port 51821`
+Always type the whole name: `vps-controller` without `@nhatprx/` is a package of somebody else. Is [Releases](https://github.com/nhatprx/vps-controller/releases) still empty? Then it is not out yet, and this does not work. Trouble? See [Install](docs/guide.md#install).
 
-## Commands
+## The command `vps`
 
-After the installation, open a new terminal and write each one after `vps`, for example `vps status`. Only `vps` shows how everything is, and what you can do.
+`vps` alone opens a home screen with everything that you can do:
 
-| Command | Does |
-|---|---|
-| `status` | Shows how everything is |
-| `start`, `stop`, `restart` | Turns the VPS on, shuts it down, or both. Asks for the password |
-| `reset-password` | Sets a new password for the dashboard, when you have forgotten it |
-| `key` | Saves a [spare copy of the SSH key](#ssh-key-and-password) |
-| `autostart on`, `autostart off` | Lets the VPS start together with the computer, or not. At first it does not: after a power cut, your websites stay away until you run `vps start` |
-| `open` | Opens the dashboard |
-| `console` | Opens the screen of the VPS, for when the dashboard is broken. On Linux, Ctrl+] leaves it |
-| `connect KEY_FILE.conf` | Opens the dashboard of a VPS on another computer |
-| `disconnect` | Undoes `connect`, and deletes the keys on this computer |
-| `update` | Brings the VPS, and then the programs on this computer, to the newest version |
-| `temperature on`, `temperature off` | Only on Windows: shows the [temperature of the CPU](#temperature-of-the-cpu) in the dashboard, or stops that |
-| `uninstall --check` | Shows what is on this computer, and changes nothing |
-| `delete` | Deletes the VPS **with all of its data**, and keeps the programs |
-| `uninstall` | Removes everything, **with all data of the VPS** |
-| `help` | Shows all commands |
+![The home screen in a terminal: the VPS runs, and below it is a list of actions](docs/images/terminal.png)
 
-On a computer without a VPS there is no `vps`. Write the command after `npx @nhatprx/vps-controller` there. This also works on the computer of the VPS, when `vps` is not found:
+| Command | Does | Needs |
+|---|---|---|
+| `vps status` | Shows how everything is | |
+| `vps open` | Opens the dashboard | |
+| `vps start`, `stop`, `restart` | Turns the VPS on or off | SSH key and password |
+| `vps update` | Updates the VPS and the programs on the PC | SSH key |
+| `vps reset-password` | Sets a new password for the dashboard | SSH key |
+| `vps key` | Saves a spare copy of the SSH key | SSH key |
+| `vps autostart on` | Starts the VPS with the PC. At first this is off | SSH key |
+| `vps uninstall` | Removes everything, **with all data of the VPS**. Asks first | |
 
-- On Windows, open a new terminal. If that is not enough, sign out and in again. This can be so after an update that you started in the dashboard.
-- Setup never replaces another program called `vps`. It tells you where that is, and how to start this one.
+The SSH key is hidden on the PC, and the commands find it by themselves. `vps help` shows the rest, and so does [the guide](docs/guide.md#commands).
 
-You have to type `delete` before anything is deleted. Then you are asked for the password of the dashboard, so that the VPS can take back its domains and its tunnel at Cloudflare. Press Enter to leave them there.
+## How it works
 
-### SSH key and password
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
+  <img alt="Devices reach vps-control in the VPS through WireGuard. The VPS is a virtual machine on your PC, with projects, sites, Storage and Agent Pool. Visitors come through Cloudflare." src="docs/images/architecture.svg">
+</picture>
 
-The computer that runs the VPS has a hidden SSH key, and the VPS obeys only that one. No SSH port is opened for it. The commands look for the key first, and say `SSH key detected`.
+The VPS is a virtual machine with Ubuntu, in Hyper-V on Windows or KVM on Linux. In it, `vps-control` is the dashboard and one end of the WireGuard tunnel. Your devices come in through that tunnel, each with a key file of its own. Visitors of your websites come through Cloudflare, to which the VPS opens a tunnel itself. On the PC, the command `vps` signs its orders with the SSH key, and the service VPS Agent passes them on and sets the CPU and memory of the VPS. New versions come from GitHub, and are installed only with the right signature.
 
-| To | You need |
-|---|---|
-| `start`, `stop`, `restart` | The key and the password of the dashboard |
-| `reset-password`, `update`, `autostart on` or `off`, `key` | The key |
-| `status`, `open`, `help`, `delete`, `uninstall` | No key |
+To change the picture, open [architecture.excalidraw](docs/architecture.excalidraw) at [excalidraw.com](https://excalidraw.com). [docs/code.md](docs/code.md) says more about the code.
 
-After five wrong passwords you wait a minute, and longer after each further one, up to 15 minutes. The password is checked on the computer, also while the VPS is off. An administrator of that computer can still turn the VPS off with Hyper-V Manager, or with the tools of Linux.
+## How safe is it?
 
-**The spare copy** is a file called `vps-spare-key.txt`. Setup asks where to save it, and `vps key` saves another one. A USB stick that you put away is best. When the hidden key is lost, put the file into the top folder of a drive (on Linux also: the folder that you are in), and run the command again. **It is a normal private key without a password of its own:** whoever has it, and is administrator of that computer, can set a new password for your VPS. It is only for a lost key. It does not bring a VPS back after Windows was installed again.
+- **One open port,** UDP 51820, which does not answer without a valid key. The dashboard also asks for a password.
+- **The PC is trusted.** Its administrator, or whoever has the spare key and those rights, can set a new password.
+- **Projects share one Linux kernel.** That is a weaker wall than a virtual machine, so do not let strangers run code in one.
+- **On phones, never sign in while WireGuard is off.** Somebody in the same Wi-Fi could show you a false page.
+- **Updates are signed, by one person.** Whoever takes over the owner's GitHub account can release one too.
+- **It is young.** Automatic tests check it, but [some things have never been tried for real](docs/guide.md#not-tried-yet).
 
-At the end, `uninstall` says what you have to look at yourself, such as the port in your router and copies outside the VPS. On Windows, *Settings*, *Apps*, *VPS Control* does the same. Windows can still have something of VPS Control open, and then deletes it when it starts again: choose *Restart*, not *Shut down*. For the profile of its service account, one small task stays for that, and removes itself.
+[SECURITY.md](SECURITY.md) has the details, the known limits, and how to report a problem in private.
 
-### Temperature of the CPU
+## More
 
-Linux tells it by itself. Windows shows it only to a kernel driver, which can do everything on a PC, so it is off until you type `temperature on`. After you agree, this downloads and installs [PawnIO](https://pawnio.eu), a driver made by others. `temperature off` and `uninstall` remove it again, unless it was on the PC before. Once VPS Control has installed it, other programs for sensors may use it too, and would then miss it.
-
-It works with processors of Intel, and of AMD since Ryzen. Without a word behind it, `temperature` shows how it is.
-
-## Connect a device
-
-Every device needs a key file of its own. In the dashboard, open *Devices*, choose *Add device*, and download the file. It is shown only once. Take it to the device, for example with a USB stick, and delete the other copies. Treat it like the key of your house: never send it in a chat.
-
-**Windows, macOS, Linux:** with Node.js there, run
-
-```sh
-npx @nhatprx/vps-controller connect MY-LAPTOP.conf
-```
-
-and open http://localhost:8787. The connection stays in the background and keeps itself up to date. With `--window` at the end, it lasts only until you close the window.
-
-On Linux it runs while you are signed in. To keep it running on a server, use `loginctl enable-linger`.
-
-**Phones and tablets:** install the [WireGuard](https://www.wireguard.com/install/) app, import the key file, turn the tunnel on, and open `http://10.213.77.1`. Read [Security](#security) about phones first.
-
-**Away from home,** do this before you make key files, because the address is written into them:
-
-1. Your internet provider has to give you a public IP address. If your router shows one between `100.64.x.x` and `100.127.x.x`, ask them to change it.
-2. In the router, forward **UDP port 51820** (or the one that you chose with `--port`), and always give the target the same address. With Windows, the target is the VPS, which has an address of its own in your network. With Linux, it is the computer. Setup shows the address at the end.
-3. Connect [Cloudflare](docs/dashboard.md#cloudflare), and turn on *Auto-update IP* on the page *Devices*. Or enter your public IP address there under *VPS address*.
-
-Computers learn a new address by themselves. In the WireGuard app you change the line `Endpoint` by hand.
-
-**SSH** needs no open port either. While a computer is connected, the SSH server of the VPS is at `127.0.0.1`, port `8722`, for the user `vps`. It accepts no key yet: open *Terminal* in the dashboard, and add your public key to `~/.ssh/authorized_keys`.
-
-## Use the dashboard
-
-[docs/dashboard.md](docs/dashboard.md) explains the pages. Do these two things soon:
-
-- **Copies outside the VPS** (*Backups*, *Outside the VPS*). Snapshots are on the same disk as the VPS, so they do not help when that disk dies. Keep the password of the copies somewhere else.
-- **Alerts** (*Settings*). Enter a Telegram bot, and the VPS writes to you when something is wrong. Nobody tells you when the VPS itself is off.
-
-**Agent Pool is for one person:** for your own accounts and devices. The terms of [Anthropic](https://code.claude.com/docs/en/legal-and-compliance) and [OpenAI](https://openai.com/policies/row-terms-of-use/) apply to every account in it, and sharing an account breaks them. A provider can end an account because of Agent Pool. [Read this](docs/dashboard.md#agent-pool) before you turn it on.
-
-## Updates
-
-The VPS looks for a new version every 6 hours, and never installs one by itself. When you press *Update* under *Settings*:
-
-- The dashboard is away for a moment, and you sign in again. Projects keep running.
-- If the new version does not work, or the power goes out, the old one comes back with its data.
-- Afterwards the VPS asks the computer that it runs on to update its programs too. They also go back when that fails.
-
-On the computer that runs the VPS, `vps update` does the same without the dashboard, and needs the SSH key. While the VPS is off, it only updates the programs of the computer.
-
-**From 1.0.0 to 1.0.1:** press *Update* under *Settings*. After that:
-
-- The VPS no longer starts together with the computer. If you want that, run `vps autostart on`.
-- *Restart* and *Shut down* are gone from the dashboard. Use `vps restart` and `vps stop`.
-- `vps` is new. It may need a new terminal, or signing out and in again.
-- Save a spare key with `vps key`.
-
-An older version does not replace a newer one: `add`, `update` and `connect` change nothing then, and name both. If you want the older one, add `--older`. Installing the same version again repairs its programs.
-
-**There is no update from a version before 1.0.0.** Copy your data out of the old VPS, run `uninstall` with that old version, and install again. On Windows, a newer version does not touch the folders of these versions.
-
-## Operate the VPS
-
-| To | Do this |
-|---|---|
-| See the log of the dashboard | In the terminal of the VPS: `sudo journalctl -u vps-control -n 50` |
-| See the log of an update of the VPS | There too: `sudo journalctl -u "vps-control-update@*" -u vps-control-recover` |
-| See the log of the installation in the VPS | `/var/log/vps-setup.log` |
-| See the logs on a Windows host, as administrator | `C:\Program Files\VPS Agent\agent.log`, and for updates `C:\Program Files\VPS Control\update\update.log` |
-| See the logs on a Linux host | `sudo journalctl -u vps-agent -u vps-machine@vps -u vps-host-update` |
-| See the log of a device that connects | Windows: `%APPDATA%\VPS Control\vps-connect.log`. macOS: `~/Library/Application Support/VPS Control/vps-connect.log`. Linux: `journalctl --user -u vps-connect` |
-
-**Forgot the password of the dashboard?** Run `vps reset-password` on the computer that runs the VPS. It needs the SSH key, not the old password. A VPS that is off is turned on for it, and off again. Everybody who is signed in has to sign in again. `root` in the console keeps the password that it had.
-
-**Lost the key too, and the spare one?** Then `start`, `stop` and `reset-password` do not work. While the VPS runs, `vps console` still does: sign in as `root`. Then:
-
-```sh
-su - vps
-sudo systemctl stop vps-control
-vps-control setup
-sudo systemctl start vps-control
-```
-
-`setup` also asks for the address of the VPS. Press Enter if it shows one. Otherwise type the first address that `hostname -I` shows.
-
-## Security
-
-- **The computer that runs the VPS is trusted.** Its administrator has the SSH key, and can set a new password with it. So guard that computer and the spare key like the password.
-- **Two locks:** the key file of a device, and the password of its person. The owner of the dashboard can do everything on the VPS, so use a strong password. *Sign out* ends every session on that device.
-- **One open port,** UDP 51820, which does not answer without a valid key.
-- **Phones use plain HTTP inside the tunnel.** Never sign in while WireGuard is off: whoever controls the Wi-Fi could show you a false page and get your password. Turn on *On-Demand Activation* (iPhone, iPad) or *Always-on VPN* (Android, with *Block connections without VPN* off).
-- **Projects are separated, but not as strongly as real virtual machines.** Do not let strangers run code in one.
-- **Only the owner of this repository can release a version,** and every program checks the owner's signature before an update. So whoever takes over the owner's GitHub account can release one too.
-
-[SECURITY.md](SECURITY.md) has the details, the known limits, and how to **report a security problem in private**.
-
-**Outside services:** npm and GitHub for the programs and their updates, and the makers of Ubuntu, Incus and the other parts for downloads. PawnIO comes from GitHub, only when you turn the temperature on. Cloudflare, Telegram, a bucket for backups, Anthropic and OpenAI only when you set them up.
-
-## Not tried yet
-
-There are automatic tests, but nobody has tried these things for real. Look here first when something fails.
-
-- **Windows:** setup of this version on a real PC. Only early versions were installed on one. Removing an early version from it worked completely.
-- **The temperature of the CPU** on Windows, with the real driver.
-- **Linux:** setup on a real computer, Fedora and other systems with SELinux, and Linux on Arm.
-- **macOS:** `connect` on a real Mac. It was only tested on computers of GitHub.
-- **The SSH key, the spare key and `vps reset-password`** on a real PC, and going from 1.0.0 to 1.0.1.
-- **Updates** from a real release, of the VPS and of the programs around it.
-- **Cloudflare** with a real account: signing in, the tunnel, *Disconnect*.
-- **Copies** to Cloudflare R2 or Backblaze B2. They were tested with a small S3 server.
-- **Agent Pool** with real accounts of Claude and Codex on a VPS.
-- **Phones,** and access from outside through a real router.
-
-## Help and develop
-
-Something does not work? [Open an issue](https://github.com/nhatprx/vps-controller/issues), without keys, passwords or your addresses. To change the code, read [CONTRIBUTING.md](CONTRIBUTING.md). [docs/release.md](docs/release.md) says how a version is released.
+- [Guide](docs/guide.md): [connect a device](docs/guide.md#connect-a-device), [updates](docs/guide.md#updates), [temperature of the CPU](docs/guide.md#temperature-of-the-cpu), [logs](docs/guide.md#operate-the-vps)
+- [Forgot the password of the dashboard?](docs/guide.md#forgot-the-password-of-the-dashboard)
+- [The dashboard](docs/dashboard.md), page by page
+- [Open an issue](https://github.com/nhatprx/vps-controller/issues), without keys, passwords or your addresses
+- [CONTRIBUTING.md](CONTRIBUTING.md) to change the code, and [docs/release.md](docs/release.md) about releases
 
 ## Licence
 
-[MIT](LICENSE). Programs and libraries of others keep their own licences, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). WireGuard is a registered trademark of Jason A. Donenfeld. VPS Control is not made or endorsed by him, nor by Anthropic, OpenAI, Cloudflare or the others named here.
+[MIT](LICENSE). Programs and libraries of others keep their own licences, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The architecture pictures contain parts of the font [Excalifont](https://plus.excalidraw.com/excalifont), (c) 2024 Excalidraw, under the [OFL 1.1](https://openfontlicense.org). WireGuard is a registered trademark of Jason A. Donenfeld. VPS Control is not made or endorsed by him, nor by Anthropic, OpenAI, Cloudflare or the others named here.

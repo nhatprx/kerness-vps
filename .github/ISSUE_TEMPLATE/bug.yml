@@ -41,7 +41,7 @@ body:
     id: log
     attributes:
       label: Log
-      description: The README says under *Operate the VPS* where the logs are. Read it through and remove secrets before you paste it.
+      description: The guide (docs/guide.md) says under *Operate the VPS* where the logs are. Read it through and remove secrets before you paste it.
       render: text
   - type: checkboxes
     id: secrets

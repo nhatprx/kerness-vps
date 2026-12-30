@@ -53,12 +53,13 @@ vps() {
   [ ! -d "$work/$1" ] || return 0
   mkdir "$work/$1"
   build vps-control linux "$1" "$work/$1/vps-control"
+  build vps-sites linux "$1" "$work/$1/vps-sites"
   cp deploy/install.sh deploy/*.service "$work/$1/"
   [ ! -f "$work/agent-pool.tar" ] || cp "$work/agent-pool.tar" "$work/$1/"
 }
 
 if [ -d agent-pool ]; then
-  agent-pool/stage.sh "$work/agent-pool" "$version"
+  agent-pool/stage.sh "$work/agent-pool"
   pack "$work/agent-pool.tar" "$work/agent-pool"
 else
   echo "There is no folder agent-pool, so this version comes without Agent Pool."

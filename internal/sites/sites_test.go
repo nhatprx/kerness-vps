@@ -9,8 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -22,6 +20,7 @@ import (
 
 	"vps-control/internal/deploykey"
 	"vps-control/internal/project"
+	"vps-control/internal/siteserver"
 	"vps-control/internal/unixtest"
 )
 
@@ -148,7 +147,7 @@ func (f *fixture) step(name string) {
 
 func (f *fixture) page(name, path string) (int, string) {
 	w := httptest.NewRecorder()
-	handler(f.folder(name)).ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+	siteserver.Handler(f.folder(name)).ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 	return w.Code, w.Body.String()
 }
 
@@ -525,13 +524,13 @@ func TestNothingGoesLiveThatIsNotSaved(t *testing.T) {
 	if err := f.GoTo("blog", 1); err == nil {
 		t.Error("no word about the failure")
 	}
-	if raw, _ := os.ReadFile(filepath.Join(f.folder("blog"), liveFile)); !strings.Contains(string(raw), ":5") {
+	if raw, _ := os.ReadFile(filepath.Join(f.folder("blog"), siteserver.LiveFile)); !strings.Contains(string(raw), ":5") {
 		t.Errorf("visitors get %s", raw)
 	}
 
 	// The other way round: visitors cannot be led to the new files.
 	f.store.refuse = `"live":5` // and going back cannot be saved either
-	if err := os.Mkdir(filepath.Join(f.folder("blog"), liveFile+".new"), 0o750); err != nil {
+	if err := os.Mkdir(filepath.Join(f.folder("blog"), siteserver.LiveFile+".new"), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.GoTo("blog", 1); err == nil || f.List()[0].Live != 5 {
@@ -622,13 +621,13 @@ func TestUnpackTakesOnlyOrdinaryFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	var found []string
-	_ = filepath.WalkDir(filepath.Join(target, filesFolder), func(path string, d os.DirEntry, err error) error {
+	_ = filepath.WalkDir(filepath.Join(target, siteserver.FilesFolder), func(path string, d os.DirEntry, err error) error {
 		if !d.IsDir() {
 			info, _ := d.Info()
 			if !info.Mode().IsRegular() || info.Mode().Perm()&0o137 != 0 {
 				t.Errorf("%s is %v", path, info.Mode())
 			}
-			rel, _ := filepath.Rel(filepath.Join(target, filesFolder), path)
+			rel, _ := filepath.Rel(filepath.Join(target, siteserver.FilesFolder), path)
 			found = append(found, rel)
 		}
 		return err
@@ -700,8 +699,8 @@ func TestServing(t *testing.T) {
 	}
 	put("index.html", "about.html", "docs.html", "docs/index.html", "guide/index.html", "assets/index-B7f_x2Qa.js", "assets/holidays.jpg", "data.weird", "a b.txt")
 	point := func(isSinglePage bool) {
-		raw, _ := json.Marshal(live{1, isSinglePage})
-		_ = os.WriteFile(filepath.Join(folder, liveFile), raw, 0o600)
+		raw, _ := json.Marshal(siteserver.Live{Deployment: 1, SinglePage: isSinglePage})
+		_ = os.WriteFile(filepath.Join(folder, siteserver.LiveFile), raw, 0o600)
 	}
 	point(false)
 	get := func(path string, headers ...string) *httptest.ResponseRecorder {
@@ -710,7 +709,7 @@ func TestServing(t *testing.T) {
 			r.Header.Set(headers[i], headers[i+1])
 		}
 		w := httptest.NewRecorder()
-		handler(folder).ServeHTTP(w, r)
+		siteserver.Handler(folder).ServeHTTP(w, r)
 		return w
 	}
 	const forever, always = "public, max-age=31536000, immutable", "public, max-age=0, must-revalidate"
@@ -767,7 +766,7 @@ func TestServing(t *testing.T) {
 		t.Errorf("range = %d %.10q", w.Code, w.Body)
 	}
 	if w := httptest.NewRecorder(); true {
-		handler(folder).ServeHTTP(w, httptest.NewRequest("POST", "/", nil))
+		siteserver.Handler(folder).ServeHTTP(w, httptest.NewRequest("POST", "/", nil))
 		if w.Code != 405 {
 			t.Errorf("POST = %d", w.Code)
 		}
@@ -781,61 +780,10 @@ func TestServing(t *testing.T) {
 		t.Errorf("a missing script = %d", w.Code)
 	}
 	point(false)
-	if err := os.WriteFile(filepath.Join(folder, "1", filesFolder, "404.html"), []byte("my own page"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(folder, "1", siteserver.FilesFolder, "404.html"), []byte("my own page"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if w := get("/nowhere"); w.Code != 404 || w.Body.String() != "my own page" {
 		t.Errorf("404 page = %d %q", w.Code, w.Body)
-	}
-}
-
-func TestCaching(t *testing.T) {
-	for name, forever := range map[string]bool{
-		"/assets/index-B7f_x2Qa.js": true, "/en/assets/index-D4f-_x9Z.css": true, "/_astro/hoisted.B7f.js": true, "/static/js/main.3f9a1c02.js": true, "/static/js/2.3f9a1c02.chunk.js": true,
-		"/index.html": false, "/index-B7f_x2Qa.js": false, "/assets/main-overview.css": false, "/assets/photo-20260101.jpg": false, "/assets/Overview.png": false,
-		"/report.20260101.pdf": false, "/x/_astro/a.js": false, "/assets/hero-iPhone15.png": false, "/assets/hero-15iPhone.jpg": false, "/assets/player-Version2.js": false,
-	} {
-		if got := strings.Contains(caching(name), "immutable"); got != forever {
-			t.Errorf("%s is kept for ever: %v", name, got)
-		}
-	}
-}
-
-func TestServerFollowsTheFolders(t *testing.T) {
-	public := t.TempDir()
-	sockets, err := os.MkdirTemp("", "s") // t.TempDir is too long for a socket on macOS
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(sockets)
-	ctx, cancel := context.WithCancel(t.Context())
-	ended := make(chan error)
-	go func() { ended <- Serve(ctx, public, sockets) }()
-	socket := filepath.Join(sockets, "blog.sock")
-	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(context.Context, string, string) (net.Conn, error) { return net.Dial("unix", socket) }}}
-	wait := func(want bool) {
-		t.Helper()
-		for range 50 {
-			res, err := client.Get("http://x/")
-			if err == nil {
-				res.Body.Close()
-			}
-			if (err == nil) == want {
-				return
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		t.Fatalf("never became %v", want)
-	}
-	_ = os.Mkdir(filepath.Join(public, "blog"), 0o750)
-	wait(true)
-	if info, err := os.Stat(socket); err != nil || !unixtest.HasMode(info, 0o660) {
-		t.Errorf("%v, %v", info, err)
-	}
-	_ = os.Remove(filepath.Join(public, "blog"))
-	wait(false)
-	cancel()
-	if err := <-ended; err != nil {
-		t.Error(err)
 	}
 }

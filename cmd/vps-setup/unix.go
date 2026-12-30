@@ -785,7 +785,7 @@ func (h host) filesForVPS() (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	names := []string{"vps-control", "install.sh"}
+	names := []string{"vps-control", "vps-sites", "install.sh"}
 	for _, unit := range units {
 		names = append(names, path.Base(unit))
 	}

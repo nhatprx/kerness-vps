@@ -108,7 +108,7 @@ export class Vps {
   /** The web server of the sites, and the program that gets their files from GitHub. */
   async startSites() {
     run('install -d /var/lib/vps-control-sites /var/lib/vps-control-web/sites; install -m 755 /work/e2e/stand-ins/git /usr/local/bin/git')
-    return this.program(join(BIN, 'vps-control'), ['serve-sites'])
+    return this.program(join(BIN, 'vps-sites'), [])
   }
 
   private keep(keyFile: string) {

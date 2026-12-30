@@ -41,7 +41,7 @@ const (
 	dataFolder    = "/var/lib/vps-control"
 	program       = "/usr/local/bin/vps-control"
 	dashboardUnit = "vps-control.service"
-	sitesUnit     = "vps-control-sites.service" // the same program
+	sitesUnit     = "vps-control-sites.service"
 	recoverUnit   = "vps-control-recover.service"
 	unitFolder    = "/etc/systemd/system/"
 

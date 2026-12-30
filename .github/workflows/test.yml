@@ -457,7 +457,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Test what a release holds
         run: |
-          agent-pool/stage.sh "$RUNNER_TEMP/pool" 0.0.1
+          agent-pool/stage.sh "$RUNNER_TEMP/pool"
           cp -R agent-pool/test "$RUNNER_TEMP/pool/"
           cd "$RUNNER_TEMP/pool"
           npm test

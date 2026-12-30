@@ -10,12 +10,11 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"vps-control/internal/siteserver"
 )
 
 const (
-	filesFolder = "files"
-	gzipFolder  = "gzip" // smaller versions of the same files, where that helps
-
 	maxFiles    = 20_000
 	maxEntries  = 2 * maxFiles // also folders, and what is left out
 	maxSize     = 500 << 20
@@ -26,16 +25,16 @@ const (
 // unpack writes the files of a build to a new folder. The build may have been written by an attacker, so this takes
 // only ordinary files with ordinary names, and never more than the limits.
 func unpack(r io.Reader, target string, log io.Writer) error {
-	if err := errors.Join(os.MkdirAll(filepath.Join(target, filesFolder), 0o750), os.MkdirAll(filepath.Join(target, gzipFolder), 0o750)); err != nil {
+	if err := errors.Join(os.MkdirAll(filepath.Join(target, siteserver.FilesFolder), 0o750), os.MkdirAll(filepath.Join(target, siteserver.GzipFolder), 0o750)); err != nil {
 		return err
 	}
 	// A root refuses any path that leads out of it.
-	files, err := os.OpenRoot(filepath.Join(target, filesFolder))
+	files, err := os.OpenRoot(filepath.Join(target, siteserver.FilesFolder))
 	if err != nil {
 		return err
 	}
 	defer files.Close()
-	zipped, err := os.OpenRoot(filepath.Join(target, gzipFolder))
+	zipped, err := os.OpenRoot(filepath.Join(target, siteserver.GzipFolder))
 	if err != nil {
 		return err
 	}
@@ -75,7 +74,7 @@ func unpack(r io.Reader, target string, log io.Writer) error {
 		if left -= written; left < 0 {
 			return fmt.Errorf("The output folder is too large. At most %d MB are possible", maxSize>>20)
 		}
-		if written >= minGzipSize && isText(name) {
+		if written >= minGzipSize && siteserver.IsText(name) {
 			if err := compress(files, zipped, name, written); err != nil {
 				return err
 			}

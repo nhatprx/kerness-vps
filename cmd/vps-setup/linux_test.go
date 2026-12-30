@@ -103,7 +103,7 @@ func newPretend(t *testing.T, exchanges ...exchange) (p *pretend, shown func() s
 		guest:  guest{config: filepath.Join(home, ".config", product), cache: filepath.Join(home, ".cache/vps-controller"), unit: filepath.Join(home, ".config/systemd/user/vps-connect.service"), self: filepath.Join(root, "download")},
 		places: placesIn(root), screen: s, isRoot: true, isSmall: true,
 		payload: fstest.MapFS{
-			"payload/vps-control": {Data: []byte("control")}, "payload/install.sh": {Data: []byte("sh")}, "payload/vps-control.service": {Data: []byte("unit")},
+			"payload/vps-control": {Data: []byte("control")}, "payload/vps-sites": {Data: []byte("sites")}, "payload/install.sh": {Data: []byte("sh")}, "payload/vps-control.service": {Data: []byte("unit")},
 			"payload/vps-agent": {Data: []byte("agent")}, "payload/vps-connect": {Data: []byte(fakeConnect)}, "payload/agent-pool.tar": {Data: []byte("tar")},
 		},
 		supervisor: func(name string) vm.Client {

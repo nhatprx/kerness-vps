@@ -18,7 +18,7 @@ import (
 
 	"vps-control/internal/cloudflare"
 	"vps-control/internal/project"
-	"vps-control/internal/sites"
+	"vps-control/internal/siteserver"
 )
 
 const (
@@ -94,7 +94,7 @@ func (d Domain) socket() string {
 	case d.Pool:
 		return PoolSocket
 	case d.Site != "":
-		return sites.Socket(d.Site)
+		return siteserver.Socket(d.Site)
 	}
 	return project.WebSocket(d.Project, d.Port)
 }

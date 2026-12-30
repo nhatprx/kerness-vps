@@ -14,6 +14,7 @@ import (
 
 	"vps-control/internal/domains"
 	"vps-control/internal/sites"
+	"vps-control/internal/siteserver"
 	"vps-control/internal/store"
 	"vps-control/internal/tunnel"
 )
@@ -223,7 +224,7 @@ func previewProxy(name string) http.Handler {
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				var d net.Dialer
-				return d.DialContext(ctx, "unix", sites.Socket(name))
+				return d.DialContext(ctx, "unix", siteserver.Socket(name))
 			},
 			DisableKeepAlives:  true, // the transport is used once
 			DisableCompression: true,

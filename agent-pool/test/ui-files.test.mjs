@@ -31,7 +31,7 @@ test('the page has all its parts and loads every style', async () => {
 test('the page says which version it is', async () => {
   const { text } = await w.raw({ path: '/', headers: NONE });
   const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-  assert(text.includes(`<small id="appVersion">v${version}</small>`));
+  assert(text.includes(`<small id="appVersion" data-local>v${version}</small>`));
 });
 
 test('the fonts the styles name and the logo are handed out', async () => {

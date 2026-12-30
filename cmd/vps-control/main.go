@@ -32,6 +32,7 @@ import (
 	"vps-control/internal/project"
 	"vps-control/internal/server"
 	"vps-control/internal/sites"
+	"vps-control/internal/siteserver"
 	"vps-control/internal/storage"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
@@ -45,7 +46,7 @@ func main() {
 	log.SetFlags(0) // journald adds timestamps
 	dir := flag.String("data", "/var/lib/vps-control", "folder with the data")
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage: %s [options] setup|serve|serve-sites\n", os.Args[0])
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage: %s [options] setup|serve\n", os.Args[0])
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -72,8 +73,6 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-	case "serve-sites": // a service of its own, see deploy/vps-control-sites.service
-		err = sites.Serve(ctx, sites.Public, sites.Sockets)
 	default:
 		flag.Usage()
 		os.Exit(2)
@@ -227,7 +226,7 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	static, err := sites.New(st, projects, filepath.Join(dir, "sites"), sites.Public, notice)
+	static, err := sites.New(st, projects, filepath.Join(dir, "sites"), siteserver.Public, notice)
 	if err != nil {
 		return err
 	}

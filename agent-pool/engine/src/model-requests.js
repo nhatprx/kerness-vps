@@ -20,7 +20,7 @@ const ONE_MODEL = /^GET \/v1\/models\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
 // Printable ASCII, without a fragment and without a backslash, which some take for a slash.
 const TARGET = /^\/[!"$-[\]-~]*$/;
 // Some servers go by such a header instead of the address and the method.
-const OTHER_TARGET = /^x-(original|rewrite|rewritten|envoy|http-method|http-path)(-|$)|^x-(.+-)?override(-|$)/i;
+const OTHER_TARGET = /^x[-_](original|rewrite|rewritten|envoy|http[-_]method|http[-_]path)([-_]|$)|^x[-_](.+[-_])?override([-_]|$)|^(x[-_])?request[-_]ur[il]$|^x[-_](url|uri|path|host)$|^destination$/i;
 
 const bad = message => ({ status: 400, type: 'invalid_request_error', message });
 

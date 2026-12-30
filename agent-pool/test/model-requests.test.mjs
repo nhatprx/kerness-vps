@@ -51,7 +51,7 @@ const ODD = [
 // Characters that no server of Node lets through to us; the list must not count on that.
 const NEVER_ARRIVE = ['/v1/messages ', '/v1/messages\t', '/v1/messages\n', '/v1/messages\0', '/v1/messages\x7f', '/v1/messages?a b'];
 const TRICKS = ['x-original-url', 'x-original-uri', 'x-rewrite-url', 'x-http-method-override', 'x-http-method', 'x-method-override', 'x-override-url',
-  'x-envoy-original-path', 'X-HTTP-Method-Override'];
+  'x-envoy-original-path', 'X-HTTP-Method-Override', 'x_original_url', 'request-uri', 'x-request-uri', 'x-url', 'x-path', 'x-host', 'destination'];
 const KNOWN_HEADERS = ['host', 'x-api-key', 'anthropic-version', 'anthropic-beta', 'x-app', 'x-stainless-retry-count', 'x-claude-code-session-id',
   'x-client-request-id', 'x-codex-turn-metadata', 'x-forwarded-for', 'x-request-id', 'session-id', 'originator'];
 

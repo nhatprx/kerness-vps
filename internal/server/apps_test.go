@@ -150,6 +150,13 @@ func TestAppGoesWithItsProject(t *testing.T) {
 	if strings.Index(strings.Join(f.machine.recorded(), ""), "delete own") > strings.LastIndex(strings.Join(f.machine.recorded(), ""), "forget app own") {
 		t.Error("the app was forgotten before the project was gone")
 	}
+	// Whoever asks for the name of a project that is there takes nothing from it.
+	before := len(ofApp(f.machine.recorded()))
+	_, _ = f.send(f.request("POST", "/api/projects", newProject("shop", 1, 1, 10)))
+	_, _ = minh.send(minh.request("POST", "/api/projects", newProject("shop", 1, 1, 10)))
+	if did := ofApp(f.machine.recorded())[before:]; len(did) != 0 {
+		t.Errorf("a living project lost its app: %q", did)
+	}
 }
 
 // Two changes at once could give the app of one project to another person.

@@ -1,14 +1,21 @@
-# Runs for every pull request and every push to main. The workflow "Release" calls it too, and releases nothing unless it
-# passes. There are no secrets here, so a pull request from a stranger can do no harm.
+# There are three levels, so that nobody waits for more than he needs:
+#
+#   quick  every pull request: the tests of the code, the page in a browser, and whether everything can be built
+#   full   "Release", which releases nothing unless it passes, and a pull request with the label "full": also real VPSs
+#   all    once a week: also Macs, for which GitHub can let a run wait for hours, and slow repetitions
+#
+# main is not tested again after a merge: the pull request had the same files, and a release tests them anyway. There are no
+# secrets here, so a pull request from a stranger can do no harm.
 name: Tests
 
 on:
   pull_request:
-  push:
-    branches: [main]
+    types: [opened, synchronize, reopened, labeled]
+  schedule:
+    - cron: '17 3 * * 1'
   workflow_call:
     inputs:
-      isRelease: # then without what waits for a long time at GitHub
+      isRelease: # the level "full"
         type: boolean
         default: false
 
@@ -116,8 +123,10 @@ jobs:
           retention-days: 3
 
   # Once more, on another computer and from another folder. Both have to be the same, or "Release" could not compare them.
+  # "Release" compares two computers itself, so this is for once a week.
   again:
-    needs: files
+    needs: [files, changes]
+    if: needs.changes.outputs.level == 'all'
     runs-on: ubuntu-26.04
     timeout-minutes: 25
     steps:
@@ -177,13 +186,14 @@ jobs:
   # still cannot test the installation: that needs a restart and somebody at the screen.
   windows-removal:
     needs: [files, changes]
-    if: needs.changes.outputs.host == 'true'
+    if: needs.changes.outputs.level != 'quick'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { traces: together, how: '' }
-          - { traces: one by one, how: -Alone }
+        # One by one takes twice as long, and finds only traces that hide behind each other.
+        include: >-
+          ${{ fromJSON(needs.changes.outputs.level == 'all'
+          && '[{"traces":"together","how":""},{"traces":"one by one","how":"-Alone"}]' || '[{"traces":"together","how":""}]') }}
     name: windows-removal (${{ matrix.traces }})
     runs-on: windows-2025
     timeout-minutes: 45
@@ -216,16 +226,13 @@ jobs:
       - shell: pwsh
         run: deploy/test-windows.ps1 -Setup files/vps-setup-windows-amd64.exe -Agent bin/vps-agent.exe -Connect files/vps-connect-windows-amd64.exe -Command bin/vps.exe ${{ matrix.how }}
 
-  # A Mac can wait for a long time until GitHub has one, so a run asks for one only, and it does everything. It has the
-  # newer processor, and also starts what is for Macs with one of Intel. A real one of those only comes on main. A release does
-  # not wait for Macs, because its commit gets them on main anyway. Look there before you approve it.
   mac:
-    needs: files
-    if: ${{ !inputs.isRelease }}
+    needs: [files, changes]
+    if: needs.changes.outputs.level == 'all'
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'push' && '["macos-26", "macos-15-intel"]' || '["macos-26"]') }}
+        os: [macos-26, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -281,7 +288,7 @@ jobs:
   # A real VPS in QEMU, made and removed by vps-setup as an owner does it. Without KVM this fails, and is never left out.
   host:
     needs: changes
-    if: needs.changes.outputs.host == 'true'
+    if: needs.changes.outputs.level != 'quick'
     runs-on: ubuntu-26.04
     timeout-minutes: 75
     steps:
@@ -305,7 +312,8 @@ jobs:
 
   # GitHub's computers with this processor cannot run a virtual machine, so here vps-setup has to say no.
   host-arm:
-    needs: files
+    needs: [files, changes]
+    if: needs.changes.outputs.level != 'quick'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 15
     steps:
@@ -329,6 +337,8 @@ jobs:
 
   # The runner is a virtual machine with Ubuntu 26.04 and systemd, as the VPS is. So install.sh runs on it directly.
   vps:
+    needs: changes
+    if: needs.changes.outputs.level != 'quick'
     strategy:
       fail-fast: false
       matrix:
@@ -381,7 +391,7 @@ jobs:
             e2e/out/results
           retention-days: 7
 
-  npm: # and on macOS in the job there
+  npm: # with the oldest and the newest Node.js that it is for
     strategy:
       fail-fast: false
       matrix:
@@ -400,30 +410,17 @@ jobs:
         working-directory: npm
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
-          package-manager-cache: false
-      - run: npm test # with Node.js 22
-        working-directory: npm
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - run: npm test # with Node.js 24
-        working-directory: npm
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
           node-version: 26
           package-manager-cache: false
       - run: npm test # with Node.js 26
         working-directory: npm
 
-  # Some tests take long, so a pull request only runs them when it changes something that they look at.
   changes:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
       pool: ${{ steps.look.outputs.pool }}
-      host: ${{ steps.look.outputs.host }}
+      level: ${{ steps.look.outputs.level }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -433,19 +430,22 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
+          IS_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full') }}
+          IS_RELEASE: ${{ inputs.isRelease }}
         run: |
           # touches FOLDER...: without a pull request, everything counts as changed
           touches() { [ "$EVENT" != pull_request ] || ! git diff --quiet "$BASE...HEAD" -- .github/workflows/test.yml "$@"; }
-          pool=false host=false
+          pool=false level=quick
           if [ -d agent-pool ] && touches agent-pool; then pool=true; fi
-          if touches cmd deploy internal go.mod go.sum; then host=true; fi
-          printf '%s\n' "pool=$pool" "host=$host" | tee -a "$GITHUB_OUTPUT"
+          if [ "$IS_FULL" = true ] || [ "$IS_RELEASE" = true ]; then level=full; fi
+          if [ "$EVENT" = schedule ]; then level=all; fi
+          printf '%s\n' "pool=$pool" "level=$level" | tee -a "$GITHUB_OUTPUT"
 
   pool:
     needs: changes
     if: needs.changes.outputs.pool == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -470,11 +470,15 @@ jobs:
     timeout-minutes: 5
     steps:
       # Only what is known to be good passes: a job that never got a computer is "abandoned", which no list of GitHub names.
-      # Those three are skipped when a change does not touch their part, and the Macs in a release.
+      # What may be skipped depends on the level. Without a level, nothing may.
       - env:
           NEEDS: ${{ toJSON(needs) }}
-          RELEASE: ${{ inputs.isRelease }}
+          LEVEL: ${{ needs.changes.outputs.level }}
         run: |
           jq -r 'to_entries[] | "\(.value.result) \(.key)"' <<<"$NEEDS"
-          jq -e 'length > 0 and all(to_entries[]; .value.result == "success"
-            or (.value.result == "skipped" and (.key | IN("windows-removal", "host", "pool") or (. == "mac" and env.RELEASE == "true"))))' <<<"$NEEDS"
+          jq -e '({
+              quick: ["pool", "again", "mac", "windows-removal", "host", "host-arm", "vps"],
+              full: ["pool", "again", "mac"],
+              all: []
+            }[env.LEVEL] // []) as $may
+            | length > 0 and all(to_entries[]; .value.result == "success" or (.value.result == "skipped" and IN(.key; $may[])))' <<<"$NEEDS"

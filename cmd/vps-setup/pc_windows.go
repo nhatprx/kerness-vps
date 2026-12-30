@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 
 	"vps-control/internal/elevate"
 	"vps-control/internal/hostupdate"
+	"vps-control/internal/terminal"
 )
 
 // pc is what exists only once on a computer, so tests put something else in its place.
@@ -50,7 +52,10 @@ type pc struct {
 	restart       func() error // of Windows, in a moment
 	connectTo     func(ctx context.Context, keyFile string) (connection, error)
 	openProgram   func(path string) error // without administrator rights
+	openConnect   func(ctx context.Context, key, name string, step *terminal.Step) error
+	follow        func(pipe string, wait time.Duration, step *terminal.Step) (netip.Addr, error)
 
+	programsForVPS  func() (map[string][]byte, error)
 	agentProgram    func(folder string) (string, error) // unpacks vps-agent into folder, and returns its path
 	restartAgent    func(context.Context) error
 	registerUpdater func(program string) error // see service_windows.go
@@ -147,7 +152,7 @@ func newPC() (pc, error) {
 		machine: hive{key: registry.LOCAL_MACHINE}, users: hive{key: registry.USERS},
 		isElevated: func() bool { return !elevate.IsNeeded() },
 		root:       func(letter string) string { return letter + `:\` },
-		privateDir: privateDir, service: serviceState, isInGroups: isAgentInGroups, atRestart: deleteAtRestart, goesAtRestart: isDeletedAtRestart, sleep: windowsSleep, connectTo: connectTo, openProgram: openInExplorer,
+		privateDir: privateDir, service: serviceState, isInGroups: isAgentInGroups, atRestart: deleteAtRestart, goesAtRestart: isDeletedAtRestart, sleep: windowsSleep, connectTo: connectTo, openProgram: openInExplorer, openConnect: openConnect, follow: follow,
 		restart: func() error { return exec.Command("shutdown.exe", "/r", "/t", "3").Run() },
 	}
 	p.isPresent = func(letter string) bool {
@@ -176,6 +181,7 @@ func newPC() (pc, error) {
 	p.ownFile, p.tellPrograms = ownFile, tellPrograms
 	p.profileGoes = func() (bool, error) { return elevate.GoesAtRestart(agentService) }
 	p.agentProgram = func(folder string) (string, error) { return unpack("vps-agent.exe", folder) }
+	p.programsForVPS = programsForVPS
 	p.restartAgent, p.registerUpdater, p.removeUpdater, p.startUpdater = restartAgent, registerUpdater, removeUpdater, startUpdater
 	p.reader = realReader()
 	// With administrator rights it copies itself to Program Files, also after a long download. Until then others must not change

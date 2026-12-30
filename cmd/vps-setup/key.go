@@ -39,11 +39,11 @@ func giveHostKey(ctx context.Context, store hostkey.Store) error {
 }
 
 // offerKey is for the end of an update and each start of the updater. That the VPS is off, or does not know keys yet, is no
-// problem: it comes again later.
+// problem: it comes again later. It is only for the main one, when that is there: the others were made with a key.
 func offerKey(ctx context.Context, m interface {
 	keys(vps) (hostkey.Store, error)
 }) error {
-	store, err := m.keys(vps{Name: usualName, IsMain: true})
+	store, err := m.keys(mainVPS)
 	if err != nil || !exists(store.Agent) { // without an agent there is nobody to give it to
 		return err
 	}
@@ -59,10 +59,10 @@ func offerKey(ctx context.Context, m interface {
 // spare key was saved, and nothing about where.
 const spareNoteFile = "spare-key-saved"
 
-func noteSpare(m machine) error { return os.WriteFile(m.spareNote(), nil, 0o644) }
+func noteSpare(m machine, v vps) error { return os.WriteFile(m.spareNote(v), nil, 0o644) }
 
 // hasSpare is false when nobody has ever saved one.
-func hasSpare(m machine) bool { return exists(m.spareNote()) }
+func hasSpare(m machine, v vps) bool { return exists(m.spareNote(v)) }
 
 // place is where a spare key can go.
 type place struct{ name, detail, tag, folder string }
@@ -90,11 +90,11 @@ func (a *app) key(ctx context.Context, o options) (int, error) {
 	if err != nil {
 		return failed(err)
 	}
-	if err := noteSpare(a.machine); err != nil {
+	if err := noteSpare(a.machine, v); err != nil {
 		a.screen.Warn("The spare key is saved, but the first screen will not know it: " + err.Error())
 	}
 	return a.done("The spare key is saved", terminal.Row{Name: "File", Text: file},
-		terminal.Row{Name: "Keep it safe", Text: "It is for the day when the hidden key of this computer is lost. Whoever has it could use it in place of you."})
+		terminal.Row{Name: "Keep it safe", Text: "It is for the day when the hidden key of " + v.Name + " on this computer is lost. Whoever has it could use it in place of you."})
 }
 
 func (a *app) saveSpare(v vps, store hostkey.Store, key terminal.Line) (file string, err error) {
@@ -113,7 +113,7 @@ func (a *app) saveSpare(v vps, store hostkey.Store, key terminal.Line) (file str
 		if at == len(places) {
 			file, err = a.saveInFolder(store, key)
 		} else {
-			file = filepath.Join(places[at].folder, hostkey.SpareName)
+			file = filepath.Join(places[at].folder, store.SpareFile())
 			err = a.screen.Busy(terminal.Page{Title: "Saving the spare key"}, "Writing the file, and reading it back", func() error { return store.SaveSpare(file) })
 		}
 		switch {
@@ -135,7 +135,7 @@ func (a *app) saveInFolder(store hostkey.Store, key terminal.Line) (file string,
 		if info, err := os.Stat(folder); err != nil || !info.IsDir() {
 			return "There is no folder " + folder
 		}
-		file = filepath.Join(folder, hostkey.SpareName)
+		file = filepath.Join(folder, store.SpareFile())
 		if err := store.SaveSpare(file); err != nil {
 			return err.Error()
 		}

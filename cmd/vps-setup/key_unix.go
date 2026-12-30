@@ -16,13 +16,29 @@ const (
 	ordersFolder = "orders"
 )
 
-func (g guest) spareNote() string { return filepath.Join(g.config, spareNoteFile) } // there is never one
-func (h host) spareNote() string  { return filepath.Join(filepath.Dir(h.trigger), spareNoteFile) }
+func (g guest) spareNote(vps) string  { return filepath.Join(g.config, spareNoteFile) } // there is never one
+func (h host) spareNote(v vps) string { return filepath.Join(h.agentState(v.own()), spareNoteFile) }
 
 func (g guest) keys(vps) (hostkey.Store, error) { return hostkey.Store{}, errNone }
 
-func (h host) keys(vps) (hostkey.Store, error) {
-	return hostkey.Store{Folder: h.data, Agent: filepath.Join(filepath.Dir(h.trigger), ordersFolder)}, nil
+func (h host) keys(v vps) (hostkey.Store, error) {
+	return hostkey.Store{Folder: h.sshDir(v.own()), Agent: filepath.Join(h.agentState(v.own()), ordersFolder), Spare: spareNameFor(v.own())}, nil
+}
+
+// sshDir has the SSH key for the VPS with this name.
+func (p places) sshDir(name string) string {
+	if name == usualName {
+		return p.data
+	}
+	return filepath.Join(p.data, sshFolder+name)
+}
+
+// sshFiles are what is there of that key.
+func (p places) sshFiles(name string) []string {
+	if name == usualName {
+		return hostKeyIn(p.data)
+	}
+	return []string{p.sshDir(name)}
 }
 
 func typedFolder(text string) string { return strings.TrimSpace(text) }

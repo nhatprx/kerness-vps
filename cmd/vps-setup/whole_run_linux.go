@@ -183,11 +183,6 @@ func (w whole) obstacles(ctx context.Context, folder string) error {
 	if !w.isRoot || !exists(w.settings) {
 		return nil
 	}
-	free, err := w.hold()
-	if err != nil {
-		return err
-	}
-	free()
 	return errors.Join(w.isInDashboard(), w.isUpdating(ctx))
 }
 

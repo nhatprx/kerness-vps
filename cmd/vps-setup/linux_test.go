@@ -3,13 +3,10 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -50,25 +47,10 @@ type pretend struct {
 	needed  bool     // another program needs QEMU by now
 	console string
 	status  vm.Status
-	server  *http.Server
-	tty     net.Listener
+	servers map[string]running // the VPSs that run
 }
 
 var errCut = errors.New("the power is gone")
-
-// image is a disk of 1 MB in the format of Ubuntu's downloads, with one word on it.
-func image() []byte {
-	const cluster = 1 << 16
-	raw := make([]byte, 4*cluster)
-	for at, value := range map[int]uint32{0: 0x514649fb, 4: 2, 20: 16, 36: 1} {
-		binary.BigEndian.PutUint32(raw[at:], value)
-	}
-	for at, value := range map[int]uint64{24: 1 << 20, 40: cluster, cluster: 2 * cluster, 2 * cluster: 3 * cluster} {
-		binary.BigEndian.PutUint64(raw[at:], value)
-	}
-	copy(raw[3*cluster:], "Ubuntu")
-	return raw
-}
 
 const fakeConnect = `#!/bin/sh
 echo "$@" >>"$HOME/did"
@@ -91,7 +73,7 @@ func newPretend(t *testing.T, exchanges ...exchange) (p *pretend, shown func() s
 		exchanges = []exchange{{"", "1\n"}}
 	}
 	s, shown := talk(t, exchanges...)
-	p = &pretend{T: t, root: root, home: "/home/me", console: "@@vps step Downloading Docker\n@@vps ready 10.213.76.2\n", status: vm.Status{State: vm.Running, CPU: 1, MemoryGB: 4}}
+	p = &pretend{T: t, root: root, home: "/home/me", console: "@@vps step Downloading Docker\n@@vps ready 10.213.76.2\n", status: vm.Status{State: vm.Running, CPU: 1, MemoryGB: 4}, servers: map[string]running{}}
 	home := filepath.Join(root, p.home)
 	for _, folder := range []string{"proc/sys/kernel", "run/systemd/system", "dev", "usr/bin", "usr/sbin", "usr/local/bin", "var/lib/dpkg/info", "etc/systemd/system/multi-user.target.wants", "var/lib", home[len(root):]} {
 		if err := os.MkdirAll(filepath.Join(root, folder), 0o700); err != nil {
@@ -229,9 +211,9 @@ func (p *pretend) run(_ context.Context, program string, args ...string) (string
 	case words == "ufw show added":
 		return p.read("etc/ufw"), nil
 	case strings.HasPrefix(words, "ufw allow"):
-		p.change("etc/ufw", func(s string) string { return s + "ufw allow 51820/udp comment 'VPS Control'\n" })
+		p.change("etc/ufw", func(s string) string { return s + "ufw allow " + args[1] + " comment 'VPS Control'\n" })
 	case strings.HasPrefix(words, "ufw delete"):
-		p.change("etc/ufw", without("ufw allow 51820/udp"))
+		p.change("etc/ufw", without("ufw allow "+last))
 	case strings.HasPrefix(words, "systemctl show --property=InvocationID"):
 		return "abc\n", nil
 	case strings.HasPrefix(words, "systemctl show --property=LoadState"):
@@ -241,8 +223,8 @@ func (p *pretend) run(_ context.Context, program string, args ...string) (string
 		return "not-found\n", nil
 	case strings.HasPrefix(words, "systemctl list-units"):
 		awake := slices.Clone(p.awake)
-		if p.server != nil {
-			awake = append(awake, machineService(usualName))
+		for name := range p.servers {
+			awake = append(awake, machineService(name))
 		}
 		if p.has("var/run-agent") {
 			awake = append(awake, agentService)
@@ -256,7 +238,14 @@ func (p *pretend) run(_ context.Context, program string, args ...string) (string
 		return said, nil
 	case program == "journalctl":
 		if p.has("var/run-agent") {
-			return "starts\n" + agent.ConnectedLog + ", and the virtual machine vps answers\n", nil
+			said := "starts\n"
+			for _, name := range placesIn(p.root).withAgent() {
+				var its agent.Settings
+				raw, _ := os.ReadFile(filepath.Join(placesIn(p.root).agentConfig(name), agentSettings))
+				_ = json.Unmarshal(raw, &its)
+				said += agent.ConnectedTo(its.VMName) + "\n"
+			}
+			return said, nil
 		}
 		return "It has no key", nil
 	case strings.HasPrefix(words, "systemctl enable"):
@@ -265,23 +254,32 @@ func (p *pretend) run(_ context.Context, program string, args ...string) (string
 				write(p.T, filepath.Join(p.root, wants, unit), "")
 			}
 		}
-		if args[1] == "--now" && last == machineService(usualName) {
-			return "", p.turnOn()
+		if name, isMachine := machineOf(last); isMachine && args[1] == "--now" {
+			return "", p.turnOn(name)
 		}
-	case words == "systemctl start "+machineService(usualName):
-		return "", p.turnOn()
+	case strings.HasPrefix(words, "systemctl start"):
+		if name, isMachine := machineOf(last); isMachine {
+			return "", p.turnOn(name)
+		}
 	case strings.HasPrefix(words, "systemctl disable"):
 		_ = os.Remove(filepath.Join(p.root, wants, last))
 	case words == "systemctl restart "+agentService:
-		if p.has("etc/vps-host/agent.conf") && p.has("etc/vps-host/agent.json") && p.has("usr/local/libexec/vps-host/vps-agent") {
+		if len(placesIn(p.root).withAgent()) > 0 && p.has("usr/local/libexec/vps-host/vps-agent") {
 			write(p.T, filepath.Join(p.root, "var/run-agent"), "")
 		}
 	case strings.HasPrefix(words, "systemctl stop") && last == agentService:
 		_ = os.Remove(filepath.Join(p.root, "var/run-agent"))
-	case strings.HasPrefix(words, "systemctl stop") && last == machineService(usualName):
-		p.turnOff()
+	case strings.HasPrefix(words, "systemctl stop"):
+		if name, isMachine := machineOf(last); isMachine {
+			p.turnOffOne(name)
+		}
 	}
 	return "", nil
+}
+
+func machineOf(service string) (name string, isMachine bool) {
+	name, isMachine = strings.CutPrefix(strings.TrimSuffix(service, ".service"), "vps-machine@")
+	return name, isMachine
 }
 
 // How the power can go while the packages change.
@@ -304,51 +302,37 @@ func (p *pretend) changePackages(words string) {
 
 const qemuHere = "usr/bin/qemu-system-x86_64"
 
+// runs is about the main VPS.
+func (p *pretend) runs() bool { _, is := p.servers[usualName]; return is }
+
 // turnOn is the supervisor with a VPS that is ready at once.
-func (p *pretend) turnOn() error {
-	if p.server != nil {
+func (p *pretend) turnOn(name string) error {
+	if _, isOn := p.servers[name]; isOn {
 		return nil
 	}
-	folder := filepath.Join(p.root, socketFolder, usualName)
-	if err := os.MkdirAll(folder, 0o755); err != nil {
-		return err
-	}
-	control, err1 := net.Listen("unix", filepath.Join(folder, "control.sock"))
-	console, err2 := net.Listen("unix", filepath.Join(folder, "console.sock"))
-	if err := errors.Join(err1, err2); err != nil {
-		return err
-	}
-	p.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	vps, err := turnOnIn(filepath.Join(p.root, socketFolder, name), func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			p.did = append(p.did, r.URL.Path)
 		}
 		_ = json.NewEncoder(w).Encode(p.status)
-	})}
-	go p.server.Serve(control)
-	p.tty = console
-	go func() {
-		for {
-			conn, err := console.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer conn.Close()
-				if line, _ := bufio.NewReader(conn).ReadString('\n'); line == "all\n" {
-					_, _ = io.WriteString(conn, p.console)
-				}
-			}()
-		}
-	}()
-	return nil
+	}, &p.console)
+	if err == nil {
+		p.servers[name] = vps
+	}
+	return err
 }
 
 func (p *pretend) turnOff() {
-	if p.server != nil {
-		_ = p.server.Shutdown(context.Background())
-		_ = p.tty.Close() // here and not later, because it deletes the file, and that could be the next one by then
-		p.server = nil
-		_ = os.RemoveAll(filepath.Join(p.root, socketFolder, usualName)) // systemd leaves the folder above
+	for name := range p.servers {
+		p.turnOffOne(name)
+	}
+}
+
+func (p *pretend) turnOffOne(name string) {
+	if vps, isOn := p.servers[name]; isOn {
+		vps.turnOff()
+		delete(p.servers, name)
+		_ = os.RemoveAll(filepath.Join(p.root, socketFolder, name)) // systemd leaves the folder above
 	}
 }
 
@@ -364,7 +348,7 @@ func (p *pretend) tree() string {
 			return err
 		}
 		fmt.Fprintf(&all, "%s %s", strings.TrimPrefix(path, p.root), info.Mode())
-		if info.Mode().IsRegular() {
+		if info.Mode().IsRegular() && info.Size() < 1<<20 { // a disk has gigabytes of nothing
 			raw, _ := os.ReadFile(path)
 			fmt.Fprintf(&all, " %q", raw)
 		}
@@ -392,7 +376,7 @@ const answers = "1\nserver\nlong password\nlong password\n2\n\n"
 // isKnown is the VPS after its first connection. The key is there since the last steps of the installation.
 func (p *pretend) isKnown() {
 	p.Helper()
-	store, _ := p.keys(vps{})
+	store, _ := p.keys(mainVPS)
 	key, err := store.Find(nil)
 	if err != nil {
 		p.Fatal(err)
@@ -468,7 +452,7 @@ func TestLinuxInstallAndRemove(t *testing.T) {
 	if to, err := os.Readlink(p.command); err != nil || to != p.program("vps-setup") || p.typed() != "vps" || !strings.Contains(shown(), "until you run: vps start") {
 		t.Errorf("the command vps: %s, %v", to, err)
 	}
-	if !hasSpare(p.host) {
+	if !hasSpare(p.host, mainVPS) {
 		t.Error("the first screen would advise to save a spare key")
 	}
 	if p.startsAtBoot() {
@@ -477,7 +461,7 @@ func TestLinuxInstallAndRemove(t *testing.T) {
 	for _, on := range []bool{true, false} {
 		p.did = nil
 		_ = p.do(exitDone, "autostart", map[bool]string{true: "on", false: "off"}[on]) // the key is enough
-		if p.startsAtBoot() != on || p.server == nil || len(p.did) != 1 {
+		if p.startsAtBoot() != on || !p.runs() || len(p.did) != 1 {
 			t.Errorf("autostart %v, it did %q", on, p.did)
 		}
 	}
@@ -556,7 +540,7 @@ func testCutOff(t *testing.T, how string, isResumed bool) {
 			if again, err := (hostkey.Store{Folder: p.data, Agent: p.data}).Find(nil); err != nil || again != key {
 				t.Errorf("%d: another key, %v", at, err)
 			}
-			if p.isUnfinished() {
+			if p.unfinished() != "" {
 				t.Errorf("%d: it is still not done", at)
 			}
 			if p.isHalf {
@@ -632,8 +616,8 @@ func TestLinuxUpdateFromTheFirstVersion(t *testing.T) {
 		if err := p.do(exitDone, command); err != nil {
 			t.Fatal(err)
 		}
-		if p.startsAtBoot() || p.server == nil || !p.hasCommand() || !strings.Contains(shown(), "vps autostart on") {
-			t.Errorf("%s: at boot %v, runs %v, command %v\n%s", command, p.startsAtBoot(), p.server != nil, p.hasCommand(), shown())
+		if p.startsAtBoot() || !p.runs() || !p.hasCommand() || !strings.Contains(shown(), "vps autostart on") {
+			t.Errorf("%s: at boot %v, runs %v, command %v\n%s", command, p.startsAtBoot(), p.runs(), p.hasCommand(), shown())
 		}
 		_ = p.do(exitDone, "autostart", "on")
 		if _ = p.do(exitDone, command); !p.startsAtBoot() {
@@ -643,7 +627,7 @@ func TestLinuxUpdateFromTheFirstVersion(t *testing.T) {
 		_ = p.do(exitDone, "autostart", "off")
 		p.turnOff()
 		p.status.State = vm.Stopped
-		if _ = p.do(exitDone, command); p.server != nil {
+		if _ = p.do(exitDone, command); p.runs() {
 			t.Errorf("%s has turned the VPS on", command)
 		}
 	}
@@ -716,7 +700,7 @@ func TestLinuxTraces(t *testing.T) {
 		"group":   func(p *pretend) { p.change("etc/group", func(s string) string { return s + "vps-agent:x:9:\n" }) },
 		"firewall": func(p *pretend) {
 			write(t, p.computerFile(), `{"packages":[],"firewall":["ufw 51820/udp"]}`)
-			_, _ = p.run(t.Context(), "ufw", "allow")
+			_, _ = p.run(t.Context(), "ufw", "allow", "51820/udp")
 		},
 		"VPS that runs":    func(p *pretend) { p.awake = []string{"vps-machine@web.service"} },
 		"agent that runs":  func(p *pretend) { p.awake = []string{agentService, "vps-awake.service"} },
@@ -807,7 +791,7 @@ func TestLinuxDelete(t *testing.T) {
 	if len(hostKeyIn(p.data)) > 0 || p.has("home/me/vps-key.conf") || p.has("home/me/vps-key.conf.addresses") || !exists(other) || exists(p.folder(usualName)) || exists(p.settingsOf(usualName)) || p.has("var/run-agent") || p.read("etc/ufw") != "" {
 		t.Error(p.tree())
 	}
-	if p.isUnfinished() || !p.has(qemuHere) {
+	if p.unfinished() != "" || !p.has(qemuHere) {
 		t.Error("the programs were to stay")
 	}
 	wantError(t, p.do(exitFailed, "delete"), "no VPS on this computer")
@@ -836,7 +820,8 @@ func TestLinuxChecks(t *testing.T) {
 		p, _ := newPretend(t)
 		tc.how(p)
 		if name == "no room" {
-			if f, _ := p.look(t.Context(), tunnel.Port, func(_ string, part func() (string, error)) error { _, err := part(); return err }); f.memoryGB >= leastMemory && f.freeGB >= leastDisk {
+			f, _ := p.look(t.Context(), plan{Server: setup.Server{Port: tunnel.Port}, vps: usualName}, func(_ string, part func() (string, error)) error { _, err := part(); return err })
+			if f.memoryGB >= leastMemory && f.freeGB >= leastDisk {
 				continue
 			}
 		}
@@ -861,7 +846,7 @@ func TestLinuxInstallFails(t *testing.T) {
 	p, _ := newPretend(t, exchange{"", answers})
 	p.console = "@@vps step Downloading\n@@vps log no network\n@@vps failed\n"
 	wantError(t, p.do(exitFailed, "add"), "no network")
-	if !p.isUnfinished() || !p.has("var/lib/vps-host/vps/seed.iso") {
+	if p.unfinished() == "" || !p.has("var/lib/vps-host/vps/seed.iso") {
 		t.Error("it cannot go on")
 	}
 	wantError(t, p.do(exitFailed, "update"), "did not get to its end")
@@ -874,7 +859,7 @@ func TestLinuxInstallFails(t *testing.T) {
 	// QEMU does not start, so the console stays silent.
 	p, _ = newPretend(t, exchange{"", answers})
 	p.status = vm.Status{State: vm.Starting, Error: "no KVM"}
-	if err := p.turnOn(); err != nil {
+	if err := p.turnOn(usualName); err != nil {
 		t.Fatal(err)
 	}
 	listener := filepath.Join(p.root, socketFolder, usualName, "console.sock")
@@ -1017,11 +1002,11 @@ func TestLinuxKeyCopy(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(home, "vps-key.conf")); err != nil {
 		t.Fatal(err)
 	}
-	path, err := giveKey(me, []byte("key"))
+	path, err := giveKey(me, []byte("key"), "vps-key.conf")
 	if err != nil || filepath.Base(path) != "vps-key-2.conf" {
 		t.Fatal(path, err)
 	}
-	if again, err := giveKey(me, []byte("key")); err != nil || again != path {
+	if again, err := giveKey(me, []byte("key"), "vps-key.conf"); err != nil || again != path {
 		t.Error("a second try makes a second file", again, err)
 	}
 	if raw, _ := os.ReadFile(outside); string(raw) != "x" {
@@ -1088,67 +1073,90 @@ func TestParsePeople(t *testing.T) {
 	}
 }
 
-// Two windows can run the same command. The first one waits at its last question while the second one makes the VPS.
-func TestLinuxTwoWindows(t *testing.T) {
-	p, _ := newPretend(t, exchange{"", answers})
-	slow := p.host
+// waits runs a command in another window until its last question. enter answers that one.
+func (p *pretend) waits(typed string, args ...string) (enter func() error) {
+	p.Helper()
 	reader, keyboard, err := os.Pipe()
 	if err != nil {
-		t.Fatal(err)
+		p.Fatal(err)
 	}
-	file := filepath.Join(t.TempDir(), "slow")
+	file := filepath.Join(p.TempDir(), "slow")
 	out, err := os.Create(file)
 	if err != nil {
-		t.Fatal(err)
+		p.Fatal(err)
 	}
+	slow := p.host
+	standard.Lock()
 	in, stdout, stderr := os.Stdin, os.Stdout, os.Stderr
 	os.Stdin, os.Stdout, os.Stderr = reader, out, out
 	slow.screen = terminal.Open(product)
 	os.Stdin, os.Stdout, os.Stderr = in, stdout, stderr
+	standard.Unlock()
 	ended := make(chan error, 1)
 	go func() {
-		_, err := appOn(slow, slow.screen).run(t.Context(), []string{"add"})
+		_, err := appOn(slow, slow.screen).run(p.Context(), args)
 		ended <- err
 	}()
-	fmt.Fprint(keyboard, strings.TrimSuffix(answers, "\n"))
+	fmt.Fprint(keyboard, strings.TrimSuffix(typed, "\n"))
 	for end := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
 		if raw, _ := os.ReadFile(file); strings.Contains(string(raw), "Press Enter to install") {
 			break
 		}
 		if time.Now().After(end) {
-			t.Fatal("no last question")
+			p.Fatal("no last question")
 		}
 	}
-	if err := p.do(exitDone, "add"); err != nil {
-		t.Fatal(err)
-	}
-	used := filepath.Join(p.folder(usualName), "used")
-	write(t, used, "x")
-	fmt.Fprint(keyboard, "\n")
-	wantError(t, <-ended, "has a VPS already")
-	if !exists(used) || p.isUnfinished() {
-		t.Error("the finished VPS was changed")
+	return func() error {
+		fmt.Fprint(keyboard, "\n")
+		return <-ended
 	}
 }
 
-// While one window installs, no other one goes on with the installation or deletes it. After its end, both are possible.
+// Two windows can run the same command. The first one waits at its last question while the second one makes the VPS.
+func TestLinuxTwoWindows(t *testing.T) {
+	p, _ := newPretend(t, exchange{"", answers + answersForWeb})
+	for _, tc := range []struct{ name, typed, want string }{{usualName, answers, "has a VPS already"}, {"web", answersForWeb, "a VPS called web already"}} {
+		enter := p.waits(tc.typed, "add", tc.name)
+		if err := p.do(exitDone, "add", tc.name); err != nil {
+			t.Fatal(err)
+		}
+		used := filepath.Join(p.folder(tc.name), "used")
+		write(t, used, "x")
+		wantError(t, enter(), tc.want)
+		if !exists(used) || p.unfinished() != "" {
+			t.Errorf("the finished VPS %s was changed", tc.name)
+		}
+	}
+}
+
+// While one window installs, no other one goes on with the installation, makes another VPS or deletes one. After its end, all
+// of that is possible.
 func TestLinuxInstallsAlready(t *testing.T) {
 	p, _ := newPretend(t)
-	held, err := p.begin(plan{})
+	unlock, err := p.hold()
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = p.begin(plan{})
-	wantError(t, err, "Another window")
-	wantError(t, p.do(exitFailed, "resume"), "Another window")
-	wantError(t, p.do(exitFailed, "uninstall", "--yes"), "Another window")
-	if !p.isUnfinished() {
+	if info, err := os.Stat(p.lock); err != nil || info.Mode().Perm() != 0o600 { // others could lock what they can open
+		t.Error(info, err)
+	}
+	if err := p.begin(plan{vps: usualName}); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range []string{"add", "add web", "resume", "delete vps", "uninstall --yes"} {
+		wantError(t, p.do(exitFailed, strings.Fields(args)...), "Another window")
+	}
+	if p.unfinished() == "" {
 		t.Error("the installation is gone")
 	}
-	held.Close()
+	unlock()
+	if exists(p.lock) {
+		t.Error("the lock is still there")
+	}
+	write(t, p.lock, "") // of a program that was killed
 	p.do(exitGone, "uninstall", "--yes")
-	if p.isUnfinished() {
-		t.Error("the installation is still there")
+	if p.unfinished() != "" || exists(p.lock) {
+		t.Error("the installation or its lock is still there")
 	}
 }
 
@@ -1161,7 +1169,7 @@ func TestLinuxKeepsADisk(t *testing.T) {
 	}
 	write(t, disk, "x")
 	wantError(t, p.do(exitFailed, "add"), "Move away what you still need")
-	if !exists(disk) || p.isUnfinished() {
+	if !exists(disk) || p.unfinished() != "" {
 		t.Error("something was changed")
 	}
 }

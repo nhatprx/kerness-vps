@@ -1,4 +1,4 @@
-import { act, download, expect, keyOf, open, PASSWORD, shot, statusOf, test } from './fixtures.ts'
+import { act, download, expect, keyOf, leaveFirstRun, open, PASSWORD, shot, statusOf, test } from './fixtures.ts'
 
 test('a wrong password is refused and the right one opens the dashboard', async ({ page }) => {
   await page.goto('/')
@@ -15,7 +15,7 @@ test('a wrong password is refused and the right one opens the dashboard', async 
 
   await password.fill(PASSWORD)
   await button.click()
-  await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
+  await leaveFirstRun(page)
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Overview' })).toBeVisible()
 })

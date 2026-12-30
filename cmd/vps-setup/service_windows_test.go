@@ -94,12 +94,13 @@ func (u updateWorld) installer() (installer, error) {
 	} else {
 		in = installer{dir: u.file(`ProgramData\VPS Control`), powerShell: self, pc: pc{
 			self: self, temp: u.file("temp"), root: func(letter string) string { return u.file("drive " + letter) }, isPresent: func(string) bool { return false }, programFiles: u.file("Program Files"), machine: hive{registry.CURRENT_USER, u.Registry + `\machine\`},
-			isElevated: func() bool { return true },
-			privateDir: func(path, _ string) error { return os.MkdirAll(path, 0o700) },
-			ownDir:     func(path string) error { return errors.New("an update needs nothing in the folder of setup") },
-			letGo:      func() {},
-			isOurs:     statIsOurs,
-			service:    func(string) (string, error) { raw, err := os.ReadFile(u.file("state")); return string(raw), err },
+			isElevated:  func() bool { return true },
+			privateDir:  func(path, _ string) error { return os.MkdirAll(path, 0o700) },
+			ownDir:      func(path string) error { return errors.New("an update needs nothing in the folder of setup") },
+			letGo:       func() {},
+			openConnect: openConnect,
+			isOurs:      statIsOurs,
+			service:     func(string) (string, error) { raw, err := os.ReadFile(u.file("state")); return string(raw), err },
 			restartAgent: func(context.Context) error {
 				if versionOf(filepath.Join(in.agentDir(), "vps-agent.exe")) == "" {
 					return errors.New("the agent does not start")

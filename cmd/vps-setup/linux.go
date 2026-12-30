@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"embed"
 	"errors"
@@ -25,12 +26,13 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"vps-control/internal/agent"
 	vm "vps-control/internal/machine"
 	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
 )
 
-//go:embed units
+//go:embed units/*.service units/*.path
 var units embed.FS
 
 // linux is a computer with systemd, KVM and QEMU.
@@ -74,19 +76,8 @@ func placesIn(root string) places {
 		updates:  filepath.Join(root, "/var/lib/vps-host-update"),
 		trigger:  filepath.Join(root, "/var/lib/vps-host-agent/update"),
 		command:  filepath.Join(root, "/usr/local/bin", commandName),
+		lock:     filepath.Join(root, "/run/vps-setup.lock"), // it is empty again after each start of the computer
 	}
-}
-
-func runProgram(ctx context.Context, program string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, program, args...)
-	cmd.Env = cleanEnvironment()
-	var said, problems bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &said, &problems
-	err := cmd.Run()
-	if err != nil {
-		err = fmt.Errorf("%s: %w %s", filepath.Base(program), err, lastLines(problems.String(), 5))
-	}
-	return said.String(), err
 }
 
 func (l linux) path(path string) string { return filepath.Join(l.root, path) }
@@ -274,6 +265,8 @@ func (l linux) missing() string {
 	}
 	return "QEMU, which runs virtual machines"
 }
+
+func (l linux) limits(context.Context) []terminal.Row { return nil }
 
 func (l linux) simulate(ctx context.Context, p packager, args []string, packages []string) (string, error) {
 	said, err := l.run(ctx, p.program, slices.Concat(args, packages)...)
@@ -559,7 +552,7 @@ func (l linux) prepare(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	h := host{system: l}
+	h := host{system: l, places: placesIn(l.root)}
 	for i, file := range l.serviceFiles() {
 		raw, err := units.ReadFile("units/" + l.unitNames()[i])
 		if err != nil {
@@ -569,27 +562,12 @@ func (l linux) prepare(ctx context.Context) error {
 			return err
 		}
 	}
-	trigger := placesIn(l.root).trigger
-	for _, path := range []string{trigger, nowFile(trigger)} {
-		if exists(path) {
-			continue
-		}
-		if err := h.place(path, nil, 0o644, agentAccount); err != nil {
+	if !exists(h.trigger) {
+		if err := h.place(h.trigger, nil, 0o644, agentAccount); err != nil {
 			return err
 		}
 	}
-	uid, gid, err := l.ids(agentAccount)
-	if err != nil {
-		return err
-	}
-	// The agent can put links and anything else in there, so this program writes nothing into it, and only internal/hostkey
-	// does, which knows that. Above it, the agent has no rights. What is in it stays: the VPS may be off now, and then
-	// nothing else here knows the password for it.
-	orders := filepath.Join(filepath.Dir(trigger), ordersFolder)
-	if err := os.Mkdir(orders, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	if err := os.Chown(orders, uid, gid); err != nil {
+	if err := h.makeAgentState(usualName); err != nil {
 		return err
 	}
 	return l.systemctl(ctx, "daemon-reload")
@@ -740,7 +718,7 @@ func (l linux) stop(ctx context.Context, service string) error {
 
 func (l linux) agentTrace(h host) trace {
 	services := []string{"vps-host-update.path", "vps-host-update.service", "vps-host-recover.service", agentService}
-	files := []string{filepath.Join(h.settings, agentKey), h.settingsOf("agent"), h.updates, filepath.Dir(h.trigger)}
+	files := []string{h.agentFile(usualName), h.settingsOf("agent"), filepath.Join(h.settings, agent.OthersFolder), h.updates, filepath.Dir(h.trigger)}
 	return trace{
 		name:  "VPS Agent",
 		found: func(ctx context.Context) ([]finding, error) { return l.foundServices(ctx, files, services) },
@@ -839,6 +817,13 @@ func (l linux) accountsTrace() trace {
 
 const ruleComment = "VPS Control"
 
+// partsOf is the other way round of ruleOf.
+func partsOf(rule string) (program, port, name string) {
+	program, rest, _ := strings.Cut(rule, " ")
+	port, name, _ = strings.Cut(rest, " ")
+	return program, port, cmp.Or(name, usualName)
+}
+
 // openPort changes a firewall only when it is on. The rules of the owner stay as they are.
 func (l linux) openPort(ctx context.Context, port uint16, note func(string) error) error {
 	rule := fmt.Sprintf("%d/udp", port)
@@ -872,14 +857,23 @@ func (l linux) openPort(ctx context.Context, port uint16, note func(string) erro
 	return nil
 }
 
+func (l linux) allowAgain(context.Context) {} // the rules are about ports
+
 func (l linux) firewallTrace(h host) trace {
-	open := func(ctx context.Context) (rules []string, err error) {
+	// closed are those that are written down, and are not in the firewall any more.
+	open := func(ctx context.Context) (rules, closed []string, err error) {
 		before, _, err := h.computerBefore()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, rule := range before.Firewall {
-			program, port, _ := strings.Cut(rule, " ")
+			program, port, name := partsOf(rule)
+			if h.only != "" && name != h.only {
+				continue
+			}
+			if slices.ContainsFunc(h.keepsPorts, func(keeps uint16) bool { return port == fmt.Sprintf("%d/udp", keeps) }) {
+				continue
+			}
 			switch program {
 			case "ufw":
 				said, e := l.run(ctx, "ufw", "show", "added")
@@ -887,43 +881,58 @@ func (l linux) firewallTrace(h host) trace {
 					err = errors.Join(err, e)
 				} else if strings.Contains(said, " "+port+" comment '"+ruleComment+"'") || l.isWhole && strings.Contains(said, " "+port) { // install.sh takes the comment away
 					rules = append(rules, rule)
+				} else {
+					closed = append(closed, rule)
 				}
 			case "firewalld":
 				if !exists(l.path("/usr/bin/firewall-cmd")) {
+					closed = append(closed, rule)
 					continue
 				}
 				if _, e := l.run(ctx, "firewall-cmd", "--state"); e != nil {
 					err = errors.Join(err, fmt.Errorf("The firewall does not run, so nobody can say whether UDP port %s is open in it: %w", port, e))
 				} else if _, e := l.run(ctx, "firewall-cmd", "--permanent", "--query-port="+port); e == nil {
 					rules = append(rules, rule)
+				} else {
+					closed = append(closed, rule)
 				}
 			}
 		}
-		return rules, err
+		return rules, closed, err
 	}
 	return trace{
 		name: "Firewall",
 		found: func(ctx context.Context) (list []finding, err error) {
-			rules, err := open(ctx)
+			rules, _, err := open(ctx)
 			for _, rule := range rules {
-				list = append(list, finding{text: "the rule " + rule})
+				program, port, _ := partsOf(rule)
+				list = append(list, finding{text: "the rule " + program + " " + port})
 			}
 			return list, err
 		},
 		remove: func(ctx context.Context, _ *terminal.Step) error {
-			rules, err := open(ctx)
+			rules, closed, err := open(ctx)
 			for _, rule := range rules {
-				program, port, _ := strings.Cut(rule, " ")
-				if program == "ufw" {
-					_, e := l.run(ctx, "ufw", "delete", "allow", port)
-					err = errors.Join(err, e)
-					continue
+				var err1, err2 error
+				if program, port, _ := partsOf(rule); program == "ufw" {
+					_, err1 = l.run(ctx, "ufw", "delete", "allow", port)
+				} else {
+					_, err1 = l.run(ctx, "firewall-cmd", "--permanent", "--remove-port="+port)
+					_, err2 = l.run(ctx, "firewall-cmd", "--remove-port="+port)
 				}
-				_, err1 := l.run(ctx, "firewall-cmd", "--permanent", "--remove-port="+port)
-				_, err2 := l.run(ctx, "firewall-cmd", "--remove-port="+port)
-				err = errors.Join(err, err1, err2)
+				if e := errors.Join(err1, err2); e != nil {
+					err = errors.Join(err, e)
+				} else {
+					closed = append(closed, rule)
+				}
 			}
-			return err
+			if len(closed) == 0 {
+				return err
+			}
+			// From now on, such a rule is one that the owner has made for something else.
+			return errors.Join(err, h.note(func(c *computer) {
+				c.Firewall = slices.DeleteFunc(c.Firewall, func(rule string) bool { return slices.Contains(closed, rule) })
+			}))
 		},
 	}
 }
@@ -963,23 +972,19 @@ func (l linux) people(ctx context.Context) ([]person, error) {
 	} else if owner != nil && !slices.Contains(list, *owner) {
 		list = append(list, *owner)
 	}
-	return slices.DeleteFunc(list, func(p person) bool {
-		var stat syscall.Stat_t
-		return syscall.Stat(l.path(p.home), &stat) == nil && int(stat.Uid) != p.uid
-	}), nil
+	return withOwnHome(l.root, list), nil
 }
 
-// owner believes only the number, which sudo sets. A name could belong to somebody else by now.
 func (l linux) owner(ctx context.Context) (*person, error) {
-	id, err := strconv.ParseUint(os.Getenv("SUDO_UID"), 10, 32)
-	if os.Geteuid() != 0 || err != nil || id == 0 {
+	id := sudoUser()
+	if id == "" {
 		return nil, nil
 	}
-	said, err := l.run(ctx, "getent", "passwd", strconv.FormatUint(id, 10))
+	said, err := l.run(ctx, "getent", "passwd", id)
 	if list := parsePeople(said); len(list) == 1 {
 		return &list[0], nil
 	}
-	return nil, errors.Join(fmt.Errorf("The user %d, who started sudo, is not known here", id), err)
+	return nil, errors.Join(fmt.Errorf("The user %s, who started sudo, is not known here", id), err)
 }
 
 func (l linux) as(ctx context.Context, p person, program string, args ...string) (cmd *exec.Cmd, hasDesktop bool) {

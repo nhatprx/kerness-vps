@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -119,10 +120,24 @@ func (a *app) done(title string, rows ...terminal.Row) (int, error) {
 	return failed(err)
 }
 
-// addressOf is empty for a VPS whose dashboard this computer does not open.
-func (a *app) addressOf(v vps) []terminal.Row {
-	if !v.opensHere() {
+// opens says whether the dashboard at localhost is that of this VPS. VPS Connect uses one key at a time, and open changes it.
+func (a *app) opens(ctx context.Context, v vps) bool {
+	if v.hasTwin || v.hasNoScreen {
+		return false
+	}
+	file, isInUse, err := a.machine.keyOf(ctx, v.own())
+	if err != nil || file == "" { // nobody knows, as with a VPS from before 1.2.0. Then it is the first one
+		return v.IsMain
+	}
+	return isInUse
+}
+
+func (a *app) addressOf(ctx context.Context, v vps) []terminal.Row {
+	if v.hasNoScreen {
 		return nil
+	}
+	if !a.opens(ctx, v) {
+		return []terminal.Row{{Name: "Dashboard", Text: "To see it on this computer, type: " + a.machine.typed() + " open " + v.own()}}
 	}
 	return []terminal.Row{{Name: "Dashboard", Text: a.dashboard}}
 }
@@ -135,7 +150,7 @@ func (a *app) start(ctx context.Context, o options) (int, error) {
 	case err != nil:
 		return failed(err)
 	case v.isOn():
-		return a.done(v.Name+" runs already", a.addressOf(v)...)
+		return a.done(v.Name+" runs already", a.addressOf(ctx, v)...)
 	}
 	store, key, err := a.findKey(ctx, v, "Password of "+v.Name)
 	isOld := errors.Is(err, hostkey.ErrNotYet) // version 1.0.0 is in it, and nobody here can know its password
@@ -151,7 +166,7 @@ func (a *app) start(ctx context.Context, o options) (int, error) {
 	if isOld {
 		names = names[1:]
 	}
-	if v.opensHere() {
+	if a.opens(ctx, v) {
 		names = append(names, stepDashboard)
 	}
 	if isOld {
@@ -178,16 +193,19 @@ func (a *app) start(ctx context.Context, o options) (int, error) {
 		_ = giveHostKey(ctx, store) // the next command tries again
 	}
 	steps.End()
-	rows := append(a.addressOf(v), terminal.Row{Name: "Open it", Text: a.machine.typed() + " open"})
+	rows := a.addressOf(ctx, v)
+	if a.opens(ctx, v) {
+		rows = append(rows, terminal.Row{Name: "Open it", Text: a.machine.typed() + " open"})
+	}
 	if isOld {
 		rows = append(rows, terminal.Row{Name: "Password", Text: "Nobody was asked for it, because this VPS is still of version 1.0.0. Press Update in its dashboard to change that."})
 	}
-	return a.itRuns(v, answers, v.Name+" runs", rows)
+	return a.itRuns(ctx, v, answers, v.Name+" runs", rows)
 }
 
 // itRuns also says when the dashboard does not answer yet.
-func (a *app) itRuns(v vps, answers bool, title string, rows []terminal.Row) (int, error) {
-	if v.opensHere() && !answers {
+func (a *app) itRuns(ctx context.Context, v vps, answers bool, title string, rows []terminal.Row) (int, error) {
+	if !answers && a.opens(ctx, v) {
 		title = v.Name + " is on, but its dashboard does not answer here yet"
 		rows = append(rows, terminal.Row{Name: "What now", Text: "Give it another minute. If it stays like that, look whether VPS Connect runs on this computer: " + a.machine.typed() + " status"})
 	}
@@ -209,7 +227,7 @@ func (a *app) keyStep(steps *terminal.Steps, store hostkey.Store) {
 // turnOn also waits for the dashboard, when this computer opens it.
 func (a *app) turnOn(ctx context.Context, v vps, steps *terminal.Steps) (answers bool, err error) {
 	err = steps.Run(a.part(stepMachine), func(step *terminal.Step) error { step.Result("on"); return a.machine.start(ctx, v) })
-	if err != nil || !v.opensHere() {
+	if err != nil || !a.opens(ctx, v) {
 		return false, err
 	}
 	err = steps.Run(stepDashboard, func(step *terminal.Step) error {
@@ -289,7 +307,7 @@ func (a *app) restart(ctx context.Context, o options) (int, error) {
 		return failed(err)
 	}
 	names := []string{stepKey, a.part(stepUbuntu), a.part(stepMachine)}
-	if v.opensHere() {
+	if a.opens(ctx, v) {
 		names = append(names, stepDashboard)
 	}
 	steps := a.screen.Work(terminal.Page{Title: "Restarting " + v.Name}, names...)
@@ -303,7 +321,7 @@ func (a *app) restart(ctx context.Context, o options) (int, error) {
 		return failed(err)
 	}
 	steps.End()
-	return a.itRuns(v, answers, v.Name+" runs again", a.addressOf(v))
+	return a.itRuns(ctx, v, answers, v.Name+" runs again", a.addressOf(ctx, v))
 }
 
 // errTooOldForPassword names the way that every version has.
@@ -331,7 +349,7 @@ func (a *app) resetPassword(ctx context.Context, o options) (int, error) {
 	if err := a.changePassword(ctx, v, store, config.HashPassword(password)); err != nil {
 		return failed(err)
 	}
-	rows := a.addressOf(v)
+	rows := a.addressOf(ctx, v)
 	if v.isOff() {
 		rows = []terminal.Row{{Name: "Turn it on", Text: a.machine.typed() + " start"}}
 	}
@@ -476,8 +494,13 @@ func (a *app) autostart(ctx context.Context, o options) (int, error) {
 		}
 		return a.done(withComputer, rows...)
 	}
-	if _, _, err := a.findKey(ctx, list[0], withComputer); err != nil { // there is one key for this computer
-		return failed(err)
+	for _, v := range list { // before the first change, and each has a key of its own
+		if _, _, err := a.findKey(ctx, v, withComputer); err != nil {
+			if len(list) > 1 {
+				err = fmt.Errorf("%s: %w", v.Name, err)
+			}
+			return failed(err)
+		}
 	}
 	isOn := o.turn == "on"
 	err = a.screen.Busy(terminal.Page{Title: withComputer}, "Changing it", func() (err error) {

@@ -55,6 +55,8 @@ export class Vps {
   /** The computer of the owner shares the network of the VPS, so that all tests can use it without saying so. */
   async start() {
     run(`ip address replace ${ADDRESS}/32 dev lo`)
+    // The work of install.sh and of the unit.
+    run('getent group vps-control-door >/dev/null || groupadd --system vps-control-door; install -d -m 2710 -g vps-control-door /run/vps-control-door')
     const trusted = await this.startCloudflare()
     const data = join(this.dir, 'data')
     const { status, stderr } = spawnSync(join(BIN, 'vps-control'), ['-data', data, 'setup'], { input: `${PASSWORD}\n${PASSWORD}\n${ADDRESS}\n`, encoding: 'utf8' })
@@ -67,7 +69,7 @@ export class Vps {
   /** The addresses of Cloudflare lead to our own one here, and its certificate is the only one that the VPS trusts. */
   private async startCloudflare() {
     run('ip address replace 1.1.1.1/32 dev lo')
-    const names = '127.0.0.1 api.cloudflare.com dash.cloudflare.com\n'
+    const names = '127.0.0.1 api.cloudflare.com dash.cloudflare.com vps.example.com dev.example.com\n'
     if (!readFileSync('/etc/hosts', 'utf8').includes(names)) appendFileSync('/etc/hosts', names)
     const certificate = join(this.dir, 'cloudflare.pem')
     const program = this.program(join(BIN, 'cloudflare'), [certificate])

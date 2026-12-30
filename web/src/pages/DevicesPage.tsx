@@ -103,7 +103,7 @@ function EditAddress({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="VPS address" submitLabel="Save" isPending={isPending} onSubmit={save} onClose={onClose}>
       <LabelledField label="Addresses" hint="IPs or domain names, with commas between them. Devices try them from left to right, and get a new list by themselves the next time they connect. The address in your home network is added for you."
-        placeholder="203.0.113.5, vps.example.com" required autoComplete="off" autoCapitalize="none" spellCheck={false} value={endpoint} onChange={e => setEndpoint(e.target.value)} />
+        placeholder="203.0.113.5, home.example.com" required autoComplete="off" autoCapitalize="none" spellCheck={false} value={endpoint} onChange={e => setEndpoint(e.target.value)} />
     </Modal>
   )
 }
@@ -128,7 +128,7 @@ function FollowAddress({ onClose }: { onClose: () => void }) {
       <p className="text-mini text-text-secondary">Your internet provider can change the IP of your home. The VPS then writes the new IP to a domain name on Cloudflare, so devices away from home can still find the VPS.</p>
       {state?.name && <p role="status" className="text-mini text-text-secondary">{state.error ?? (state.ip ? `Now points to ${state.ip}` : 'Checking…')}</p>}
       <CloudflareNotice cloudflare={cloudflare} />
-      {isPossible && <DomainField label="Domain name" hint="A name that is not used for anything else. Leave empty to turn this off." placeholder="vps.example.com" zones={cloudflare.zones} value={name} onChange={setName} />}
+      {isPossible && <DomainField label="Domain name" hint="A name that is not used for anything else. Leave empty to turn this off." placeholder="home.example.com" zones={cloudflare.zones} value={name} onChange={setName} />}
     </Modal>
   )
 }

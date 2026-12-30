@@ -16,13 +16,14 @@ var system hypervisor = vfkit{}
 // Sockets is the folder with the sockets of a VPS. It is gone after a restart, so the supervisor makes it.
 func Sockets(name string) string { return "/var/run/vps-control/" + name }
 
-// awake keeps the Mac from sleeping for as long as this process runs. It only works on power, and a closed MacBook still
-// sleeps.
-func awake(pid int) {
+// attend keeps the Mac from sleeping for as long as this virtual machine runs, and ends it together with this program. It
+// only stays awake on power, and a closed MacBook still sleeps.
+func attend(pid int) (hasEnded func()) {
 	keep := exec.Command("/usr/bin/caffeinate", "-s", "-w", strconv.Itoa(pid))
 	if keep.Start() == nil {
 		go keep.Wait()
 	}
+	return guard(pid)
 }
 
 // processes are the commands of the hypervisor that the user of this program runs, with their arguments. That user is root,

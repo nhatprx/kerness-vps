@@ -85,7 +85,9 @@ func (h host) commandTrace() trace {
 
 // decidedFile says that the owner decides it. Without it, the VPS is as version 1.0.0 has made it, and starts with the computer
 // although nobody has asked for that. Its name does not end with .json, or it would be the settings of a VPS.
-func (p places) decidedFile() string { return filepath.Join(p.settings, "autostart-decided") }
+func (p places) decidedFile() string { return filepath.Join(p.settings, decidedName) }
+
+const decidedName = "autostart-decided"
 
 func (g guest) autostart(context.Context, vps) (bool, error)  { return false, errNone }
 func (g guest) setAutostart(context.Context, vps, bool) error { return errNone }
@@ -118,11 +120,16 @@ func (h host) settleAutostart(ctx context.Context) (hasChanged bool, err error) 
 
 // lastSteps are those that must not make an installation fail, or an update.
 func (h host) lastSteps(ctx context.Context, warn func(string)) {
-	if store, err := h.keys(vps{}); err == nil {
-		_ = store.TellSpare()
+	for _, name := range h.withAgent() {
+		if store, err := h.keys(h.former(name)); err == nil {
+			_ = store.TellSpare()
+		}
 	}
 	if err := h.addCommand(ctx); err != nil {
 		warn(noCommand + err.Error())
+	}
+	if !h.hasAgent(usualName) { // the main one is gone, and the others were made with a key and stay off
+		return
 	}
 	if err := offerKey(ctx, h); err != nil {
 		warn(noHostKey + err.Error())

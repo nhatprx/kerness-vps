@@ -234,7 +234,7 @@ func (s *sticks) save(ctx context.Context, k *spareKey, parts []stickPart, i int
 			return problem, nil
 		}
 	}
-	file := filepath.Join(folder, hostkey.SpareName)
+	file := filepath.Join(folder, k.fileName)
 	if problem, err = k.save(file); problem != nil || err != nil {
 		return problem, err
 	}
@@ -285,7 +285,7 @@ func (s *sticks) wrongPlace(ctx context.Context, folder string) string {
 func (w whole) saveCopy(ctx context.Context, store hostkey.Store) (string, error) {
 	usb := &sticks{pc: w.pc, isSmall: w.isSmall}
 	defer usb.letGo()
-	k := &spareKey{window: windowOf(w.screen), example: exampleFolder, store: &store}
+	k := &spareKey{window: windowOf(w.screen), example: exampleFolder, fileName: store.SpareFile(), store: &store}
 	err := w.screen.Full(cmp.Or(release.Version, "development"), func() error { return usb.ask(ctx, k, false) })
 	return usb.where(k.saved), err
 }

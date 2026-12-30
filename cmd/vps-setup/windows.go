@@ -45,6 +45,8 @@ type plan struct {
 	Drive string `json:"drive"` // the letter
 }
 
+func (p plan) isMain() bool { return p.Name == usualName }
+
 type installer struct {
 	screen     *terminal.Screen
 	dir        string // private to administrators
@@ -74,6 +76,15 @@ func (in installer) now() (n wire.Now, hasVPS bool) {
 	return wire.ReadNow(filepath.Join(in.agentDir(), wire.NowFile)), hasEntry || exists(in.dir) || exists(in.agentDir())
 }
 
+func (in installer) others() (list []wire.Now) {
+	for _, name := range in.othersWithAgent() {
+		n := wire.ReadNow(filepath.Join(in.agentFolder(name), wire.NowFile))
+		n.Name = name // the file is still empty right after the installation
+		list = append(list, n)
+	}
+	return list
+}
+
 func (in installer) hasConnect() bool {
 	folder, err := connectDir()
 	return err == nil && exists(filepath.Join(folder, "vps-connect.exe"))
@@ -84,9 +95,7 @@ func (in installer) status() []terminal.Row {
 	if err != nil || installed == "" {
 		installed = "not known"
 	}
-	if in.isUnfinished() {
-		installed += ", but the installation did not get to its end"
-	}
+
 	service, err := in.pc.service(agentService)
 	if err != nil {
 		service = err.Error()
@@ -96,7 +105,7 @@ func (in installer) status() []terminal.Row {
 		connect = "installed"
 	}
 	return []terminal.Row{
-		{Name: "Installed", Text: "version " + installed},
+		{Name: "Installed", Text: "version " + installed + unfinishedText(in)},
 		{Name: "VPS Agent", Text: cmp.Or(service, "not installed")},
 		{Name: "VPS Connect", Text: connect},
 	}
@@ -119,7 +128,7 @@ func (in installer) connect(ctx context.Context, keyFile string) (isDone bool, e
 	}
 	var key []byte
 	if keyFile != "" {
-		if key, err = os.ReadFile(keyFile); err != nil {
+		if key, err = in.readKeyFile(keyFile); err != nil {
 			return true, err
 		}
 		if _, err := tunnel.ParseClient(string(key)); err != nil {
@@ -129,11 +138,13 @@ func (in installer) connect(ctx context.Context, keyFile string) (isDone bool, e
 	const connecting = "Connect this PC to the VPS"
 	steps := in.screen.Steps(connecting)
 	defer steps.End()
-	return true, steps.Run(connecting, func(step *terminal.Step) error { return openConnect(ctx, string(key), step) })
+	return true, steps.Run(connecting, func(step *terminal.Step) error { return in.pc.openConnect(ctx, string(key), firstKey, step) })
 }
 
 // removeCommand is what to type into PowerShell to start over.
-func (in installer) removeCommand() string { return fmt.Sprintf(`  & "%s" delete`, in.pc.self) }
+func (in installer) removeCommand(name string) string {
+	return fmt.Sprintf(`  & "%s" delete %s`, in.pc.self, name)
+}
 
 // prepare makes the folder of setup. Only what installs something calls this, and only when nothing speaks against it any
 // more: by this folder, isHere knows that an installation has begun.
@@ -147,36 +158,56 @@ func (in installer) prepareHome(p plan) error {
 	return nil
 }
 
+var errNoPort = errors.New("--port is for Linux and macOS. On Windows the VPS has an address of its own in your network")
+
 func (in installer) add(ctx context.Context, o options, atStop func(putBack func())) error {
 	if o.port != 0 {
-		return errors.New("--port is for Linux and macOS. On Windows the VPS has an address of its own in your network")
+		return errNoPort
 	}
-	return in.run(ctx, false, atStop)
+	return in.run(ctx, o.name, false, atStop)
 }
 
-func (in installer) resume(ctx context.Context, atStop func(putBack func())) error {
-	return in.run(ctx, true, atStop)
+func (in installer) resume(ctx context.Context, o options, atStop func(putBack func())) error {
+	if o.port != 0 {
+		return errNoPort
+	}
+	return in.run(ctx, cmp.Or(in.unfinished(), usualName), true, atStop)
 }
 
 var setupParts = []string{"Computer", "Drive", "Name", "Password", "Spare key", "Ready", "Install"}
 
-func (in installer) run(ctx context.Context, resume bool, atStop func(putBack func())) error {
+func (in installer) run(ctx context.Context, name string, resume bool, atStop func(putBack func())) error {
+	unlock, err := in.hold()
+	if err != nil {
+		return err
+	}
+	defer func() { unlock() }()
 	if exists(in.dir) { // nobody shall answer all questions before he hears that the folder is not ours
 		if err := in.prepare(); err != nil {
 			return err
 		}
 	}
-	spare := in.newSpareKey()
+	spare := in.newSpareKey(name)
 	atStop(func() { spare.cancel() })
 	open := func() error { return in.open("http://" + tunnel.LocalHost) }
-	return spare.end(in.screen, inSetup(in.screen, setupParts, open, func(at func(int)) (*ready, error) { return in.setUp(ctx, at, spare, resume) }))
+	// During the questions, nobody holds the computer: they can wait for hours.
+	hold := func() (err error) {
+		if unlock, err = in.hold(); err != nil {
+			unlock = func() {}
+		}
+		return err
+	}
+	return spare.end(in.screen, inSetup(in.screen, setupParts, open, func(at func(int)) (*ready, error) {
+		return in.setUp(ctx, at, spare, name, resume, func() { unlock() }, hold)
+	}))
 }
 
-func (in installer) setUp(ctx context.Context, at func(int), spare *spareKey, resume bool) (*ready, error) {
+// setUp begins with the computer held. letGo and hold are for the time of the questions.
+func (in installer) setUp(ctx context.Context, at func(int), spare *spareKey, name string, resume bool, letGo func(), hold func() error) (*ready, error) {
 	const install = 6
-	p, hasPlan := plan{Name: usualName}, false
+	p, hasPlan := plan{Name: name}, false
+	var err error
 	if resume {
-		var err error
 		if p, hasPlan, err = in.savedPlan(); err != nil {
 			return nil, err
 		}
@@ -195,7 +226,9 @@ func (in installer) setUp(ctx context.Context, at func(int), spare *spareKey, re
 		}
 	}
 	if isMade {
-		_ = os.Remove(in.planFile())
+		if other := in.unfinished(); other == "" || other == p.Name {
+			_ = os.Remove(in.planFile())
+		}
 		at(install)
 		return in.goOn(ctx, p)
 	}
@@ -213,12 +246,16 @@ func (in installer) setUp(ctx context.Context, at func(int), spare *spareKey, re
 			return nil, err
 		}
 	} else if resume && !hasPlan { // somebody has removed it, and the task was still there
-		return nil, cmp.Or(errors.Join(in.forget(ctx), in.markFinished()), errors.New("There is no installation to go on with. The command add makes a VPS"))
+		return nil, cmp.Or(errors.Join(in.forget(ctx), in.markFinished(p.Name)), errors.New("There is no installation to go on with. The command add makes a VPS"))
 	}
-	if err := facts.fits(); err != nil {
+	letGo()
+	if err := errors.Join(facts.fits(), in.fitsNext(ctx, p, facts)); err != nil {
 		return nil, err
 	}
-	drives, err = fitting(drives)
+	if !p.isMain() {
+		p.Server.Name = p.Name
+	}
+	drives, err = fitting(drives, p)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +263,7 @@ func (in installer) setUp(ctx context.Context, at func(int), spare *spareKey, re
 	isComplete := drives[chosen].Letter == p.Drive && p.Server.Name != "" && p.RootHash != "" && spare.has(p.HostKey)
 	err = askAll(func(i int) { at(i + 1) }, []question{
 		{isAnswered: len(drives) == 1 || drives[chosen].Letter == p.Drive, ask: func(canGoBack bool) (err error) {
-			i, err := askDrive(spare.window, drives, chosen, canGoBack)
+			i, err := askDrive(spare.window, p, drives, chosen, canGoBack)
 			if err == nil {
 				chosen = i
 			}
@@ -251,11 +288,19 @@ func (in installer) setUp(ctx context.Context, at func(int), spare *spareKey, re
 	if !spare.has(p.HostKey) {
 		return nil, errKeyIsGone
 	}
-	done, err := in.takeOver()
-	if err != nil {
+	if err := hold(); err != nil {
 		return nil, err
 	}
-	defer done()
+	if err := in.mayStillMake(ctx, p, facts); err != nil {
+		return nil, err
+	}
+	if p.isMain() { // another one does not touch the programs
+		done, err := in.takeOver()
+		if err != nil {
+			return nil, err
+		}
+		defer done()
+	}
 	if err := in.begin(ctx, p, facts); err != nil {
 		return nil, err
 	}
@@ -276,23 +321,28 @@ func (in installer) summary(p plan, f facts, d drive, spare string) []terminal.R
 	if spare != "" {
 		rows = append(rows, terminal.Row{Name: "Spare key", Text: spare})
 	}
-	rows = append(rows, terminal.Row{Name: "With the computer", Text: "stays off until you type " + commandName + " start"})
+	rows = append(rows, terminal.Row{Name: "With the computer", Text: "stays off until you type " + commandName + " start" + in.former(p.Name).words()})
 	if !f.HyperV {
 		rows = append(rows, terminal.Row{Name: "Also", Text: "Windows has to restart once, to turn on Hyper-V"})
 	}
 	return rows
 }
 
-func (in installer) newSpareKey() *spareKey {
-	wasThere := exists(in.dir)
+func (in installer) newSpareKey(name string) *spareKey {
+	wasThere, hadKeys := exists(in.dir), exists(in.sshDir(name))
 	return &spareKey{
-		window: windowOf(in.screen), plugIn: "plug it in, then press Enter here", example: exampleFolder,
-		open: func() (hostkey.Store, error) { return in.keys(vps{}) }, notPlace: notOnThisPC,
+		window: windowOf(in.screen), plugIn: "plug it in, then press Enter here", example: exampleFolder, fileName: spareNameFor(name),
+		open: func() (hostkey.Store, error) { return in.keys(in.former(name)) }, notPlace: notOnThisPC,
 		isBegun: func(public string) bool {
 			p, _, _ := in.savedPlan()
-			return p.HostKey == public || exists(in.key(p, "")) || exists(filepath.Join(in.agentDir(), agentKey))
+			return p.HostKey == public || exists(in.key(plan{Name: name}, "")) || in.hasAgent(name)
 		},
 		tidy: func() error {
+			if name != usualName && !hadKeys {
+				if err := in.deleteOurs(in.sshDir(name)); err != nil {
+					return err
+				}
+			}
 			if wasThere {
 				return nil
 			}
@@ -302,11 +352,49 @@ func (in installer) newSpareKey() *spareKey {
 	}
 }
 
+// mayStillMake looks again after the questions, which can have waited for hours. There is one mark and one plan for all VPSs.
+func (in installer) mayStillMake(ctx context.Context, p plan, f facts) error {
+	if other := in.unfinished(); other != "" && other != p.Name {
+		return fmt.Errorf("The installation of %s %s. Use the command add first: it goes on with that one, or removes it", other, notDone)
+	}
+	if !f.HyperV {
+		return nil
+	}
+	if isMade, err := in.exists(ctx, p.Name); err != nil || isMade {
+		return cmp.Or(err, hasAlready(p))
+	}
+	return in.fitsNext(ctx, p, f)
+}
+
+// fitsNext is about the memory for a VPS next to others.
+func (in installer) fitsNext(ctx context.Context, p plan, f facts) error {
+	if p.isMain() {
+		return nil
+	}
+	all, err := in.list(ctx)
+	if err != nil {
+		return err
+	}
+	others := 0
+	for _, v := range all {
+		if v.ID != "" {
+			others++
+		}
+	}
+	return fitsAnother(f.memoryGB(), others)
+}
+
 // begin comes before the first change of Windows. Whatever stops the installation after this, it can go on, and Windows
 // has it in the list of installed apps, so that it can be removed too.
 func (in installer) begin(ctx context.Context, p plan, f facts) error {
 	if err := in.prepare(); err != nil {
 		return err
+	}
+	if !p.isMain() { // the entry is there already. The mark is first: without it, the plan would look like one of the main VPS
+		if err := in.markUnfinished(p.Name); err != nil {
+			return err
+		}
+		return in.savePlan(p)
 	}
 	if err := in.recordComputer(ctx, f); err != nil {
 		return err
@@ -317,7 +405,7 @@ func (in installer) begin(ctx context.Context, p plan, f facts) error {
 	if err := in.register(); err != nil {
 		return fmt.Errorf("Could not put VPS Control into the list of installed apps: %w", err)
 	}
-	return in.markUnfinished()
+	return in.markUnfinished(p.Name)
 }
 
 // The plan stays until there is a virtual machine. From then on, its keys say that something is still to do.
@@ -334,14 +422,15 @@ func (in installer) savePlan(p plan) error {
 // savedPlan leaves everything open that is not in the file, and then somebody is asked again.
 func (in installer) savedPlan() (p plan, isThere bool, err error) {
 	raw, err := os.ReadFile(in.planFile())
+	name := cmp.Or(in.unfinished(), usualName)
 	if errors.Is(err, fs.ErrNotExist) {
-		return plan{Name: usualName}, false, nil
+		return plan{Name: name}, false, nil
 	}
 	if err != nil {
 		return p, false, err
 	}
-	if json.Unmarshal(raw, &p) != nil || p.Name != usualName { // damaged
-		p = plan{Name: usualName}
+	if json.Unmarshal(raw, &p) != nil || p.Name != name { // damaged
+		p = plan{Name: name}
 	}
 	return p, true, nil
 }
@@ -409,47 +498,75 @@ func (in installer) look(ctx context.Context, p plan) (f facts, drives []drive, 
 	})
 }
 
-// unfinished is a value next to our entry in the list of apps, because everybody can read it there.
-const unfinished = "Unfinished"
+// unfinishedValue is next to our entry in the list of apps, because everybody can read it there. It is 1 for the main VPS,
+// which is all that 1.0.0 knows, and the name of any other one.
+const unfinishedValue = "Unfinished"
 
-func (in installer) isUnfinished() bool {
-	isMarked, _ := in.pc.machine.hasValue(appsKey, unfinished)
-	return isMarked || slices.ContainsFunc([]string{in.planFile(), in.key(plan{Name: usualName}, windowsKey)}, func(path string) bool {
+func (in installer) unfinished() string {
+	if isMarked, _ := in.pc.machine.hasValue(appsKey, unfinishedValue); isMarked {
+		if name, err := in.pc.machine.value(appsKey, unfinishedValue); err == nil && checkName(name) == nil {
+			return name
+		}
+		return usualName
+	}
+	isThere := func(path string) bool {
 		_, err := os.Lstat(path) // versions before 1.0.0 left only these, and without administrator rights nobody can see them
 		return err == nil
-	})
+	}
+	if isThere(in.planFile()) || isThere(in.key(plan{Name: usualName}, windowsKey)) {
+		return usualName
+	}
+	return ""
 }
 
-func (in installer) markUnfinished() error {
+func (in installer) markUnfinished(name string) error {
 	key, err := in.pc.machine.open(appsKey, registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
 	defer key.Close()
-	return key.SetDWordValue(unfinished, 1)
+	if name != usualName {
+		return key.SetStringValue(unfinishedValue, name)
+	}
+	return key.SetDWordValue(unfinishedValue, 1)
 }
 
-func (in installer) markFinished() error { return in.pc.machine.deleteValue(appsKey, unfinished) }
+// markFinished leaves the mark of another VPS alone.
+func (in installer) markFinished(name string) error {
+	if other := in.unfinished(); other != "" && other != name {
+		return nil
+	}
+	return in.pc.machine.deleteValue(appsKey, unfinishedValue)
+}
 
 // goOn is for a computer that has the VPS already.
 func (in installer) goOn(ctx context.Context, p plan) (*ready, error) {
 	if !exists(in.key(p, windowsKey)) {
-		return nil, cmp.Or(in.markFinished(), errors.New("This PC has a VPS already, and cannot have several yet. To bring its programs up to date, use the command update"))
+		return nil, cmp.Or(in.markFinished(p.Name), hasAlready(p))
 	}
 	if err := in.prepareHome(p); err != nil {
 		return nil, err
 	}
-	done, err := in.takeOver()
-	if err != nil {
-		return nil, err
+	if p.isMain() {
+		done, err := in.takeOver()
+		if err != nil {
+			return nil, err
+		}
+		defer done()
 	}
-	defer done()
 	if err := in.do(ctx, request{Action: "start", Name: p.Name}, nil); err != nil {
 		return nil, err
 	}
-	steps := in.screen.Work(installPage(p.Name), stepInside, stepWindows, stepCommand, stepConnect)
+	steps := in.screen.Work(installPage(p.Name), finishing(p)...)
 	defer steps.End()
 	return in.finish(ctx, p, steps)
+}
+
+func hasAlready(p plan) error {
+	if !p.isMain() {
+		return fmt.Errorf("Hyper-V has a virtual machine called %s already. Choose another name", p.Name)
+	}
+	return errors.New("This PC has a VPS already. To bring its programs up to date, use the command update. To make one more VPS, use add with a name for it, such as add web")
 }
 
 func newInstaller(screen *terminal.Screen) (installer, error) {

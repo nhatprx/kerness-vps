@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
+	"vps-control/internal/agent"
 	"vps-control/internal/hostupdate"
 	"vps-control/internal/release"
 )
@@ -27,13 +29,24 @@ func (h host) runService(ctx context.Context, now bool) error {
 	}
 	err := hostupdate.Host{
 		Folder: h.updates, Work: h.workFolder(), Installed: release.Version,
-		Keep:    append(h.system.serviceFiles(), h.program("vps-agent"), h.program("vps-setup")),
-		Install: runNew, Restart: h.system.restartAgent,
+		Keep: h.keep(), Install: runNew, Restart: h.system.restartAgent,
 	}.Run(ctx, now)
+	if !h.hasAgent(usualName) {
+		return err
+	}
 	if e := offerKey(ctx, h); e != nil { // the VPS can know keys only since a moment
 		h.screen.Warn(noHostKey + e.Error())
 	}
 	return err
+}
+
+// keep are the files that an update replaces.
+func (h host) keep() []string {
+	files := append(h.system.serviceFiles(), h.program("vps-agent"), h.program("vps-setup"))
+	if isMac { // a version can bring another vfkit with it
+		files = append(files, h.program(vfkitFile))
+	}
+	return files
 }
 
 // runNew lets the new version install itself. It returns only when nothing of that runs any more: the old files may be put
@@ -63,6 +76,9 @@ func (h host) installPrograms(ctx context.Context) error {
 	if err := h.isComplete(); err != nil {
 		return err
 	}
+	if len(h.withAgent()) == 0 {
+		return errNone // without the agent nobody asks for this
+	}
 	if err := h.replacePrograms(ctx, func(string) {}, h.isOn == nil || h.isOn(ctx)); err != nil {
 		return err
 	}
@@ -70,12 +86,16 @@ func (h host) installPrograms(ctx context.Context) error {
 	return nil
 }
 
-// isComplete is an error when there is no installation that got to its end.
+// isComplete is an error when there is no installation that got to its end. Another VPS that is only half there does not
+// count: the programs are complete without it.
 func (h host) isComplete() error {
+	names, err := h.names()
 	switch {
-	case h.isUnfinished():
+	case err != nil:
+		return err
+	case h.unfinished() == usualName:
 		return errors.New("The installation did not get to its end. The command add goes on with it")
-	case !exists(h.settingsOf(usualName)) && !h.isWhole():
+	case !h.isWhole() && !slices.ContainsFunc(names, func(name string) bool { return exists(h.settingsOf(name)) }):
 		return errors.New("There is no VPS on this computer, so there is nothing to update. The command add makes one")
 	}
 	return nil
@@ -89,12 +109,15 @@ func (h host) replacePrograms(ctx context.Context, detail func(string), mustConn
 	if err := h.placeProgram("vps-agent"); err != nil {
 		return err
 	}
+	if err := h.recordKeyOfAgent(); err != nil {
+		return err
+	}
 	detail("Restarting VPS Agent")
 	if err := h.system.restartAgent(ctx); err != nil {
 		return err
 	}
 	if mustConnect {
-		if err := h.waitForAgent(ctx); err != nil {
+		if err := h.waitForAgent(ctx, agent.ConnectedLog); err != nil {
 			return err
 		}
 	}

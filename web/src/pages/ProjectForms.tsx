@@ -1,13 +1,35 @@
 import { useState } from 'react'
 import { PROJECT_NAME } from '../app/routes.ts'
 import { api } from '../lib.ts'
-import type { Project, ProjectLimits, ProjectList } from '../types.ts'
+import type { Allowance, Project, ProjectLimits, ProjectList } from '../types.ts'
 import { LabelledField, LabelledSelect } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
 import { useToast } from '../ui/toast.tsx'
 import { useAction, useWhileShown } from '../ui/useAction.ts'
 
-type Capacity = ProjectList['capacity']
+/** The most that one project may get. */
+export type Capacity = ProjectLimits
+
+/** What the projects of a person take together, also those that are stopped. */
+export const sumOf = (projects: Project[]): Allowance => projects.reduce((sum, { limits: { cpu, memoryGB, diskGB } }) =>
+  ({ projects: sum.projects + 1, cpu: sum.cpu + cpu, memoryGB: sum.memoryGB + memoryGB, diskGB: sum.diskGB + diskGB }), { projects: 0, cpu: 0, memoryGB: 0, diskGB: 0 })
+/** What is left for one more project. */
+export function leftOf(allowed: Allowance, used: Allowance): Allowance {
+  const left = (key: keyof Allowance) => Math.max(0, allowed[key] - used[key])
+  return { projects: left('projects'), cpu: left('cpu'), memoryGB: left('memoryGB'), diskGB: left('diskGB') }
+}
+export const isEnough = ({ projects, cpu, memoryGB, diskGB }: Allowance) => projects > 0 && cpu >= 1 && memoryGB >= 1 && diskGB >= MIN_DISK
+/** What a project that is there may grow to. */
+export const roomFor = ({ limits }: Project, left: Allowance): Capacity =>
+  ({ cpu: limits.cpu + left.cpu, memoryGB: limits.memoryGB + left.memoryGB, diskGB: limits.diskGB + left.diskGB })
+
+/** The first name with a number that is free. */
+export function freeName(name: string, taken: string[]): string {
+  for (let i = 2; ; i++) {
+    const next = `${name.slice(0, 29 - String(i).length)}-${i}`
+    if (!taken.includes(next)) return next
+  }
+}
 /** As typed. */
 type Draft = Record<keyof ProjectLimits, string>
 
@@ -23,16 +45,16 @@ function LimitFields({ draft, capacity, onChange }: { draft: Draft; capacity: Ca
   return <div className="grid grid-cols-3 gap-4">{field('cpu', 'CPU', 1)}{field('memoryGB', 'RAM, GB', 1)}{field('diskGB', 'Disk, GB', MIN_DISK)}</div>
 }
 
-interface NewProps { list: ProjectList; onCreate: (project: { name: string; image: string; limits: ProjectLimits }) => void; onClose: () => void }
+interface NewProps { list: ProjectList; capacity: Capacity; onCreate: (project: { name: string; image: string; limits: ProjectLimits }) => void; onClose: () => void }
 
-export function NewProjectModal({ list: { projects, capacity, images }, onCreate, onClose }: NewProps) {
+export function NewProjectModal({ list: { projects, images }, capacity, onCreate, onClose }: NewProps) {
   const [name, setName] = useState('')
   const [image, setImage] = useState(images[0]?.id ?? '')
   const [draft, setDraft] = useState(() => draftOf({ cpu: Math.min(2, capacity.cpu), memoryGB: Math.min(2, capacity.memoryGB), diskGB: Math.min(20, capacity.diskGB) }))
   const toast = useToast()
   const submit = () => {
     if (!PROJECT_NAME.test(name)) toast('The name must start with a lowercase letter, use only lowercase letters, digits and hyphens, and not end with a hyphen.', true)
-    else if (projects.some(project => project.name === name)) toast(`A project named ${name} already exists.`, true)
+    else if (projects.some(project => project.name === name)) toast(`A project named ${name} already exists. ${freeName(name, projects.map(project => project.name))} is free.`, true)
     else onCreate({ name, image, limits: limitsOf(draft) })
   }
   return (

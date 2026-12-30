@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	leastDisk = 60 // GB, for the VPS
+	leastDisk        = 60                  // GB of free space, for the main VPS
+	leastDiskAnother = anotherDisk * 5 / 4 // the same for any other: it gets up to 80% of it, see machine
 	// leastSystemDisk is what Windows' own drive needs for downloads, also when the VPS is on another one.
 	leastSystemDisk = 5
 )
@@ -29,7 +30,7 @@ type drive struct {
 	IsSystem bool   `json:"isSystem"`
 }
 
-func (d drive) String() string {
+func (d drive) about(p plan) string {
 	about := fmt.Sprintf("%d GB free", d.Free/gigabyte)
 	if d.Kind == "SSD" || d.Kind == "HDD" {
 		about = d.Kind + "   " + about
@@ -40,7 +41,7 @@ func (d drive) String() string {
 	case d.Kind == "HDD":
 		about += "   slower"
 	default:
-		about += fmt.Sprintf("   the VPS gets up to %d GB", d.Free/gigabyte*4/5)
+		about += fmt.Sprintf("   the VPS gets up to %d GB", p.mostDisk(d.Free))
 	}
 	return about
 }
@@ -53,18 +54,25 @@ func notOnThisPC(folder string) string {
 	return ""
 }
 
+func leastFree(p plan) int {
+	if p.isMain() {
+		return leastDisk
+	}
+	return leastDiskAnother
+}
+
 // fitting are the drives on which the VPS can live, the best one first.
-func fitting(all []drive) (fit []drive, err error) {
+func fitting(all []drive, p plan) (fit []drive, err error) {
 	for _, d := range all { // Windows lists them in any order
 		if d.IsSystem && d.Free < leastSystemDisk*gigabyte {
 			return nil, fmt.Errorf("The drive %s: needs at least %d GB of free space for the downloads", d.Letter, leastSystemDisk)
 		}
-		if d.Free >= leastDisk*gigabyte {
+		if d.Free >= int64(leastFree(p))*gigabyte {
 			fit = append(fit, d)
 		}
 	}
 	if len(fit) == 0 {
-		return nil, fmt.Errorf("No drive in this PC has %d GB of free space. USB drives do not count, because the VPS would stop without them", leastDisk)
+		return nil, fmt.Errorf("No drive in this PC has %d GB of free space. USB drives do not count, because the VPS would stop without them", leastFree(p))
 	}
 	// Databases are slow on a hard disk. Otherwise the one with the most room is best.
 	slices.SortStableFunc(fit, func(a, b drive) int {
@@ -73,18 +81,22 @@ func fitting(all []drive) (fit []drive, err error) {
 	return fit, nil
 }
 
-func askDrive(w window, drives []drive, at int, canGoBack bool) (int, error) {
+func askDrive(w window, p plan, drives []drive, at int, canGoBack bool) (int, error) {
+	gets := "up to 80% of the free space"
+	if !p.isMain() {
+		gets = fmt.Sprintf("up to %d GB", anotherDisk)
+	}
 	var choices []terminal.Choice
 	roomiest := slices.MaxFunc(drives, func(a, b drive) int { return cmp.Compare(a.Free, b.Free) })
 	for _, d := range drives {
-		c := terminal.Choice{Name: strings.TrimSpace(d.Letter + ":  " + d.Label), Detail: d.String()}
+		c := terminal.Choice{Name: strings.TrimSpace(d.Letter + ":  " + d.Label), Detail: d.about(p)}
 		if len(drives) > 1 && d.Letter == roomiest.Letter {
 			c.Tag = "most room"
 		}
 		choices = append(choices, c)
 	}
 	return w.Pick(terminal.Page{Title: "Where should the VPS live?", CanGoBack: canGoBack,
-		Text: "It gets up to 80% of the free space, and only takes what it uses. An SSD is much faster."}, choices, at)
+		Text: "It gets " + gets + ", and only takes what it uses. An SSD is much faster."}, choices, at)
 }
 
 func slowness(d drive) int {
@@ -136,4 +148,13 @@ func (in installer) settle(p plan, d drive) error {
 
 func (in installer) forgetDrive(p plan) error {
 	return removeFile(in.driveFile(p))
+}
+
+// mostDisk is how large the disk of the VPS can become, in GB.
+func (p plan) mostDisk(free int64) int {
+	most := int(free / gigabyte * 4 / 5)
+	if p.isMain() {
+		return most
+	}
+	return min(most, anotherDisk)
 }

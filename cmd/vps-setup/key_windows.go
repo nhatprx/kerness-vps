@@ -11,7 +11,9 @@ import (
 
 const exampleFolder = `E:\Backup`
 
-func (in installer) spareNote() string { return filepath.Join(in.agentDir(), spareNoteFile) }
+func (in installer) spareNote(v vps) string {
+	return filepath.Join(in.agentFolder(v.own()), spareNoteFile)
+}
 
 // typedFolder also takes a path that Explorer has copied, which is in quotes.
 func typedFolder(text string) string { return strings.Trim(strings.TrimSpace(text), `"`) }

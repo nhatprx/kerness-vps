@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { placeBefore } from '../app/routes.ts'
 import { api, dateTime, usePoll } from '../lib.ts'
-import type { CloudflareState, Domain, DomainState, DynDNS } from '../types.ts'
+import type { Addresses, CloudflareState, Domain, DomainState, DynDNS } from '../types.ts'
 import { Button } from '../ui/Button.tsx'
 import { LabelledField, LabelledSelect } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
@@ -11,33 +11,25 @@ import { Status } from '../ui/Status.tsx'
 import { Table } from '../ui/Table.tsx'
 import { useToast } from '../ui/toast.tsx'
 import { useAction, useWhileShown } from '../ui/useAction.ts'
-import { ConnectPanel, RETURN_TO } from './CloudflareConnect.tsx'
+import { AddressPanels } from './AddressPanels.tsx'
+import { ConnectPanel, useReturn } from './CloudflareConnect.tsx'
 import { DomainLink } from './DomainParts.tsx'
 
 const NEW_DOMAIN_PAGE = 'https://dash.cloudflare.com/?to=/:account/add-site'
 
-/** What Cloudflare sent the browser back with, once. It must not stay in the address, where it would be sent again. */
-function takeAnswer(): string | null {
-  const answer = /^#cloudflare\/return\?(.+)$/.exec(location.hash)?.[1]
-  if (!answer) return null
-  history.replaceState(null, '', '#cloudflare')
-  return `${RETURN_TO}?${answer}`
-}
-
-export function CloudflarePage() {
+/** `isAtDoor`: the owner is here over the internet. */
+export function CloudflarePage({ isAtDoor = false }: { isAtDoor?: boolean }) {
   const { data, error, reload } = usePoll<CloudflareState>('/cloudflare', 5000)
   const { data: web, error: webError, reload: reloadWeb } = usePoll<DomainState>('/domains', 5000)
   const { data: address, reload: reloadAddress } = usePoll<DynDNS>('/dyndns', 5000)
-  const [isFinishing, setIsFinishing] = useState(false)
-  /** Why the owner came back from Cloudflare without a connection. */
-  const [failure, setFailure] = useState('')
+  const { data: own, error: ownError, reload: reloadOwn } = usePoll<Addresses>('/addresses', 5000)
   /** What disconnecting could not remove. */
   const [left, setLeft] = useState('')
   const [isChanging, setIsChanging] = useState(false)
   const [isDisconnecting, setIsDisconnecting] = useState(false)
   const { isPending, run } = useAction()
   const toast = useToast()
-  const reloadAll = async () => { await Promise.all([reload(), reloadWeb(), reloadAddress()]) }
+  const reloadAll = async () => { await Promise.all([reload(), reloadWeb(), reloadAddress(), reloadOwn()]) }
 
   const onConnected = async ({ zones }: CloudflareState) => {
     toast('Cloudflare is connected')
@@ -49,16 +41,9 @@ export function CloudflarePage() {
     setLeft('')
     setIsChanging(false)
   }
-  useEffect(() => {
-    const answer = takeAnswer()
-    if (answer) {
-      setIsFinishing(true)
-      api<CloudflareState>('/cloudflare/finish', 'POST', { address: answer })
-        .then(onConnected, (e: Error) => { setFailure(e.message) }).finally(() => setIsFinishing(false))
-    }
-    // Who goes to another page has given up connecting, and must not be sent back from here some time later.
-    return () => { placeBefore() }
-  }, [])
+  const { isFinishing, failure, setFailure } = useReturn(onConnected)
+  // Who goes to another page has given up connecting, and must not be sent back from here some time later.
+  useEffect(() => () => { placeBefore() }, [])
 
   if (isFinishing) return <p role="status" className="text-mini text-text-muted">Connecting with Cloudflare…</p>
   if (!data) return <Loading error={error} />
@@ -79,6 +64,7 @@ export function CloudflarePage() {
       {left && <Notice tone="warning">Cloudflare is disconnected. <WithLinks text={left} /></Notice>}
       {data.error && <Notice tone="warning">{data.error}</Notice>}
       {(webError ?? web?.error) && <Notice tone="warning">Domains: {webError ?? web?.error}</Notice>}
+      {ownError && <Notice tone="warning">Addresses of the VPS: {ownError}</Notice>}
       {address?.error && <Notice tone="warning">Auto-update IP: {address.error}</Notice>}
       {!isConnected && domains.length > 0 && <Notice tone="info">The domains below need Cloudflare. They come back by themselves after you connect.</Notice>}
 
@@ -101,6 +87,8 @@ export function CloudflarePage() {
         There is no domain in this Cloudflare account yet. <a href={NEW_DOMAIN_PAGE} target="_blank" rel="noreferrer" className="underline underline-offset-2">Add a domain at Cloudflare first</a>. It shows up here within a day, or when you connect again.
       </Notice>}
 
+      {own && (own.base ? <AddressPanels state={own} isAtDoor={isAtDoor} onChanged={reloadAll} /> : isConnected && !isChanging && data.zones.length > 0 && <AddressPanels state={own} isAtDoor={isAtDoor} onChanged={reloadAll} />)}
+
       {(isConnected || names.length > 0) && <Table label="Names in use" items={names} idOf={({ name }) => name} isPaged={names.length > 25}
         empty="No name leads to this VPS yet. You add names at Projects, Sites, Storage and Devices."
         columns={[
@@ -122,8 +110,8 @@ export function CloudflarePage() {
 
 interface Name { name: string; show: ReactNode; leadsTo: string; state: ReactNode }
 
-const targetOf = ({ project, port, site, storage, pool }: Domain) =>
-  site ? `Site ${site}` : storage ? 'Storage' : pool ? 'Agent Pool' : `Project ${project}, port ${port}`
+const targetOf = ({ project, port, site, storage, pool, door }: Domain) =>
+  door ? `The dashboard, for ${door === 'owner' ? 'you' : 'developers'}` : site ? `Site ${site}` : storage ? 'Storage' : pool ? 'Agent Pool' : `Project ${project}, port ${port}`
 
 /** Makes links of the addresses at Cloudflare in a text of the server. */
 const WithLinks = ({ text }: { text: string }) => text.split(/(https:\/\/dash\.cloudflare\.com\/(?:[^\s,]*[^\s,.])?)/).map((part, i) =>

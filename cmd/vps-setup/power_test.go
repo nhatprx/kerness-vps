@@ -54,6 +54,7 @@ func isKnown(t *testing.T, store hostkey.Store) (owner orders.Owner) {
 // living is a computer with one VPS that has an agent. The VPS takes orders while it is on.
 type living struct {
 	*computerOf
+	files   hostkey.Store // of the VPS that takes orders
 	t       *testing.T
 	lock    sync.Mutex
 	owner   orders.Owner
@@ -65,13 +66,14 @@ type living struct {
 }
 
 func live(t *testing.T, state string, owner orders.Owner) *living {
-	l := &living{t: t, computerOf: &computerOf{store: storeFor(t), vpss: []vps{{Name: "vps", ID: "1", State: state, IsMain: true}}}, owner: owner, isOn: state == "running"}
+	files := storeFor(t)
+	l := &living{t: t, files: files, computerOf: &computerOf{store: files, vpss: []vps{{Name: "vps", ID: "1", State: state, IsMain: true}}}, owner: owner, isOn: state == "running"}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	t.Cleanup(func() { cancel(); <-done })
 	go func() {
 		defer close(done)
-		files := orders.Folder(l.store.Agent)
+		files := orders.Folder(l.files.Agent)
 		for ; ctx.Err() == nil; time.Sleep(10 * time.Millisecond) {
 			l.lock.Lock()
 			if order, _, err := files.Order(); l.isOn && err == nil && order != nil && files.RemoveOrder() == nil {
@@ -97,7 +99,7 @@ func (l *living) obey(order orders.Order) string {
 		l.owner.PasswordHash = order.Body
 	}
 	l.owner.Challenge += "+"
-	tells(l.t, l.store, l.owner)
+	tells(l.t, l.files, l.owner)
 	return ""
 }
 
@@ -105,7 +107,7 @@ func (l *living) turn(isOn bool) {
 	l.lock.Lock()
 	defer l.lock.Unlock()
 	if l.isOn = isOn; isOn && l.owner.PasswordHash != "" {
-		tells(l.t, l.store, l.owner)
+		tells(l.t, l.files, l.owner)
 	}
 }
 
@@ -197,6 +199,48 @@ func TestPowerNeedsKeyAndPassword(t *testing.T) {
 	}
 }
 
+// Each VPS has an SSH key, a password and tries of its own. Whatever is done with web, nothing of the main one changes, and
+// what fits the main one is worth nothing for web.
+func TestPowerOfTheSecondVPS(t *testing.T) {
+	const ofMain, fresh = "that of the main one", "a new password"
+	l := live(t, "running", orders.Owner{})
+	l.files.Spare = spareNameFor("web")
+	l.store, l.stores = storeFor(t), map[string]hostkey.Store{"web": l.files}
+	l.vpss = append(l.vpss, vps{Name: "web", ID: "2", State: "running"})
+	l.owner = isKnown(t, l.files)
+	main := isKnown(t, l.store)
+	main.PasswordHash = config.HashPassword(ofMain)
+	tells(t, l.store, main)
+	content := func() string {
+		var all strings.Builder
+		for _, folder := range []string{l.store.Folder, l.store.Agent} {
+			entries, _ := os.ReadDir(folder)
+			for _, entry := range entries {
+				raw, _ := os.ReadFile(filepath.Join(folder, entry.Name()))
+				all.WriteString(entry.Name() + " " + string(raw) + "\n")
+			}
+		}
+		return all.String()
+	}
+	before := content()
+	l.does("stop web", ofMain+"\n", exitFailed, "", "That is not the password")
+	l.does("restart web", ownPassword+"\n", exitDone, "stop 2|start 2", "web runs again")
+	l.does("reset-password web", fresh+"\n"+fresh+"\n", exitDone, "", "The new password works")
+	l.does("stop web", fresh+"\n", exitDone, "stop 2", "web is off")
+	l.vpss[1].State = "off"
+	l.does("start web", fresh+"\n", exitDone, "start 2", "web runs")
+	l.does("start web", "w1\nw2\nw3\nw4\nw5\nw6\n", exitFailed, "", "There were too many wrong passwords")
+	if after := content(); after != before || l.got() != orders.OrderPassword {
+		t.Errorf("orders %s, the files of the main VPS before:\n%s\nafter:\n%s", l.got(), before, after)
+	}
+	l.does("stop vps", ofMain+"\n", exitDone, "stop 1", "vps is off")
+	if err := os.Remove(l.files.KeyFile()); err != nil {
+		t.Fatal(err)
+	}
+	l.does("start web", fresh+"\n", exitFailed, "", "vps-spare-key-web.txt")
+	l.does("stop vps", ofMain+"\n", exitDone, "stop 1", "vps is off")
+}
+
 // Without it, the VPS would go on or off although the state is right already.
 func TestPowerWithNothingToDo(t *testing.T) {
 	l := live(t, "running", orders.Owner{})
@@ -209,6 +253,7 @@ func TestPowerWithNothingToDo(t *testing.T) {
 	l.does("stop left", "", exitFailed, "", "Only files are left")
 	l.vpss[1].State = "running"
 	l.owner = isKnown(t, l.store)
+
 	l.does("stop", "web\n"+ownPassword+"\n", exitDone, "stop 2", "web is off")
 	l.does("start", "web\nvps\n"+ownPassword+"\n", exitDone, "start 1", "web is running already. Choose another one")
 }
@@ -347,11 +392,11 @@ func TestSpareKey(t *testing.T) {
 	l := live(t, "off", orders.Owner{})
 	l.note = filepath.Join(t.TempDir(), spareNoteFile)
 	l.owner = isKnown(t, l.store)
-	if hasSpare(l) {
+	if hasSpare(l, mainVPS) {
 		t.Error("nobody has saved one")
 	}
 	l.does("key", "1\n", exitDone, "", "The spare key is saved")
-	if !hasSpare(l) {
+	if !hasSpare(l, mainVPS) {
 		t.Error("nobody will know that there is one")
 	}
 	l.does("key", "2\nrelative\n"+filepath.Join(folder, "gone")+"\n"+folder+"\n", exitDone, "", "There is no folder")

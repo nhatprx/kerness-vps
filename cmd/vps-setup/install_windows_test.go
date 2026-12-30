@@ -135,7 +135,7 @@ func TestCutOff(t *testing.T) {
 				t.Errorf("no key or no spare one: %v", err)
 			}
 			w.pc.isElevated = func() bool { return false }
-			if text, err := w.pc.machine.value(appsKey, "UninstallString"); err != nil || !strings.HasSuffix(text, `vps-setup.exe" uninstall`) || !w.isUnfinished() || !w.isHere() {
+			if text, err := w.pc.machine.value(appsKey, "UninstallString"); err != nil || !strings.HasSuffix(text, `vps-setup.exe" uninstall`) || w.unfinished() == "" || !w.isHere() {
 				t.Errorf("nobody can see it: %s, %v", text, err)
 			}
 			w.pc.isElevated = func() bool { return true }
@@ -149,7 +149,7 @@ func TestCutOff(t *testing.T) {
 				for range 2 {
 					code, err, shown := w.run("add", exchange{askedToGoOn, "1\n"}, exchange{"", "\n"})
 					wantError(t, err, tc.goOn)
-					if code != exitFailed || strings.Contains(shown, "Password") || !w.isUnfinished() || len(w.saved().Machines) > 0 {
+					if code != exitFailed || strings.Contains(shown, "Password") || w.unfinished() == "" || len(w.saved().Machines) > 0 {
 						t.Errorf("it does not go on: %d\n%s", code, shown)
 					}
 				}
@@ -171,7 +171,7 @@ func TestCutOff(t *testing.T) {
 			if code != exitGone || err != nil || w.saved().Feature != "DisablePending" || sleep[sleepAfter] != 1200 {
 				t.Errorf("%d, %v, Hyper-V %s, sleep %d\n%s", code, err, w.saved().Feature, sleep[sleepAfter], shown)
 			}
-			if code, err, shown := w.uninstall("--check"); code != exitDone || err != nil || w.isUnfinished() || exists(w.dir) || exists(w.drive("V")) {
+			if code, err, shown := w.uninstall("--check"); code != exitDone || err != nil || w.unfinished() != "" || exists(w.dir) || exists(w.drive("V")) {
 				t.Errorf("a look afterwards: %d, %v\n%s", code, err, shown)
 			}
 		})
@@ -199,7 +199,7 @@ func TestContinueWithoutTheMachine(t *testing.T) {
 		w.own(w.dir)
 		w.state.Feature = "Enabled"
 		w.save()
-		if err := errors.Join(w.register(), w.markUnfinished()); err != nil {
+		if err := errors.Join(w.register(), w.markUnfinished(usualName)); err != nil {
 			t.Fatal(err)
 		}
 		write(t, w.key(plan{Name: usualName}, windowsKey), keyOf("this"))
@@ -225,7 +225,7 @@ func TestContinueWithoutHyperV(t *testing.T) {
 	w.own(w.dir, w.drive("V"))
 	w.machine("V", usualName)
 	w.save()
-	if err := errors.Join(w.register(), w.markUnfinished()); err != nil {
+	if err := errors.Join(w.register(), w.markUnfinished(usualName)); err != nil {
 		t.Fatal(err)
 	}
 	key := w.key(plan{Name: usualName}, windowsKey)
@@ -335,7 +335,7 @@ func TestDeleteAnUnfinishedVPS(t *testing.T) {
 		w.machine("V", usualName)
 		w.save()
 		write(t, w.key(plan{Name: usualName}, windowsKey), keyOf("this"))
-		if err := errors.Join(w.register(), w.markUnfinished()); err != nil {
+		if err := errors.Join(w.register(), w.markUnfinished(usualName)); err != nil {
 			t.Fatal(err)
 		}
 		if hasPlan {
@@ -343,8 +343,8 @@ func TestDeleteAnUnfinishedVPS(t *testing.T) {
 		}
 		w.pc.runOwn = func(string, ...string) error { return nil }
 		code, err, shown := w.delete(usualName, exchange{"last VPS", "1\n"})
-		if code != exitDone || err != nil || w.isUnfinished() != hasPlan {
-			t.Errorf("%d, %v, unfinished %v\n%s", code, err, w.isUnfinished(), shown)
+		if code != exitDone || err != nil || (w.unfinished() != "") != hasPlan {
+			t.Errorf("%d, %v, unfinished %q\n%s", code, err, w.unfinished(), shown)
 		}
 	}
 }
@@ -370,7 +370,7 @@ func TestStatusSaysThatItIsUnfinished(t *testing.T) {
 		t.Fatal(err)
 	}
 	key.Close()
-	if err := w.markUnfinished(); err != nil {
+	if err := w.markUnfinished(usualName); err != nil {
 		t.Fatal(err)
 	}
 	if text := w.status()[0].Text; !strings.Contains(text, askedToGoOn) {

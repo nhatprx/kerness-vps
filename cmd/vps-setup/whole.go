@@ -22,6 +22,8 @@ const (
 // noWhole begins every reason why a computer cannot be the VPS itself.
 const noWhole = "The whole PC can only be the VPS when it runs Ubuntu 24.04 or newer. "
 
+const noWholeMac = noWhole + "This one runs macOS. Choose the virtual machine, or install Ubuntu on a PC of its own first."
+
 // wholeWay is a machine that asks how this computer runs the VPS. mayBeWhole returns the machine for the second way, or why
 // there is none.
 type wholeWay interface {
@@ -31,7 +33,7 @@ type wholeWay interface {
 // addHere asks first how this computer runs the VPS. One that has a VPS already has decided that.
 func (a *app) addHere(ctx context.Context, o options) error {
 	way, asks := a.machine.(wholeWay)
-	if _, hasVPS := a.machine.now(); hasVPS || !asks || a.lacksRights() { // without rights, add starts this program again with them
+	if _, hasVPS := a.machine.now(); hasVPS || len(a.machine.others()) > 0 || !asks || a.lacksRights() { // without rights, add starts this program again with them
 		return a.machine.add(ctx, o, a.undo.add)
 	}
 	usual := a.machine

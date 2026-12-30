@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Runs one VPS: the program vps-agent starts vfkit, is its network card and shuts it down cleanly. Setup writes one such file
+for each VPS, with its name in place of @NAME@. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>vps-control.machine.@NAME@</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Library/Application Support/VPS Control/bin/vps-agent</string>
+		<string>machine</string>
+		<string>@NAME@</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<!-- It gives Ubuntu 50 seconds. macOS does not wait longer than 60. -->
+	<key>ExitTimeOut</key>
+	<integer>60</integer>
+	<!-- Otherwise macOS slows down what works in the background. -->
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>SoftResourceLimits</key>
+	<dict>
+		<key>NumberOfFiles</key>
+		<integer>65536</integer>
+	</dict>
+	<key>HardResourceLimits</key>
+	<dict>
+		<key>NumberOfFiles</key>
+		<integer>65536</integer>
+	</dict>
+</dict>
+</plist>

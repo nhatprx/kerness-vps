@@ -110,7 +110,11 @@ func (a *app) uninstall(ctx context.Context, o options) (int, error) {
 		a.screen.Success("There is nothing of VPS Control on this computer", before.stays...)
 		return exitGone, nil
 	}
-	if err := a.machine.obstacles(ctx, ""); err != nil {
+	if err := a.mayRemove(ctx, ""); err != nil {
+		return exitFailed, fmt.Errorf("Nothing was deleted. %w", err)
+	}
+	vpss, err := a.machine.list(ctx)
+	if err != nil {
 		return exitFailed, fmt.Errorf("Nothing was deleted. %w", err)
 	}
 	a.screen.Card("This goes", "", append(before.there, before.unseen...)...)
@@ -119,10 +123,6 @@ func (a *app) uninstall(ctx context.Context, o options) (int, error) {
 		if err := a.agree(); err != nil {
 			return failed(err)
 		}
-	}
-	vpss, err := a.machine.list(ctx)
-	if err != nil {
-		return exitFailed, fmt.Errorf("Nothing was deleted. %w", err)
 	}
 	// All questions come first. Whoever stops at one of them still has his domains, and the connection to the VPS.
 	work, settings, err := a.machine.questions(ctx, o.yes)
@@ -136,7 +136,15 @@ func (a *app) uninstall(ctx context.Context, o options) (int, error) {
 	if len(rows) > 0 && !o.yes {
 		before = a.lookWithSign(ctx, stepLook, traces) // the connection can have left a rule of the firewall
 	}
-	return a.removeAll(ctx, traces, before, work, append(rows, settings...))
+	return a.removeAll(ctx, vpss, traces, before, work, append(rows, settings...))
+}
+
+// mayRemove is asked before the questions.
+func (a *app) mayRemove(ctx context.Context, folder string) error {
+	if err := a.notBusy(); err != nil {
+		return err
+	}
+	return a.machine.obstacles(ctx, folder)
 }
 
 var errNothingDeleted = errors.New("Nothing was deleted")
@@ -177,8 +185,22 @@ func (a *app) check(ctx context.Context, r report) int {
 	return exitDone
 }
 
-// removeAll asks nothing. work and rows come from the questions before.
-func (a *app) removeAll(ctx context.Context, traces []trace, before report, work []trace, rows []terminal.Row) (int, error) {
+// removeAll asks nothing. work and rows come from the questions before, and vpss are those that somebody has agreed to lose.
+func (a *app) removeAll(ctx context.Context, vpss []vps, traces []trace, before report, work []trace, rows []terminal.Row) (int, error) {
+	unlock, err := a.machine.hold()
+	if err != nil {
+		return failed(err)
+	}
+	defer unlock()
+	now, err := a.machine.list(ctx)
+	if err != nil {
+		return failed(err)
+	}
+	if slices.ContainsFunc(now, func(v vps) bool {
+		return !slices.ContainsFunc(vpss, func(one vps) bool { return one.ID == v.ID && one.Folder == v.Folder })
+	}) {
+		return exitFailed, errors.New("Another window has made a VPS since you were asked, so this one removes nothing more. Run it again to see everything that goes")
+	}
 	a.undo.forget()
 	var here, all, last []trace
 	for _, t := range traces {
@@ -259,6 +281,41 @@ func (a *app) deleteAgain(ctx context.Context, v vps) string {
 	return "Run delete " + name + " again. What is gone already does no harm"
 }
 
+// switchAway keeps VPS Connect at work when it uses the VPS that goes: with the key of another VPS here. When that fails, the
+// deletion still goes on, because open can do this later too.
+func (a *app) switchAway(ctx context.Context, v vps) {
+	if _, isInUse, err := a.machine.keyOf(ctx, filepath.Base(v.Folder)); err != nil || !isInUse || v.hasTwin {
+		return
+	}
+	all, err := a.machine.list(ctx)
+	if err != nil {
+		return
+	}
+	slices.SortStableFunc(all, func(one, other vps) int { // the main one first
+		switch {
+		case one.IsMain:
+			return -1
+		case other.IsMain:
+			return 1
+		}
+		return 0
+	})
+	for _, other := range all {
+		name := filepath.Base(other.Folder)
+		if other.Folder == v.Folder || other.ID == "" || other.hasTwin {
+			continue
+		}
+		file, _, err := a.machine.keyOf(ctx, name)
+		if err != nil || file == "" {
+			continue
+		}
+		if code, err := a.connectTo(ctx, file); err != nil || code != exitDone {
+			a.screen.Warn("This computer could not connect to " + name + " yet. The command open " + name + " tries it again")
+		}
+		return
+	}
+}
+
 func (a *app) farewell(rows []terminal.Row) {
 	a.screen.Success("VPS Control is gone from this computer", append(append(rows, a.machine.elsewhere()...),
 		terminal.Row{Name: "npm", Text: "It keeps a small copy of the launcher. \"npm cache npx ls\" shows its key, and \"npm cache npx rm KEY\" deletes it."})...)
@@ -276,7 +333,7 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 	if err != nil {
 		return exitFailed, err
 	}
-	if err := a.machine.obstacles(ctx, v.Folder); err != nil {
+	if err := a.mayRemove(ctx, v.Folder); err != nil {
 		return exitFailed, fmt.Errorf("Nothing was deleted. %w", err)
 	}
 	text := "The VPS and ALL data in it will be gone for good: projects, files, settings, and the backups that are on this computer."
@@ -295,7 +352,13 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 	if err != nil {
 		return failed(err)
 	}
+	unlock, err := a.machine.hold()
+	if err != nil {
+		return failed(err)
+	}
+	defer unlock()
 	a.undo.forget()
+	a.switchAway(ctx, v)
 	for _, part := range a.machine.tracesOf(v) {
 		after, err := a.clear(ctx, part, part)
 		if err != nil || !after.isClean() {
@@ -307,6 +370,7 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 	if left, err := a.machine.list(ctx); err != nil || len(left) > 0 {
 		return failed(err)
 	}
+	unlock() // for the time of the questions
 	a.screen.Say("That was the last VPS here", "Do you want to remove the programs and settings as well? "+allKeysGo)
 	// No comes first: a second Enter that somebody sent together with the answer above must not remove anything.
 	chosen, err := a.screen.Choose([]terminal.Option{{Name: "No", Detail: "I will make another VPS"}, {Name: "Yes", Detail: "remove VPS Control from this computer"}})
@@ -321,7 +385,7 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 		return failed(err)
 	}
 	traces := a.machine.traces()
-	return a.removeAll(ctx, traces, a.lookWithSign(ctx, stepLook, traces), work, rows)
+	return a.removeAll(ctx, nil, traces, a.lookWithSign(ctx, stepLook, traces), work, rows)
 }
 
 // findAll is found for files and folders.

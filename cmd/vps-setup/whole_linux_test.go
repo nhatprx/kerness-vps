@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"vps-control/internal/hostkey"
+	"vps-control/internal/setup"
 	"vps-control/internal/terminal"
 )
 
@@ -318,7 +319,7 @@ func TestWholeInstallAndRemove(t *testing.T) {
 		t.Fatalf("%v\n%s", err, shown())
 	}
 	t.Log(strings.Join(p.did, "\n"))
-	store, _ := p.keys(vps{})
+	store, _ := p.keys(mainVPS)
 	key, err := store.Find(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -358,7 +359,7 @@ func TestWholeInstallAndRemove(t *testing.T) {
 	if p.has("var/lib/vps-host/keys-vps") || p.has("etc/systemd/system/vps-machine@.service") || slices.ContainsFunc(p.did, func(s string) bool { return strings.Contains(s, "vps-host-machine") || strings.Contains(s, "qemu") }) {
 		t.Error("there is something of a virtual machine, or a key is left")
 	}
-	wantError(t, p.again(exitFailed, "add"), "is a VPS already")
+	wantError(t, p.again(exitFailed, "add"), "is the VPS itself")
 
 	// Stop and start know what ran.
 	p.isKnown()
@@ -434,14 +435,14 @@ func TestWholeCutOff(t *testing.T) {
 					}
 					continue
 				}
-				if !p.isUnfinished() {
+				if p.unfinished() == "" {
 					t.Errorf("%d: it says that it is done", at)
 				}
 				if isResumed {
 					if err := p.again(exitDone, "resume"); err != nil {
 						t.Fatalf("%d: %v\n%s", at, err, shown())
 					}
-					if p.isUnfinished() || p.has("var/lib/vps-host/keys-vps") {
+					if p.unfinished() != "" || p.has("var/lib/vps-host/keys-vps") {
 						t.Errorf("%d: it is still not done", at)
 					}
 				}
@@ -689,4 +690,53 @@ func TestPackagesForWhole(t *testing.T) {
 	if of, _ := p.host.system.(linux).packager(); !slices.Contains(of.install, "--no-install-recommends") {
 		t.Error("the way with a virtual machine changed too")
 	}
+}
+
+// A computer is the VPS itself, or it has VPSs in virtual machines, and never both.
+func TestWholeOrMachines(t *testing.T) {
+	t.Run("a virtual machine is here", func(t *testing.T) {
+		p, _ := newPC(t)
+		for name, file := range map[string]string{"vps": p.settingsOf("vps"), "shop": p.settingsOf("shop"), "old": filepath.Join(p.folder("old"), diskFile)} {
+			write(t, file, "{}")
+			if m, why := p.host.mayBeWhole(t.Context()); m != nil || !strings.Contains(why, "in a virtual machine: "+name+".") {
+				t.Errorf("%s: %v, %q", name, m, why)
+			}
+			if free, err := p.asWhole().begin(t.Context(), setup.Server{Name: "home"}, wholeFacts{name: "home"}); err == nil { // the window with the questions was open before
+				free()
+				t.Error("it would begin next to " + name)
+			}
+			if p.isWhole() || exists(p.computerFile()) {
+				t.Error("it has written something down")
+			}
+			if err := os.RemoveAll(file); err != nil {
+				t.Fatal(err)
+			}
+			_ = os.Remove(p.folder(name))
+		}
+		if _, why := p.host.mayBeWhole(t.Context()); why != "" {
+			t.Error(why)
+		}
+	})
+	t.Run("it is the VPS itself", func(t *testing.T) {
+		p, shown := newPC(t, exchange{"", wholeAnswers})
+		if err := p.do(exitDone, "add"); err != nil {
+			t.Fatalf("%v\n%s", err, shown())
+		}
+		before := p.tree()
+		wantError(t, p.again(exitFailed, "add", "shop"), "no other VPS can be on it")
+		wantError(t, p.host.mayMake(plan{vps: "shop"}), "no other VPS can be on it") // a window that was open before
+		a := appOn(p.asWhole(), p.host.screen)
+		g := a.look(t.Context())
+		if len(g.list) != 1 {
+			t.Fatal(g.list)
+		}
+		for _, r := range a.rows(g.list[0], g, "", true) {
+			if r.name == "Make another VPS" || r.name == "Start with the computer" {
+				t.Error("the first screen offers: " + r.name)
+			}
+		}
+		if after := p.tree(); after != before {
+			t.Error("something has changed")
+		}
+	})
 }

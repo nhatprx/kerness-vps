@@ -6,7 +6,7 @@ import { Button } from '../ui/Button.tsx'
 import { Loading, Notice } from '../ui/Notice.tsx'
 import { Table, TwoLines } from '../ui/Table.tsx'
 import { useAction } from '../ui/useAction.ts'
-import { DomainLink } from './DomainParts.tsx'
+import { Names } from './DomainParts.tsx'
 import { SiteModal } from './SiteForms.tsx'
 import { SiteState, useSiteActions } from './SiteParts.tsx'
 
@@ -45,10 +45,8 @@ export function SitesPage() {
             <TwoLines main={<a href={`#sites/${name}`} className="hover:underline underline-offset-2">{name}</a>} sub={`${repository}, ${branch}`} />
           ) },
           { name: 'State', width: 'w-44', show: site => <SiteState site={site} /> },
-          { name: 'Domains', width: 'w-60', show: ({ name }) => {
-            const mine = web?.domains.filter(({ site }) => site === name) ?? []
-            return mine.length > 0 ? <div className="flex min-w-0 flex-col">{mine.map(domain => <DomainLink key={domain.name} domain={domain} />)}</div> : '–'
-          } },
+          { name: 'Address', width: 'w-60', show: ({ name, address, isPublic }) => web
+            ? <Names names={[...web.domains.filter(({ site }) => site === name).map(domain => domain.name), ...(isPublic ? [address] : [])]} /> : '–' },
           { name: 'Last deployment', width: 'w-40', show: ({ deployments: [last] }) => last ? dateTime(last.createdAt) : '–' },
         ]} />
       {isCreating && <SiteModal onClose={() => setIsCreating(false)} onSaved={name => onSaved(name)} />}

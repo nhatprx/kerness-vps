@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 )
@@ -25,6 +26,9 @@ type wholeNote struct {
 }
 
 func (p places) wholePath() string { return filepath.Join(p.settings, wholeFile) }
+
+// errIsWhole is for a second VPS here, of either kind.
+var errIsWhole = errors.New("This PC is the VPS itself, so no other VPS can be on it, also not in a virtual machine. To bring it up to date, use the command update")
 
 func (h host) isWhole() bool { return exists(h.wholePath()) }
 

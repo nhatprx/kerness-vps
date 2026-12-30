@@ -39,8 +39,8 @@ export function DomainsModal({ target: { project, site }, state: { domains, conn
       {mine.length > 0 && <ul className="divide-y divide-line rounded-frame border border-line">
         {mine.map(domain => (
           <li key={domain.name} className="flex items-center justify-between gap-3 px-3 py-2">
-            <span className="min-w-0"><DomainLink domain={domain} /><span className="block text-micro text-text-muted">{[project && `Port ${domain.port}`, connected ? 'Connected' : 'Connecting…'].filter(Boolean).join(' · ')}</span></span>
-            <Button disabled={isPending} onClick={() => remove(domain.name)}>Remove</Button>
+            <span className="min-w-0"><DomainLink domain={domain} /><span className="block text-micro text-text-muted">{[project && `Port ${domain.port}`, domain.automatic && 'By Publish', connected ? 'Connected' : 'Connecting…'].filter(Boolean).join(' · ')}</span></span>
+            {!domain.automatic && <Button disabled={isPending} onClick={() => remove(domain.name)}>Remove</Button>}
           </li>
         ))}
       </ul>}

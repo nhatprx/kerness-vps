@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -51,28 +52,55 @@ func hasNews(newest string, now wire.Now) bool {
 	return release.IsNewer(newest, release.Version) || release.IsNewer(newest, now.Version)
 }
 
-// glance is one look at the VPS here. seen is what the agent says, and list is empty where there is none.
+// glance is one look at the VPSs here. seen is what the agent says of each one in list, which is empty where there is none.
 type glance struct {
-	seen    wire.Now
+	seen    []wire.Now
 	list    []terminal.VPS
 	answers bool // the dashboard, in this browser
 }
 
+// of is what the agent says of the VPS with this name.
+func (g glance) of(name string) wire.Now {
+	for i, v := range g.list {
+		if v.Name == name {
+			return g.seen[i]
+		}
+	}
+	return wire.Now{}
+}
+
 func (a *app) look(ctx context.Context) (g glance) {
-	seen, hasVPS := a.machine.now()
-	g.seen, g.answers = seen, a.answers(ctx)
-	if !hasVPS {
+	g.answers = a.answers(ctx)
+	main, hasVPS := a.machine.now()
+	others := a.machine.others()
+	if main.Name = cmp.Or(main.Name, usualName); hasVPS && len(others) == 0 {
+		g.seen, g.list = []wire.Now{main}, []terminal.VPS{a.inHome(main, true, g.answers)}
 		return g
 	}
+	if hasVPS {
+		others = append([]wire.Now{main}, others...)
+	}
+	for i, seen := range others {
+		opens := a.opens(ctx, vps{Name: seen.Name, IsMain: hasVPS && i == 0})
+		g.seen, g.list = append(g.seen, seen), append(g.list, a.inHome(seen, opens, opens && g.answers))
+	}
+	return g
+}
+
+// inHome is one VPS on the home screen. opens says that the dashboard at localhost is its, and answers that this one answers.
+func (a *app) inHome(seen wire.Now, opens, answers bool) terminal.VPS {
 	const gigabytes = 1 << 30
-	v := terminal.VPS{Name: cmp.Or(seen.Name, usualName), Address: strings.TrimPrefix(a.dashboard, "http://"),
+	v := terminal.VPS{Name: seen.Name,
 		UsedRAM: float64(seen.MemUsed) / gigabytes, RAM: float64(seen.MemTotal) / gigabytes, UsedDisk: float64(seen.DiskUsed) / gigabytes, Disk: float64(seen.DiskTotal) / gigabytes}
+	if opens {
+		v.Address = strings.TrimPrefix(a.dashboard, "http://")
+	}
 	switch {
 	case seen.State == wire.IsOff:
 		v.Light = terminal.Off
 	case seen.State == wire.IsRunning && !seen.Answers:
 		v.Light, v.Doing = terminal.Busy, "On, no answer yet"
-	case seen.State == wire.IsRunning || g.answers:
+	case seen.State == wire.IsRunning || answers:
 		v.Light = terminal.On
 	}
 	if seen.Since > 0 {
@@ -81,8 +109,7 @@ func (a *app) look(ctx context.Context) (g glance) {
 	for _, percent := range seen.CPU {
 		v.CPU = append(v.CPU, percent/100)
 	}
-	g.list = []terminal.VPS{v}
-	return g
+	return v
 }
 
 func (a *app) home(ctx context.Context) (int, error) {
@@ -152,9 +179,24 @@ type row struct {
 
 func (a *app) rows(v terminal.VPS, g glance, newest string, isDone bool) (list []row) {
 	const asks = "asks for the password"
+	seen, several := g.of(v.Name), len(g.list) > 1
+	// With one VPS here, the command needs no name.
+	command := func(name string) []string {
+		if several {
+			return []string{name, v.Name}
+		}
+		return []string{name}
+	}
 	start := row{name: "Start", detail: asks, done: v.Name + " was started.", command: []string{"start", v.Name}}
 	if v.Light != terminal.Off {
-		list = append(list, a.openRow(g))
+		open := a.openRow(g)
+		if several {
+			open.command = command("open")
+		}
+		if v.Address == "" {
+			open.detail = "connects this computer to " + v.Name + " first"
+		}
+		list = append(list, open)
 	}
 	if v.Light == terminal.Off || v.Light == terminal.NoLight {
 		list = append(list, start)
@@ -163,12 +205,12 @@ func (a *app) rows(v terminal.VPS, g glance, newest string, isDone bool) (list [
 		list = append(list, row{name: "Stop", detail: asks, done: v.Name + " was shut down.", command: []string{"stop", v.Name}},
 			row{name: "Restart", detail: asks, done: v.Name + " was restarted.", command: []string{"restart", v.Name}})
 	}
-	if g.seen.NeedsSpareKey {
-		list = append(list, row{name: "Spare key", detail: "No spare key yet: " + a.machine.typed() + " key", isNew: true, done: "The spare key was saved.", command: []string{"key"}})
+	if seen.NeedsSpareKey {
+		list = append(list, row{name: "Spare key", detail: "No spare key yet: " + a.machine.typed() + " key", isNew: true, done: "The spare key was saved.", command: command("key")})
 	}
-	update := row{name: "Update", detail: "looks for a new version", done: "The update is done.", command: []string{"update"}}
+	update := row{name: "Update", detail: "looks for a new version", done: "The update is done.", command: command("update")}
 	switch {
-	case hasNews(newest, g.seen):
+	case hasNews(newest, seen):
 		update.detail, update.isNew = newest+" is out", true
 	case newest != "" && release.Version != "":
 		update.detail = "up to date"
@@ -176,7 +218,7 @@ func (a *app) rows(v terminal.VPS, g glance, newest string, isDone bool) (list [
 		update.detail = "the newest version is not known now"
 	}
 	list = append(list, update,
-		row{name: "New password", detail: "with the SSH key", done: "The new password works.", command: []string{"reset-password"}})
+		row{name: "New password", detail: "with the SSH key", done: "The new password works.", command: command("reset-password")})
 	if !a.isWhole() { // that one comes back when it ran before
 		list = append(list, row{name: "Start with the computer", detail: "on or off", done: "The start with the computer was changed.", ask: a.askAutostart})
 	}
@@ -189,7 +231,20 @@ func (a *app) rows(v terminal.VPS, g glance, newest string, isDone bool) (list [
 			list = append(list, row{name: "Temperature of the CPU", detail: "off", done: "The dashboard shows the temperature of the CPU.", command: []string{"temperature", "on"}})
 		}
 	}
-	return append(list, row{name: "Remove", detail: "asks before anything is deleted", command: []string{"uninstall"}})
+	if !a.isWhole() { // no other one can be next to that
+		list = append(list, row{name: "Make another VPS", detail: "next to this one, with a name of its own", done: "The installation has ended.", ask: a.askNewVPS})
+	}
+	if several {
+		list = append(list, row{name: "Delete " + v.Name, detail: "asks before anything is deleted", done: v.Name + " is gone.", command: command("delete")})
+	}
+	return append(list, row{name: "Remove", detail: removes(several), command: []string{"uninstall"}})
+}
+
+func removes(several bool) string {
+	if several {
+		return "everything here, and asks before anything is deleted"
+	}
+	return "asks before anything is deleted"
 }
 
 func (a *app) openRow(g glance) row {
@@ -207,10 +262,21 @@ func (a *app) rowsWithoutVPS(g glance) []row {
 		{name: "Connect", detail: "repairs VPS Connect, and brings it up to date", done: "This computer is connected.", command: []string{"connect"}, isInWindow: true},
 		{name: "Connect with a key file", detail: "to another VPS", done: "This computer is connected.", ask: a.askKeyFile, isInWindow: true},
 	}
-	if runtime.GOOS != "darwin" { // see errNotYet
-		list = append(list, row{name: "Make a VPS here", detail: "on this computer", done: "The installation has ended.", command: []string{"add"}})
+	return append(list, row{name: "Make a VPS here", detail: "on this computer", done: "The installation has ended.", command: []string{"add"}}, row{name: "Disconnect", detail: "removes VPS Connect from this computer", done: "This computer is not connected any more.", command: []string{"disconnect"}, isInWindow: true})
+}
+
+func (a *app) askNewVPS() ([]string, error) {
+	values, err := a.screen.Fill(terminal.Page{Title: "What is the name of the new VPS?", Text: "Its commands need this name, such as: " + a.machine.typed() + " start web"},
+		[]terminal.Field{{Name: "Name", Note: func([]string) string { return "Small letters, digits and hyphens" }}}, func(values []string, _ int) string {
+			if values[0] == usualName {
+				return "This is the name of the first one."
+			}
+			return errorText(checkName(values[0]))
+		})
+	if err != nil {
+		return nil, err
 	}
-	return append(list, row{name: "Disconnect", detail: "removes VPS Connect from this computer", done: "This computer is not connected any more.", command: []string{"disconnect"}, isInWindow: true})
+	return []string{"add", values[0]}, nil
 }
 
 func (a *app) askAutostart() ([]string, error) {
@@ -315,14 +381,19 @@ func (a *app) status(ctx context.Context, _ options) (int, error) {
 	}
 	rows, others := a.machine.status(), []terminal.Row{}
 	for _, v := range all {
-		if v.IsMain && len(g.list) > 0 && g.list[0].Light == terminal.NoLight {
-			g.list[0].Light = map[string]terminal.Light{wire.IsRunning: terminal.On, wire.IsOff: terminal.Off}[v.State]
+		i := slices.IndexFunc(g.list, func(one terminal.VPS) bool { return one.Name == v.Name })
+		if i < 0 && v.IsMain && len(g.list) > 0 { // somebody has given its machine another name
+			i = 0
 		}
-		if !v.IsMain {
+		if i < 0 {
 			others = append(others, terminal.Row{Name: v.Name, Text: v.String()})
+		} else if g.list[i].Light == terminal.NoLight {
+			g.list[i].Light = map[string]terminal.Light{wire.IsRunning: terminal.On, wire.IsOff: terminal.Off}[v.State]
 		}
 	}
-	isWell := len(g.list) > 0 && (g.list[0].Light == terminal.On && g.answers || g.list[0].Light == terminal.Off)
+	isWell := len(g.list) > 0 && !slices.ContainsFunc(g.list, func(v terminal.VPS) bool {
+		return v.Light != terminal.Off && (v.Light != terminal.On || v.Address != "" && !g.answers)
+	})
 	if a.screen.ShowVPS(g.list) {
 		a.screen.Say("", versionText(<-newest, a.machine.typed(), g.seen))
 		if isWell && len(others) == 0 {
@@ -348,10 +419,10 @@ func (a *app) dashboardRow(g glance) terminal.Row {
 	return terminal.Row{Name: "Dashboard", Text: text}
 }
 
-func versionText(newest, typed string, now wire.Now) string {
+func versionText(newest, typed string, seen []wire.Now) string {
 	text := "Version " + cmp.Or(release.Version, "for development")
 	switch {
-	case hasNews(newest, now):
+	case hasNews(newest, wire.Now{}) || slices.ContainsFunc(seen, func(now wire.Now) bool { return hasNews(newest, now) }):
 		return text + ", and " + newest + " is out: " + typed + " update"
 	case newest != "" && release.Version != "":
 		return text + ", the newest"

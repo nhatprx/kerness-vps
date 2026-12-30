@@ -40,10 +40,9 @@ type whole struct {
 	pc linux // the system of host
 }
 
-var (
-	errIsWhole = errors.New("This PC is a VPS already. To bring it up to date, use the command update")
-	errNoTwo   = errors.New("Another window works on this VPS at this moment. Wait until it is done, or stop it there with Ctrl+C")
-)
+// hasMachines is why a computer with virtual machines cannot be the VPS itself: both would want the same port, the same key and
+// the same place in VPS Agent.
+const hasMachines = "This PC has a VPS in a virtual machine: %s. A PC is one or the other. To make it the VPS itself, copy your data out, use the command uninstall, and start again"
 
 const (
 	leastWholeMemory = 4  // GB
@@ -93,8 +92,14 @@ func (p packager) forWhole(wants []string) packager {
 // --- Whether this computer can be the VPS
 
 func (h host) mayBeWhole(ctx context.Context) (machine, string) {
+	if _, isLinux := h.system.(interface{ itself() linux }); !isLinux { // only in tests of the code for macOS
+		return nil, noWholeMac
+	}
 	w := h.asWhole()
 	if err := w.pc.check(ctx); err != nil {
+		return nil, err.Error()
+	}
+	if err := h.noMachines(); err != nil {
 		return nil, err.Error()
 	}
 	for _, file := range []string{"/usr/local/bin/vps-control", "/etc/systemd/system/vps-control.service", "/var/lib/vps-control"} {
@@ -103,6 +108,18 @@ func (h host) mayBeWhole(ctx context.Context) (machine, string) {
 		}
 	}
 	return w, ""
+}
+
+// noMachines also counts one of which only files are left: its disk can have what somebody still needs.
+func (h host) noMachines() error {
+	names, err := h.names()
+	if err == nil && len(names) == 0 && !h.isWhole() && h.unfinished() != "" {
+		names = []string{h.unfinished()}
+	}
+	if err == nil && len(names) > 0 {
+		err = fmt.Errorf(hasMachines, strings.Join(names, ", "))
+	}
+	return err
 }
 
 func (l linux) checkWhole(ctx context.Context) error {
@@ -277,15 +294,20 @@ var wholeParts = []string{"Computer", "Password", "SSH key", "USB stick", "Addre
 func (w whole) add(ctx context.Context, o options, atStop func(putBack func())) error {
 	switch {
 	case o.port != 0:
-		return fmt.Errorf("--port is only for a virtual machine. A PC that is the VPS itself uses UDP port %d", tunnel.Port)
+		return errNoOtherPort
 	case w.isWhole():
 		return errIsWhole
 	}
 	return w.ask(ctx, atStop)
 }
 
-func (w whole) resume(ctx context.Context, atStop func(putBack func())) error {
-	if !w.isUnfinished() {
+var errNoOtherPort = fmt.Errorf("--port is only for a virtual machine. A PC that is the VPS itself uses UDP port %d", tunnel.Port)
+
+func (w whole) resume(ctx context.Context, o options, atStop func(putBack func())) error {
+	if o.port != 0 {
+		return errNoOtherPort
+	}
+	if w.unfinished() == "" {
 		return errors.New("There is no installation to go on with")
 	}
 	if !exists(w.key(usualName, "")) { // cut off before there was anything to go on with
@@ -303,7 +325,7 @@ func (w whole) resume(ctx context.Context, atStop func(putBack func())) error {
 }
 
 func (w whole) ask(ctx context.Context, atStop func(putBack func())) error {
-	key := w.host.newSpareKey()
+	key := w.host.newSpareKey(usualName)
 	key.isBegun = func(public string) bool {
 		raw, _ := os.ReadFile(w.key(usualName, "config.json"))
 		n, _ := w.readWhole()
@@ -391,22 +413,6 @@ func (f wholeFacts) summary(public, spare string) []terminal.Row {
 	return rows
 }
 
-// hold keeps the VPS for this process. The system lets go of it when the process ends, however that happens.
-func (w whole) hold() (free func(), err error) {
-	folder, err := os.Open(w.settings)
-	if err != nil {
-		return nil, err
-	}
-	if err = syscall.Flock(int(folder.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		folder.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			err = errNoTwo
-		}
-		return nil, err
-	}
-	return func() { folder.Close() }, nil
-}
-
 // begin writes down how the computer was, and all that the installation needs. After that it can go on without questions.
 func (w whole) begin(ctx context.Context, server setup.Server, f wholeFacts) (free func(), err error) {
 	wasThere := exists(w.settings)
@@ -425,8 +431,12 @@ func (w whole) begin(ctx context.Context, server setup.Server, f wholeFacts) (fr
 			letGo()
 		}
 	}()
-	if exists(w.settingsOf(usualName)) || w.isWhole() && !w.isUnfinished() { // another window, while somebody has read the questions
+	// Another window can have made one while somebody has read the questions.
+	if w.isWhole() && w.unfinished() == "" {
 		return nil, errIsWhole
+	}
+	if err := w.noMachines(); err != nil {
+		return nil, err
 	}
 	if !w.isWhole() {
 		if err := w.writeBefore(ctx, f); err != nil {
@@ -535,7 +545,7 @@ func (w whole) install(ctx context.Context) (*ready, error) {
 		{stepAccounts, func(step *terminal.Step) error { return w.makePlaces(ctx, n) }},
 		{stepInside, func(step *terminal.Step) error { return w.installSoftware(ctx, n, step) }},
 		{stepComputer, func(step *terminal.Step) error { return w.setUpComputer(ctx, n, step) }},
-		{stepCommand, func(step *terminal.Step) error { noteSetupSpare(w); w.lastSteps(ctx, step.Warn); return nil }},
+		{stepCommand, func(step *terminal.Step) error { noteSetupSpare(w, mainVPS); w.lastSteps(ctx, step.Warn); return nil }},
 		{stepConnect, func(step *terminal.Step) (err error) {
 			r.rows, r.hasDashboard, err = w.setUpConnect(ctx, vm.Settings{Name: usualName, Port: tunnel.Port}, step)
 			return err
@@ -729,13 +739,13 @@ func (w whole) setUpComputer(ctx context.Context, n wholeNote, step *terminal.St
 		return err
 	}
 	err = errors.Join(
-		w.place(filepath.Join(w.settings, agentKey), []byte(here(client, tunnel.Port).String()), 0o400, agentAccount),
-		w.place(w.settingsOf("agent"), raw, 0o644, ""))
+		w.makeAgentState(usualName), w.place(filepath.Join(w.agentConfig(usualName), agentSettings), raw, 0o644, ""),
+		w.place(w.agentFile(usualName), []byte(here(client, tunnel.Port).String()), 0o400, agentAccount))
 	if err == nil {
 		err = w.system.restartAgent(ctx)
 	}
 	if err == nil {
-		err = w.waitForAgent(ctx)
+		err = w.waitForAgent(ctx, agent.ConnectedTo(n.Name))
 	}
 	return err
 }

@@ -3,11 +3,48 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+// The files of the version before are put back right after this, so nothing may still write new ones.
+func TestRunNew(t *testing.T) {
+	folder := t.TempDir()
+	program, beats := filepath.Join(folder, "new"), filepath.Join(folder, "beats")
+	run := func(script string, within time.Duration) error {
+		if err := os.WriteFile(program, []byte("#!/bin/sh\n"+script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), within)
+		defer cancel()
+		return runNew(ctx, program)
+	}
+	writes := "(while :; do echo x >>'" + beats + "'; done) >/dev/null 2>&1 &\nsleep 0.2\n"
+	for name, tc := range map[string]struct{ script, want string }{
+		"works": {writes + "[ \"$1\" = programs ]", ""},
+		"fails": {writes + "echo why; exit 1", "why"},
+		"hangs": {writes + "sleep 60", "killed"},
+	} {
+		err := run(tc.script, time.Second)
+		if tc.want == "" && err != nil {
+			t.Errorf("%s: %v", name, err)
+		} else if tc.want != "" {
+			wantError(t, err, tc.want)
+		}
+		before, err := os.Stat(beats)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		time.Sleep(100 * time.Millisecond)
+		if after, err := os.Stat(beats); err != nil || after.Size() != before.Size() {
+			t.Errorf("%s: something still writes", name)
+		}
+	}
+}
 
 // A computer that cannot have a VPS yet still has every command, and uninstall leaves nothing of VPS Connect.
 func TestGuest(t *testing.T) {

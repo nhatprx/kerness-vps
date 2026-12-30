@@ -43,7 +43,9 @@ func runNew(ctx context.Context, program string) error {
 	said, err := cmd.CombinedOutput()
 	// What it started can live longer than itself, but has its group. That is the number of cmd until all of them are gone.
 	if cmd.Process != nil {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		for end := time.Now().Add(5 * time.Second); syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) == nil && time.Now().Before(end); {
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("%w %s", err, lastLines(string(said), 5))

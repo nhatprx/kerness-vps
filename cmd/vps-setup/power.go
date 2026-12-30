@@ -114,15 +114,6 @@ func (a *app) machines(ctx context.Context) ([]vps, error) {
 	return list, nil
 }
 
-// ended is failed for a command with questions: Esc is no failure.
-func (a *app) ended(err error) (int, error) {
-	if errors.Is(err, terminal.ErrBack) {
-		a.screen.Say("", "Nothing was changed.")
-		return exitDone, nil
-	}
-	return failed(err)
-}
-
 func (a *app) done(title string, rows ...terminal.Row) (int, error) {
 	_, err := a.screen.Done(title, "", rows...)
 	return failed(err)
@@ -142,18 +133,18 @@ func (a *app) start(ctx context.Context, o options) (int, error) {
 	case errors.Is(err, errNoneFits):
 		return a.done("Everything runs already", terminal.Row{Name: "Dashboard", Text: a.dashboard})
 	case err != nil:
-		return a.ended(err)
+		return failed(err)
 	case v.isOn():
 		return a.done(v.Name+" runs already", a.addressOf(v)...)
 	}
 	store, key, err := a.findKey(ctx, v, "Password of "+v.Name)
 	isOld := errors.Is(err, hostkey.ErrNotYet) // version 1.0.0 is in it, and nobody here can know its password
 	if err != nil && !isOld {
-		return a.ended(err)
+		return failed(err)
 	}
 	if !isOld {
 		if err := a.askOwner(v, store, key, "It is needed to turn this VPS on."); err != nil {
-			return a.ended(err)
+			return failed(err)
 		}
 	}
 	names := []string{stepKey, stepMachine}
@@ -173,7 +164,7 @@ func (a *app) start(ctx context.Context, o options) (int, error) {
 	}
 	answers, err := a.turnOn(ctx, v, steps)
 	if err != nil {
-		return a.ended(err)
+		return failed(err)
 	}
 	if isOld {
 		_ = steps.Run(stepKey, func(step *terminal.Step) error {
@@ -255,7 +246,7 @@ func (a *app) stop(ctx context.Context, o options) (int, error) {
 	case errors.Is(err, errNoneFits):
 		return a.done("Everything is off already", turnOn)
 	case err != nil:
-		return a.ended(err)
+		return failed(err)
 	case v.isOff():
 		return a.done(v.Name+" is off already", turnOn)
 	}
@@ -264,13 +255,13 @@ func (a *app) stop(ctx context.Context, o options) (int, error) {
 		err = a.askOwner(v, store, key, "It is needed to turn this VPS off.")
 	}
 	if err != nil {
-		return a.ended(err)
+		return failed(err)
 	}
 	steps := a.screen.Work(terminal.Page{Title: "Stopping " + v.Name}, stepKey, stepUbuntu)
 	defer steps.End()
 	a.keyStep(steps, store)
 	if err := a.turnOff(ctx, v, steps); err != nil {
-		return a.ended(err)
+		return failed(err)
 	}
 	steps.End()
 	return a.done(v.Name+" is off", terminal.Row{Name: "Data", Text: "All of it is kept."}, turnOn)
@@ -282,7 +273,7 @@ func (a *app) restart(ctx context.Context, o options) (int, error) {
 	case errors.Is(err, errNoneFits):
 		return a.done("Everything is off", terminal.Row{Name: "Turn it on", Text: a.machine.typed() + " start"})
 	case err != nil:
-		return a.ended(err)
+		return failed(err)
 	case v.isOff():
 		return a.done(v.Name+" is off", terminal.Row{Name: "Turn it on", Text: a.machine.typed() + " start"})
 	}
@@ -291,7 +282,7 @@ func (a *app) restart(ctx context.Context, o options) (int, error) {
 		err = a.askOwner(v, store, key, "It is needed to restart this VPS.")
 	}
 	if err != nil {
-		return a.ended(err)
+		return failed(err)
 	}
 	names := []string{stepKey, stepUbuntu, stepMachine}
 	if v.IsMain {
@@ -301,11 +292,11 @@ func (a *app) restart(ctx context.Context, o options) (int, error) {
 	defer steps.End()
 	a.keyStep(steps, store)
 	if err := a.turnOff(ctx, v, steps); err != nil {
-		return a.ended(err)
+		return failed(err)
 	}
 	answers, err := a.turnOn(ctx, v, steps)
 	if err != nil {
-		return a.ended(err)
+		return failed(err)
 	}
 	steps.End()
 	return a.itRuns(v, answers, v.Name+" runs again", a.addressOf(v))
@@ -318,7 +309,7 @@ var errTooOldForPassword = errors.New("This VPS is still of version 1.0.0, and d
 func (a *app) resetPassword(ctx context.Context, o options) (int, error) {
 	v, err := a.choose(ctx, o.name, wish{title: "Which VPS needs a new password?", fits: func(vps) bool { return true }})
 	if err != nil {
-		return a.ended(err)
+		return failed(err)
 	}
 	title := "New password for " + v.Name
 	store, key, err := a.findKey(ctx, v, title)
@@ -326,15 +317,15 @@ func (a *app) resetPassword(ctx context.Context, o options) (int, error) {
 		err = errTooOldForPassword
 	}
 	if err != nil {
-		return a.ended(err)
+		return failed(err)
 	}
 	password, err := a.screen.AskNewPassword(terminal.Page{Title: title, Top: []terminal.Line{key},
 		Text: "The SSH key proves that you may do this. Everybody who is signed in to the dashboard has to sign in again."}, config.MinPasswordLength, setup.MaxRootPassword)
 	if err != nil {
-		return a.ended(err)
+		return failed(err)
 	}
 	if err := a.changePassword(ctx, v, store, config.HashPassword(password)); err != nil {
-		return a.ended(err)
+		return failed(err)
 	}
 	rows := a.addressOf(v)
 	if v.isOff() {
@@ -476,7 +467,7 @@ func (a *app) autostart(ctx context.Context, o options) (int, error) {
 		return a.done(withComputer, rows...)
 	}
 	if _, _, err := a.findKey(ctx, list[0], withComputer); err != nil { // there is one key for this computer
-		return a.ended(err)
+		return failed(err)
 	}
 	isOn := o.turn == "on"
 	err = a.screen.Busy(terminal.Page{Title: withComputer}, "Changing it", func() (err error) {
@@ -486,7 +477,7 @@ func (a *app) autostart(ctx context.Context, o options) (int, error) {
 		return err
 	})
 	if err != nil {
-		return a.ended(err)
+		return failed(err)
 	}
 	title, text := "No VPS starts by itself", "After a power cut, websites stay away until you run "+a.machine.typed()+" start."
 	if isOn {

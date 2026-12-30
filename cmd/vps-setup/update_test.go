@@ -83,7 +83,7 @@ func newUpdating(t *testing.T, inVPS, here string) *updating {
 		t.Fatal(err)
 	}
 	if inVPS != "" {
-		u.owner = vpshost.Owner{HostKey: public, Challenge: "first", Version: inVPS}
+		u.owner = vpshost.Owner{PasswordHash: "x", HostKey: public, Challenge: "first", Version: inVPS}
 		u.tell()
 	}
 	dashboard := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

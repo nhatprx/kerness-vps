@@ -156,8 +156,10 @@ func TestGoingBackIsNoFailure(t *testing.T) {
 	if code, err := failed(terminal.ErrBack); code != exitUnchanged || err != nil {
 		t.Errorf("%d, %v", code, err)
 	}
-	s, shown := talk(t)
-	a := appOn(&computerOf{vpss: []vps{{Name: "vps", ID: "1"}}, cannotStop: terminal.ErrBack}, s)
+	s, shown := talk(t, exchange{"", ownPassword + "\n"})
+	c := &computerOf{store: storeFor(t), vpss: []vps{{Name: "vps", ID: "1", State: "running"}}, cannotStop: terminal.ErrBack}
+	isKnown(t, c.store)
+	a := appOn(c, s)
 	if code, err := a.run(t.Context(), []string{"stop"}); code != exitUnchanged || err != nil || strings.Count(shown(), "Nothing was changed.") != 1 {
 		t.Errorf("%d, %v\n%s", code, err, shown())
 	}

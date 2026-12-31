@@ -10,10 +10,10 @@ function routeAt(hash: string, isOwner = true) {
   return [page.id, project, site]
 }
 
-test('the owner gets every page, and a member only the projects', () => {
+test('the owner gets every page, and a member only the projects and their keys', () => {
   expect(groupsFor(true).flatMap(({ pages }) => pages.map(({ id }) => id))).toEqual(
-    ['overview', 'projects', 'sites', 'storage', 'backups', 'host', 'terminal', 'docker', 'services', 'pool', 'people', 'devices', 'events', 'cloudflare', 'settings'])
-  expect(groupsFor(false)).toMatchObject([{ name: 'Resources', pages: [{ id: 'projects' }] }])
+    ['overview', 'projects', 'sites', 'storage', 'backups', 'host', 'terminal', 'docker', 'services', 'pool', 'people', 'devices', 'keys', 'events', 'cloudflare', 'settings'])
+  expect(groupsFor(false)).toMatchObject([{ name: 'Resources', pages: [{ id: 'projects' }] }, { name: 'Manage', pages: [{ id: 'keys' }] }])
 })
 
 test('addresses of the owner', () => {
@@ -38,6 +38,7 @@ test('the way to Cloudflare and back, once and only to pages of the dashboard', 
 
 test('a member gets to the terminal of a project, and to nothing of the VPS', () => {
   expect(routeAt('#terminal/shop', false)).toEqual(['terminal', 'shop', null])
+  expect(routeAt('#keys', false)).toEqual(['keys', null, null])
   for (const hash of ['', '#overview', '#terminal', '#terminal/..', '#settings', '#sites/docs', '#people']) expect(routeAt(hash, false), hash).toEqual(['projects', null, null])
 })
 

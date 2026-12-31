@@ -16,7 +16,8 @@ download "https://github.com/railwayapp/railpack/releases/download/v$railpack/ra
 tar -xzf railpack.tar.gz -C /usr/local/bin --no-same-owner railpack
 railpack --version
 echo "$frontend" >/etc/railpack-frontend
-rm -rf "$PWD"
+cd /
+rm -rf "$OLDPWD"
 
 # All that Docker keeps goes to one place, where each build gets the cache of its project. Railpack needs the images of
 # containerd, because only with them BuildKit can put layers together.

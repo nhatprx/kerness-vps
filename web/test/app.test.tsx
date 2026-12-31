@@ -12,7 +12,7 @@ async function open(more: Answers = {}) {
   return sent
 }
 const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-const body = { repository: 'someone/shop', branch: 'main', private: true, folder: '.', kind: 'auto', port: 3000, follow: true, extra: [], env: { API_KEY: null } }
+const body = { repository: 'someone/shop', branch: 'main', private: true, folder: '.', kind: 'auto', buildCommand: '', startCommand: 'npm run serve', version: '', port: 3000, follow: true, extra: [], env: { API_KEY: null } }
 
 test('a repository is connected with what people paste made clean, and then its key is shown', async () => {
   let now: App = noApp

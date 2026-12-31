@@ -18,7 +18,8 @@ tar -xJf node.tar.xz -C /usr/local --strip-components=1 --no-same-owner --exclud
 download "https://registry.npmjs.org/corepack/-/corepack-$corepack.tgz" corepack.tgz $corepack_sum
 npm install --global --no-audit --no-fund ./corepack.tgz >/dev/null
 corepack enable
-rm -rf "$PWD"
+cd /
+rm -rf "$OLDPWD"
 
 useradd --uid 1000 --user-group --home-dir /build --shell /bin/sh builder
 install -d -o builder -g builder /build /build/code

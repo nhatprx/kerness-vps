@@ -58,7 +58,8 @@ interface Props { project: string; app: App; onSaved: () => Promise<void>; onClo
 export function AppModal({ project, app, onSaved, onClose }: Props) {
   const isNew = app.repository === ''
   const [config, setConfig] = useState<Omit<AppConfig, 'extra'>>(() => ({
-    repository: app.repository, branch: app.branch || 'main', private: app.private, folder: app.folder || '.', kind: app.kind || 'auto', port: app.port || 3000, follow: isNew || app.follow,
+    repository: app.repository, branch: app.branch || 'main', private: app.private, folder: app.folder || '.', kind: app.kind || 'auto',
+    buildCommand: app.buildCommand, startCommand: app.startCommand, version: app.version, port: app.port || 3000, follow: isNew || app.follow,
   }))
   const sources = useSources(app.extra)
   const variables = useVariables(app.env)
@@ -85,10 +86,10 @@ export function AppModal({ project, app, onSaved, onClose }: Props) {
       <LabelledSelect label="Who can see the repository" options={VISIBLE}
         value={config.private ? 'private' : 'public'} onChange={value => set({ private: value === 'private' })} />
       <SourceFields sources={sources} />
-      <LabelledSelect label="Built with" options={[{ value: 'auto', name: 'compose.yaml if there is one, or the Dockerfile' }, { value: 'docker', name: 'Dockerfile' }, { value: 'compose', name: 'compose.yaml' }]}
+      <LabelledSelect label="Built with" options={[{ value: 'auto', name: 'What the repository has, or Railpack' }, { value: 'railpack', name: 'Railpack, without a Dockerfile' }, { value: 'docker', name: 'Dockerfile' }, { value: 'compose', name: 'compose.yaml' }]}
         value={config.kind} onChange={value => set({ kind: value as AppConfig['kind'] })} />
       <div className="grid grid-cols-[minmax(0,1fr)_10rem] items-start gap-4 max-sm:grid-cols-1">
-        <LabelledField label="Folder" hint='With the Dockerfile or compose.yaml. "." is the whole repository.' required autoComplete="off" autoCapitalize="none" spellCheck={false}
+        <LabelledField label="Folder" hint='With the app, its Dockerfile or compose.yaml. "." is the whole repository.' required autoComplete="off" autoCapitalize="none" spellCheck={false}
           value={config.folder} onChange={e => set({ folder: e.target.value })} />
         <LabelledField label="Port of the app" hint="Also in the variable PORT" type="number" min={1} max={65535} required value={config.port || ''} onChange={e => set({ port: e.target.valueAsNumber || 0 })} />
       </div>

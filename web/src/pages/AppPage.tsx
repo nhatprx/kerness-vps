@@ -105,7 +105,7 @@ export function AppPage({ project: name, isOwner = false }: { project: string; i
       </Notice>}
       {!isConnected ? (
         <Panel title="App from GitHub" className="shrink-0" footer={<Button look="primary" disabled={isOff} onClick={() => setOpen('change')}>Connect a repository</Button>}>
-          <p className="max-w-180 text-mini text-text-secondary">Each push is built and started inside this project. The repository needs a <em>Dockerfile</em> or a <em>compose.yaml</em>. A website without a server of its own belongs on the page Sites.</p>
+          <p className="max-w-180 text-mini text-text-secondary">Each push is built and started in this project. A <em>Dockerfile</em> or a <em>compose.yaml</em> is used when there is one. Most apps need neither. A website without a server of its own belongs on the page Sites.</p>
         </Panel>
       ) : (
         <Panel title={name} className="shrink-0" actions={<div className="flex items-center gap-2">

@@ -32,8 +32,9 @@ const (
 //go:embed appbuild.sh
 var prepareAppBuilds string
 
-// startDocker also waits for the network, because a container starts faster than it gets its address.
-const startDocker = `systemctl start containerd docker && docker info >/dev/null || exit
+// startDocker also waits for systemd and for the network, because the first program can run before either is there.
+const startDocker = `tries=0; until systemctl is-active --quiet dbus.socket || [ $tries = 60 ]; do tries=$((tries + 1)); sleep 1; done
+systemctl start containerd docker && docker info >/dev/null || exit
 tries=0; until getent hosts registry-1.docker.io >/dev/null || [ $tries = 30 ]; do tries=$((tries + 1)); sleep 1; done
 [ $tries != 30 ] || echo "The internet does not answer. The build goes on without it." >&2`
 

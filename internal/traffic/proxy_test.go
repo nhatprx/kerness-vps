@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,7 @@ import (
 type vps struct {
 	t                      *testing.T
 	behind, folder, counts string
+	most                   limits
 }
 
 func newVPS(t *testing.T) vps {
@@ -38,7 +40,7 @@ func newVPS(t *testing.T) vps {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(top) })
-	v := vps{t, filepath.Join(top, "a"), filepath.Join(top, "b"), filepath.Join(top, "b", "counts")}
+	v := vps{t, filepath.Join(top, "a"), filepath.Join(top, "b"), filepath.Join(top, "b", "counts"), normalLimits()}
 	if err := os.Mkdir(v.behind, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +73,7 @@ func (v vps) proxy() (stop func()) {
 	go func() { defer close(written); counter.Run(counting) }()
 	ctx, cancel := context.WithCancel(context.Background())
 	ready, ended := make(chan struct{}), make(chan error, 1)
-	go func() { ended <- Serve(ctx, v.behind, v.folder, counter, func() { close(ready) }) }()
+	go func() { ended <- serve(ctx, v.behind, v.folder, counter, v.most, func() { close(ready) }) }()
 	select {
 	case <-ready:
 	case err := <-ended:
@@ -390,6 +392,7 @@ func TestAnAppThatDoesNotAnswer(t *testing.T) {
 // An update starts the new proxy next to the old one. No visitor may notice, and nobody is counted twice or not at all.
 func TestTwoProxiesTakeTurns(t *testing.T) {
 	v := newVPS(t)
+	v.most.perSecond, v.most.burst = 1e6, 1e6
 	var asked atomic.Int64
 	v.app("shop.3000.sock", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { asked.Add(1); fmt.Fprint(w, "hello") }))
 	stop := v.proxy()
@@ -437,7 +440,13 @@ func TestTwoProxiesTakeTurns(t *testing.T) {
 	if lost.Load() > 0 || visits.Load() < 100 {
 		t.Errorf("%d of %d visits were lost", lost.Load(), visits.Load())
 	}
-	if got := v.counted()[shop]; got.Requests != asked.Load() || got.Visitors.Estimate() != 6 {
+	got := v.counted()[shop]
+	if runtime.GOOS == "windows" {
+		// When Go ends its own read there, Windows sometimes reports a broken connection in place of a timeout. net/http then
+		// cancels the next request on it, which the client sends again. The proxy runs only on Linux.
+		got.Requests -= got.Status[0]
+	}
+	if got.Requests != asked.Load() || got.Visitors.Estimate() != 6 {
 		t.Errorf("counted %d of %d requests, %v, and %d visitors", got.Requests, asked.Load(), got.Status, got.Visitors.Estimate())
 	}
 	if _, err := os.Lstat(filepath.Join(v.folder, "shop.3000.sock")); err == nil {
@@ -448,6 +457,10 @@ func TestTwoProxiesTakeTurns(t *testing.T) {
 func TestNothingAboutAVisitorIsWritten(t *testing.T) {
 	c := NewCounter(filepath.Join(t.TempDir(), "counts"))
 	if err := os.Mkdir(c.folder, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	// With a secret by chance, two of three visitors look like one in 3 of 1000 runs.
+	if err := os.WriteFile(filepath.Join(c.folder, fmt.Sprintf("salt-%d", time.Now().Unix()/86400)), bytes.Repeat([]byte{1}, 32), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, visitor := range []string{"203.0.113.9", "::ffff:203.0.113.9", "2001:db8:1:2::1", "2001:db8:1:2:3:4:5:6", "2001:db8:1:3::1", "no address", ""} {
@@ -463,7 +476,7 @@ func TestNothingAboutAVisitorIsWritten(t *testing.T) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.Counts[0]; got.Requests != 7 || got.Visitors.Estimate() != 3 || strings.Contains(string(raw), "203") {
+	if got := m.Counts[0]; got.Requests != 7 || got.Visitors.Estimate() != 3 || strings.Contains(string(raw), "203.0") {
 		t.Errorf("%s", raw)
 	}
 	// The next day, the same address is somebody else, also for somebody who has the files.

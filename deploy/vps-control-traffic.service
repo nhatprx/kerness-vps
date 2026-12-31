@@ -17,7 +17,9 @@ RuntimeDirectoryPreserve=yes
 # Every visitor waits for it.
 Restart=always
 RestartSec=200ms
+# internal/traffic/limits.go keeps it below that, however many visitors come. Go cleans up earlier with this number.
 MemoryMax=1G
+Environment=GOMEMLIMIT=640MiB
 OOMScoreAdjust=-900
 MemorySwapMax=0
 

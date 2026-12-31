@@ -42,6 +42,7 @@ type Door struct {
 	listen net.Listener
 	file   fs.FileInfo // of the socket, to know it from that of another server
 
+	serving   sync.WaitGroup // lets visitors in
 	isLeaving atomic.Bool
 
 	mu   sync.Mutex
@@ -120,7 +121,7 @@ func (d *Door) takeOver() error {
 	if d.Wrap != nil {
 		door = d.Wrap(door)
 	}
-	go func() { _ = d.Server.Serve(visitors{door}) }()
+	d.serving.Go(func() { _ = d.Server.Serve(visitors{door}) })
 	return nil
 }
 
@@ -150,6 +151,13 @@ func (d *Door) hasVisitors() bool {
 func (d *Door) end(by time.Time) {
 	if d.listen != nil {
 		d.listen.Close()
+	}
+	// Somebody can be between the door and kept.
+	allIn := make(chan struct{})
+	go func() { defer close(allIn); d.serving.Wait() }()
+	select {
+	case <-allIn:
+	case <-time.After(time.Until(by)):
 	}
 	for d.hasVisitors() && time.Now().Before(by) {
 		d.mu.Lock()

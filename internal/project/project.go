@@ -166,13 +166,15 @@ func (m *Manager) IsBusy() bool {
 }
 
 type instance struct {
-	Name      string                       `json:"name"`
-	Status    string                       `json:"status"`
-	CreatedAt time.Time                    `json:"created_at"`
-	Config    map[string]string            `json:"config"`
-	Devices   map[string]map[string]string `json:"devices"`
-	Snapshots []moment                     `json:"snapshots"`
-	State     *struct {
+	Name      string    `json:"name"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
+	// LastUsedAt is the time of the last start.
+	LastUsedAt time.Time                    `json:"last_used_at"`
+	Config     map[string]string            `json:"config"`
+	Devices    map[string]map[string]string `json:"devices"`
+	Snapshots  []moment                     `json:"snapshots"`
+	State      *struct {
 		CPU struct {
 			Usage int64 `json:"usage"`
 		} `json:"cpu"`
@@ -188,6 +190,10 @@ type instance struct {
 				Address string `json:"address"`
 				Scope   string `json:"scope"`
 			} `json:"addresses"`
+			Counters struct {
+				Received uint64 `json:"bytes_received"`
+				Sent     uint64 `json:"bytes_sent"`
+			} `json:"counters"`
 		} `json:"network"`
 	} `json:"state"`
 }
@@ -256,7 +262,7 @@ func (m *Manager) describe(i instance, now time.Time) Project {
 		delete(m.samples, i.Name)
 		return p
 	}
-	p.Usage = &Usage{CPU: m.cpuPercent(i.Name, i.State.CPU.Usage, p.Limits.CPU, now), Memory: i.State.Memory.Usage}
+	p.Usage = &Usage{CPU: m.cpuPercent(i.Name, i.State.CPU.Usage, p.Limits.CPU, now), Memory: i.usedMemory()}
 	if root, ok := i.State.Disk["root"]; ok {
 		p.Usage.Disk = &root.Usage
 	}

@@ -44,7 +44,7 @@ export function AgentKeys({ me }: { me: Me }) {
         actionsOf={key => [{ name: 'Delete', onSelect: () => askDelete(key) }]}
         columns={[
           { name: 'Key', show: ({ name }) => name },
-          { name: 'Instances and sites', width: 'w-2/5', show: key => <TwoLines main={reachOf(key)} sub={extrasOf(key)} /> },
+          { name: 'Instances', width: 'w-2/5', show: key => <TwoLines main={reachOf(key)} sub={extrasOf(key)} /> },
           { name: 'Last used', width: 'w-40', isNumber: true, show: ({ usedAt }) => (usedAt ? dateTime(usedAt) : 'Never') },
           { name: 'Works until', width: 'w-40', isNumber: true, show: ({ until }) => dateTime(until) },
         ]} />}
@@ -84,7 +84,7 @@ function AddKey({ me, onClose, onMade }: { me: Me; onClose: () => void; onMade: 
       <LabelledField label="Name" hint="For which agent, and on which computer" placeholder="claude-laptop" required maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9 ._\-]*"
         autoComplete="off" autoCapitalize="none" spellCheck={false} value={name} onChange={e => setName(e.target.value)} />
       <LabelledSelect label="Works for" options={LIVES.map(n => ({ value: String(n), name: `${n} days` }))} value={days} onChange={setDays} />
-      <LabelledSelect label="Instances and sites" options={[{ value: 'all', name: 'All that I manage, also later ones' }, { value: 'some', name: 'Only those I choose' }]}
+      <LabelledSelect label="Instances" options={[{ value: 'all', name: 'All that I manage, also later ones' }, { value: 'some', name: 'Only those I choose' }]}
         value={isForAll ? 'all' : 'some'} onChange={value => setIsForAll(value === 'all')} />
       {!isForAll && <fieldset className="flex flex-col gap-2"><legend className="sr-only">Those of this key</legend>
         {names.length === 0 && <p>There are none yet.</p>}

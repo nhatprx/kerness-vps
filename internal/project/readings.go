@@ -137,7 +137,7 @@ func (m *Manager) Containers(ctx context.Context, name string) ([]Inner, error) 
 	}
 	list := parseInner(said.String())
 	if err != nil && len(list) == 0 {
-		return nil, errors.New("Docker in this project does not answer")
+		return nil, errors.New("Docker in this instance does not answer")
 	}
 	return list, nil
 }

@@ -23,7 +23,7 @@ export function Ceilings({ what, sum, vps }: { what: string; sum: ProjectLimits;
     <>
       <p>
         This is the most that {what} can use. Nothing is kept aside for it: RAM and disk that stay unused are free for others.
-        {vps.cpu > 0 && ` The VPS has ${num(vps.cpu)} CPU, ${num(vps.memoryGB)} GB of RAM, and ${num(vps.diskGB)} GB of disk for projects, of which ${num(vps.diskFreeGB)} GB are free now.`}
+        {vps.cpu > 0 && ` The VPS has ${num(vps.cpu)} CPU, ${num(vps.memoryGB)} GB of RAM, and ${num(vps.diskGB)} GB of disk for instances, of which ${num(vps.diskFreeGB)} GB are free now.`}
       </p>
       {over && <Notice tone="info">With this, up to {over} are promised in all, which is more than the VPS has. That works as long as not everybody needs it at the same time.</Notice>}
     </>

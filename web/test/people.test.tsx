@@ -100,7 +100,7 @@ test('the password is still shown when the step after it fails', async () => {
   expect(sent().map(({ path }) => path)).toEqual(['/people', '/people/p3/rights'])
 })
 
-test('permissions are sent as a whole, also without the project that is gone', async () => {
+test('permissions are sent as a whole, also without the instance that is gone', async () => {
   const save = held()
   const sent = await people({ 'PUT /people/p1/rights': save.answer })
   await choose('lan', 'Permissions')

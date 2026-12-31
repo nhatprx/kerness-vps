@@ -239,7 +239,7 @@ test('a project comes back next to the original under a new name', async () => {
 })
 
 test('putting a project back in place needs its name typed', async () => {
-  const sent = await open({ 'POST /projects/shop/restore': refuse(409, 'The project is busy') })
+  const sent = await open({ 'POST /projects/shop/restore': refuse(409, 'The instance is busy') })
   click('Restore', row('shop'))
   await screen.findByLabelText('How')
   type('Go back to', 'snapshot mine')
@@ -251,7 +251,7 @@ test('putting a project back in place needs its name typed', async () => {
   expect(sent()).toEqual([])
   type('Type "shop" to confirm', 'shop')
   click('Restore', window)
-  expect(await alertText()).toBe('The project is busy')
+  expect(await alertText()).toBe('The instance is busy')
   expect(sent()).toEqual([{ method: 'POST', path: '/projects/shop/restore', body: { snapshot: 'mine', as: 'shop', confirm: 'shop' } }])
 })
 

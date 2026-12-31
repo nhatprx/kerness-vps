@@ -75,10 +75,10 @@ func (s *server) startUpdate(w http.ResponseWriter, r *http.Request) (any, error
 
 func (s *server) beginUpdate(ctx context.Context, version string) error {
 	if s.Projects.IsBusy() {
-		return failure{http.StatusConflict, "The VPS is working on a project. Wait until it is done, then update"}
+		return failure{http.StatusConflict, "The VPS is working on an instance. Wait until it is done, then update"}
 	}
 	if s.StaticSites.IsBuilding() {
-		return failure{http.StatusConflict, "The VPS is building a site. Wait until it is done, then update"}
+		return failure{http.StatusConflict, "The VPS is building a static site. Wait until it is done, then update"}
 	}
 	// Not for the apps of projects, which anybody could keep busy who may push there: their deployment begins again.
 	if s.Backups.IsBusy() {

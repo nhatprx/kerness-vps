@@ -59,7 +59,7 @@ func judge(s signs) Health {
 		return Health{Stopped, []string{"Nothing is published yet"}}
 	}
 	if s.kind == "site" && len(s.silent) > 0 {
-		because(NoAnswer, "The web server for sites does not answer")
+		because(NoAnswer, "The web server for static sites does not answer")
 	} else {
 		for _, port := range s.silent {
 			because(NoAnswer, "Nothing answers at port %d", port)

@@ -115,7 +115,7 @@ describe('a new version', () => {
 
 /** The page, the button, the row that the button is in or null, and the title of what it opens. */
 const DIALOGS: [hash: string, button: string, row: string | null, title: string][] = [
-  ['projects', 'Create project', null, 'Create project'],
+  ['projects', 'Create instance', null, 'Create instance'],
   ['projects', 'Change resources', 'shop', 'Resources of shop'],
   ['projects', 'Domains', 'shop', 'Domains of shop'],
   ['projects', 'Stop', 'shop', 'Stop shop?'],
@@ -123,7 +123,7 @@ const DIALOGS: [hash: string, button: string, row: string | null, title: string]
   ['sites', 'Change', 'docs', 'Change docs'],
   ['sites', 'Domains', 'docs', 'Domains of docs'],
   ['sites', 'Deploy key', 'docs', 'Deploy key of docs'],
-  ['sites', 'Delete', 'docs', 'Delete site docs?'],
+  ['sites', 'Delete', 'docs', 'Delete static site docs?'],
   ['sites/docs', 'Open its log', null, 'Log of deployment 3'],
   ['sites/docs', 'Make live', 'Commit', 'Go to deployment 1?'],
   ['storage', 'App settings', null, 'App settings'],

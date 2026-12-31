@@ -172,7 +172,7 @@ type View struct {
 }
 
 const (
-	errNoApp       = project.InputError("This project has no app from GitHub")
+	errNoApp       = project.InputError("This instance has no app from GitHub")
 	errDraft       = project.InputError("Finish the setup of this app first")
 	errNoOutput    = project.InputError("The output of this app is being read by others already. Try again in a moment")
 	errOldVersion  = project.InputError("This version is not stored any more")
@@ -187,7 +187,7 @@ const (
 	errNoVariables = project.InputError("There are no variables in this request")
 	errRestarted   = "The VPS or its dashboard restarted during this deployment. Deploy again"
 	errTooLarge    = project.InputError("The repositories are too large. Together at most 1 GB is possible")
-	cannotContinue = "Project %s: could not save its deployments: %v"
+	cannotContinue = "Instance %s: could not save its deployments: %v"
 )
 
 type Manager struct {

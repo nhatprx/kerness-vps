@@ -332,7 +332,7 @@ func TestWhatAKeyDoes(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.expect(200, "GET", "/api/events?person=owner", "")), &events); err != nil {
 		t.Fatal(err)
 	}
-	for _, message := range []string{"Key claude: Change the app of project shop", "Key claude: Set variables of the app of project shop", "Key claude: Add a database to project shop", "Key claude: Restart project shop"} {
+	for _, message := range []string{"Key claude: Change the app of instance shop", "Key claude: Set variables of the app of instance shop", "Key claude: Add a database to instance shop", "Key claude: Restart project shop"} {
 		if !slices.ContainsFunc(events, func(e struct{ Message, Person string }) bool { return e.Message == message }) {
 			t.Errorf("no event %q in %v", message, events)
 		}
@@ -616,7 +616,7 @@ func TestTheGuideIsRight(t *testing.T) {
 	}
 	lan, _ := f.newDeveloper("lan", 2)
 	lans, _ := lan.agent("new", `"mayCreate":true`, memberPassword)
-	if got := lans.expect(200, "GET", "/agents.md", ""); !strings.Contains(got, "Instances and sites: none yet") || !strings.Contains(got, "2 instances and sites, 4 CPU cores") {
+	if got := lans.expect(200, "GET", "/agents.md", ""); !strings.Contains(got, "Instances: none yet") || !strings.Contains(got, "2 instances, 4 CPU cores") {
 		t.Errorf("a developer reads %s", got)
 	}
 }

@@ -77,16 +77,16 @@ func (s *server) saveApp(_ http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		in.Env = keepVariables(now.Env, in.Env)
 	}
-	return s.changeApp(r, "Change the app of project %s", func(ctx context.Context, name string) error {
+	return s.changeApp(r, "Change the app of instance %s", func(ctx context.Context, name string) error {
 		return s.Apps.Save(asVisitor(ctx, r), name, in.Config, in.Env)
 	})
 }
 
 func (s *server) disconnectApp(_ http.ResponseWriter, r *http.Request) (any, error) {
-	if err := confirmed(r, r.PathValue("project"), "The project name you typed does not match"); err != nil {
+	if err := confirmed(r, r.PathValue("project"), "The instance name you typed does not match"); err != nil {
 		return nil, err
 	}
-	return s.changeApp(r, "Remove the app of project %s", s.Apps.Disconnect)
+	return s.changeApp(r, "Remove the app of instance %s", s.Apps.Disconnect)
 }
 
 func confirmed(r *http.Request, want, otherwise string) error {
@@ -103,7 +103,7 @@ func confirmed(r *http.Request, want, otherwise string) error {
 }
 
 func (s *server) deployApp(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return s.changeApp(r, "Deploy the app of project %s", s.Apps.Deploy)
+	return s.changeApp(r, "Deploy the app of instance %s", s.Apps.Deploy)
 }
 
 func (s *server) goToVersion(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -113,7 +113,7 @@ func (s *server) goToVersion(_ http.ResponseWriter, r *http.Request) (any, error
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	return s.changeApp(r, "Go to version "+strconv.Itoa(in.Version)+" of the app of project %s", func(ctx context.Context, name string) error {
+	return s.changeApp(r, "Go to version "+strconv.Itoa(in.Version)+" of the app of instance %s", func(ctx context.Context, name string) error {
 		return s.Apps.GoTo(ctx, name, in.Version)
 	})
 }
@@ -131,7 +131,7 @@ func (s *server) appOutput(_ http.ResponseWriter, r *http.Request) (any, error) 
 
 func (s *server) addDatabase(_ http.ResponseWriter, r *http.Request) (any, error) {
 	kind := r.PathValue("database")
-	return s.changeApp(r, "Add a database to project %s", func(ctx context.Context, name string) error {
+	return s.changeApp(r, "Add a database to instance %s", func(ctx context.Context, name string) error {
 		return s.Apps.AddDatabase(ctx, name, kind)
 	})
 }
@@ -141,7 +141,7 @@ func (s *server) dropDatabase(_ http.ResponseWriter, r *http.Request) (any, erro
 	if err := confirmed(r, kind, "The name of the database you typed does not match"); err != nil {
 		return nil, err
 	}
-	return s.changeApp(r, "Delete a database of project %s", func(ctx context.Context, name string) error {
+	return s.changeApp(r, "Delete a database of instance %s", func(ctx context.Context, name string) error {
 		return s.Apps.DropDatabase(ctx, name, kind)
 	})
 }

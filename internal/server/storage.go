@@ -110,9 +110,9 @@ func (s *server) setProjectStorage(_ http.ResponseWriter, r *http.Request) (any,
 		return nil, err
 	}
 	name := r.PathValue("project")
-	label := "Disconnect project " + name + " from Storage"
+	label := "Disconnect instance " + name + " from Storage"
 	if in.On {
-		label = "Connect project " + name + " to Storage"
+		label = "Connect instance " + name + " to Storage"
 	}
 	return nil, s.logged(r, label, func(ctx context.Context) error { return s.Projects.SetStorage(ctx, name, in.On) })
 }

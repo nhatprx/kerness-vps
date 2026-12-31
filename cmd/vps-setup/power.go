@@ -251,10 +251,10 @@ func (a *app) turnOn(ctx context.Context, v vps, steps *terminal.Steps) (answers
 
 func (a *app) turnOff(ctx context.Context, v vps, steps *terminal.Steps) error {
 	return steps.Run(a.part(stepUbuntu), func(step *terminal.Step) error {
-		step.Detail("closing the projects and shutting down")
+		step.Detail("closing the instances and shutting down")
 		step.Result("shut down")
 		if a.isWhole() {
-			step.Detail("closing the projects")
+			step.Detail("closing the instances")
 			step.Result("stopped. Ubuntu runs on")
 		}
 		return a.machine.stop(ctx, v)
@@ -263,7 +263,7 @@ func (a *app) turnOff(ctx context.Context, v vps, steps *terminal.Steps) error {
 
 func (a *app) stop(ctx context.Context, o options) (int, error) {
 	turnOn := terminal.Row{Name: "Turn it on", Text: a.machine.typed() + " start"}
-	v, err := a.choose(ctx, o.name, wish{title: "Which VPS should stop?", text: "Its websites and projects are not reachable until you start it again.", fits: vps.isOn})
+	v, err := a.choose(ctx, o.name, wish{title: "Which VPS should stop?", text: "Its websites and instances are not reachable until you start it again.", fits: vps.isOn})
 	switch {
 	case errors.Is(err, errNoneFits):
 		return a.done("Everything is off already", turnOn)
@@ -290,7 +290,7 @@ func (a *app) stop(ctx context.Context, o options) (int, error) {
 }
 
 func (a *app) restart(ctx context.Context, o options) (int, error) {
-	v, err := a.choose(ctx, o.name, wish{title: "Which VPS should restart?", text: "Its websites and projects are not reachable for about a minute.", fits: vps.isOn})
+	v, err := a.choose(ctx, o.name, wish{title: "Which VPS should restart?", text: "Its websites and instances are not reachable for about a minute.", fits: vps.isOn})
 	switch {
 	case errors.Is(err, errNoneFits):
 		return a.done("Everything is off", terminal.Row{Name: "Turn it on", Text: a.machine.typed() + " start"})

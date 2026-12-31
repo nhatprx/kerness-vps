@@ -282,7 +282,7 @@ func TestMemberOnTheirProjects(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.expect(200, "GET", "/api/events", "")), &events); err != nil {
 		t.Fatal(err)
 	}
-	if e := events[0]; e.Message != "Opened terminal in project shop" || e.Person != "lan" {
+	if e := events[0]; e.Message != "Opened terminal in instance shop" || e.Person != "lan" {
 		t.Errorf("the event is %+v", e)
 	}
 }

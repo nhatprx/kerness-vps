@@ -16,7 +16,7 @@ const addressesOf = (domain: string): Address[] => [
   { name: 'The terminal of this VPS', url: 'http://127.0.0.1:3466' },
   ...(domain ? [{ name: 'Any other device', url: `https://${domain}` }] : []),
 ]
-const IN_PROJECT: Address = { name: 'The project', url: 'http://localhost:3466' }
+const IN_PROJECT: Address = { name: 'The instance', url: 'http://localhost:3466' }
 
 interface ShareProps { pool: PoolState; onAddKey: () => void; onChanged: () => Promise<void>; onClose: () => void }
 
@@ -92,7 +92,7 @@ export function AddKey({ domain, onClose }: { domain: string; onClose: () => voi
 
 /** The key that a project got for its own. */
 export const ProjectKeyModal = ({ project, value, onClose }: { project: string; value: string; onClose: () => void }) => (
-  <KeyModal title={`Key for ${project}`} value={value} addresses={[IN_PROJECT]} onClose={onClose} footnote="Enter this inside the project. The key ends when the project stops using Agent Pool." />
+  <KeyModal title={`Key for ${project}`} value={value} addresses={[IN_PROJECT]} onClose={onClose} footnote="Enter this inside the instance. The key ends when the instance stops using Agent Pool." />
 )
 
 const TOOLS = {

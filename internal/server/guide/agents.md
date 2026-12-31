@@ -2,19 +2,19 @@
 
 For AI coding agents and scripts. Read it to the end before the first call.
 
-Kerness runs on a private server (a VPS). It runs apps in **instances**: small Linux machines with their own CPU, memory, disk and network. An instance gets its app from a repository at GitHub, builds it with its Dockerfile or Compose file, or finds out by itself how to build it, and starts it. There is no upload of code: you push to GitHub, then you deploy. The API calls an instance `project`.
+Kerness runs on a private server (a VPS). It runs **instances**. Most of them are small Linux machines with their own CPU, memory, disk and network. An instance gets its app from a repository at GitHub, builds it with its Dockerfile or Compose file, or finds out by itself how to build it, and starts it. There is no upload of code: you push to GitHub, then you deploy. The API calls such an instance `project`, and a static site `site`.
 
-A website that is only files, also when a build makes them (React with Vite, Astro, Hugo), needs no instance: it can be a **static site**, see below.
+A website that is only files, also when a build makes them (React with Vite, Astro, Hugo), needs no machine: it can be a **static site**, a light kind of instance, see below.
 {{if .Key}}
 **Your key** is "{{.Key}}". It works until {{.Until}} (UTC).
 
-- Instances and sites: {{.Projects}}
+- Instances: {{.Projects}}
 - May make new ones: {{if .MayCreate}}yes{{else}}no{{end}}
 - May choose private repositories through GitHub: {{if .MayReadGitHub}}yes{{else}}no{{end}}
 {{- if .Limits}}
-- Limits of its person, for all together: {{.Limits.Projects}} instances and sites, {{.Limits.CPU}} CPU cores, {{.Limits.MemoryGB}} GB of memory, {{.Limits.DiskGB}} GB of disk
+- Limits of its person, for all together: {{.Limits.Projects}} instances, {{.Limits.CPU}} CPU cores, {{.Limits.MemoryGB}} GB of memory, {{.Limits.DiskGB}} GB of disk
 {{- if .Used}}
-- Given out: {{.Used.Projects}} instances and sites, {{.Used.CPU}} CPU cores, {{.Used.MemoryGB}} GB of memory, {{.Used.DiskGB}} GB of disk
+- Given out: {{.Used.Projects}} instances, {{.Used.CPU}} CPU cores, {{.Used.MemoryGB}} GB of memory, {{.Used.DiskGB}} GB of disk
 {{- end}}{{end}}
 {{end}}
 ## Rules
@@ -120,6 +120,8 @@ For a private repository there are two ways. If `mayReadGitHub` in step 1 is tru
 ```sh
 kerness GET /api/projects/my-app/app
 ```
+
+With `"draft":true` in the answer, a person began to set the app up in the dashboard and did not finish, so nothing is deployed yet. Ask them, or finish it with step 5: without `draft` in it, the app is set up and deployed.
 
 If there is no new deployment after a minute, `error` in this answer says why, for example that GitHub refuses the deploy key.
 

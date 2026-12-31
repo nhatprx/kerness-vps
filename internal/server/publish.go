@@ -109,7 +109,7 @@ func (s *server) publishProject(_ http.ResponseWriter, r *http.Request) (any, er
 	}
 	defer release()
 	var out published
-	err = s.logged(r, fmt.Sprintf("Publish port %d of project %s", d.Port, d.Project), func(ctx context.Context) error {
+	err = s.logged(r, fmt.Sprintf("Publish port %d of instance %s", d.Port, d.Project), func(ctx context.Context) error {
 		list, err := s.Projects.List(ctx)
 		if err != nil {
 			return err
@@ -129,7 +129,7 @@ func (s *server) unpublishProject(_ http.ResponseWriter, r *http.Request) (any, 
 		return nil, err
 	}
 	defer release()
-	return nil, forVisitor(r, s.logged(r, fmt.Sprintf("Take port %d of project %s off the internet", d.Port, d.Project), func(ctx context.Context) error {
+	return nil, forVisitor(r, s.logged(r, fmt.Sprintf("Take port %d of instance %s off the internet", d.Port, d.Project), func(ctx context.Context) error {
 		return s.Domains.Unpublish(ctx, d)
 	}))
 }
@@ -189,7 +189,7 @@ func (s *server) publishSite(_ http.ResponseWriter, r *http.Request) (any, error
 	}
 	defer release()
 	var out published
-	err = s.logged(r, "Publish site "+name, func(ctx context.Context) (err error) {
+	err = s.logged(r, "Publish static site "+name, func(ctx context.Context) (err error) {
 		out.Address, err = s.Domains.Publish(ctx, s.Domains.Base(), domains.Domain{Site: name})
 		return err
 	})
@@ -203,7 +203,7 @@ func (s *server) unpublishSite(_ http.ResponseWriter, r *http.Request) (any, err
 		return nil, err
 	}
 	defer release()
-	return nil, forVisitor(r, s.logged(r, "Take the automatic address of site "+name+" off the internet", func(ctx context.Context) error {
+	return nil, forVisitor(r, s.logged(r, "Take the automatic address of static site "+name+" off the internet", func(ctx context.Context) error {
 		return s.Domains.Unpublish(ctx, domains.Domain{Site: name})
 	}))
 }

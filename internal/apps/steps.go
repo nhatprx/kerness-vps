@@ -49,17 +49,17 @@ const (
 var exits = map[int]string{
 	80:  "The build ran out of memory",
 	81:  "Railpack could not find out how to build this folder. The log says what it looked for. A Dockerfile always works",
-	88:  "The image could not be brought into the project. Perhaps its disk is full. See the log",
+	88:  "The image could not be brought into the instance. Perhaps its disk is full. See the log",
 	90:  fmt.Sprintf("The new version did not answer on its port within %.0f seconds", answerWithin.Seconds()),
 	91:  "The new version ended right after its start",
-	92:  "The files of this version are not in the project any more",
-	93:  "Docker could not be installed or started in the project",
+	92:  "The files of this version are not in the instance any more",
+	93:  "Docker could not be installed or started in the instance",
 	94:  "The repository has no such folder",
-	96:  "Another program in the project uses this port already",
-	97:  "Another change of this app is still running in the project",
+	96:  "Another program in the instance uses this port already",
+	97:  "Another change of this app is still running in the instance",
 	98:  "It did not start",
 	124: "This took too long",
-	137: "This took too long, or the project ran out of memory",
+	137: "This took too long, or the instance ran out of memory",
 }
 
 // steps runs a script in one project, or in the machine of a build.
@@ -77,7 +77,7 @@ func (s steps) run(ctx context.Context, within time.Duration, in io.Reader, step
 	defer out.stop()
 	err := s.pour(ctx, within, in, out, step, args...)
 	if out.isTooLong {
-		return "", errors.New("The project answered with too much data")
+		return "", errors.New("The instance answered with too much data")
 	}
 	if err != nil {
 		return "", err

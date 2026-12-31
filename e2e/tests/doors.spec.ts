@@ -144,7 +144,7 @@ for (const look of Object.keys(LOOKS)) {
     await expect(owner.getByRole('navigation').getByRole('link')).toHaveText(['Projects', 'Sites', 'Keys for agents', 'Cloudflare', 'GitHub'])
     if (look === 'phone') await owner.keyboard.press('Escape')
     await check('projects')
-    await owner.getByRole('button', { name: 'Create project' }).click()
+    await owner.getByRole('button', { name: 'Create instance' }).click()
     await check('create')
     await owner.keyboard.press('Escape')
     await owner.getByRole('button', { name: 'Actions for api' }).click()

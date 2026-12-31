@@ -56,7 +56,7 @@ func (s *server) createProject(_ http.ResponseWriter, r *http.Request) (any, err
 		return nil, err
 	}
 	note := ""
-	err := s.logged(r, "Create project "+in.Name, func(ctx context.Context) (err error) {
+	err := s.logged(r, "Create instance "+in.Name, func(ctx context.Context) (err error) {
 		if !visitor(r).IsOwner() {
 			note, err = s.createOwn(r, in.Name, in.Image, in.Limits)
 			return err
@@ -83,7 +83,7 @@ func (s *server) configureProject(_ http.ResponseWriter, r *http.Request) (any, 
 		return nil, err
 	}
 	name := r.PathValue("project")
-	return nil, s.logged(r, "Change resources of project "+name, func(ctx context.Context) error {
+	return nil, s.logged(r, "Change resources of instance "+name, func(ctx context.Context) error {
 		if !visitor(r).IsOwner() {
 			return s.configureOwn(r, name, in)
 		}
@@ -108,7 +108,7 @@ func (s *server) setProjectState(_ http.ResponseWriter, r *http.Request) (any, e
 		return nil, err
 	}
 	name := r.PathValue("project")
-	return nil, forAgent(r, s.logged(r, verbLabel[in.Verb]+" project "+name, func(ctx context.Context) error { return act(ctx, name) }))
+	return nil, forAgent(r, s.logged(r, verbLabel[in.Verb]+" instance "+name, func(ctx context.Context) error { return act(ctx, name) }))
 }
 
 func (s *server) deleteProject(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -120,14 +120,14 @@ func (s *server) deleteProject(_ http.ResponseWriter, r *http.Request) (any, err
 	}
 	name := r.PathValue("project")
 	if in.Confirm != name {
-		return nil, badRequest("The project name you typed does not match")
+		return nil, badRequest("The instance name you typed does not match")
 	}
 	release, err := s.hold(r, name, ownProject)
 	if err != nil {
 		return nil, err
 	}
 	defer release() // when nothing of it is left that a new one of this name could get
-	if err := s.logged(r, "Delete project "+name, func(ctx context.Context) error { return s.Projects.Delete(ctx, name) }); err != nil {
+	if err := s.logged(r, "Delete instance "+name, func(ctx context.Context) error { return s.Projects.Delete(ctx, name) }); err != nil {
 		return nil, err
 	}
 	if err := s.Accounts.ForgetProject(name); err != nil {
@@ -168,9 +168,9 @@ func (s *server) setProjectPool(_ http.ResponseWriter, r *http.Request) (any, er
 		return nil, badRequest("The data sent is not valid")
 	}
 	name := r.PathValue("project")
-	label := "Turn off Agent Pool in project " + name
+	label := "Turn off Agent Pool in instance " + name
 	if *in.On {
-		label = "Turn on Agent Pool in project " + name
+		label = "Turn on Agent Pool in instance " + name
 	}
 	var key string
 	err := s.logged(r, label, func(ctx context.Context) (err error) {

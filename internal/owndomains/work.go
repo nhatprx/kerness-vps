@@ -443,7 +443,7 @@ func (m *Manager) putRecord(ctx context.Context, client cloudflare.Client, t tun
 		return err
 	}
 	if zone.Account.ID != t.Account {
-		return refuse("%s is in another Cloudflare account than the tunnel of this project", domain)
+		return refuse("%s is in another Cloudflare account than the tunnel of this instance", domain)
 	}
 	now, err := m.record(ctx, client, zone.ID, domain, t.Person)
 	if err != nil {

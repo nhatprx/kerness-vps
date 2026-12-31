@@ -135,7 +135,7 @@ test('a refused change stays open', async () => {
 test('a site is deleted only after its name is typed', async () => {
   const sent = await open({ 'DELETE /sites/docs': refuse(409, 'It is building') })
   click('Delete', row('docs'))
-  const question = dialog('Delete site docs?')
+  const question = dialog('Delete static site docs?')
   click('Delete', question)
   type('Type "docs" to confirm', 'doc')
   click('Delete', question)
@@ -143,7 +143,7 @@ test('a site is deleted only after its name is typed', async () => {
   type('Type "docs" to confirm', 'docs')
   click('Delete', question)
   expect(await alertText()).toBe('It is building')
-  dialog('Delete site docs?')
+  dialog('Delete static site docs?')
   expect(sent()).toEqual([{ method: 'DELETE', path: '/sites/docs', body: { confirm: 'docs' } }])
 })
 

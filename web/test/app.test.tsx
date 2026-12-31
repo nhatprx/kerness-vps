@@ -78,16 +78,16 @@ test('databases', async () => {
 })
 
 test('removing the app needs its name, and an error stays in sight', async () => {
-  await open({ 'DELETE /projects/shop/app': refuse(409, 'The project is busy') })
+  await open({ 'DELETE /projects/shop/app': refuse(409, 'The instance is busy') })
   click('Remove')
   type('Type "shop" to confirm', 'shop')
   click('Remove', dialog())
-  expect(await alertText()).toBe('The project is busy')
+  expect(await alertText()).toBe('The instance is busy')
   expect(screen.getByRole('dialog')).toBeTruthy()
 })
 
 test('a project that is stopped cannot deploy', async () => {
-  await open({ 'GET /projects': ownProjects, 'GET /projects/shop/app': { ...app, error: 'The project is stopped' } })
+  await open({ 'GET /projects': ownProjects, 'GET /projects/shop/app': { ...app, error: 'The instance is stopped' } })
   await screen.findByText(/This project is stopped/)
   expect([button('Deploy now').disabled, button('Add Redis').disabled]).toEqual([true, true])
   expect(row('Show the price')).toBeTruthy()

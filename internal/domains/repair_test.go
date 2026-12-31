@@ -196,7 +196,7 @@ func TestRepairWithoutTheDomain(t *testing.T) {
 	delete(f.projects.open, "shop")
 	f.cloud.SetZones(cloudflaretest.Zone{ID: "z1", Name: "example.com", Status: "active", Account: "a1"}, cloudflaretest.Zone{ID: "z2", Name: "example.net", Status: "active", Account: "a2"})
 	f.repairNow()
-	if f.settings.Repair || len(f.alerts) != 1 || !strings.Contains(f.alerts[0], "blog.example.net does not work") || !strings.Contains(fmt.Sprint(f.events), "the project shop, which is not here") {
+	if f.settings.Repair || len(f.alerts) != 1 || !strings.Contains(f.alerts[0], "blog.example.net does not work") || !strings.Contains(fmt.Sprint(f.events), "the instance shop, which is not here") {
 		t.Errorf("alerts %q, events %q", f.alerts, f.events)
 	}
 }

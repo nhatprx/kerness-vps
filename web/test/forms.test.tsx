@@ -69,7 +69,7 @@ async function openProjects(me = owner, list = projects) {
 
 test('a project is created with a good and free name only', async () => {
   const { sent } = await openProjects()
-  fireEvent.click(screen.getByRole('button', { name: 'Create project' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Create instance' }))
   const create = () => fireEvent.click(screen.getByRole('button', { name: 'Create' }))
   type('Name', 'My shop')
   create()
@@ -89,7 +89,7 @@ test('a project is created with a good and free name only', async () => {
 test('a project is deleted only after its name is typed', async () => {
   const { sent, row } = await openProjects()
   fireEvent.click(row('blog').getByRole('button', { name: 'Delete' }))
-  const dialog = within(screen.getByRole('dialog', { name: 'Delete project blog?' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Delete instance blog?' }))
   fireEvent.change(dialog.getByLabelText('Type "blog" to confirm'), { target: { value: 'blog' } })
   fireEvent.click(dialog.getByRole('button', { name: 'Delete' }))
   await waitFor(() => expect(sent()).toEqual([{ method: 'DELETE', path: '/projects/blog', body: { confirm: 'blog' } }]))
@@ -99,7 +99,7 @@ test('members are offered what their right allows', async () => {
   const { actions } = await openProjects(member, { ...projects, projects: projects.projects.map(one => ({ ...one, canPublish: false })) })
   expect(actions('shop')).toEqual(['Terminal', 'Upload files', 'Statistics', 'App and databases', 'Restart', 'Stop'])
   expect(actions('blog')).toEqual(['Statistics'])
-  expect(screen.queryByRole('button', { name: 'Create project' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Create instance' })).toBeNull()
 })
 
 test('the owner is offered everything, but nothing while a project is busy', async () => {
@@ -128,7 +128,7 @@ test('a developer changes and deletes only their own projects, within what is le
   fireEvent.click(row('api').getByRole('button', { name: 'Change resources' }))
   expect(screen.getByLabelText<HTMLInputElement>('CPU', { selector: 'input' }).max).toBe('4')
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Create project' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Create instance' }))
   type('Name', 'web')
   type('CPU', '4')
   fireEvent.click(screen.getByRole('button', { name: 'Create' }))
@@ -159,6 +159,6 @@ test('a start for a project leaves something for the others that somebody can st
 
 test('a developer who has used everything is told, and cannot create', async () => {
   await openProjects({ ...developer, limits: { projects: 3, cpu: 1, memoryGB: 4, diskGB: 60 } }, ownProjects)
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Create project' }).disabled).toBe(true)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Create instance' }).disabled).toBe(true)
   screen.getByText(/^You have used what you were given/)
 })

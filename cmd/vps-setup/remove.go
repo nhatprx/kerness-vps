@@ -336,7 +336,7 @@ func (a *app) delete(ctx context.Context, o options) (int, error) {
 	if err := a.mayRemove(ctx, v.Folder); err != nil {
 		return exitFailed, fmt.Errorf("Nothing was deleted. %w", err)
 	}
-	text := "The VPS and ALL data in it will be gone for good: projects, files, settings, and the backups that are on this computer."
+	text := "The VPS and ALL data in it will be gone for good: instances, files, settings, and the backups that are on this computer."
 	rows := []terminal.Row{{Text: v.String()}}
 	if !left.isClean() {
 		text, rows = "The VPS itself is not here any more. What is left of it on this computer goes as well.", append(left.there, left.unseen...)

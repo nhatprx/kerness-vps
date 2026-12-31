@@ -86,9 +86,9 @@ test('Enter adds the name, and does not send a form around it', async () => {
   expect(changes()).toHaveLength(1)
 })
 
-test('shows only the names of this project, and removes one', async () => {
+test('shows only the names of this instance, and removes one', async () => {
   const changes = part(myCloudflare, { 'DELETE /projects/api/own-domains/dana.dev': {} })
-  expect(within(await screen.findByRole('list', { name: 'Names of this project' })).getAllByRole('listitem')).toHaveLength(1)
+  expect(within(await screen.findByRole('list', { name: 'Names of this instance' })).getAllByRole('listitem')).toHaveLength(1)
   click('Remove dana.dev')
   await screen.findByText('dana.dev is removed')
   expect(changes()).toHaveLength(1)

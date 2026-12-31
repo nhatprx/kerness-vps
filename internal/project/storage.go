@@ -42,7 +42,7 @@ func (m *Manager) setSocket(ctx context.Context, name string, on bool, device, p
 		return nil
 	})
 	if err != nil && strings.Contains(err.Error(), "address already in use") {
-		return InputError("Another program in the project already uses port " + port + ". " + label + " needs that port")
+		return InputError("Another program in the instance already uses port " + port + ". " + label + " needs that port")
 	}
 	return err
 }

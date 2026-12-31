@@ -53,7 +53,7 @@ export function BackupsPage() {
     ...(item.snapshots + item.copies > 0 ? [{ name: 'Restore', onSelect: () => setOpen({ restore: item }) }] : []),
     ...(item.kind === 'project' && !item.exists && item.copies > 0 ? [{ name: 'Delete outside copies', onSelect: () => setConfirmation({
       title: `Delete the copies of ${item.name}?`, button: 'Delete', isDanger: true, typeName: item.name,
-      text: `All ${num(item.copies)} copies outside the VPS are deleted for good. The project does not exist on this VPS any more, so its data is then gone.`,
+      text: `All ${num(item.copies)} copies outside the VPS are deleted for good. The instance does not exist on this VPS any more, so its data is then gone.`,
       action: async () => { await api(`/projects/${item.name}/copies`, 'DELETE', { confirm: item.name }); await reload() },
     }) }] : []),
     ...(item.kind === 'folder' && !item.exists && item.copies > 0 ? [{ name: 'Delete outside copies', onSelect: () => setConfirmation({
@@ -70,7 +70,7 @@ export function BackupsPage() {
   return (
     <>
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <p className="max-w-180 text-mini text-text-secondary">A snapshot brings a project back after a mistake or a broken app. It is on the same disk as the project, so it does not help when the disk dies. Only a copy outside the VPS does.</p>
+        <p className="max-w-180 text-mini text-text-secondary">A snapshot brings an instance back after a mistake or a broken app. It is on the same disk as the instance, so it does not help when the disk dies. Only a copy outside the VPS does.</p>
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => setOpen('schedule')}>Schedule</Button>
           <Button look="primary" disabled={isPending} onClick={() => run(() => api('/backups/run', 'POST'), 'The backup starts now').then(reload)}>Back up now</Button>
@@ -87,7 +87,7 @@ export function BackupsPage() {
         <button type="button" className="underline underline-offset-2" onClick={() => setTab('place')}>Choose</button>.
       </Notice>}
       {place?.error && <Notice tone="danger">Copies outside the VPS: {place.error}</Notice>}
-      {spaceTotal > 0 && spaceFree < spaceTotal / 10 && <Notice tone="danger">The disk for projects is nearly full. Until there is more space, no snapshots are taken, and the oldest automatic ones are deleted.</Notice>}
+      {spaceTotal > 0 && spaceFree < spaceTotal / 10 && <Notice tone="danger">The disk for instances is nearly full. Until there is more space, no snapshots are taken, and the oldest automatic ones are deleted.</Notice>}
       {working && <Notice tone="info">{working.what}…{working.total > 0 && ` ${bytes(working.done)} of ${bytes(working.total)}`}</Notice>}
       <Figures label="Backups" figures={[
         { name: 'Next backup', value: dateTime(nextRun), detail: `Every day at ${settings.time}, ${settings.zone || 'in the time zone of the VPS'}. A missed one is made up for.` },
@@ -112,14 +112,14 @@ export function BackupsPage() {
           ]} />
         <p className="shrink-0 text-micro text-text-muted">
           A running database is saved as if the power had gone out at that moment. PostgreSQL, MySQL and SQLite recover from that by themselves when they start.
-          Not included: the connection to Cloudflare, and the built files of sites, which are built again.
+          Not included: the connection to Cloudflare, and the built files of static sites, which are built again.
         </p>
       </>}
       {tab === 'place' && <OutsidePlace place={place} days={settings.copyDays} isPending={isPending} onSetUp={() => setOpen('place')} onShowPassword={showPassword}
         onTest={() => run(() => api('/backups/place/test', 'POST'), 'The place works').then(reload)}
         onRestore={() => setConfirmation({
           title: 'Restore everything?', button: 'Restore',
-          text: 'For a new VPS, after the old one is gone. The dashboard settings, people, sites, Storage, Agent Pool with its sign-ins and device keys, and all projects that are not here come back from their last copies, also what was deleted on purpose. What exists here stays as it is. Do not do this while the old VPS still runs: both would then answer for the same domains.',
+          text: 'For a new VPS, after the old one is gone. The dashboard settings, people, static sites, Storage, Agent Pool with its sign-ins and device keys, and all instances that are not here come back from their last copies, also what was deleted on purpose. What exists here stays as it is. Do not do this while the old VPS still runs: both would then answer for the same domains.',
           action: async () => start('/backups/restore', 'POST', undefined, 'Everything is back. See the Events page for what is left to do'),
         })}
         onStart={() => setConfirmation({
@@ -137,7 +137,7 @@ export function BackupsPage() {
       {open === 'place' && <PlaceModal current={place} onSaved={reload} onDone={password => setOpen(password ? { password } : null)} onClose={close} />}
       {open && typeof open === 'object' && 'password' in open && <PasswordModal password={open.password} isConfirmed={!!place?.confirmed} onSaved={reload} onClose={close} />}
       {open && typeof open === 'object' && 'restore' in open && <RestoreModal item={open.restore} onStart={start} onDelete={(path, moment) => { close(); setConfirmation({
-        title: 'Delete this snapshot?', button: 'Delete', isDanger: true, text: `${moment}. The project itself stays as it is, but cannot go back to this moment any more.`,
+        title: 'Delete this snapshot?', button: 'Delete', isDanger: true, text: `${moment}. The instance itself stays as it is, but cannot go back to this moment any more.`,
         action: async () => { await api(path, 'DELETE'); await reload() },
       }) }} onClose={close} />}
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
@@ -148,6 +148,6 @@ export function BackupsPage() {
 const days = (count: number) => `${num(count)} day${count === 1 ? '' : 's'}`
 
 function describe({ kind, name, exists }: BackupItem) {
-  if (kind === 'project') return exists ? 'Project' : 'Deleted project'
-  return { dashboard: 'Settings, people, devices, domains and sites', pool: 'Accounts, device keys and settings' }[name] ?? 'All buckets, files and keys'
+  if (kind === 'project') return exists ? 'Instance' : 'Deleted instance'
+  return { dashboard: 'Settings, people, devices, domains and static sites', pool: 'Accounts, device keys and settings' }[name] ?? 'All buckets, files and keys'
 }

@@ -113,17 +113,17 @@ func (m *Manager) restoreCopy(ctx context.Context, name, id, as string) error {
 	}
 	var saved description
 	if err := json.Unmarshal(raw, &saved); err != nil {
-		return errors.New("The description of the project in this copy is damaged")
+		return errors.New("The description of the instance in this copy is damaged")
 	}
 	free, _, err := m.Projects.Space(ctx)
 	if err != nil {
 		return err
 	}
 	if saved.Used > free {
-		return refuse("This copy needs %d GB, and only %d GB of the disk for projects is free", saved.Used>>30+1, free>>30)
+		return refuse("This copy needs %d GB, and only %d GB of the disk for instances is free", saved.Used>>30+1, free>>30)
 	}
 	if saved.Used == 0 && c.Size > free { // it may fit all the same, and nobody else can find out
-		m.Event(fmt.Sprintf("The files of %s have %d GB, and only %d GB of the disk for projects is free. Restoring stops if they do not fit", name, c.Size>>30+1, free>>30), false)
+		m.Event(fmt.Sprintf("The files of %s have %d GB, and only %d GB of the disk for instances is free. Restoring stops if they do not fit", name, c.Size>>30+1, free>>30), false)
 	}
 	isSame := as == name
 	err = m.Projects.Write(ctx, as, saved.Saved, isSame, func(ctx context.Context, dataset string) error {
@@ -134,14 +134,14 @@ func (m *Manager) restoreCopy(ctx context.Context, name, id, as string) error {
 	}
 	if saved.Storage {
 		if err := m.Projects.SetStorage(ctx, name, true); err != nil {
-			m.Event("The project "+name+" is back, but it cannot reach Storage. Turn that on again on the Storage page: "+err.Error(), false)
+			m.Event("The instance "+name+" is back, but it cannot reach Storage. Turn that on again on the Storage page: "+err.Error(), false)
 		}
 	}
 	if saved.Pool { // not by itself: its key may be gone, and it may have members now, who must not get the accounts
-		m.Event("The project "+name+" is back, but it cannot reach Agent Pool. Turn that on again in the project, and give its programs the new key", false)
+		m.Event("The instance "+name+" is back, but it cannot reach Agent Pool. Turn that on again in the instance, and give its programs the new key", false)
 	}
 	if err := m.Reconnect(ctx, name); err != nil {
-		m.Event("The project "+name+" is back, but its domains are not: "+err.Error(), false)
+		m.Event("The instance "+name+" is back, but its domains are not: "+err.Error(), false)
 	}
 	return nil
 }
@@ -224,7 +224,7 @@ func (m *Manager) describe(ctx context.Context, t target, c Copy) (json.RawMessa
 // reconnectAll is for when the domains are known again: sites, Storage and the projects that are here get theirs back.
 func (m *Manager) reconnectAll(ctx context.Context) error {
 	if err := m.Reconnect(ctx, ""); err != nil {
-		m.Event("The domains of sites and Storage could not be set up again: "+err.Error(), false)
+		m.Event("The domains of static sites and Storage could not be set up again: "+err.Error(), false)
 	}
 	projects, err := m.Projects.Snapshots(ctx)
 	if err != nil {
@@ -278,7 +278,7 @@ func (m *Manager) RestoreEverything(ctx context.Context) error {
 			}
 			exists[c.subject] = true
 			err := m.restoreCopy(ctx, name, "", name)
-			m.tell("Restore project "+name, err)
+			m.tell("Restore instance "+name, err)
 			failed = errors.Join(failed, err)
 		}
 		if failed != nil { // the owner may want to try again, so new copies still wait
@@ -312,7 +312,7 @@ func (m *Manager) DeleteCopies(ctx context.Context, name string) error {
 		return err
 	}
 	if slices.ContainsFunc(projects, func(p project.Snapshots) bool { return p.Project == name }) {
-		return refuse("The project %s still exists. Its old copies are deleted after the number of days in the settings", name)
+		return refuse("The instance %s still exists. Its old copies are deleted after the number of days in the settings", name)
 	}
 	return m.deleteCopies(ctx, t, projectTag+name, nil)
 }

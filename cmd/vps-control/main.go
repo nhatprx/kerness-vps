@@ -465,7 +465,7 @@ func protect(ctx context.Context, pause time.Duration, work func(context.Context
 			return
 		}
 		if i == tries {
-			notice("Some projects could not be protected better from outside. The next start of the dashboard tries again: "+err.Error(), false)
+			notice("Some instances could not be protected better from outside. The next start of the dashboard tries again: "+err.Error(), false)
 			return
 		}
 		select {

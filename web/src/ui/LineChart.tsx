@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 
 interface Series { label: string; values: (number | null)[] }
 interface Props {
@@ -9,6 +9,10 @@ interface Props {
   series: Series[]
   /** Top of the scale. Follows the figures when left out. */
   max?: number
+  /** The least top of the scale for what is not in bytes. Round numbers are then in tens. */
+  least?: number
+  /** A number for the whole time. A single line then only has a value of its own under the pointer. */
+  headline?: ReactNode
   show: (value: number) => string
   showTime: (time: number) => string
 }
@@ -19,20 +23,20 @@ const looks = [
 ]
 
 /** A round number at the top of the scale. Byte rates read best on steps of 1024. */
-function roundUp(value: number) {
+function roundUp(value: number, base: number) {
   let unit = 1
-  while (value / unit >= 1024) unit *= 1024
+  while (value / unit >= base) unit *= base
   const zeros = 10 ** Math.floor(Math.log10(value / unit))
   return ([1, 2, 5].find(step => step * zeros * unit >= value) ?? 10) * zeros * unit
 }
 
 /** Shows the newest values, and any other ones under the pointer or with the arrow keys. */
-export function LineChart({ name, times, series, max, show, showTime }: Props) {
+export function LineChart({ name, times, series, max, least, headline, show, showTime }: Props) {
   const [chosen, setChosen] = useState<number | null>(null)
   const last = times.length - 1
   const newest = times.findLastIndex((_, i) => series.some(({ values }) => values[i] !== null))
   const at = chosen === null ? newest : Math.min(chosen, last)
-  const top = max ?? roundUp(Math.max(1024, ...series.flatMap(({ values }) => values.map(value => value ?? 0))))
+  const top = max ?? roundUp(Math.max(least ?? 1024, ...series.flatMap(({ values }) => values.map(value => value ?? 0))), least === undefined ? 1024 : 1000)
   const left = (i: number) => (i / Math.max(1, last)) * 100
   const down = (value: number) => 100 - (Math.min(value, top) / top) * 100
   // Where there are no figures the line is cut, never joined. A figure alone is a dot, thanks to the round cap.
@@ -49,11 +53,12 @@ export function LineChart({ name, times, series, max, show, showTime }: Props) {
           {series.map((one, i) => (
             <span key={one.label} className="flex items-center gap-2">
               {series.length > 1 && <><i aria-hidden className={`w-5 border-t-2 ${looks[i]!.key}`} />{one.label}</>}
-              <span className="text-small text-text tabular-nums">{textOf(one)}</span>
+              {(!headline || chosen !== null) && <span className="text-small text-text tabular-nums">{textOf(one)}</span>}
             </span>
           ))}
         </p>
       </div>
+      {headline && <p className="flex flex-wrap items-baseline gap-x-2">{headline}</p>}
       <div className="grid min-h-0 flex-1 grid-cols-[4rem_minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] gap-x-3 gap-y-1.5 text-micro leading-none text-text-muted">
         <div aria-hidden className="flex flex-col justify-between text-right"><span>{show(top)}</span><span>{show(0)}</span></div>
         <div className="relative border-y border-line has-focus-visible:outline has-focus-visible:outline-focus">

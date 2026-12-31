@@ -1,6 +1,8 @@
 # The web server for static sites. cloudflared and the dashboard reach it through one socket file per site.
 [Unit]
 Description=Web server for the static sites of VPS Control
+# So that the folder exists that it must not see.
+After=vps-control-traffic.service
 StartLimitIntervalSec=0
 
 [Service]
@@ -9,8 +11,12 @@ User=vps-control-sites
 Group=vps-control-web
 SupplementaryGroups=vps-control-sites
 ExecStart=/usr/local/lib/vps-control/vps-sites
-# It says when it answers. During an update, the one from before ends only then, see sites() in install.sh.
+# It says when it answers. During an update, the one from before ends only then, see serve_on() in install.sh.
 Type=notify
+# For how many visitors came, which the dashboard reads. Two of these servers share it during an update.
+RuntimeDirectory=vps-control-sites
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
 Restart=always
 RestartSec=5
 MemoryMax=512M
@@ -24,7 +30,7 @@ PrivateNetwork=yes
 RestrictAddressFamilies=AF_UNIX
 TemporaryFileSystem=/var/lib/vps-control-web:ro
 BindPaths=/var/lib/vps-control-web/sites
-InaccessiblePaths=-/var/lib/vps-control -/var/lib/incus
+InaccessiblePaths=-/var/lib/vps-control -/var/lib/incus -/run/vps-control-traffic
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict

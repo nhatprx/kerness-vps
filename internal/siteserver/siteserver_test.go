@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"vps-control/internal/handover"
 	"vps-control/internal/unixtest"
 )
 
@@ -37,7 +38,7 @@ func TestServerFollowsTheFolders(t *testing.T) {
 	defer os.RemoveAll(sockets)
 	ctx, cancel := context.WithCancel(t.Context())
 	ended := make(chan error)
-	go func() { ended <- Serve(ctx, public, sockets, nil) }()
+	go func() { ended <- Serve(ctx, public, sockets, nil, nil) }()
 	socket := filepath.Join(sockets, "blog.sock")
 	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(context.Context, string, string) (net.Conn, error) { return net.Dial("unix", socket) }}}
 	wait := func(want bool) {
@@ -86,7 +87,7 @@ func TestTwoServersTakeTurns(t *testing.T) {
 	start := func() (stop func()) {
 		ctx, cancel := context.WithCancel(context.Background())
 		ready, ended := make(chan struct{}), make(chan error, 1)
-		go func() { ended <- Serve(ctx, public, sockets, func() { close(ready) }) }()
+		go func() { ended <- Serve(ctx, public, sockets, nil, func() { close(ready) }) }()
 		select {
 		case <-ready:
 		case err := <-ended:
@@ -174,11 +175,11 @@ func TestSocketComesBack(t *testing.T) {
 	socket := filepath.Join(sockets, "blog.sock")
 	ctx, cancel := context.WithCancel(t.Context())
 	ready, ended := make(chan struct{}), make(chan error, 1)
-	go func() { ended <- Serve(ctx, public, sockets, func() { close(ready) }) }()
+	go func() { ended <- Serve(ctx, public, sockets, nil, func() { close(ready) }) }()
 	<-ready
 	comesBack := func(what string) {
 		t.Helper()
-		for end := time.Now().Add(5 * time.Second); !answers(socket); time.Sleep(20 * time.Millisecond) {
+		for end := time.Now().Add(5 * time.Second); !handover.Answers(socket); time.Sleep(20 * time.Millisecond) {
 			if time.Now().After(end) {
 				t.Fatalf("%s: nobody answers", what)
 			}

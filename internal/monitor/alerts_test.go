@@ -171,6 +171,39 @@ func TestPollThresholds(t *testing.T) {
 	}
 }
 
+// Hyper-V gives the VPS memory in small steps. That is no reason for an alert, but a computer that has none left is.
+func TestMemoryAlert(t *testing.T) {
+	const gb = 1 << 30
+	const growing, out = "gets no more", "runs out of RAM"
+	for _, tc := range []struct {
+		name    string
+		metrics system.Metrics
+		after   time.Duration
+		want    string
+	}{
+		{"has its usual reserve", system.Metrics{MemUsed: 85 * gb / 10, MemTotal: 10 * gb, MemCeiling: 16 * gb}, time.Hour, ""},
+		{"gets the next part in a moment", system.Metrics{MemUsed: 97 * gb / 10, MemTotal: 10 * gb, MemCeiling: 16 * gb}, 2 * time.Minute, ""},
+		{"gets nothing", system.Metrics{MemUsed: 97 * gb / 10, MemTotal: 10 * gb, MemCeiling: 16 * gb}, 6 * time.Minute, growing},
+		{"has all that it can have", system.Metrics{MemUsed: 14 * gb, MemTotal: 16*gb - gb/4, MemCeiling: 16 * gb}, 6 * time.Minute, "VPS RAM above 80%"},
+		{"swap is full too", system.Metrics{MemUsed: 9 * gb, MemTotal: 10 * gb, MemCeiling: 16 * gb, SwapUsed: 9, SwapTotal: 10}, 2 * time.Minute, out},
+		{"old data in swap is no harm", system.Metrics{MemUsed: 3 * gb, MemTotal: 10 * gb, SwapUsed: 9, SwapTotal: 10}, time.Hour, ""},
+		{"programs wait", system.Metrics{MemUsed: 3 * gb, MemTotal: 10 * gb, MemWaiting: 20}, 2 * time.Minute, out},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			m := New("vps", openStore(t), &fakeMachine{}, noWindows{})
+			for range tc.after/pollEvery + 1 {
+				m.checkMemory(tc.metrics, 80, 5*time.Minute)
+				time.Sleep(pollEvery)
+			}
+			synctest.Wait()
+			got := strings.Join(m.alerts.active(), "|")
+			if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) || strings.Contains(got, "|") {
+				t.Errorf("%s: %q", tc.name, got)
+			}
+		})
+	}
+}
+
 func TestSendTelegram(t *testing.T) {
 	st := openStore(t)
 	if err := errors.Join(st.SetTelegramToken("123:abc"), st.SaveSettings(store.Settings{TelegramChatID: "42"})); err != nil {

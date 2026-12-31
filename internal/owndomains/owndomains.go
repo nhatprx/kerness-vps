@@ -71,6 +71,8 @@ type Parts struct {
 	Notice   func(message string, ok bool)
 	// IsOwners says whether a name belongs to the domains of the owner of the VPS, who alone gives those away.
 	IsOwners func(name string) bool
+	// Way is where the visitors of a port go, see Count in package project. It can change, and may be nil.
+	Way func(project string, port int) string
 }
 
 type name struct {

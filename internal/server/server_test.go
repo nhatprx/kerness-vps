@@ -455,6 +455,7 @@ func newHandler(t *testing.T) *fixture {
 		OwnDomains: own,
 		PoolAccess: f.access,
 		Network:    f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, Cloudflare: noCloudflare(t), GitHub: noGitHub(t), DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Apps: fakeApps{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
+		Stats: fakeStats{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, HostKey: settings, UI: ui,
 		SecondSteps: steps, Allowed: list, PublicAddresses: func(context.Context) []netip.Addr { return []netip.Addr{netip.MustParseAddr(homeAddress)} },
 	})
@@ -1102,7 +1103,7 @@ func TestProjects(t *testing.T) {
 	f.expect(400, "POST", "/api/projects/shop/state", `{"verb":"explode"}`)
 	f.expect(400, "DELETE", "/api/projects/shop", `{"confirm":"shoe"}`)
 	f.expect(200, "DELETE", "/api/projects/shop", `{"confirm":"shop"}`)
-	want := []string{"forget app new\n", "create new debian/13 {2 3 10}\n", "configure shop {1 2 20}\n", "restart shop\n", "delete shop\n", "forget app shop\n", "remove domains of { shop 0 false  false}\n"}
+	want := []string{"forget app new\n", "forget statistics project new\n", "create new debian/13 {2 3 10}\n", "configure shop {1 2 20}\n", "restart shop\n", "delete shop\n", "forget app shop\n", "forget statistics project shop\n", "remove domains of { shop 0 false  false}\n"}
 	if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
 		t.Errorf("ran %q, want %q", got, want)
 	}

@@ -12,7 +12,7 @@ function routeAt(hash: string, isOwner = true) {
 
 test('the owner gets every page, and others only the projects, the sites and their own accounts', () => {
   expect(groupsFor(true).flatMap(({ pages }) => pages.map(({ id }) => id))).toEqual(
-    ['overview', 'projects', 'sites', 'storage', 'backups', 'host', 'terminal', 'docker', 'services', 'pool', 'people', 'devices', 'events', 'cloudflare', 'github', 'settings'])
+    ['overview', 'stats', 'projects', 'sites', 'storage', 'backups', 'host', 'terminal', 'docker', 'services', 'pool', 'people', 'devices', 'events', 'cloudflare', 'github', 'settings'])
   expect(groupsFor(false)).toMatchObject([{ name: 'Resources', pages: [{ id: 'projects' }, { id: 'sites' }] }, { name: 'Manage', pages: [{ id: 'cloudflare' }, { id: 'github' }] }])
 })
 
@@ -53,6 +53,23 @@ test('the app of a project, also for a member', () => {
     expect(result.current.app).toBeNull()
     unmount()
   }
+})
+
+test('the statistics of an instance, also for a member', () => {
+  const at = (hash: string, isOwner: boolean) => {
+    location.hash = hash
+    const { result, unmount } = renderHook(() => useRoute(isOwner))
+    unmount()
+    const { page, app, site, stats } = result.current
+    return [page.id, app ?? site, stats]
+  }
+  expect(at('#projects/shop/stats', true)).toEqual(['projects', 'shop', true])
+  expect(at('#projects/shop/stats', false)).toEqual(['projects', 'shop', true])
+  expect(at('#projects/shop', true)).toEqual(['projects', 'shop', false])
+  expect(at('#sites/docs/stats', true)).toEqual(['sites', 'docs', true])
+  expect(at('#sites/docs/stats', false)).toEqual(['sites', 'docs', true])
+  expect(at('#projects/../stats', true)).toEqual(['projects', null, false])
+  expect(at('#stats', false)).toEqual(['projects', null, false])
 })
 
 test('names go into addresses of the server, so only good ones are taken', () => {

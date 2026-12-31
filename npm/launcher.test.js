@@ -170,6 +170,8 @@ test('does not go back to an older version, and deletes the last one', async t =
   const gh = await github(t)
   gh.list = seal(listed('1.9.0')); await gh.exit(0)
   gh.list = seal(listed('1.10.0')); assert.equal(await gh.exit(1), 1)
+  // Windows can hold on to a program for a moment after its end. Then the next start deletes it.
+  if (isWindows && fs.existsSync(path.join(gh.cache, '1.9.0'))) assert.equal(await gh.exit(1), 1)
   assert.deepEqual(fs.readdirSync(gh.cache).sort(), ['1.10.0', 'release.json'])
   gh.list = seal(listed('1.9.0'))
   await assert.rejects(gh.exit(0), /1\.9\.0, which is older than 1\.10\.0, the last one on this computer/)

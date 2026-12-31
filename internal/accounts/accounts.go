@@ -245,10 +245,20 @@ func (m *Manager) Restore(backup Store) error {
 			a.OwnSites = slices.DeleteFunc(a.OwnSites, func(site string) bool {
 				return slices.ContainsFunc(next, func(b account) bool { return slices.Contains(b.OwnSites, site) })
 			})
+			// Those who are here already may have made something new with the name of what this person had, or saw.
+			for _, b := range m.members {
+				a.Rights, a.SiteRights = leaveOut(a.Rights, b.Own), leaveOut(a.SiteRights, b.OwnSites)
+			}
 			next = append(next, a)
 		}
 	}
 	return m.save(next)
+}
+
+func leaveOut(rights map[string]Right, names []string) map[string]Right {
+	rights = maps.Clone(rights)
+	maps.DeleteFunc(rights, func(name string, _ Right) bool { return slices.Contains(names, name) })
+	return rights
 }
 
 func (m *Manager) Remove(id string) error {

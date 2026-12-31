@@ -35,6 +35,7 @@ import (
 	"vps-control/internal/dyndns"
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
+	"vps-control/internal/owndomains"
 	"vps-control/internal/project"
 	"vps-control/internal/secondstep"
 	"vps-control/internal/store"
@@ -442,7 +443,18 @@ func newHandler(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	own, err := owndomains.New(owndomains.Parts{
+		Store: st, Projects: fakeTunnels{f.machine}, People: people, Dir: f.config, Cloud: cloudflare.Endpoints{API: "http://127.0.0.1:1"}, IsPaused: func() bool { return false },
+		Notice: func(message string, ok bool) { f.server.Monitor.Event(store.Action, message, ok) },
+		IsOwners: func(name string) bool {
+			return NamesOfOwner(f.server.Cloudflare, f.server.Domains, f.server.DynDNS)(name)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.server = build(ctx, Parts{
+		OwnDomains: own,
 		PoolAccess: f.access,
 		Network:    f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, Cloudflare: noCloudflare(t), GitHub: noGitHub(t), DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Apps: fakeApps{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, HostKey: settings, UI: ui,

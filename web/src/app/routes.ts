@@ -22,7 +22,7 @@ const GROUPS = [
     { id: 'devices', name: 'Devices', icon: MonitorSmartphone },
     { id: 'keys', name: 'Keys for agents', icon: KeyRound, forMembers: true },
     { id: 'events', name: 'Events', icon: ScrollText },
-    { id: 'cloudflare', name: 'Cloudflare', icon: Cloud },
+    { id: 'cloudflare', name: 'Cloudflare', icon: Cloud, forMembers: true },
     { id: 'github', name: 'GitHub', icon: GitBranch, forMembers: true },
     { id: 'settings', name: 'Settings', icon: Settings },
   ] },

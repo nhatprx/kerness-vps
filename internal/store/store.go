@@ -56,6 +56,7 @@ const (
 	keyHost          = "host"
 	keyDynDNS        = "dyndns"
 	keyDomains       = "domains"
+	keyOwnDomains    = "ownDomains"
 	keyUpdate        = "update"
 	keyStorage       = "storage"
 	keyPeople        = "people"
@@ -275,6 +276,10 @@ func (s *Store) SetDynDNS(value any) error { return s.save(keyDynDNS, value) }
 // Domains holds the domain names, and the tunnel at Cloudflare that brings visitors.
 func (s *Store) Domains(value any) error    { return s.load(keyDomains, value) }
 func (s *Store) SetDomains(value any) error { return s.save(keyDomains, value) }
+
+// OwnDomains holds the names that developers have in Cloudflare accounts of their own, and nothing secret.
+func (s *Store) OwnDomains(value any) error    { return s.load(keyOwnDomains, value) }
+func (s *Store) SetOwnDomains(value any) error { return s.save(keyOwnDomains, value) }
 
 // Update holds what the owner was told about new versions.
 func (s *Store) Update(value any) error    { return s.load(keyUpdate, value) }

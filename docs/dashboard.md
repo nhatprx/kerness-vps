@@ -120,6 +120,17 @@ With a GitHub App, people choose their repositories from a list, also private on
 - The app finds the address of the visitor in the header `CF-Connecting-IP`.
 - Who types `http://` stays without HTTPS, unless the app sends them on. To do that for all names, turn on *Always Use HTTPS* at Cloudflare, under *SSL/TLS*, *Edge Certificates*. Static sites and the names of the dashboard do it by themselves.
 
+**Domains of a developer:** a developer can connect a Cloudflare account of their own, on their page *Cloudflare*. Then they give their projects any names in it, without the owner: in the menu of the project, *Domains*.
+
+- They need an API token with the same three rights as the owner. It can be limited to one domain, but the right for tunnels is always for the whole account. The dashboard shows the token to nobody. The owner of the VPS could still read it from the disk, so make one only for this, and delete it at Cloudflare when you leave.
+- Only the person who owns the project can add names, at most 20 for each project. The names can be the domain itself and one level below it. A record that is there already is never changed, and domains of the owner stay with the owner.
+- Each of these projects has a tunnel of its own, and `cloudflared` runs inside the project. So the project needs systemd, as the normal images have, and the names work only while it runs.
+- The owner sees these names, and can remove them. The token and the errors of Cloudflare are for the developer only.
+- When Cloudflare ends the token, the websites go on. The page says so, and new names wait for another token.
+- Deleting the project, disconnecting or removing the person takes the names away. If Cloudflare is silent, the VPS keeps trying. When the token goes, the page names what is left at Cloudflare.
+- A copy of a project does not get the names. The tokens are in no backup: after *Restore everything*, the names wait until the developer connects again.
+- Static sites cannot have such names yet.
+
 **Automatic addresses:** when the VPS has a main domain, such as `example.com`, every project and every site can have an address under it. It is always exactly its name: the project `shop` has `shop.example.com`.
 
 - A project is private until you press *Publish* and enter the port of the app. A second port gets `shop-8080.example.com`. A project can have 10 public ports.
@@ -232,7 +243,7 @@ Somebody who takes over the VPS could also delete the copies. The page shows the
 - A running database is saved as if the power had gone out. PostgreSQL, MySQL and SQLite recover from that.
 - The settings and variables of an app from GitHub come back with the settings of the dashboard. Its versions and databases come back with the project.
 - Restoring the settings of the dashboard also takes domain names off the internet that the backup does not have.
-- Not in the backups: the connection to Cloudflare, the GitHub App and the accounts connected with it, built files of sites, Docker containers that run directly on the VPS, and the history of the charts.
+- Not in the backups: the connections to Cloudflare, the keys for agents, the GitHub App and the accounts connected with it, built files of sites, Docker containers that run directly on the VPS, and the history of the charts.
 
 ## Agent Pool
 
@@ -277,7 +288,7 @@ Choose the access to each project and site of yours:
 - What counts is the most that a project may use, not what it does use, and a project that is off counts too. Nothing is kept aside for a person, so you can promise more than the VPS has. The form says when you do.
 - A site counts as one project, and with the disk that its kept versions take, in whole GB and at least 1. When there is no room for a new version, the oldest ones go first. If that is not enough, the deployment fails, and visitors keep seeing the last version.
 - Developers can change, start, stop, publish and delete their own projects and sites, and open a terminal in their projects. They do not see those of others, or anything about the VPS.
-- They can publish at automatic addresses only. Other domain names, Storage, Agent Pool, snapshots and backups stay with the owner. They can also publish a project or site of yours, if they have *Manage* on it and may make projects themselves.
+- They can publish at automatic addresses, and projects also at names in a [Cloudflare account of their own](#projects). The domains of the owner, Storage, Agent Pool, snapshots and backups stay with the owner. They can also publish a project or site of yours, if they have *Manage* on it and may make projects themselves.
 - With lower limits, the projects that are there stay as they are, and only cannot grow.
 - When you remove the person, their projects and sites stay and belong to you. They keep running and stay public until you change that.
 - All projects share the Linux kernel of the VPS. So only add somebody whom you trust.

@@ -116,6 +116,9 @@ type Manager struct {
 	memoryBytes func() uint64
 	// MemoryNow is the memory that the VPS has at this moment. It may be missing, and is set before the first use.
 	MemoryNow func() uint64
+	// Count is the socket on the VPS that counts the visitors of a port and passes them on to WebSocket. Without it,
+	// those of own domains get to the port directly, see owntunnel.go. It is set before the first use.
+	Count     func(name string, port int) string
 	webGroup  func() (id string, err error)
 	zfs       func(ctx context.Context, args ...string) ([]byte, error)
 	kernelLog func(ctx context.Context) ([]byte, error)

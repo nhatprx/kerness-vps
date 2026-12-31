@@ -102,6 +102,7 @@ var openToMembers = []string{
 	"GET /api/github", "DELETE /api/github", "POST /api/github/sign-in", "POST /api/github/finish", "GET /api/github/repositories", "GET /api/github/branches", // with their own account
 	"GET /api/second-step", "POST /api/second-step/begin", "POST /api/second-step/confirm", "DELETE /api/second-step", // their own
 	"GET /api/keys", "POST /api/keys", "DELETE /api/keys/{id}", "GET /api/key", // too
+	"GET /api/own-domains", "GET /api/my/cloudflare", "POST /api/my/cloudflare", "DELETE /api/my/cloudflare",
 }
 
 func TestEveryRouteNeedsASession(t *testing.T) {

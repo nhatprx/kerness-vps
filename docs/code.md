@@ -34,6 +34,7 @@ A PC with Ubuntu can also be both: `vps-setup` then runs `deploy/install.sh` on 
 | `internal/cloudflare` | The connection to the Cloudflare account. `cloudflaretest` in it is a small Cloudflare for tests |
 | `internal/github` | The GitHub App of the VPS, the accounts that people connect with it, and reading repositories through it. `githubtest` in it is a small GitHub for tests |
 | `internal/domains`, `internal/dyndns` | Domain names, also the automatic ones in `automatic.go`, and Auto-update IP |
+| `internal/owndomains` | Domains of developers in their own Cloudflare accounts. The part inside a project is `owntunnel.go` and `owntunnel.sh` in `internal/project` |
 | `internal/sites`, `internal/siteserver`, `internal/deploykey` | Static sites, the server that shows them, and reading their repositories at GitHub |
 | `internal/apps`, `internal/buildlog` | Apps from GitHub and databases in projects, and the log of a build, also for sites. `app.sh` is what runs inside the project, one step at a time |
 | `internal/storage`, `internal/backups` | Storage, and backups with restic |
@@ -75,6 +76,16 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - The dashboard is among the last to end when the memory runs out, and what it starts would inherit that. So a program that can need much memory gets `system.Ordinary`.
 - The key of the first repository of an app is the file `key`. The others are named by their repository, see `internal/apps/sources.go`.
 - `vps-control-pool.service` may not make links. The dashboard connects to its sockets, and has the rights for Docker and Incus.
+
+**Tunnels of developers**
+
+- Whoever holds a Cloudflare account decides where its tunnels lead. So the tunnel of a developer runs only inside the project, never on the VPS.
+- The program and the key come into the project as read-only devices from the VPS. So no snapshot, copy or backup has them, and a copy never runs the tunnel of another project. Its service stays off without them.
+- The images turn `LoadCredential` of systemd off in containers. That is why the service copies its key itself.
+- Visitors go through a socket in the project (device `count-PORT`) and one on the VPS (`ownweb-PORT`, or `web-PORT` of the owner) when `Count` of `project.Manager` is set. Without it, the tunnel goes straight to the port.
+- The records have a mark of their own, `cloudflare.OwnMark`. Without it, *Repair* or another VPS could take them over.
+- A new `cloudflared` reaches a project at its next start.
+- New names are followed until they work, as those of the owner: `follow.go`, with the `Follower` of `internal/domains`.
 
 **A PC that is the VPS itself**
 

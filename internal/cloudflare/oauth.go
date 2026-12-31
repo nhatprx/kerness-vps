@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	// ClientID belongs to the OAuth client "VPS Control" at Cloudflare. It is not a secret. While it is empty, there is only
+	// ClientID belongs to the OAuth client "Kerness" at Cloudflare. It is not a secret. While it is empty, there is only
 	// the API token, or a client that the owner has made: a private client works for nobody outside of its own account, so
 	// its ID must not be here.
 	ClientID = ""
@@ -39,11 +39,11 @@ var needed = []string{"zone.read", "dns.write", "argotunnel.write"}
 // IDs of the permissions, which is the way that Cloudflare recommends, but it needs a Super Administrator. The other one
 // takes names, and leaves out without a word what it does not know. So the owner always has to see the list as well.
 var (
-	TokenPage = "https://dash.cloudflare.com/?to=/:account/api-tokens&name=VPS%20Control&permissionGroupKeys=" + url.QueryEscape(
+	TokenPage = "https://dash.cloudflare.com/?to=/:account/api-tokens&name=Kerness&permissionGroupKeys=" + url.QueryEscape(
 		`[{"key":"c07321b023e944ff818fec44d8203567","type":"edit"},`+ // Cloudflare Tunnel
 			`{"key":"c8fed203ed3043cba015a93ad1616f1f","type":"read"},`+ // Zone
 			`{"key":"4755a26eedb94da69e1066d98aa820be","type":"edit"}]`) // DNS
-	UserTokenPage = "https://dash.cloudflare.com/profile/api-tokens?accountId=%2A&zoneId=all&name=VPS%20Control&permissionGroupKeys=" + url.QueryEscape(
+	UserTokenPage = "https://dash.cloudflare.com/profile/api-tokens?accountId=%2A&zoneId=all&name=Kerness&permissionGroupKeys=" + url.QueryEscape(
 		`[{"key":"argotunnel","type":"edit"},{"key":"zone","type":"read"},{"key":"dns","type":"edit"}]`)
 )
 
@@ -234,9 +234,9 @@ func explain(err error) error {
 	case "access_denied":
 		return InputError("You cancelled at Cloudflare. Nothing has changed")
 	case "invalid_scope":
-		return InputError("The OAuth client is not set up for the permissions that VPS Control needs. Use an API token for now")
+		return InputError("The OAuth client is not set up for the permissions that Kerness needs. Use an API token for now")
 	case "invalid_client", "unauthorized_client":
-		return InputError("Cloudflare does not know this OAuth client, or it is not set up as VPS Control needs it. Use an API token for now")
+		return InputError("Cloudflare does not know this OAuth client, or it is not set up as Kerness needs it. Use an API token for now")
 	case "invalid_grant":
 		return errOldSignIn
 	}

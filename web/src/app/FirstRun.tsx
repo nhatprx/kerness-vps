@@ -51,7 +51,7 @@ export function FirstRun({ onClose }: { onClose: () => void }) {
   return (
     <div className="flex min-h-dvh flex-col bg-page">
       <header className="flex h-16 shrink-0 items-center justify-between gap-6 px-4 sm:px-6">
-        <span className="flex items-center gap-3 text-regular"><Mark />VPS Control</span>
+        <span className="flex items-center gap-3 text-regular"><Mark />Kerness</span>
         <ThemeSwitch />
       </header>
       <main className="mx-auto flex w-full max-w-180 flex-col gap-5 px-4 pt-4 pb-16 sm:pt-10">

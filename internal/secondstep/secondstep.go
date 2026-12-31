@@ -25,7 +25,7 @@ const (
 	period        = 30 // seconds
 	tolerated     = 1  // steps before and after now, for clocks that are not exact
 	recoveryCodes = 10
-	issuer        = "VPS Control"
+	issuer        = "Kerness"
 )
 
 var (

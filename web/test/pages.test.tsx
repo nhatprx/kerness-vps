@@ -32,7 +32,7 @@ describe('every page', () => {
     const main = await open(hash)
     const [id, part] = hash.split('/')
     const { name } = PAGES.find(page => page.id === id)!
-    expect(document.title).toBe(`${part ? `${part}: ` : ''}${name} | VPS Control`)
+    expect(document.title).toBe(`${part ? `${part}: ` : ''}${name} | Kerness`)
     expect(menu().getByRole('link', { current: 'page' }).textContent).toBe(name)
     // Every tab of the page.
     for (const tab of main.queryAllByRole('button').filter(button => button.hasAttribute('aria-pressed'))) {

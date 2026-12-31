@@ -44,12 +44,12 @@ var (
 	validToken = regexp.MustCompile(`^[A-Za-z0-9_-]{20,200}$`)
 )
 
-// OtherVPSError is about a name whose record has the mark of VPS Control, but was not made by this one. Only the owner
+// OtherVPSError is about a name whose record has the mark of Kerness, but was not made by this one. Only the owner
 // knows whether the other one still needs it.
 type OtherVPSError string
 
 func (name OtherVPSError) Error() string {
-	return string(name) + " was set up by VPS Control on another VPS, or before this one was installed again"
+	return string(name) + " was set up by Kerness on another VPS, or before this one was installed again"
 }
 
 func CheckName(name string) error {
@@ -163,7 +163,7 @@ func (c Client) Zones(ctx context.Context) ([]Zone, error) {
 	return all[Zone](ctx, c, "/zones", url.Values{"per_page": {"50"}}) // more are not allowed
 }
 
-// Marked are the records of a zone that some VPS Control made, not only this one.
+// Marked are the records of a zone that some Kerness made, not only this one.
 func (c Client) Marked(ctx context.Context, zone string) ([]Record, error) {
 	found, err := all[Record](ctx, c, recordsPath(zone), url.Values{"per_page": {"100"}, "comment.startswith": {Mark}})
 	return slices.DeleteFunc(found, func(r Record) bool { return r.Comment != Mark && !strings.HasPrefix(r.Comment, Mark+" ") }), err

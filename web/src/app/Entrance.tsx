@@ -16,7 +16,7 @@ export function Entrance({ title, error, button, isDisabled, onSubmit, children 
   return (
     <div className="flex min-h-dvh flex-col bg-panel dark:bg-page">
       <header className="flex h-16 shrink-0 items-center justify-between gap-6 px-6">
-        <span className="flex items-center gap-3 text-regular"><Mark />VPS Control</span>
+        <span className="flex items-center gap-3 text-regular"><Mark />Kerness</span>
         <ThemeSwitch />
       </header>
       <main className="flex flex-1 items-center justify-center p-6 pb-22">

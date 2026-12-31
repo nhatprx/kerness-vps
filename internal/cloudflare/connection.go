@@ -50,7 +50,7 @@ const (
 	errBadClient  = InputError("This is not the ID of an OAuth client. Copy it from the page OAuth clients at Cloudflare")
 	errBadAddress = InputError("This is not the address of the page that Cloudflare sent you to. Copy all of it")
 	errOldSignIn  = InputError("This sign-in is old. Press Connect again")
-	errTooLittle  = InputError("Cloudflare did not give all the permissions that VPS Control needs. Connect again, and leave all of them on")
+	errTooLittle  = InputError("Cloudflare did not give all the permissions that Kerness needs. Connect again, and leave all of them on")
 	errBadLogin   = InputError("This answer does not come from Cloudflare. Press Connect again")
 )
 
@@ -393,7 +393,7 @@ func (c *Connection) keep(s credential) {
 // drop ends a permission at Cloudflare that is not used here any more. An API token cannot do that to itself.
 func (c *Connection) drop(ctx context.Context, s credential) {
 	if err := c.revoke(ctx, s); err != nil {
-		c.notice("An old permission of VPS Control is still at Cloudflare. Remove it there: "+Permissions, true)
+		c.notice("An old permission of this VPS is still at Cloudflare. Remove it there: "+Permissions, true)
 	}
 }
 
@@ -415,7 +415,7 @@ func (c *Connection) Disconnect(ctx context.Context) (left string, err error) {
 	defer c.unlock()
 	old := c.current()
 	if err := c.revoke(ctx, old); err != nil {
-		left = "Cloudflare did not confirm it, so the permission of VPS Control may still be there. Remove it at " + Permissions
+		left = "Cloudflare did not confirm it, so the permission of this VPS may still be there. Remove it at " + Permissions
 	}
 	if old.Kind == byToken {
 		left = "The API token still exists at Cloudflare. Delete it at https://dash.cloudflare.com/profile/api-tokens"

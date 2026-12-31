@@ -462,7 +462,7 @@ func findZone(ctx context.Context, client cloudflare.Client, name string) (cloud
 }
 
 // find looks for the record of a name that may be replaced: the one that was made here, or with takeOver one that some
-// other VPS Control made. Without an ID there is none, so a new one can be made. It refuses a name with another use.
+// other Kerness made. Without an ID there is none, so a new one can be made. It refuses a name with another use.
 func (s settings) find(ctx context.Context, client cloudflare.Client, zone, name string, takeOver bool) (cloudflare.Record, error) {
 	found, err := client.Records(ctx, zone, name)
 	if err != nil {

@@ -807,7 +807,7 @@ func TestTokenPages(t *testing.T) {
 		_, query, _ := strings.Cut(page, "?")
 		values, err := url.ParseQuery(query)
 		var list []struct{ Key, Type string }
-		if err := errors.Join(err, json.Unmarshal([]byte(values.Get("permissionGroupKeys")), &list)); err != nil || len(list) != keys || values.Get("name") != "VPS Control" {
+		if err := errors.Join(err, json.Unmarshal([]byte(values.Get("permissionGroupKeys")), &list)); err != nil || len(list) != keys || values.Get("name") != "Kerness" {
 			t.Errorf("%s: %v, %v", page, list, err)
 		}
 	}

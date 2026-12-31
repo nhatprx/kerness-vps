@@ -65,7 +65,7 @@ export function offers(typed: string, zones: string[]): string[] {
 /** Without `onError`, an error is a toast. */
 interface NewName { name: string; path: string; body?: object; success: string; then: () => unknown; onError?: (e: Error) => void }
 
-/** Gives a name to something here. When VPS Control on another VPS made it, `question` is what to ask the owner before it is taken away there. */
+/** Gives a name to something here. When Kerness on another VPS made it, `question` is what to ask the owner before it is taken away there. */
 export function useSetDomain() {
   const toast = useToast()
   const { isPending, run } = useAction()
@@ -88,7 +88,7 @@ export function useSetDomain() {
         isAsked = true
         setQuestion({
           title: `Use ${name} here?`, button: 'Use it here', action: () => send(true),
-          text: `${name} was set up by VPS Control on another VPS, or before this one was installed again. If the other VPS still runs, the name stops leading there.`,
+          text: `${name} was set up by Kerness on another VPS, or before this one was installed again. If the other VPS still runs, the name stops leading there.`,
         })
       })
       // The form was closed meanwhile, so nobody can answer.

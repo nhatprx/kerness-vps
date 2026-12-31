@@ -15,7 +15,7 @@ for (const scheme of ['light', 'dark'] as const) {
         await owner.getByRole('link', { name, exact: true }).click()
         await expect(owner.getByRole('heading', { level: 1, name })).toBeVisible()
         await open(owner, id)
-        await expect(owner).toHaveTitle(`${name} | VPS Control`)
+        await expect(owner).toHaveTitle(`${name} | Kerness`)
         await expect(owner.getByText('Running', { exact: true }).first()).toBeVisible()
         await expect(owner.getByRole('main')).not.toBeEmpty()
         if (MISSING[id]) await expect(owner.getByRole('main')).toContainText(MISSING[id])

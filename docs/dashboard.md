@@ -36,7 +36,7 @@ Domain names and *Auto-update IP* use your own Cloudflare account. You connect i
 - **API token:** the page opens the right form at Cloudflare. Check that all three rights are there (Zone: Read, DNS: Edit, Cloudflare Tunnel: Edit), create the token, and paste it.
 - **One click:** first make an OAuth client in your Cloudflare account. *Use your own OAuth client* shows the values to enter there, and takes its ID. Then press *Connect with Cloudflare*. This is easiest at `http://localhost:8787`. On a phone you copy an address at the end.
 
-*Repair* puts the tunnel and the records at Cloudflare back as the VPS needs them. It never changes a record that VPS Control did not make.
+*Repair* puts the tunnel and the records at Cloudflare back as the VPS needs them. It never changes a record that Kerness did not make.
 
 *Disconnect* deletes the tunnel and the records, and names what it could not delete. For *Auto-update IP* you choose whether its record stays.
 
@@ -83,7 +83,7 @@ If you go back to version 1.0.x, the two names stay at Cloudflare and lead to an
 **Domain names:** in the menu of a project, choose *Domains*. Enter a name and the port of your app, for example `shop.example.com` and `3000`. Visitors use HTTPS, and your router needs no open port.
 
 - The main domain has to be at Cloudflare. Free HTTPS covers `example.com` and one level below it, such as `shop.example.com`.
-- A name that is in use for something else is refused. A name of another VPS with VPS Control is only taken over after a question.
+- A name that is in use for something else is refused. A name of another VPS with Kerness is only taken over after a question.
 - The app finds the address of the visitor in the header `CF-Connecting-IP`.
 
 **Automatic addresses:** when the VPS has a main domain, such as `example.com`, every project has an address under it. The project `shop` has `shop.example.com`.

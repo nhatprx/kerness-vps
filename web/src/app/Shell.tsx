@@ -70,7 +70,7 @@ function OwnersShell({ me, onSignOut }: ShellProps) {
   const firstRun = useFirstRun(me)
   if (firstRun.isShown) return <FirstRun onClose={firstRun.close} />
   return (
-    <Frame me={me} route={route} vpsName={snap?.vmName ?? 'VPS Control'} status={statusOf(snap, isOnline)} isOnline={isOnline} hasPool={isInMenu} newVersion={snap?.newVersion} onSignOut={onSignOut}>
+    <Frame me={me} route={route} vpsName={snap?.vmName ?? 'Kerness'} status={statusOf(snap, isOnline)} isOnline={isOnline} hasPool={isInMenu} newVersion={snap?.newVersion} onSignOut={onSignOut}>
       {snap && firstRun.isShown !== null ? pageOf(route, snap, me, hasPool) : <Loading error={null} />}
     </Frame>
   )
@@ -82,7 +82,7 @@ function MembersShell({ me: before, onSignOut }: ShellProps) {
   const { data, error } = usePoll<Me>('/me', 10_000)
   const me = data ?? before
   return (
-    <Frame me={me} route={route} vpsName="VPS Control" status={error ? { tone: 'danger', text: 'Connection lost' } : { tone: 'success', text: 'Connected' }} isOnline={!error} onSignOut={onSignOut}>
+    <Frame me={me} route={route} vpsName="Kerness" status={error ? { tone: 'danger', text: 'Connection lost' } : { tone: 'success', text: 'Connected' }} isOnline={!error} onSignOut={onSignOut}>
       {route.project ? <TerminalPage key={route.project} project={route.project} /> : route.app ? <AppPage key={route.app} project={route.app} /> : <ProjectsPage me={me} />}
     </Frame>
   )
@@ -99,7 +99,7 @@ function Frame({ me, route: { page, project, site, app }, vpsName, status, isOnl
     : site ? <><a href="#sites" className="hover:text-text">Sites</a><span aria-hidden className="mx-2 text-text-faint">/</span></>
     : app ? <><a href="#projects" className="hover:text-text">Projects</a><span aria-hidden className="mx-2 text-text-faint">/</span></> : null
   const part = project ?? site ?? app
-  useEffect(() => { document.title = `${part ? `${part}: ` : ''}${page.name} | VPS Control` }, [page, part])
+  useEffect(() => { document.title = `${part ? `${part}: ` : ''}${page.name} | Kerness` }, [page, part])
 
   // On a wide screen the menu is hidden, but as an open modal it would still block the page. The width is that of `lg:hidden`.
   useEffect(() => {

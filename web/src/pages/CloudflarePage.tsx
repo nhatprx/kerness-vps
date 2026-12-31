@@ -80,7 +80,7 @@ export function CloudflarePage({ isAtDoor = false }: { isAtDoor?: boolean }) {
             ['Account', [...new Set(data.zones.map(({ account }) => account))].join(', ') || 'Known after you add a domain there'],
             ['Connected', dateTime(data.since)],
             ['With', data.kind === 'oauth' ? 'Sign-in at Cloudflare. The VPS renews it by itself.' : 'API token'],
-            ...(domains.length > 0 ? [['Repair', 'Puts the tunnel and the records at Cloudflare back as this VPS needs them. It does not change records that VPS Control did not make.'] as [string, string]] : []),
+            ...(domains.length > 0 ? [['Repair', 'Puts the tunnel and the records at Cloudflare back as this VPS needs them. It does not change records that Kerness did not make.'] as [string, string]] : []),
           ]} />
         </Panel>}
       {isConnected && data.zones.length === 0 && <Notice tone="info">

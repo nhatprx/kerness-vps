@@ -127,13 +127,13 @@ const About = () => (
   <>
     <p>The VPS uses your Cloudflare account for the domains of projects, sites and Storage, and for Auto-update IP. You connect it once for all of them.</p>
     <Facts facts={RIGHTS} />
-    <p>VPS Control asks for exactly these rights. It cannot pay, change members, or delete your domains. You can take the rights away here or at Cloudflare at any time.</p>
+    <p>Kerness asks for exactly these rights. It cannot pay, change members, or delete your domains. You can take the rights away here or at Cloudflare at any time.</p>
   </>
 )
 
 /** What Cloudflare asks for when the owner makes a client. */
 const CLIENT_FACTS: [string, string][] = [
-  ['Client name', 'VPS Control'],
+  ['Client name', 'Kerness'],
   ['Response type', 'Code'],
   ['Grant type', 'Authorization Code and Refresh Token'],
   ['Token authentication method', 'None (PKCE)'],

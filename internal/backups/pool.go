@@ -69,7 +69,7 @@ func (p AgentPool) isInUse(dir string) bool {
 // still run, and an account that two of them use loses its sign-in.
 func (p AgentPool) restore(ctx context.Context, dir string, fill func(ctx context.Context) error) error {
 	if !exists(dir) {
-		return refuse("This version of VPS Control has no Agent Pool, so its files have no place to go")
+		return refuse("This version of Kerness has no Agent Pool, so its files have no place to go")
 	}
 	defer p.Hold()()
 	isOn := p.isOn()

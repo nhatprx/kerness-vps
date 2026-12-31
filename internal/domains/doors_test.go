@@ -62,7 +62,7 @@ func TestBaseThatIsRefused(t *testing.T) {
 		"two parts":            {"example.com", "a.b", "dev", "first part"},
 		"used by somebody":     {"example.com", "home", "www", "www.example.com is already used"},
 		"used by Auto-update":  {"example.com", "", "dev", "vps.example.com is already used"},
-		"used by another VPS":  {"example.com", "home", "other", "other.example.com was set up by VPS Control on another VPS"},
+		"used by another VPS":  {"example.com", "home", "other", "other.example.com was set up by Kerness on another VPS"},
 		"used here by project": {"example.com", "home", "shop", "already used here"},
 	} {
 		f := setup(t)

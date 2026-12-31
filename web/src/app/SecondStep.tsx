@@ -59,7 +59,7 @@ export function SecondStep({ step: { next, ticket }, onDone, onBack }: Props) {
     <Entrance title="Enter your code" error={error} button={isPending ? 'Signing in…' : 'Sign in'} isDisabled={isPending || !code.trim()} onSubmit={submit}>
       {usesRecovery
         ? <LabelledField key="recovery" label="Recovery code" hint="One of the codes that you saved. Each works once." className="[&_input]:h-10 [&_input]:font-mono" autoFocus autoComplete="off" autoCapitalize="none" spellCheck={false} value={code} onChange={e => setCode(e.target.value)} />
-        : <LabelledField key="app" label="Code from the app" hint="Open your authenticator app, and type the 6 digits for VPS Control." className="[&_input]:h-10 [&_input]:font-mono [&_input]:text-title [&_input]:tracking-widest" autoFocus
+        : <LabelledField key="app" label="Code from the app" hint="Open your authenticator app, and type the 6 digits for this VPS." className="[&_input]:h-10 [&_input]:font-mono [&_input]:text-title [&_input]:tracking-widest" autoFocus
           inputMode="numeric" autoComplete="one-time-code" maxLength={9} value={code} onChange={e => setCode(e.target.value)} />}
       <button type="button" className={link} onClick={() => { setUsesRecovery(!usesRecovery); setCode(''); setError('') }}>{usesRecovery ? 'Use a code from the app' : 'No phone? Use a recovery code'}</button>
       {back}

@@ -55,7 +55,7 @@ func (e StateError) Error() string { return string(e) }
 const (
 	ErrOff        = StateError("Agent Pool is not running. Turn it on first")
 	ErrOn         = StateError("Agent Pool is on. Turn it off first")
-	errMissing    = StateError("This version of VPS Control has no Agent Pool")
+	errMissing    = StateError("This version of Kerness has no Agent Pool")
 	errIncomplete = StateError("A program that Agent Pool needs could not be downloaded. The next update of the VPS tries again")
 	errHeld       = StateError("A backup of Agent Pool is being restored. Wait until that is done, then try again")
 )

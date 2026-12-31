@@ -111,7 +111,7 @@ func TestEachCodeWorksOnce(t *testing.T) {
 
 func TestAddress(t *testing.T) {
 	u, err := url.Parse(Address("ABC", "lan@example.com"))
-	if err != nil || u.Scheme != "otpauth" || u.Host != "totp" || u.Path != "/VPS Control:lan@example.com" || u.Query().Get("secret") != "ABC" || u.Query().Get("issuer") != issuer || strings.Contains(u.String(), "+") {
+	if err != nil || u.Scheme != "otpauth" || u.Host != "totp" || u.Path != "/Kerness:lan@example.com" || u.Query().Get("secret") != "ABC" || u.Query().Get("issuer") != issuer || strings.Contains(u.String(), "+") {
 		t.Errorf("%v, %v", u, err)
 	}
 }

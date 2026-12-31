@@ -207,17 +207,19 @@ fi
 say "What projects do not use goes back"
 # Something that was deleted has to make the file of the projects smaller.
 image=/var/lib/incus/disks/projects.img
-size() { sudo du -BM "$image" | tr -dc '0-9\n' | head -n1; }
+size() { sudo sync "$image"; sudo du -BM "$image" | tr -dc '0-9\n' | head -n1; }
 sudo zfs create -o mountpoint=/mnt/vps-trial -o compression=off projects/trial
 sudo head -c 1G /dev/urandom | sudo tee /mnt/vps-trial/file >/dev/null
 sudo zpool sync projects
 full=$(size)
 sudo zfs destroy projects/trial
-sudo zpool sync projects
-sleep 15 # ZFS keeps the last changes for a power cut, and does not trim them
+# ZFS frees in the background, and keeps what was freed last for a power cut.
+is_freed() { [ "$(zpool get -Hpo value freeing projects)" = 0 ]; }
+within 60 is_freed
 sudo systemctl start vps-control-trim.service
 is "The end of the trim" "$(systemctl show --value -p Result vps-control-trim.service)" success
 echo "The file had $full MB with 1 GB more in it, and has $(size) MB after the trim"
+zpool status -t projects; zpool list projects
 [ $((full - $(size))) -gt 700 ] || fail "The file of the projects did not get smaller"
 for timer in reclaim trim; do systemctl is-active --quiet vps-control-$timer.timer || fail "Nothing starts vps-control-$timer"; done
 sudo systemctl start vps-control-reclaim.service

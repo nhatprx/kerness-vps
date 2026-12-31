@@ -39,13 +39,14 @@ var agentRoutes = []agentRoute{
 	{pattern: "GET /api/projects/{project}/app/log", what: "The log of a deployment"},
 	{pattern: "GET /api/projects/{project}/app/output", what: "What the app has written lately"},
 	{pattern: "PUT /api/projects/{project}/app/databases/{database}", what: "Add a database"},
+	{pattern: "GET /api/projects/{project}/stats", what: "What an instance has used, with the range 1h, 24h, 7d or 30d"},
 	{pattern: "GET /api/sites", what: "The static sites of this key, with their deployments"},
 	{pattern: "POST /api/sites", what: "Make a static site", isCreating: true},
 	{pattern: "PUT /api/sites/{name}", what: "Change the repository or the build of a static site"},
 	{pattern: "POST /api/sites/{name}/deploy", what: "Build the newest commit of a static site"},
 	{pattern: "GET /api/sites/{name}/log", what: "The log of a deployment of a static site"},
 	// Not the lists of repositories and branches at GitHub: an agent knows its own, and the others are none of its business.
-	// Here is the place for GET /api/projects/{project}/stats and POST /api/detect, once they exist.
+	// Here is the place for POST /api/detect, once it exists.
 }
 
 func openToAgents(pattern string) *agentRoute {

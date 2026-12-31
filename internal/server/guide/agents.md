@@ -120,7 +120,13 @@ kerness GET '/api/projects/my-app/app/log?deployment=1'
 kerness GET /api/projects/my-app/app/output
 ```
 
-With the header `Accept: text/plain`, these two answer with plain text.
+What the instance has used, for example whether its memory was full:
+
+```sh
+kerness GET '/api/projects/my-app/stats?range=1h'
+```
+
+With the header `Accept: text/plain`, the log and the output come as plain text.
 
 | What you see | What to do |
 |---|---|

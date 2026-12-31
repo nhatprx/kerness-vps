@@ -87,6 +87,7 @@ type Parts struct {
 	Updates     Updates
 	Store       *store.Store
 	Monitor     *monitor.Monitor
+	Stats       Stats
 	UI          fs.FS
 	SecondSteps *secondstep.Manager
 	AgentKeys   *agentkeys.Manager
@@ -200,6 +201,7 @@ func (s *server) routes() *router {
 	private.handle("POST /api/people/{person}/sign-out", ownerOnly, api(s.signOutPerson))
 	private.handle("GET /api/snapshot", ownerOnly, api(s.snapshot))
 	private.handle("GET /api/history", ownerOnly, api(s.history))
+	private.handle("GET /api/stats", ownerOnly, api(s.vpsStats))
 	private.handle("GET /api/events", ownerOnly, api(s.events))
 	private.handle("GET /api/events/people", ownerOnly, api(s.eventPeople))
 	private.handle("GET /api/devices", ownerOnly, api(s.devices))
@@ -218,6 +220,8 @@ func (s *server) routes() *router {
 	private.handle("POST /api/projects/{project}/open/{port}", ownerOnly, api(s.openProject))
 	private.handle("PUT /api/projects/{project}/public/{port}", publisher, api(s.publishProject))
 	private.handle("DELETE /api/projects/{project}/public/{port}", publisher, api(s.unpublishProject))
+	private.handle("GET /api/projects/{project}/stats", onProject(accounts.View), api(s.projectStats))
+	private.handle("GET /api/projects/{project}/containers", onProject(accounts.View), api(s.projectContainers))
 	private.handle("GET /api/projects/{project}/app", manager, api(s.app))
 	private.handle("PUT /api/projects/{project}/app", manager, api(s.saveApp))
 	private.handle("DELETE /api/projects/{project}/app", manager, api(s.disconnectApp))
@@ -278,6 +282,7 @@ func (s *server) routes() *router {
 	private.handle("POST /api/sites/{name}/deploy", siteManager, api(s.deploySite))
 	private.handle("POST /api/sites/{name}/live", siteManager, api(s.goToDeployment))
 	private.handle("GET /api/sites/{name}/log", siteManager, api(s.siteLog))
+	private.handle("GET /api/sites/{name}/stats", onSite(accounts.View), api(s.siteStats))
 	private.handle("POST /api/sites/{name}/open", ownerOnly, api(s.openSite))
 	private.handle("PUT /api/sites/{name}/public", sitePublisher, api(s.publishSite))
 	private.handle("DELETE /api/sites/{name}/public", sitePublisher, api(s.unpublishSite))

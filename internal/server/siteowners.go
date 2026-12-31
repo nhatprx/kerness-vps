@@ -15,6 +15,7 @@ import (
 	"vps-control/internal/sites"
 	"vps-control/internal/siteserver"
 	"vps-control/internal/store"
+	"vps-control/internal/traffic"
 )
 
 // Static sites belong to people as projects do. A site counts as one of their projects, and with its disk.
@@ -66,7 +67,7 @@ func (s *server) makeSite(ctx context.Context, r *http.Request, in siteInput, is
 	}
 	defer release()
 	if !s.StaticSites.Exists(in.Name) { // perhaps of one that a backup knew
-		if err := errors.Join(s.Accounts.ForgetSite(in.Name), s.AgentKeys.ForgetProject(in.Name)); err != nil {
+		if err := errors.Join(s.Accounts.ForgetSite(in.Name), s.Stats.Forget(traffic.OfSite, in.Name), s.AgentKeys.ForgetProject(in.Name)); err != nil {
 			return err
 		}
 	}

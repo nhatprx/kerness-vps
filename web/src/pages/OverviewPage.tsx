@@ -7,14 +7,14 @@ import { Notice } from '../ui/Notice.tsx'
 import { Panel } from '../ui/Panel.tsx'
 import { Status } from '../ui/Status.tsx'
 import { Tabs } from '../ui/Tabs.tsx'
-import { usage } from '../ui/usage.ts'
+import { memoryUsage, usage } from '../ui/usage.ts'
 import { MachineFigures } from './MachineFigures.tsx'
 
 export function OverviewPage({ snap: { guest, guestError, machine, activeAlerts, sites, newVersion } }: { snap: Snapshot }) {
   return (
     <>
       <p className="shrink-0 text-mini text-text-secondary">
-        {guest ? [guest.os, `${guest.cores} CPU`, `${bytes(guest.memTotal)} RAM`, `running for ${duration(guest.uptimeSec)}`].join(' · ') : guestError ? 'No figures from the VPS yet' : 'Loading figures from the VPS…'}
+        {guest ? [guest.os, `${guest.cores} CPU`, `${guest.memCeiling > guest.memTotal ? 'at most ' : ''}${bytes(Math.max(guest.memTotal, guest.memCeiling))} RAM`, `running for ${duration(guest.uptimeSec)}`].join(' · ') : guestError ? 'No figures from the VPS yet' : 'Loading figures from the VPS…'}
       </p>
       {newVersion && <Notice tone="info">Version {newVersion} is available. <a href="#settings" className="underline underline-offset-2">See what is new</a></Notice>}
       {guestError && <Notice tone="warning">Could not get figures from inside the VPS. {guestError}</Notice>}
@@ -33,7 +33,7 @@ function Usage({ guest: g }: { guest: GuestMetrics | null }) {
   return (
     <Figures label="Resources the VPS is using" figures={[
       usage('CPU', g?.cpu, g ? `Load ${g.load.map(l => num(l, 2)).join(' · ')}` : ' '),
-      usage('RAM', g ? (g.memUsed / g.memTotal) * 100 : undefined, g ? `${bytes(g.memUsed)} / ${bytes(g.memTotal)}` : ' '),
+      g ? memoryUsage({ used: g.memUsed, total: g.memTotal, ceiling: g.memCeiling, swapUsed: g.swapUsed }) : usage('RAM', undefined, ' '),
       usage('Disk', g ? (g.diskUsed / g.diskTotal) * 100 : undefined, g ? `${bytes(g.diskUsed, 0)} / ${bytes(g.diskTotal, 0)}` : ' '),
       { name: 'Network receiving', value: g ? `${bytes(g.rx)}/s` : '–', detail: `Sending ${g ? `${bytes(g.tx)}/s` : '–'}` },
     ]} />

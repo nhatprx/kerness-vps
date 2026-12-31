@@ -20,6 +20,7 @@ import (
 	"vps-control/internal/cloudflare"
 	"vps-control/internal/project"
 	"vps-control/internal/siteserver"
+	"vps-control/internal/traffic"
 )
 
 const (
@@ -95,8 +96,9 @@ func (d Domain) kind() string {
 	return "this project"
 }
 
-// socket is where cloudflared finds what the name leads to.
-func (d Domain) socket() string {
+// socket is where cloudflared finds what the name leads to. With isCounted, visitors of a project come through the proxy that
+// counts them.
+func (d Domain) socket(isCounted bool) string {
 	switch {
 	case d.Storage:
 		return project.StorageSocket
@@ -106,6 +108,9 @@ func (d Domain) socket() string {
 		return DoorSocket(d.Door)
 	case d.Site != "":
 		return siteserver.Socket(d.Site)
+	}
+	if isCounted {
+		return traffic.Socket(d.Project, d.Port)
 	}
 	return project.WebSocket(d.Project, d.Port)
 }
@@ -124,6 +129,8 @@ type settings struct {
 	// Base is the main domain, or "". Labels are the first parts of the names of the doors, by door.
 	Base   string            `json:"base,omitempty"`
 	Labels map[string]string `json:"labels,omitempty"`
+	// Counted is what Cloudflare has now, see counting.go.
+	Counted bool `json:"counted,omitempty"`
 	// Kept has the first part of an automatic name that is not the usual one, in Name, see keepLabels.
 	Kept []Domain `json:"kept,omitempty"`
 	// Fresh are the names that have not answered to visitors yet, see fresh.go.
@@ -159,6 +166,7 @@ type Manager struct {
 	projects  Projects
 	connector Connector
 	notice    func(message string, ok bool)
+	counting  counting
 
 	wake  chan struct{} // for Run, when there is something to do now
 	doors sync.Mutex    // one change of the main domain at a time; taken before busy
@@ -333,6 +341,13 @@ func (s settings) isOld(tunnel string) bool {
 }
 
 func (m *Manager) save(s settings) error {
+	m.mu.Lock()
+	s.Counted = m.settings.Counted // only route changes it
+	m.mu.Unlock()
+	return m.keep(s)
+}
+
+func (m *Manager) keep(s settings) error {
 	s.Fresh = maps.Clone(s.Fresh) // whoever saves may go on changing theirs
 	maps.DeleteFunc(s.Fresh, func(name string, _ fresh) bool { return s.index(name) < 0 })
 	if err := m.store.SetDomains(s); err != nil {
@@ -584,7 +599,11 @@ func (m *Manager) setPorts(ctx context.Context, s settings, d Domain) error {
 	if d.Project == "" {
 		return nil
 	}
-	return m.projects.SetPorts(ctx, d.Project, s.ports(d.Project))
+	if err := m.projects.SetPorts(ctx, d.Project, s.ports(d.Project)); err != nil {
+		return err
+	}
+	m.awaitProxy(ctx, d.Project, s.ports(d.Project))
+	return nil
 }
 
 var errNoTunnel = errors.New("The tunnel of this VPS was deleted at Cloudflare. Press Repair on the page Cloudflare")
@@ -594,14 +613,11 @@ type rule struct {
 	Service  string `json:"service"`
 }
 
-// service is where cloudflared brings the visitors of a name.
-func (d Domain) service() string { return "unix:" + d.socket() }
-
 // route tells Cloudflare, and through it cloudflared, where each name leads.
 func (m *Manager) route(ctx context.Context, client cloudflare.Client, s settings) error {
-	rules := []rule{}
+	rules, isCounted := []rule{}, m.counting.isOn()
 	for _, d := range s.Domains {
-		rules = append(rules, rule{d.Name, d.service()})
+		rules = append(rules, rule{d.Name, "unix:" + d.socket(isCounted)})
 	}
 	rules = append(rules, rule{Service: "http_status:404"})
 	body := map[string]any{"config": map[string]any{"ingress": rules}}
@@ -609,7 +625,10 @@ func (m *Manager) route(ctx context.Context, client cloudflare.Client, s setting
 	if cloudflare.IsMissing(err) {
 		return errNoTunnel
 	}
-	return cloudflare.Lacks(cloudflare.TunnelRight, err)
+	if err != nil {
+		return cloudflare.Lacks(cloudflare.TunnelRight, err)
+	}
+	return m.setCounted(isCounted)
 }
 
 // Remove takes a name off the internet. The rest of d says what it has to lead to, except for the port.
@@ -1011,7 +1030,9 @@ func (m *Manager) check(ctx context.Context) {
 	isRepairing := s.Repair && !time.Now().Before(m.repairAt)
 	isResting := m.connected && time.Since(m.checked) < restEvery
 	m.mu.Unlock()
-	if s.Tunnel == "" && len(s.Domains) == 0 && len(s.Leaving) == 0 && len(s.Old) == 0 || isResting && !isRepairing {
+	m.counting.look(s)
+	isSwitching := m.mustSwitch(s)
+	if s.Tunnel == "" && len(s.Domains) == 0 && len(s.Leaving) == 0 && len(s.Old) == 0 || isResting && !isRepairing && !isSwitching {
 		return
 	}
 	connected, err := m.look(ctx, isRepairing)
@@ -1061,6 +1082,9 @@ func (m *Manager) look(ctx context.Context, isRepairing bool) (connected bool, e
 	client, failed := m.cloud.Client(ctx)
 	if failed != nil {
 		return false, cmp.Or(err, failed)
+	}
+	if m.mustSwitch(s) && !s.Repair {
+		err = cmp.Or(err, m.route(ctx, client, s))
 	}
 	tunnel, failed := client.Tunnel(ctx, s.Account, s.Tunnel)
 	connected = tunnel.Status == "healthy" || tunnel.Status == "degraded"

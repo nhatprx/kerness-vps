@@ -1,10 +1,11 @@
-import { Archive, Boxes, Cloud, Cog, Container, Database, GitBranch, Globe, KeyRound, LayoutDashboard, MonitorSmartphone, ScrollText, Server, Settings, SquareTerminal, Users, UsersRound } from 'lucide-react'
+import { Archive, Boxes, ChartLine, Cloud, Cog, Container, Database, GitBranch, Globe, KeyRound, LayoutDashboard, MonitorSmartphone, ScrollText, Server, Settings, SquareTerminal, Users, UsersRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 /** The sidebar, from top to bottom. Pages are for the owner, unless they say `forMembers`. */
 const GROUPS = [
   { name: 'Resources', pages: [
     { id: 'overview', name: 'Overview', icon: LayoutDashboard },
+    { id: 'stats', name: 'Statistics', icon: ChartLine },
     { id: 'projects', name: 'Projects', icon: Boxes, forMembers: true },
     { id: 'sites', name: 'Sites', icon: Globe, forMembers: true },
     { id: 'storage', name: 'Storage', icon: Database },
@@ -35,16 +36,18 @@ export const groupsFor = (isOwner: boolean, hasPool = true) =>
   GROUPS.map(({ name, pages }) => ({ name, pages: (pages as readonly Page[]).filter(page => (isOwner || 'forMembers' in page) && (hasPool || page.id !== 'pool')) }))
     .filter(({ pages }) => pages.length > 0)
 
-/** `project` is set for the terminal of a project, at `#terminal/NAME`, `site` for one site, at `#sites/NAME`, and `app` for the app of a project, at `#projects/NAME`. */
-export interface Route { page: Page; project: string | null; site: string | null; app: string | null }
+/** `project` is set for the terminal of a project, at `#terminal/NAME`, `site` for one site, at `#sites/NAME`, and `app` for the app of a project, at `#projects/NAME`. `stats` is set for the statistics of either, at `#projects/NAME/stats`. */
+export interface Route { page: Page; project: string | null; site: string | null; app: string | null; stats: boolean }
 
 function read(isOwner: boolean): Route {
-  const [id, part] = location.hash.slice(1).split('/')
+  const [id, part, view] = location.hash.slice(1).split('/')
   const name = part && PROJECT_NAME.test(part) ? part : null
   const project = id === 'terminal' ? name : null
   const pages = groupsFor(isOwner || project !== null).flatMap(group => group.pages)
   const page = pages.find(one => one.id === id) ?? pages[0]!
-  return { page, project, site: page.id === 'sites' ? name : null, app: id === 'projects' ? name : null }
+  const site = page.id === 'sites' ? name : null
+  const app = id === 'projects' ? name : null
+  return { page, project, site, app, stats: view === 'stats' && (site ?? app) !== null }
 }
 
 const PLACE = 'place-before-cloudflare'

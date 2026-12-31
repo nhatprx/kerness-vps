@@ -91,6 +91,7 @@ func TestADeveloperAndTheirProject(t *testing.T) {
 	own := []string{"PUT /api/projects/{project}", "POST /api/projects/{project}/state", "DELETE /api/projects/{project}",
 		"PUT /api/projects/{project}/public/{port}", "DELETE /api/projects/{project}/public/{port}", "GET /ws/projects/{project}/terminal", "PUT /api/projects/{project}/files",
 		"GET /api/projects/{project}/app", "PUT /api/projects/{project}/app", "PUT /api/projects/{project}/app/variables", "DELETE /api/projects/{project}/app", "POST /api/projects/{project}/app/deploy", "POST /api/projects/{project}/app/version",
+		"GET /api/projects/{project}/stats", "GET /api/projects/{project}/containers",
 		"GET /api/projects/{project}/app/log", "GET /api/projects/{project}/app/output", "PUT /api/projects/{project}/app/databases/{database}", "DELETE /api/projects/{project}/app/databases/{database}",
 		"PUT /api/projects/{project}/own-domains/{domain}", "DELETE /api/projects/{project}/own-domains/{domain}"}
 	for _, r := range f.routes() {
@@ -130,7 +131,7 @@ func TestDeletingTheirProject(t *testing.T) {
 	lan.expect(200, "POST", "/api/projects", newProject("app", 2, 3, 10))
 	lan.expect(400, "DELETE", "/api/projects/app", `{"confirm":"application"}`)
 	lan.expect(200, "DELETE", "/api/projects/app", `{"confirm":"app"}`)
-	if got := f.machine.recorded(); !slices.Equal(got[len(got)-3:], []string{"delete app\n", "forget app app\n", "remove domains of { app 0 false  false}\n"}) {
+	if got := f.machine.recorded(); !slices.Equal(got[len(got)-4:], []string{"delete app\n", "forget app app\n", "forget statistics project app\n", "remove domains of { app 0 false  false}\n"}) {
 		t.Errorf("did %q", got)
 	}
 	if p, _ := f.server.Accounts.Find(id); len(p.Own)+len(p.Rights) != 0 || lan.me().Used.Projects != 0 {

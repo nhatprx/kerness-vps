@@ -1,6 +1,8 @@
+import { ArrowDown, ArrowUp } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { ActionMenu, type Action } from './ActionMenu.tsx'
 import { Pagination } from './Pagination.tsx'
+import { Select } from './Select.tsx'
 
 interface Column<Item> {
   name: string
@@ -9,6 +11,8 @@ interface Column<Item> {
   isNumber?: boolean
   /** Shown in full on several lines, for text that somebody must read. */
   isWrapped?: boolean
+  /** Makes the column one to sort by. What is null comes last. */
+  sortBy?: (item: Item) => string | number | null
   show: (item: Item) => ReactNode
 }
 interface Props<Item> {
@@ -26,18 +30,36 @@ interface Props<Item> {
 }
 
 /** Every list. It scrolls inside its frame, and where the frame is narrow each row becomes a card. */
-export function Table<Item>({ label, columns, items, idOf, nameOf, actionsOf, empty, isPaged }: Props<Item>) {
+export function Table<Item>({ label, columns, items: given, idOf, nameOf, actionsOf, empty, isPaged }: Props<Item>) {
   const [paging, setPaging] = useState({ page: 1, size: 25 })
+  const [sorting, setSorting] = useState<{ name: string; isDown: boolean } | null>(null)
+  const sortable = columns.filter(({ sortBy }) => sortBy)
+  /** Amounts start with the largest one, and all else with the first. The same column again turns the order around. */
+  const sort = (name: string) => setSorting(old => ({ name, isDown: old?.name === name ? !old.isDown : !!columns.find(column => column.name === name)?.isNumber }))
+  const items = sorting ? sorted(given, columns.find(({ name }) => name === sorting.name)?.sortBy, sorting.isDown) : given
   const page = Math.min(paging.page, Math.max(1, Math.ceil(items.length / paging.size)))
   const rows = isPaged ? items.slice((page - 1) * paging.size, page * paging.size) : items
   const padding = 'px-2 first:pl-4 last:pr-4 @max-3xl:px-0 @max-3xl:first:pl-0 @max-3xl:last:pr-0'
   return (
     <div className="@container flex shrink-0 flex-col overflow-hidden rounded-frame border border-line lg:min-h-60 lg:flex-1 lg:shrink">
+      {/* As cards, the rows have no header to press. */}
+      {sortable.length > 0 && given.length > 1 && <Select aria-label="Sort by" value={sorting?.name ?? ''} onChange={sort} className="m-3 mb-0 @min-3xl:hidden"
+        options={[...(sorting ? [] : [{ value: '', name: 'Sort by…' }]), ...sortable.map(({ name }) => ({ value: name, name: `Sort by ${name}` }))]} />}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <table aria-label={label} className="w-full table-fixed text-left text-mini text-text-secondary @max-3xl:block">
           <thead className="sticky top-0 z-10 bg-panel text-micro text-text-muted shadow-[inset_0_-1px_var(--color-line)] @max-3xl:hidden">
             <tr className="h-10.5">
-              {columns.map(({ name, width = '', isNumber }) => <th key={name} scope="col" className={`font-normal ${padding} ${width} ${isNumber ? 'text-right' : ''}`}>{name}</th>)}
+              {columns.map(({ name, width = '', isNumber, sortBy }) => {
+                const isChosen = sorting?.name === name
+                const Arrow = sorting?.isDown ? ArrowDown : ArrowUp
+                return (
+                  <th key={name} scope="col" aria-sort={isChosen ? (sorting.isDown ? 'descending' : 'ascending') : undefined} className={`font-normal ${padding} ${width} ${isNumber ? 'text-right' : ''}`}>
+                    {sortBy ? <button type="button" title={`Sort by ${name}`} onClick={() => sort(name)} className={`inline-flex max-w-full items-center gap-1 hover:text-text ${isChosen ? 'text-text' : ''}`}>
+                      <span className="truncate">{name}</span>{isChosen && <Arrow aria-hidden size={12} className="shrink-0" />}
+                    </button> : name}
+                  </th>
+                )
+              })}
               {actionsOf && <th scope="col" className={`w-20 text-right font-normal ${padding}`}>Actions</th>}
             </tr>
           </thead>
@@ -65,6 +87,16 @@ export function Table<Item>({ label, columns, items, idOf, nameOf, actionsOf, em
       {isPaged && <Pagination label={label} total={items.length} paging={{ ...paging, page }} onChange={setPaging} />}
     </div>
   )
+}
+
+function sorted<Item>(items: Item[], sortBy: Column<Item>['sortBy'], isDown: boolean) {
+  if (!sortBy) return items
+  return items.toSorted((one, other) => {
+    const [a, b] = [sortBy(one), sortBy(other)]
+    if (a === null || b === null) return Number(a === null) - Number(b === null)
+    const order = typeof a === 'string' || typeof b === 'string' ? String(a).localeCompare(String(b)) : a - b
+    return isDown ? -order : order
+  })
 }
 
 /** A name with a quieter line under it. */

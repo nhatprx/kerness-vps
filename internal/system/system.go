@@ -18,8 +18,7 @@ type Verb string
 func (v Verb) Valid() bool { return v == "start" || v == "stop" || v == "restart" }
 
 type Machine struct {
-	// ceiling is the memory that the VPS can grow to, or 0. What Windows hands over on demand is not missing
-	// memory, so usage is measured against the ceiling.
+	// ceiling is the memory that the VPS can grow to, or 0. Windows hands it over on demand, as long as it has some to spare.
 	ceiling func() uint64
 
 	mu   sync.Mutex

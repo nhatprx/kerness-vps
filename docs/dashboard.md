@@ -1,6 +1,7 @@
 # The dashboard
 
 - [Overview](#overview)
+- [Statistics](#statistics)
 - [Host](#host)
 - [Cloudflare](#cloudflare)
 - [GitHub](#github)
@@ -18,6 +19,28 @@
 What the VPS uses, and below it the computer that runs it. The temperature is the one of the CPU of that computer. Without one, the tile says why: on Windows it is [off until you turn it on](guide.md#temperature-of-the-cpu).
 
 The dashboard does not turn the VPS off or restart it. On the computer that runs it, use `vps stop` and `vps restart`.
+
+**RAM** is compared with what the VPS has at this moment. The computer that runs it gives it more when it needs more, up to the number behind *at most*. Files that Linux keeps in memory only because there is room do not count as used. You get an alert when the VPS is nearly full and gets nothing more, when its programs have to wait for memory, and when Linux ended a program because memory ran out.
+
+## Statistics
+
+*Statistics* shows what the VPS and all instances use, for the last hour, 24 hours, 7 or 30 days. The table below has every project and site: whose it is, how it is, what it uses, and when it may run out. You can sort it. *Statistics* in the menu of a project, or on the page of a site, shows one of them. Everybody who may see a project or site can open that one. Only the owner sees the VPS and all of them.
+
+**What is counted:**
+
+- CPU, RAM, disk and network of each project, once a minute. The limits are the most that a project can take, and nothing is kept aside for it. So all together can be more than there is, and the alerts of the VPS look at what is really used.
+- Requests to published ports and sites: how many, how many failed (answers 5xx), how long the first byte took, and how much data. *90% are faster than* is an estimate from ranges.
+- Visitors are estimated, within a few percent. Everybody counts once a day (UTC), so somebody who comes on two days counts as two. People behind one internet connection count as one.
+- Only what reaches the VPS counts. Cloudflare answers some requests from its cache, and those are not in here.
+- Docker containers in a project are asked for when you look. The project itself says what it runs, so do not take these numbers as proof of anything.
+
+No addresses of visitors are stored, see [Security](../SECURITY.md#what-protects-the-vps). Details are kept for 7 days and hourly values for 30 days, or less when there is very much. They are in no backup, and go together with the project or site.
+
+**Health:** *Healthy* means that it runs, answers, has few failed requests, and is not close to its limits. *Trouble* says why: at least 5% of the requests of the last 15 minutes failed, RAM or disk is 90% full, or a program was ended in the last hour because RAM ran out. *No answer* means that nothing answered twice in a row at a port that is published. No request is sent for that.
+
+**Expected to run out** is an estimate. It looks at the last 12 hours, 3 and 7 days, and only says something when the use has grown steadily, and still does. For the VPS it works with real RAM and swap, and names the instance that grows most. You get an alert when less than a day is left. A sudden rise cannot be foreseen, and no date does not mean that all is well for ever.
+
+**When the counter stops,** websites go on. After about a minute, visitors are led around it, and the owner gets an alert. They come through it again once it has worked for a while.
 
 ## Host
 
@@ -312,7 +335,7 @@ The guide is at `/agents.md` of the dashboard, and only opens with a key or for 
 |---|---|
 | Make instances and static sites, within the limits of its person | Publish, or take off the internet. You press *Publish* |
 | Connect or change a repository, deploy | Delete anything, or stop an instance |
-| Read the log of a deployment and the output of the app | Open a terminal, or upload files |
+| Read the log of a deployment, the output of the app and the statistics of an instance | Open a terminal, or upload files |
 | Set variables, add a database | Read the values of variables |
 | Start and restart an instance | See people, devices, Storage, backups, Cloudflare, domains or the VPS itself, also when it is a key of the owner |
 

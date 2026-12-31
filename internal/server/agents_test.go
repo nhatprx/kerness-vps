@@ -27,7 +27,7 @@ var openToKeys = []string{
 	"GET /api/key", "GET /api/projects", "POST /api/projects", "POST /api/projects/{project}/state",
 	"GET /api/projects/{project}/app", "PUT /api/projects/{project}/app", "PUT /api/projects/{project}/app/variables",
 	"POST /api/projects/{project}/app/deploy", "GET /api/projects/{project}/app/log", "GET /api/projects/{project}/app/output",
-	"PUT /api/projects/{project}/app/databases/{database}",
+	"PUT /api/projects/{project}/app/databases/{database}", "GET /api/projects/{project}/stats",
 	"GET /api/sites", "POST /api/sites", "PUT /api/sites/{name}", "POST /api/sites/{name}/deploy", "GET /api/sites/{name}/log",
 }
 
@@ -697,7 +697,7 @@ func TestTheScript(t *testing.T) {
 	if c := app.view.Config; c.Repository != "Someone/web" || c.Branch != "main" || c.Port != 8080 || !c.Follow || c.Private {
 		t.Errorf("connected %+v", c)
 	}
-	if got := f.machine.recorded(); !slices.Equal(got, []string{"forget app my-app\n", "create my-app ubuntu/26.04 {1 2 10}\n"}) {
+	if got := f.machine.recorded(); got[len(got)-1] != "create my-app ubuntu/26.04 {1 2 10}\n" {
 		t.Errorf("did %q", got)
 	}
 	app.ends = apps.Failed

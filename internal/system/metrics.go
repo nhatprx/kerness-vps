@@ -13,23 +13,32 @@ import (
 )
 
 type Metrics struct {
-	Hostname  string    `json:"hostname"`
-	OS        string    `json:"os"`
-	CPU       float64   `json:"cpu"`
-	Cores     int       `json:"cores"`
-	Load      []float64 `json:"load"`
-	MemTotal  uint64    `json:"memTotal"`
-	MemUsed   uint64    `json:"memUsed"`
-	SwapTotal uint64    `json:"swapTotal"`
-	SwapUsed  uint64    `json:"swapUsed"`
-	DiskTotal uint64    `json:"diskTotal"`
-	DiskUsed  uint64    `json:"diskUsed"`
-	RX        float64   `json:"rx"`
-	TX        float64   `json:"tx"`
-	UptimeSec int64     `json:"uptimeSec"`
+	Hostname string    `json:"hostname"`
+	OS       string    `json:"os"`
+	CPU      float64   `json:"cpu"`
+	Cores    int       `json:"cores"`
+	Load     []float64 `json:"load"`
+	// MemTotal is what the VPS has now. It can grow to MemCeiling, when the computer that runs it has that much to spare.
+	MemTotal   uint64 `json:"memTotal"`
+	MemCeiling uint64 `json:"memCeiling"`
+	MemUsed    uint64 `json:"memUsed"` // without what Linux can take back at once
+	// MemWaiting is the part of the last minute, in percent, in which nothing went on because memory was missing.
+	MemWaiting float64 `json:"memWaiting"`
+	OOMKills   uint64  `json:"oomKills"` // programs that Linux ended since the start because memory was missing
+	SwapTotal  uint64  `json:"swapTotal"`
+	SwapUsed   uint64  `json:"swapUsed"`
+	DiskTotal  uint64  `json:"diskTotal"`
+	DiskUsed   uint64  `json:"diskUsed"`
+	RX         float64 `json:"rx"`
+	TX         float64 `json:"tx"`
+	UptimeSec  int64   `json:"uptimeSec"`
 }
 
 func (m Metrics) MemPercent() float64  { return percent(m.MemUsed, m.MemTotal) }
+func (m Metrics) SwapPercent() float64 { return percent(m.SwapUsed, m.SwapTotal) }
+
+// CanGrow says whether the VPS can get noticeably more memory than it has.
+func (m Metrics) CanGrow() bool        { return m.MemCeiling > m.MemTotal+m.MemTotal/20 }
 func (m Metrics) DiskPercent() float64 { return percent(m.DiskUsed, m.DiskTotal) }
 
 func percent(used, total uint64) float64 {
@@ -63,7 +72,10 @@ func (m *Machine) Metrics() (Metrics, error) {
 	now.rx, now.tx = parseNetwork(files[4])
 
 	out := parseMemory(files[1])
-	out.MemTotal = max(out.MemTotal, m.ceiling())
+	out.MemCeiling = max(out.MemTotal, m.ceiling())
+	out.MemUsed -= min(out.MemUsed, zfsCache(readable("/proc/spl/kstat/zfs/arcstats")))
+	out.MemWaiting = parseWaiting(readable("/proc/pressure/memory"))
+	out.OOMKills = parseCounter(readable("/proc/vmstat"), "oom_kill")
 	out.Hostname, _ = os.Hostname()
 	out.OS = osName()
 	out.Cores = runtime.NumCPU()
@@ -81,6 +93,48 @@ func (m *Machine) Metrics() (Metrics, error) {
 	}
 	m.prev = &now
 	return out, nil
+}
+
+// readable is for what not every Linux has.
+func readable(path string) string {
+	raw, _ := os.ReadFile(path)
+	return string(raw)
+}
+
+// zfsCache is what ZFS gives back when others need it. Linux does not count that as free.
+func zfsCache(stats string) uint64 {
+	kept := map[string]uint64{}
+	for line := range strings.Lines(stats) {
+		if f := strings.Fields(line); len(f) == 3 && (f[0] == "size" || f[0] == "c_min") {
+			kept[f[0]], _ = strconv.ParseUint(f[2], 10, 64)
+		}
+	}
+	return kept["size"] - min(kept["c_min"], kept["size"])
+}
+
+func parseWaiting(pressure string) float64 {
+	for line := range strings.Lines(pressure) {
+		if rest, ok := strings.CutPrefix(line, "full "); ok {
+			for _, f := range strings.Fields(rest) {
+				if value, ok := strings.CutPrefix(f, "avg60="); ok {
+					v, _ := strconv.ParseFloat(value, 64)
+					return v
+				}
+			}
+		}
+	}
+	return 0
+}
+
+// parseCounter reads one line of a file with a name and a number in each.
+func parseCounter(text, name string) uint64 {
+	for line := range strings.Lines(text) {
+		if f := strings.Fields(line); len(f) == 2 && f[0] == name {
+			v, _ := strconv.ParseUint(f[1], 10, 64)
+			return v
+		}
+	}
+	return 0
 }
 
 // MemoryTotal is the most memory, in bytes, that this machine can have.

@@ -1,3 +1,4 @@
+#!/bin/sh
 # Runs as root inside a project, and puts one part of a file from the dashboard there:
 #   sh -c ... sh FILE ID OFFSET SIZE last|more replace|keep WAITING
 # The first one is empty, and only begins the file. The parts wait in the folder WAITING, so that nobody ever sees half a

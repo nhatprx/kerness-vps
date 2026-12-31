@@ -1,11 +1,15 @@
 import nodeConsole from 'node:console'
 import { cleanup } from '@testing-library/react'
 import { afterEach, beforeEach, expect, vi } from 'vitest'
-import { closeServer } from './server.ts'
+import { closeServer, FakeSocket } from './server.ts'
 
 // happy-dom has no popovers. Their content is always there, so a test can click an action without opening its menu.
 HTMLElement.prototype.showPopover ??= () => {}
 HTMLElement.prototype.hidePopover ??= () => {}
+
+// Between two tests, a request that comes late would go to a real address otherwise, and count as a mistake of the next one.
+globalThis.fetch = () => new Promise(() => {})
+globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket
 
 const complaints: string[] = []
 beforeEach(() => {

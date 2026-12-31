@@ -3,7 +3,7 @@ import { expect, test, vi } from 'vitest'
 import { AgentKeys } from '../src/pages/AgentKeys.tsx'
 import { CopyForAgent, textForAgent } from '../src/pages/CopyForAgent.tsx'
 import { alerted, button, click, dialog, noDialog, open, row, type } from './owner.tsx'
-import { developer, member, owner } from './samples.ts'
+import { developer, member, owner, ownProjects } from './samples.ts'
 import { refuse, type Answers } from './server.ts'
 
 const SECRET = 'krn_ONLYFORTHISTEST'
@@ -46,7 +46,7 @@ test('a new key is for 30 days, for everything and without the private repositor
 })
 
 test('a key for some instances names them, and needs one if it makes none', async () => {
-  const sent = await keys(developer, { 'POST /keys': { key: SECRET, made: {} } })
+  const sent = await keys(developer, { 'GET /projects': ownProjects, 'POST /keys': { key: SECRET, made: {} } })
   click('Add key')
   type('Name', 'one')
   type('Your password', 'my password')

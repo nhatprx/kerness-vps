@@ -195,7 +195,7 @@ describe('the frame', () => {
     serve({ ...answers, 'GET /me': member })
     render(<ToastProvider><Shell me={member} onSignOut={() => {}} /></ToastProvider>)
     await screen.findByRole('table', { name: 'Project' })
-    expect(menu().getAllByRole('link').map(link => link.textContent)).toEqual(['Projects', 'Sites', 'Cloudflare', 'GitHub'])
+    expect(menu().getAllByRole('link').map(link => link.textContent)).toEqual(['Projects', 'Sites', 'Keys for agents', 'Cloudflare', 'GitHub'])
     expect(FakeSocket.all).toEqual([])
   })
 

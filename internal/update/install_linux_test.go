@@ -193,7 +193,7 @@ func TestInstallTwice(t *testing.T) {
 			t.Errorf("an update cannot put %s back", name)
 		}
 	}
-	for _, unit := range []string{"firewall", "web", "storage", "sites", "pool", "swap"} {
+	for _, unit := range []string{"firewall", "web", "traffic", "storage", "sites", "pool", "swap"} {
 		if first["/running/vps-control-"+unit+".service"] == "" {
 			t.Errorf("%s does not run", unit)
 		}
@@ -333,10 +333,13 @@ func TestInstallFailsWithoutAUnit(t *testing.T) {
 	in := newInstaller(t)
 	for what, works := range map[string]bool{
 		"/new/vps-control-sites.service":          false,
+		"/new/vps-control-traffic.service":        false,
 		"/new/vps-control-web.service":            false,
 		"/new/vps-control-storage.service":        false,
 		"/new/vps-control-pool.service":           false,
 		"systemctl start vps-control-web.service": true,
+		// Visitors then go to the projects as before.
+		"systemctl start vps-control-traffic.service": true,
 		// For example with a damaged agent-pool.tar.
 		"systemctl start vps-control-pool.service": true,
 	} {
@@ -450,6 +453,38 @@ func TestInstallChangesTheServerForSitesWithoutAGap(t *testing.T) {
 	}
 }
 
+// The same for the visitors of projects, who come through the proxy that counts them.
+func TestInstallChangesTheProxyWithoutAGap(t *testing.T) {
+	in := newInstaller(t)
+	if _, err := in.run("all"); err != nil {
+		t.Fatal(err)
+	}
+	after := in.state()
+	before := maps.Clone(after)
+	before["/usr/local/lib/vps-control/vps-traffic"] = "old"
+	in.goBackTo(before)
+	log, err := in.run("parts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(in.state(), after) {
+		t.Error("another result than a new installation")
+	}
+	got := regexp.MustCompile(`systemctl (?:start|stop|kill|restart) .*`).FindAllString(log, -1)
+	got = slices.DeleteFunc(got, func(line string) bool {
+		return !strings.Contains(line, "traffic") && !strings.Contains(line, "sites") && !strings.Contains(line, "control-web")
+	})
+	want := []string{"systemctl start vps-control-traffic-next.service", "systemctl stop vps-control-traffic.service", "systemctl start vps-control-traffic.service", "systemctl stop vps-control-traffic-next.service",
+		"systemctl start vps-control-web.service", "systemctl start vps-control-sites.service"}
+	if !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+	// The second server has to be the proxy too, and not the one for sites.
+	if !strings.Contains(log, `s|^ExecStart=[^ ]*|`) || !strings.Contains(after["/running/vps-control-traffic.service"], "/vps-traffic traffic") {
+		t.Error("the proxy is started as something else")
+	}
+}
+
 // systemd deletes the folder of a unit in /run when the unit stops, with everything that another one has in there.
 func TestUnitsShareNoRuntimeDirectory(t *testing.T) {
 	units, err := filepath.Glob("../../deploy/*.service")
@@ -479,7 +514,7 @@ func TestUnitsShareNoRuntimeDirectory(t *testing.T) {
 // The dashboard follows a link in the place of a socket, and it may open the socket of Docker. So the services that have
 // a socket for it must not be able to make one.
 func TestServicesCannotMakeLinks(t *testing.T) {
-	for _, name := range []string{"pool", "sites", "storage"} {
+	for _, name := range []string{"pool", "sites", "storage", "traffic"} {
 		text, err := os.ReadFile("../../deploy/vps-control-" + name + ".service")
 		if err != nil {
 			t.Fatal(err)

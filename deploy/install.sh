@@ -35,10 +35,11 @@ unit() {
   systemctl start "$1"
 }
 
-# The web server for static sites changes without closing its door. A second one, "next", starts with the new program and
-# takes over the sockets, see internal/siteserver. Then there is time to exchange the usual one, which takes them back.
-sites() {
-  unit=vps-control-sites.service next=vps-control-sites-next.service program=/usr/local/lib/vps-control/vps-sites
+# The web server for static sites and the proxy that counts requests change without closing their doors: serve_on NAME
+# PROGRAM. A second one, "next", starts with the new program and takes over the sockets, see internal/handover. Then there
+# is time to exchange the usual one, which takes them back. Both are the same file of a release, each with its own copy.
+serve_on() {
+  unit=vps-control-$1.service next=vps-control-$1-next.service program=/usr/local/lib/vps-control/$2
   if cmp -s "$here/vps-sites" $program && cmp -s "$here/$unit" /etc/systemd/system/$unit; then
     unit $unit
     return
@@ -47,7 +48,7 @@ sites() {
   if systemctl is-active -q $unit; then
     install -d -m 755 /run/systemd/system
     # It ends by itself when this script is cut off.
-    sed "s|^ExecStart=.*|ExecStart=$program.new|; s|^Restart=.*|Restart=no|; /^\[Service\]/a RuntimeMaxSec=10min" "$here/$unit" >/run/systemd/system/$next
+    sed "s|^ExecStart=[^ ]*|ExecStart=$program.new|; s|^Restart=.*|Restart=no|; /^\[Service\]/a RuntimeMaxSec=10min" "$here/$unit" >/run/systemd/system/$next
     systemctl daemon-reload || exit 1
     if systemctl start $next && [ "$(systemctl show -P Type $unit)" != notify ]; then
       # The server from before version 1.0.1 would delete the new sockets at its end. Like this it cannot. It cuts off who it
@@ -173,6 +174,10 @@ if ! echo "$sum  $program" | sha256sum -c --status >/dev/null 2>&1; then
     echo "Could not install cloudflared, so domains for projects do not work yet. Run this again later." >&2
   fi
 fi
+# What stands between cloudflared and the projects, and counts the requests. The dashboard leads visitors around it when it
+# does not work, so it ends no installation.
+getent passwd vps-control-traffic >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin vps-control-traffic
+serve_on traffic vps-traffic || true
 resolv=/usr/local/lib/vps-control/web-resolv.conf
 printf 'nameserver 1.1.1.1\nnameserver 1.0.0.1\n' >$resolv.new
 cmp -s $resolv.new $resolv || stop vps-control-web.service
@@ -311,7 +316,7 @@ if ufw status 2>/dev/null | grep -q "^Status: active"; then ufw allow 51820/udp 
 getent passwd vps-control-sites >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin vps-control-sites
 install -d -m 2750 -o "$user" -g vps-control-sites /var/lib/vps-control-sites
 install -d -m 750 -o vps-control-sites -g vps-control-web /var/lib/vps-control-web/sites
-sites
+serve_on sites vps-sites
 
 # vps-control-web lets the dashboard show a site that has no domain yet, and vps-control-pool the page of Agent Pool.
 for group in docker incus-admin systemd-journal vps-control-storage vps-control-web vps-control-pool; do

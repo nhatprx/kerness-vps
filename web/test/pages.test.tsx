@@ -10,7 +10,7 @@ import { FakeSocket, refuse, serve, serveSockets, type Answers } from './server.
 // `setup.ts` makes a test fail when a page writes to the console, or asks for something that `samples.ts` does not have.
 
 const PAGES = groupsFor(true).flatMap(({ pages }) => pages)
-const HASHES = [...PAGES.map(({ id }) => id as string), 'sites/docs', 'sites/plain', 'terminal/shop']
+const HASHES = [...PAGES.map(({ id }) => id as string), 'sites/docs', 'sites/plain', 'terminal/shop', 'projects/shop/stats', 'sites/docs/stats']
 /** A terminal has a connection of its own instead. */
 const WITHOUT_REQUESTS = ['terminal', 'terminal/shop']
 

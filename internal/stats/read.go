@@ -101,7 +101,7 @@ type Report struct {
 	Totals  map[string]Total  `json:"totals"`
 	Status  [6]int64          `json:"status"` // requests by the first digit of the answer, and at 0 those without one
 	Ports   []PortVisits      `json:"ports"`
-	Summary Summary           `json:"now"`
+	Summary Summary           `json:"summary"`
 }
 
 // VPSReport is about the VPS. The keys of Series are cpu, memory, swap, room (the memory that it had), disk, pool, rx and tx.

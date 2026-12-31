@@ -96,15 +96,15 @@ test('a project is deleted only after its name is typed', async () => {
 
 test('members are offered what their right allows', async () => {
   const { actions } = await openProjects(member, { ...projects, projects: projects.projects.map(one => ({ ...one, canPublish: false })) })
-  expect(actions('shop')).toEqual(['Terminal', 'Upload files', 'App and databases', 'Restart', 'Stop'])
-  expect(actions('blog')).toEqual([])
+  expect(actions('shop')).toEqual(['Terminal', 'Upload files', 'Statistics', 'App and databases', 'Restart', 'Stop'])
+  expect(actions('blog')).toEqual(['Statistics'])
   expect(screen.queryByRole('button', { name: 'Create project' })).toBeNull()
 })
 
 test('the owner is offered everything, but nothing while a project is busy', async () => {
   const { actions } = await openProjects()
-  expect(actions('shop')).toEqual(['Terminal', 'Upload files', 'App and databases', 'Open in browser', 'Publish', 'Change resources', 'Domains', 'Stop using Agent Pool', 'Restart', 'Stop', 'Delete'])
-  expect(actions('blog')).toEqual(['App and databases', 'Publish', 'Change resources', 'Domains', 'Start', 'Delete'])
+  expect(actions('shop')).toEqual(['Terminal', 'Upload files', 'Statistics', 'App and databases', 'Open in browser', 'Publish', 'Change resources', 'Domains', 'Stop using Agent Pool', 'Restart', 'Stop', 'Delete'])
+  expect(actions('blog')).toEqual(['Statistics', 'App and databases', 'Publish', 'Change resources', 'Domains', 'Start', 'Delete'])
   expect(actions('new')).toEqual([])
 })
 
@@ -120,8 +120,8 @@ test('the owner is told when the VPS has less RAM now than a project may use', a
 
 test('a developer changes and deletes only their own projects, within what is left', async () => {
   const { actions, row, sent } = await openProjects(developer, ownProjects)
-  expect(actions('api')).toEqual(['Terminal', 'Upload files', 'App and databases', 'Publish', 'Change resources', 'Restart', 'Stop', 'Delete'])
-  expect(actions('shop')).toEqual(['App and databases', 'Publish', 'Start'])
+  expect(actions('api')).toEqual(['Terminal', 'Upload files', 'Statistics', 'App and databases', 'Publish', 'Change resources', 'Restart', 'Stop', 'Delete'])
+  expect(actions('shop')).toEqual(['Statistics', 'App and databases', 'Publish', 'Start'])
   within(screen.getByLabelText('What you may use')).getByText('1 / 3')
   // The own limit of the project counts as free for itself.
   fireEvent.click(row('api').getByRole('button', { name: 'Change resources' }))

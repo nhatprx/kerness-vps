@@ -72,7 +72,9 @@ export function ProjectsPage({ me: { name: myName, isOwner, rights, limits: allo
   const actionsOf = (project: Project): Action[] => {
     const { name, state, busy } = project
     // The rights of the person are a little older than the list, so a new project of their own may not be in there yet.
-    if (busy || !(isOwner || isMine(project) || rights[name] === 'manage')) return []
+    if (busy) return []
+    const statistics = { name: 'Statistics', onSelect: () => { location.hash = `projects/${name}/stats` } }
+    if (!(isOwner || isMine(project) || rights[name] === 'manage')) return [statistics]
     const limits = { name: 'Change resources', onSelect: () => setChanging(project) }
     const domains = { name: 'Domains', onSelect: () => setNaming(name) }
     const changePool = { name: project.pool ? 'Stop using Agent Pool' : 'Use Agent Pool', onSelect: () => askPool(project) }
@@ -84,9 +86,10 @@ export function ProjectsPage({ me: { name: myName, isOwner, rights, limits: allo
       title: `Delete project ${name}?`, button: 'Delete', isDanger: true, typeName: name,
       text: 'This Linux machine and all data in it are deleted for good. This cannot be undone.',
     }, () => start(`/projects/${name}`, 'DELETE', { confirm: name })) }
-    if (state === 'stopped') return [app, ...settings, { name: 'Start', onSelect: () => setState(name, 'start') }, ...(isOwn ? [remove] : [])]
+    if (state === 'stopped') return [statistics, app, ...settings, { name: 'Start', onSelect: () => setState(name, 'start') }, ...(isOwn ? [remove] : [])]
     return [
       ...(state === 'running' ? [{ name: 'Terminal', onSelect: () => { location.hash = `terminal/${name}` } }, { name: 'Upload files', onSelect: () => setUploading(name) }] : []),
+      statistics,
       app,
       ...settings,
       { name: 'Restart', onSelect: () => ask({ title: `Restart ${name}?`, text: 'All apps in this project are interrupted for a moment.', button: 'Restart' }, () => setState(name, 'restart')) },

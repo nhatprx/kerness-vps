@@ -53,6 +53,7 @@ export function SitePage({ name }: { name: string }) {
         <button type="button" className="underline underline-offset-2" onClick={() => setLogOf(last.number)}>Open its log</button>
       </Notice>}
       <Panel title={name} className="shrink-0" actions={<div className="flex items-center gap-2">
+        <Button onClick={() => { location.hash = `sites/${name}/stats` }}>Statistics</Button>
         {canPreview() && site.live > 0 && <Button disabled={isOpening} onClick={() => openTab(previewOf(name))}>Open preview</Button>}
         <ActionMenu label={`Actions for ${name}`} actions={actionsOf(site)} />
       </div>}>

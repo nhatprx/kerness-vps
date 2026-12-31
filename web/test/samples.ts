@@ -2,6 +2,7 @@ import type {
   Addresses, App, BackupState, BackupVersions, Bucket, CloudflareState, Container, Device, DomainState, DynDNS, EventRow, HistoryPoint, Host, Me, Person, PoolState, Process, Project, ProjectList, Service,
   SettingsView, Site, Snapshot, StorageState, UpdateState,
 } from '../src/types.ts'
+import type { InnerContainer, InstanceSummary, StatsRange, StatsReport, VpsStatsReport } from '../src/stats.ts'
 import type { Answers } from './server.ts'
 
 const GB = 1024 ** 3
@@ -26,7 +27,7 @@ const events: EventRow[] = [
 export const snapshot: Snapshot = {
   ts: NOW, vmName: 'home-vps', guestError: null,
   guest: {
-    hostname: 'vps', os: 'Ubuntu 26.04 LTS', cpu: 12.5, cores: 4, load: [0.5, 0.4, 0.3], memTotal: 8 * GB, memUsed: 3 * GB, swapTotal: 0, swapUsed: 0,
+    hostname: 'vps', os: 'Ubuntu 26.04 LTS', cpu: 12.5, cores: 4, load: [0.5, 0.4, 0.3], memTotal: 8 * GB, memUsed: 3 * GB, memCeiling: 8 * GB, memWaiting: 0, oomKills: 0, swapTotal: 0, swapUsed: 0,
     diskTotal: 100 * GB, diskUsed: 40 * GB, rx: 2048, tx: 1024, uptimeSec: 90_000,
   },
   machine: { cpu: 20, memTotal: 32 * GB, memUsed: 16 * GB, temperature: 47, temperatureOf: 'cpu', disks: [{ name: 'C:', total: 500 * GB, used: 480 * GB }] },
@@ -174,6 +175,47 @@ const dyndns: DynDNS = { name: 'home.example.com', ip: '203.0.113.5', error: nul
 const history: HistoryPoint[] = [
   { ts: NOW - 120_000, cpu: 10, mem: 40, disk: 40, rx: 100, tx: 5000 }, { ts: NOW - 60_000, cpu: null, mem: null, disk: null, rx: null, tx: null }, { ts: NOW, cpu: 30, mem: 41, disk: 40, rx: 0, tx: 9000 },
 ]
+const summary: InstanceSummary = {
+  kind: 'project', name: 'shop', state: 'running', isPublished: true, startedAt: NOW - 50 * HOUR, limits: { cpu: 2, memory: 2 * GB, disk: 20 * GB },
+  now: { cpu: 42, memory: 1.9 * GB, disk: 5 * GB, rx: 2048, tx: 512 }, health: { state: 'trouble', reasons: ['It uses 95% of its RAM'] }, forecast: [{ what: 'memory', at: NOW + 5 * HOUR }], requests: 1200, errors: 12,
+}
+const siteSummary: InstanceSummary = {
+  ...summary, kind: 'site', name: 'docs', startedAt: 0, limits: { cpu: 0, memory: 0, disk: 0 }, now: { cpu: null, memory: null, disk: 3_000_000, rx: null, tx: null }, health: { state: 'good', reasons: [] }, forecast: [], requests: 40, errors: 0,
+}
+/** With a gap in the middle, and nothing known about the time before. */
+export const statsOf = (range: StatsRange, more: Partial<StatsReport> = {}): StatsReport => ({
+  range, start: NOW - 3 * HOUR, step: HOUR, since: NOW - 1.5 * HOUR,
+  series: {
+    cpu: [10, null, 42], memory: [GB, null, 1.9 * GB], disk: [5 * GB, null, 5 * GB], rx: [100, null, 2048], tx: [0, null, 512],
+    requests: [400, null, 800], visitors: [30, null, 50], errors: [0, null, 12], bytes: [9000, null, 90_000], time: [20, null, 40], slow: [90, null, 1500],
+  },
+  totals: {
+    cpu: { value: 26, before: null }, memory: { value: 1.4 * GB, before: null }, disk: { value: 5 * GB, before: null }, rx: { value: 1000, before: null }, tx: { value: 200, before: null }, kills: { value: 1, before: 0 },
+    requests: { value: 1200, before: 1000 }, visitors: { value: 70, before: 0 }, errors: { value: 12, before: 24 }, bytes: { value: 99_000, before: 99_000 }, time: { value: 33, before: 10 }, slow: { value: 900, before: 90 },
+  },
+  status: [1, 0, 1100, 50, 37, 12], ports: [{ port: 3000, requests: 1100, errors: 12 }, { port: 8080, requests: 100, errors: 0 }], summary, ...more,
+})
+const siteStats = statsOf('24h', { ports: [], summary: siteSummary, series: { ...statsOf('24h').series, cpu: [null, null, null], memory: [null, null, null] } })
+export const vpsStats: VpsStatsReport = {
+  range: '24h', start: NOW - 3 * HOUR, step: HOUR, since: NOW - 90 * HOUR,
+  series: {
+    cpu: [10, 20, 30], memory: [3 * GB, null, 5 * GB], swap: [0, null, GB], room: [4 * GB, null, 6 * GB], disk: [40 * GB, null, 41 * GB], pool: [20 * GB, null, 21 * GB], rx: [1, null, 3], tx: [1, null, 3],
+  },
+  vps: {
+    now: { cpu: 30, memory: 5 * GB, memoryTotal: 6 * GB, memoryCeiling: 16 * GB, swap: GB, swapTotal: 4 * GB, disk: 41 * GB, diskTotal: 100 * GB, pool: 21 * GB, poolTotal: 60 * GB, rx: 1, tx: 3 },
+    forecast: [{ what: 'disk', at: NOW + 200 * HOUR, fastest: { kind: 'project', name: 'shop' } }],
+  },
+  instances: [
+    { ...summary, name: 'blog', state: 'stopped', now: { cpu: null, memory: null, disk: 2 * GB, rx: null, tx: null }, health: { state: 'stopped', reasons: ['It is turned off'] }, forecast: [], requests: 0, errors: 0, owner: 'lan' },
+    { ...siteSummary, owner: 'admin' }, { ...summary, owner: 'admin' },
+  ],
+}
+const nothingYet: StatsReport = statsOf('24h', { since: 0, ports: [], status: [0, 0, 0, 0, 0, 0], summary: { ...summary, state: '', isPublished: false, health: { state: 'unknown', reasons: [] }, forecast: [] } })
+export const inner: InnerContainer[] = [
+  { name: 'shop-web-1', image: 'shop:4', state: 'running', status: 'Up 2 hours', cpu: 3.2, memory: 100_000_000 }, { name: 'shop-job-1', image: 'shop:4', state: 'exited', status: 'Exited (0)', cpu: 0, memory: 0 },
+]
+const STATS_RANGES = ['1h', '24h', '7d', '30d'] as const
+const eachRange = (path: string, answer: object) => Object.fromEntries(STATS_RANGES.map(range => [`GET ${path}/stats?range=${range}`, { ...answer, range }]))
 const log = { text: 'The first line\nThe last line' }
 
 /** What a VPS in use answers. A page that asks for something new needs an example of it here. */
@@ -185,13 +227,14 @@ export const answers: Answers = {
   'GET /history?range=1h': history, 'GET /history?range=24h': history, 'GET /history?range=7d': [],
   'GET /projects/shop/backups': versions, 'GET /backups/folders/dashboard': versions, 'GET /backups/folders/pool': { ...versions, snapshots: [] } satisfies BackupVersions,
   'GET /services/logs?name=broken.service': log, 'GET /services/logs?name=vps-control-pool.service': log, 'GET /containers/logs?name=cache': log, 'GET /sites/docs/log?deployment=3': log,
+  ...eachRange('', vpsStats), ...eachRange('/projects/shop', statsOf('24h')), ...eachRange('/sites/docs', siteStats), 'GET /projects/shop/containers': inner,
   'GET /projects/shop/app': app, 'GET /projects/shop/app/log?deployment=4': log, 'GET /projects/shop/app/output': log,
   'POST /backups/place/password': { password: 'seven-words' }, 'POST /pool/open': { url: 'http://localhost:8788/?pass=once' },
 }
 
 /** The same right after the installation, when there is nothing yet. */
 export const emptyAnswers: Answers = {
-  ...answers,
+  ...answers, ...eachRange('', { ...vpsStats, since: 0, instances: [] }), ...eachRange('/projects/shop', nothingYet), ...eachRange('/sites/docs', nothingYet),
   'GET /projects': { ...projects, projects: [] }, 'GET /domains': { domains: [], connected: false, error: null } satisfies DomainState,
   'GET /cloudflare': noCloudflare, 'GET /dyndns': { name: '', ip: '', error: null } satisfies DynDNS,
   'GET /addresses': { ...newAddresses, zones: [], here: '', isNew: false } satisfies Addresses, 'GET /second-step': { isOn: false, left: 0 },

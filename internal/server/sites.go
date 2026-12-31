@@ -48,7 +48,7 @@ func (s *server) createSite(_ http.ResponseWriter, r *http.Request) (any, error)
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if err := s.logged(r, "Add site "+in.Name, func(ctx context.Context) error { return s.StaticSites.Create(ctx, in.Config, in.Env) }); err != nil {
+	if err := s.logged(r, "Add site "+in.Name, func(ctx context.Context) error { return s.StaticSites.Create(asVisitor(ctx, r), in.Config, in.Env) }); err != nil {
 		return nil, err
 	}
 	return s.newSite(r, in.Name), nil
@@ -60,7 +60,7 @@ func (s *server) updateSite(_ http.ResponseWriter, r *http.Request) (any, error)
 		return nil, err
 	}
 	in.Name = r.PathValue("name")
-	return nil, s.logged(r, "Change site "+in.Name, func(ctx context.Context) error { return s.StaticSites.Update(ctx, in.Config, in.Env) })
+	return nil, s.logged(r, "Change site "+in.Name, func(ctx context.Context) error { return s.StaticSites.Update(asVisitor(ctx, r), in.Config, in.Env) })
 }
 
 func (s *server) deleteSite(_ http.ResponseWriter, r *http.Request) (any, error) {

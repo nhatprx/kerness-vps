@@ -18,6 +18,7 @@ import (
 	"vps-control/internal/cloudflare"
 	"vps-control/internal/domains"
 	"vps-control/internal/dyndns"
+	"vps-control/internal/github"
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
 	"vps-control/internal/pool"
@@ -71,6 +72,7 @@ type Parts struct {
 	Projects    Projects
 	Windows     Windows
 	Cloudflare  Cloudflare
+	GitHub      *github.Connection
 	DynDNS      DynDNS
 	Pool        Pool
 	PoolAccess  *PoolAccess
@@ -142,6 +144,7 @@ func (s *server) sites() Sites {
 	public.Handle("GET /api/login", api(s.loginForm))
 	public.Handle("POST /api/login", api(s.login))
 	public.HandleFunc("GET "+cloudflare.ReturnPath, cloudflareReturn)
+	public.HandleFunc("GET "+github.ReturnPath, gitHubReturn)
 	public.Handle("/api/", private.mux)
 	public.Handle("/ws/", private.mux)
 	public.Handle("/", http.FileServerFS(s.UI))
@@ -221,6 +224,15 @@ func (s *server) routes() *router {
 	private.handle("PUT /api/cloudflare/client", ownerOnly, api(s.setCloudflareClient))
 	private.handle("POST /api/cloudflare/repair", ownerOnly, api(s.repairCloudflare))
 	private.handle("POST /api/cloudflare/disconnect", ownerOnly, api(s.disconnectCloudflare))
+	private.handle("GET /api/github", anyMember, api(s.gitHubState))
+	private.handle("DELETE /api/github", anyMember, api(s.disconnectGitHub))
+	private.handle("POST /api/github/sign-in", anyMember, api(s.signInToGitHub))
+	private.handle("POST /api/github/finish", anyMember, api(s.finishGitHub))
+	private.handle("GET /api/github/repositories", anyMember, api(s.gitHubRepositories))
+	private.handle("GET /api/github/branches", anyMember, api(s.gitHubBranches))
+	private.handle("POST /api/github/app", ownerOnly, api(s.makeGitHubApp))
+	private.handle("DELETE /api/github/app", ownerOnly, api(s.removeGitHubApp))
+	private.handle("PUT /api/github/app/addresses", ownerOnly, api(s.gitHubAddressesAdded))
 	private.handle("GET /api/backups", ownerOnly, api(s.backups))
 	private.handle("PUT /api/backups", ownerOnly, api(s.saveBackupSettings))
 	private.handle("POST /api/backups/run", ownerOnly, api(s.runBackups))
@@ -295,7 +307,7 @@ func (s *server) routes() *router {
 
 // guard runs before everything else: it sets security headers and turns away unknown hosts and devices.
 func (s *server) guard(next http.Handler) http.Handler {
-	policy := fmt.Sprintf("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src http://%s http://%s:%d; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+	policy := fmt.Sprintf("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src http://%s http://%s:%d; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"+gitHubForms,
 		tunnel.LocalPool, s.Network.Host(), tunnel.PoolPort)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		protect(w.Header(), policy)

@@ -28,6 +28,7 @@ import (
 	"vps-control/internal/config"
 	"vps-control/internal/domains"
 	"vps-control/internal/dyndns"
+	"vps-control/internal/github"
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
 	"vps-control/internal/pool"
@@ -207,6 +208,8 @@ func serve(ctx context.Context, dir string) error {
 	var updates *update.Updater
 	cloud := cloudflare.Open(dir, cloudflare.Real, func() bool { return updates.IsRunning() }, notice)
 	defer cloud.Close()
+	hub := github.Open(dir, github.Real, func() bool { return updates.IsRunning() }, notice)
+	defer hub.Close()
 	names, err := dyndns.New(st, cloud, tun, notice)
 	if err != nil {
 		return err
@@ -242,11 +245,13 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	static.GitHub = hub
 	// Those who may push to a project write no alerts: these are for the owner, and reach a phone.
 	running, err := apps.New(st, projects, filepath.Join(dir, "apps"), func(message string, ok bool) { mon.Event(store.Action, message, ok) })
 	if err != nil {
 		return err
 	}
+	running.GitHub = hub
 	mon = monitor.New(name, st, machine, windows)
 	agentPool := pool.New(dir, machine)
 	poolFiles := poolFolder(dir, agentPool)
@@ -298,7 +303,7 @@ func serve(ctx context.Context, dir string) error {
 		return err
 	}
 	handlers := server.New(ctx, server.Parts{
-		Network: tun, Machine: machine, Projects: projects, Windows: programs, Cloudflare: cloud, DynDNS: names, Domains: webs, StaticSites: static, Apps: running, Storage: files, Backups: saver, Updates: updates,
+		Network: tun, Machine: machine, Projects: projects, Windows: programs, Cloudflare: cloud, GitHub: hub, DynDNS: names, Domains: webs, StaticSites: static, Apps: running, Storage: files, Backups: saver, Updates: updates,
 		Pool: agentPool, PoolAccess: poolAccess, Store: st, Monitor: mon, Accounts: people, HostKey: settings, UI: ui,
 		SecondSteps: steps, Allowed: addresses, PublicAddresses: dyndns.PublicAddresses,
 	})

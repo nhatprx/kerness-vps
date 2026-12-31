@@ -46,7 +46,7 @@ func TestSites(t *testing.T) {
 	f.expect(200, "PUT", "/api/sites/blog/domains/blog.example.com", `{}`)
 	f.expect(400, "PUT", "/api/sites/none/domains/blog.example.com", `{}`)
 	f.expect(200, "DELETE", "/api/sites/blog/domains/blog.example.com", "")
-	want := []string{"create site blog a/b 1\n", "update site blog\n", "deploy blog\n", "go to blog 3\n", "delete site blog\n", "remove domains of {  0 false blog false}\n", "domain {blog.example.com  0 false blog false}\n", "remove domain {blog.example.com  0 false blog false}\n"}
+	want := []string{"create site blog a/b 1\n", "update site blog\n", "deploy blog\n", "go to blog 3\n", "delete site blog\n", "forget statistics site blog\n", "remove domains of {  0 false blog false}\n", "domain {blog.example.com  0 false blog false}\n", "remove domain {blog.example.com  0 false blog false}\n"}
 	if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
 		t.Errorf("did %q, want %q", got, want)
 	}

@@ -101,7 +101,10 @@ type instance struct {
 func New(path string, parts Parts) (*Collector, error) {
 	db, err := open(path)
 	if err != nil {
-		return nil, err
+		log.Printf("The statistics are only kept until the next start: %v", err)
+		if db, err = inMemory(); err != nil {
+			return nil, err
+		}
 	}
 	parts.counts = []string{traffic.CountsOfProjects, traffic.CountsOfSites}
 	parts.answer, parts.folder = answers, siteserver.Public

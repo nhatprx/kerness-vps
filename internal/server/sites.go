@@ -18,6 +18,7 @@ import (
 	"vps-control/internal/sites"
 	"vps-control/internal/siteserver"
 	"vps-control/internal/store"
+	"vps-control/internal/traffic"
 	"vps-control/internal/tunnel"
 )
 
@@ -76,6 +77,9 @@ func (s *server) deleteSite(_ http.ResponseWriter, r *http.Request) (any, error)
 	}
 	if err := s.logged(r, "Delete site "+name, func(ctx context.Context) error { return s.StaticSites.Delete(ctx, name) }); err != nil {
 		return nil, err
+	}
+	if err := s.Stats.Forget(traffic.OfSite, name); err != nil {
+		s.event(r, store.Alert, "The statistics of "+name+": "+err.Error(), false)
 	}
 	// The site is gone either way, so this is reported on its own.
 	if err := s.Domains.RemoveAll(context.WithoutCancel(r.Context()), domains.Domain{Site: name}); err != nil {

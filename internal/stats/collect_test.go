@@ -362,3 +362,21 @@ func TestContainersAreAskedOnce(t *testing.T) {
 		t.Errorf("asked %d times", f.projects.asked)
 	}
 }
+
+func TestWithoutAPlaceForAFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := New(filepath.Join(file, File), Parts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := errors.Join(c.db.addUsage("v", usage{at: 1}), c.db.sumUp(100), c.db.prune(100)); err != nil {
+		t.Error(err)
+	}
+	if at, err := c.db.first("v"); err != nil || at != 0 && at != 1 {
+		t.Error(at, err)
+	}
+}

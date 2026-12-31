@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -36,6 +37,7 @@ import (
 	"vps-control/internal/server"
 	"vps-control/internal/sites"
 	"vps-control/internal/siteserver"
+	"vps-control/internal/stats"
 	"vps-control/internal/storage"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
@@ -249,6 +251,35 @@ func serve(ctx context.Context, dir string) error {
 		return err
 	}
 	mon = monitor.New(name, st, machine, windows)
+	// In the cache, because it is large and nobody needs it to go on. An update copies all other data, and a backup saves it.
+	statistics, err := stats.New(filepath.Join(cacheFolder(dir), stats.File), stats.Parts{
+		Projects: projects, Machine: func() *system.Metrics {
+			now, err := mon.Snapshot()
+			if err != nil {
+				return nil
+			}
+			return now.Guest
+		},
+		Sites: func() (list []stats.Site) {
+			for _, site := range static.List() {
+				list = append(list, stats.Site{Name: site.Name, Live: site.Live})
+			}
+			return list
+		},
+		Alert: mon.Report,
+		DiskPercent: func() int {
+			s, err := st.Settings()
+			if err != nil {
+				log.Printf("Could not read the settings: %v", err)
+				return 100
+			}
+			return s.DiskPercent
+		},
+	})
+	if err != nil {
+		return err
+	}
+	defer statistics.Close()
 	agentPool := pool.New(dir, machine)
 	poolFiles := poolFolder(dir, agentPool)
 	poolAccess, err := server.NewPoolAccess(server.PoolAccessParts{
@@ -264,7 +295,7 @@ func serve(ctx context.Context, dir string) error {
 	}
 	saver, err := backups.New(backups.Parts{
 		Store: st, Projects: projects, Dir: dir, Alert: mon.Report, Event: notice, Reconnect: webs.Reconnect,
-		Cache: cmp.Or(os.Getenv("CACHE_DIRECTORY"), filepath.Join(dir, "cache")), IsPaused: updates.IsRunning,
+		Cache: cacheFolder(dir), IsPaused: updates.IsRunning,
 		Folders: []backups.Folder{
 			{Name: "storage", Label: "Storage", Path: storage.Dir, InUse: files.InUse, Prepare: files.Prepare, Restore: files.Restore},
 			withoutOldKeys(poolFiles, poolAccess),
@@ -300,11 +331,17 @@ func serve(ctx context.Context, dir string) error {
 	}
 	handlers := server.New(ctx, server.Parts{
 		Network: tun, Machine: machine, Projects: projects, Windows: programs, Cloudflare: cloud, DynDNS: names, Domains: webs, StaticSites: static, Apps: running, Storage: files, Backups: saver, Updates: updates,
-		Pool: agentPool, PoolAccess: poolAccess, Store: st, Monitor: mon, Accounts: people, HostKey: settings, UI: ui,
+		Pool: agentPool, PoolAccess: poolAccess, Store: st, Monitor: mon, Stats: statistics, Accounts: people, HostKey: settings, UI: ui,
 		SecondSteps: steps, Allowed: addresses, PublicAddresses: dyndns.PublicAddresses,
 	})
 	monitoring := make(chan struct{})
-	go func() { defer close(monitoring); mon.Run(ctx) }()
+	go func() {
+		defer close(monitoring)
+		var both sync.WaitGroup
+		both.Go(func() { mon.Run(ctx) })
+		both.Go(func() { statistics.Run(ctx) })
+		both.Wait()
+	}()
 	saving := make(chan struct{})
 	go func() {
 		defer close(saving)
@@ -355,6 +392,10 @@ func serve(ctx context.Context, dir string) error {
 		return nil
 	}
 	return err
+}
+
+func cacheFolder(dir string) string {
+	return cmp.Or(os.Getenv("CACHE_DIRECTORY"), filepath.Join(dir, "cache"))
 }
 
 // poolFolder is the backup of Agent Pool, which the dashboard keeps off while its files come back.

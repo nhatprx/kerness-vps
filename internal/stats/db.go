@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -36,6 +37,8 @@ const (
 	// mostBytes is where writing ends. Before that, at enough, the oldest details go.
 	mostBytes = 256 << 20
 	enough    = 192 << 20
+
+	mostInMemory = 32 << 20
 )
 
 const tables = `
@@ -73,6 +76,9 @@ func open(path string) (database, error) {
 }
 
 func openOnce(path string) (database, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return database{}, err
+	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) // private from the start, with its side files
 	if err != nil {
 		return database{}, err
@@ -83,6 +89,20 @@ func openOnce(path string) (database, error) {
 		return database{}, err
 	}
 	db.SetMaxOpenConns(4)
+	return prepare(db)
+}
+
+// inMemory is for when there is no place for a file. The dashboard is needed most when the disk has a problem.
+func inMemory() (database, error) {
+	db, err := sql.Open("sqlite", fmt.Sprintf(":memory:?_pragma=page_size(%d)&_pragma=max_page_count(%d)", pageSize, mostInMemory/pageSize))
+	if err != nil {
+		return database{}, err
+	}
+	db.SetMaxOpenConns(1) // each one would have a database of its own
+	return prepare(db)
+}
+
+func prepare(db *sql.DB) (_ database, err error) {
 	var state string
 	if err = db.QueryRow(`PRAGMA quick_check(1)`).Scan(&state); err == nil && state != "ok" {
 		err = errors.New(state)

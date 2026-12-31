@@ -7,6 +7,7 @@ import { LabelledField, LabelledSelect } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
 import { useToast } from '../ui/toast.tsx'
 import { useAction, useCopy, useWhileShown } from '../ui/useAction.ts'
+import { RepositoryPicker } from './GitHubParts.tsx'
 import { useVariables, VariableRows } from './Variables.tsx'
 
 /** Where the tools put their result unless told otherwise. */
@@ -45,7 +46,8 @@ export function SiteModal({ site, onSaved, onClose }: Props) {
     if (found) set({ command: found.command, output: found.output, singlePage: found.singlePage })
   }
   const submit = async () => {
-    const typed = { ...config, repository: repositoryOf(config.repository), branch: config.branch.trim(), command: config.command.trim(), output: outputOf(config.output) }
+    const typed = { ...config, repository: repositoryOf(config.repository), branch: config.branch.trim(), command: config.command.trim(), output: outputOf(config.output), via: config.via || undefined }
+    if (!typed.repository) return toast('Choose a repository.', true)
     if (!PROJECT_NAME.test(typed.name)) return toast('The name must start with a lowercase letter, use only lowercase letters, digits and hyphens, and not end with a hyphen.', true)
     const env = variables.read()
     if (!env) return toast('Two variables have the same name.', true)
@@ -63,13 +65,7 @@ export function SiteModal({ site, onSaved, onClose }: Props) {
     <Modal title={site ? `Change ${site.name}` : 'Add site'} size="medium" submitLabel={site ? 'Save' : 'Add'} isPending={isPending} onSubmit={submit} onClose={onClose}>
       {!site && <LabelledField label="Name" hint="Lowercase letters, digits and hyphens. It is also the first part of the address." placeholder="blog" required maxLength={30} autoComplete="off" autoCapitalize="none" spellCheck={false}
         value={config.name} onChange={e => set({ name: e.target.value })} />}
-      <div className="grid grid-cols-[minmax(0,1fr)_10rem] gap-4 max-sm:grid-cols-1">
-        <LabelledField label="GitHub repository" placeholder="owner/blog" required autoComplete="off" autoCapitalize="none" spellCheck={false}
-          value={config.repository} onChange={e => set({ repository: e.target.value })} />
-        <LabelledField label="Branch" required autoComplete="off" autoCapitalize="none" spellCheck={false} value={config.branch} onChange={e => set({ branch: e.target.value })} />
-      </div>
-      <LabelledSelect label="Who can see the repository" options={[{ value: 'public', name: 'Public: everybody' }, { value: 'private', name: 'Private: needs a deploy key, shown in the next step' }]}
-        value={config.private ? 'private' : 'public'} onChange={value => set({ private: value === 'private' })} />
+      <RepositoryPicker value={config} onChange={({ repository, branch, private: isPrivate, via }) => set({ repository, branch, private: isPrivate, via })} />
       <LabelledSelect label="Made with" options={[...KINDS, { value: OTHER, name: 'Something else' }]} value={kind} onChange={choose} />
       <div className="grid grid-cols-[minmax(0,1fr)_10rem] gap-4 max-sm:grid-cols-1">
         <LabelledField label="Build command" hint="Packages from npm, pnpm or Yarn are installed first. Leave empty to publish the files as they are." autoComplete="off" autoCapitalize="none" spellCheck={false}
@@ -89,8 +85,8 @@ export function SiteModal({ site, onSaved, onClose }: Props) {
   )
 }
 
-const configOf = ({ name, repository, branch, private: isPrivate, command, output, singlePage }: Site): SiteConfig =>
-  ({ name, repository, branch, private: isPrivate, command, output, singlePage })
+const configOf = ({ name, repository, branch, private: isPrivate, command, output, singlePage, via }: Site): SiteConfig =>
+  ({ name, repository, branch, private: isPrivate, command, output, singlePage, via })
 
 export type RepositoryKey = Pick<Site, 'repository' | 'key'>
 interface DeployKeyProps { site: RepositoryKey & { name: string }; more?: RepositoryKey[]; path?: string; what?: string; onReload: () => Promise<void>; onClose: () => void }

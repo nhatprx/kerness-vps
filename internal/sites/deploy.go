@@ -66,7 +66,7 @@ func (m *Manager) look(ctx context.Context, name string) {
 	if err != nil {
 		return
 	}
-	commit, err := m.head(ctx, s.Config)
+	commit, err := m.head(ctx, s)
 	if ctx.Err() != nil {
 		return
 	}

@@ -69,7 +69,7 @@ func (s *server) makeSite(ctx context.Context, r *http.Request, in siteInput, is
 			return err
 		}
 	}
-	if err := s.StaticSites.Create(ctx, in.Config, in.Env); err != nil {
+	if err := s.StaticSites.Create(asVisitor(ctx, r), in.Config, in.Env); err != nil {
 		return err
 	}
 	p := visitor(r)

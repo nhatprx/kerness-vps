@@ -190,12 +190,12 @@ describe('every dialog opens and closes', () => {
 })
 
 describe('the frame', () => {
-  test('somebody who is not the owner sees projects and sites only, whatever the address says', async () => {
+  test('somebody who is not the owner sees projects, sites and GitHub only, whatever the address says', async () => {
     location.hash = 'settings'
     serve({ ...answers, 'GET /me': member })
     render(<ToastProvider><Shell me={member} onSignOut={() => {}} /></ToastProvider>)
     await screen.findByRole('table', { name: 'Project' })
-    expect(menu().getAllByRole('link').map(link => link.textContent)).toEqual(['Projects', 'Sites'])
+    expect(menu().getAllByRole('link').map(link => link.textContent)).toEqual(['Projects', 'Sites', 'GitHub'])
     expect(FakeSocket.all).toEqual([])
   })
 

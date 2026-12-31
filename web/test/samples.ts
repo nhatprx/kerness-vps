@@ -1,5 +1,5 @@
 import type {
-  Addresses, App, BackupState, BackupVersions, Bucket, CloudflareState, Container, Device, DomainState, DynDNS, EventRow, HistoryPoint, Host, Me, Person, PoolState, Process, Project, ProjectList, Service,
+  Addresses, App, BackupState, BackupVersions, Bucket, CloudflareState, Container, Device, DomainState, DynDNS, EventRow, GitHubState, HistoryPoint, Host, Me, Person, PoolState, Process, Project, ProjectList, Service,
   SettingsView, Site, Snapshot, StorageState, UpdateState,
 } from '../src/types.ts'
 import type { Answers } from './server.ts'
@@ -187,9 +187,15 @@ const history: HistoryPoint[] = [
 ]
 const log = { text: 'The first line\nThe last line' }
 
+export const noGitHub: GitHubState = { isReady: false, name: '', installPage: '', account: null, app: null, error: null }
+export const github: GitHubState = {
+  isReady: true, name: 'Kerness abc123', installPage: 'https://github.com/apps/kerness-abc123/installations/new', error: null, account: { login: 'olivia', since: NOW, ended: false },
+  app: { owner: 'olivia', page: 'https://github.com/settings/apps/kerness-abc123', since: NOW, people: 2, missing: [] },
+}
+
 /** What a VPS in use answers. A page that asks for something new needs an example of it here. */
 export const answers: Answers = {
-  'GET /me': owner, 'GET /projects': projects, 'GET /domains': domains, 'GET /sites': sites, 'GET /storage': storage, 'GET /backups': backups, 'GET /host': host, 'GET /pool': pool,
+  'GET /me': owner, 'GET /github': noGitHub, 'GET /projects': projects, 'GET /domains': domains, 'GET /sites': sites, 'GET /storage': storage, 'GET /backups': backups, 'GET /host': host, 'GET /pool': pool,
   'GET /people': people, 'GET /devices': devices, 'GET /containers': containers, 'GET /services': services, 'GET /processes': processes, 'GET /events/people': ['admin', 'minh'], 'GET /events': events,
   'GET /settings': settings, 'GET /update': update, 'GET /endpoint': { endpoint: '203.0.113.5' }, 'GET /dyndns': dyndns, 'GET /cloudflare': cloudflare,
   'GET /addresses': addresses, 'GET /second-step': { isOn: true, left: 9 },

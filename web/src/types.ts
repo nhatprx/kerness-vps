@@ -177,6 +177,7 @@ export interface SiteConfig {
   command: string
   output: string
   singlePage: boolean
+  via?: Via
 }
 export interface Site extends SiteConfig {
   /** The name of the person whose site it is, as of a project. */
@@ -202,7 +203,26 @@ export interface Site extends SiteConfig {
   deployments: Deployment[]
 }
 /** Another repository of an app. Its files go into this folder of the main one. */
-export interface AppSource { repository: string; branch: string; private: boolean; folder: string }
+/** How the VPS reads a repository: through its GitHub App, or with a deploy key or none. */
+export type Via = '' | 'github'
+/** What a person sees of the GitHub App of the VPS. */
+export interface GitHubState {
+  /** The owner has made the App. Without it, people type the names of repositories. */
+  isReady: boolean
+  name: string
+  /** Where people choose what the App may read. */
+  installPage: string
+  /** The account that this person has connected. */
+  account: { login: string; since: number; ended: boolean } | null
+  /** Only for the owner. `missing` are addresses of the dashboard that GitHub does not send anybody back to. */
+  app: { owner: string; page: string; since: number; people: number; missing: string[] } | null
+  error: string | null
+}
+export interface Repository { name: string; private: boolean; branch: string; pushedAt: number }
+export interface RepositoryPage { repositories: Repository[]; total: number; page: number; pages: number; isPartial: boolean }
+export interface BranchList { main: string; names: string[]; isPartial: boolean }
+
+export interface AppSource { repository: string; branch: string; private: boolean; folder: string; via?: Via }
 /** What a project runs from GitHub. */
 export interface AppConfig {
   repository: string
@@ -213,6 +233,7 @@ export interface AppConfig {
   port: number
   follow: boolean
   extra: AppSource[]
+  via?: Via
 }
 /** Without a repository there is no app, but there can be databases. */
 export interface App extends AppConfig {

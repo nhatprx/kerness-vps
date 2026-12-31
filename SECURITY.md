@@ -39,6 +39,7 @@ Do not paste real keys, tokens, passwords, key files or addresses of your own se
 - **Variables and passwords of databases** go into the project through a pipe, never as an argument of a program. The dashboard shows the names only, and replaces the values in its logs. Databases have no open port.
 - **Public names** go through a Cloudflare Tunnel. `cloudflared` runs as a user without rights, and cannot reach the VPS or the home network.
 - **The connection to Cloudflare** is in a file that only the dashboard can read, and in no backup.
+- **The GitHub App** can read code and nothing else, and only where somebody has installed it. Each person connects their own GitHub account, in the session in which they began. For every repository, GitHub is asked with that account whether the person can see it. So nobody gets at the repositories of others by naming them, although all share the App. Git gets a token for one repository that ends after an hour, in its environment and never as an argument.
 - **Agent Pool** runs as a user of its own, which cannot read the data of the dashboard, sites and projects. Every program needs a key for it, also those on the VPS. Such a key works for requests to a model and nothing else at Anthropic or OpenAI.
 
 ## Who can release a version
@@ -55,6 +56,7 @@ Every version has one list of its files, signed with the release key. The npm pa
 
 These are known, so they are not vulnerabilities by themselves.
 
+- **Whoever takes over the VPS can read every repository that anybody has chosen for its GitHub App,** also those that no project uses. The key of the App and the tokens of people are in a file that only the dashboard can read, so the owner of the VPS can get at them too. They cannot change anything at GitHub, and they are in no backup. So choose only the repositories that the VPS needs. To end it, delete the App at GitHub, or uninstall it from your account.
 - **When the whole PC is the VPS, the dashboard has all rights on that PC.** The account that runs it has `sudo` without a password, as in a virtual machine, but here there is no wall around it. So:
   - Whoever takes over the dashboard or its owner's account can read and change everything on the PC, also files and containers that have nothing to do with VPS Control.
   - The SSH key is readable by root only, so other users of the PC and the projects cannot use it. It does not protect against somebody who has taken over the dashboard: they are root, and can read the key. In a virtual machine they cannot, because the key is outside of it.

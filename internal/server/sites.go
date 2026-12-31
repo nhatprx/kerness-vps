@@ -74,7 +74,7 @@ func (s *server) updateSite(_ http.ResponseWriter, r *http.Request) (any, error)
 	}
 	return s.changeSite(r, "Change site", func(ctx context.Context, name string) error {
 		in.Name = name
-		return s.StaticSites.Update(ctx, in.Config, in.Env)
+		return s.StaticSites.Update(asVisitor(ctx, r), in.Config, in.Env)
 	})
 }
 

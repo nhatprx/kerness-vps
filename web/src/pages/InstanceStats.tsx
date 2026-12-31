@@ -47,7 +47,7 @@ function Stats({ path, name, isOwner }: { path: string; name: string; isOwner: b
 
 function Now({ report: { summary: { now, limits, startedAt }, totals } }: { report: StatsReport }) {
   const share = (label: string, used: number | null, limit: number) =>
-    usage(label, used === null ? undefined : (used / limit) * 100, `${used === null ? '' : `${bytes(used)} used, `}at most ${bytes(limit)}`)
+    usage(label, used === null || limit === 0 ? undefined : (used / limit) * 100, `${used === null ? '' : `${bytes(used)} used, `}at most ${bytes(limit)}`)
   return (
     <>
       <Figures label="What it uses now" figures={[

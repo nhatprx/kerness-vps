@@ -5,7 +5,7 @@ Only the owner of the repository can do this. What it means for security is in [
 1. `deploy/version.sh patch`, `minor` or `major` raises the version in `package.json`. For 1.0.0 it is there already.
 2. Say in `deploy/notes.txt` what is new. People read this before they press *Update*.
 3. Bring both to `main`. The workflow *Release* tests, also a real VPS on a Mac with Intel, and builds all files on two computers and compares them. It starts by itself only when `package.json` has changed. Otherwise use *Run workflow*.
-4. Read the summary of the run, and approve it. Only then the key signs the list, and the files are published. A run waits up to 30 days.
+4. When all tests have passed, the key signs the list and the files are published. Nobody is asked. To be asked again, add the owner as a reviewer of the environment `release`: then the run waits up to 30 days for you to read its summary and approve it.
 
 After a failure or a refusal, start it again with *Run workflow*. That is also needed when the workflows on `main` have changed while the run waited. A release that is out never goes back: release the next number.
 
@@ -22,7 +22,7 @@ A release has 14 files and their signed list, `release.json`:
 
 ## Set up once
 
-- **At GitHub,** the environments `release` and `npm`: the owner as the only reviewer, *Allow administrators to bypass* off, and only the branch `main`. While they are missing, the workflows do nothing. With another rule, they fail.
+- **At GitHub,** the environments `release` and `npm`: *Allow administrators to bypass* off, and only the branch `main`. `npm` needs the owner as the only reviewer, and `release` can have the same. While they are missing, the workflows do nothing. With another rule, they fail.
 - **The secret `RELEASE_KEY`** in the environment `release`. In Git Bash or WSL, because PowerShell has no `<`:
 
   ```sh

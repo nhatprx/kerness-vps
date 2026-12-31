@@ -1,8 +1,9 @@
 # Releases the version in package.json. A push to main that changes package.json starts this, and nothing happens when
 # that version is out already. "Run workflow" does the same by hand, for another try.
 #
-# The key that every VPS trusts is in the environment "release", and the owner has to approve each use of it. Only the job
-# "sign" can read it, and that job runs no code of others: it signs the checksums of files that it never starts.
+# The key that every VPS trusts is in the environment "release", for the branch main only. Nobody is asked before it signs,
+# unless the owner is a reviewer of that environment. Only the job "sign" can read it, and that job runs no code of others: it
+# signs the checksums of files that it never starts.
 #
 # All jobs of a run, also those of the tests, can put something in the place of what another one uploaded. So the checksums
 # go from job to job as outputs, which nobody else can write, and each job compares.
@@ -32,6 +33,7 @@ jobs:
     uses: ./.github/workflows/approval.yml
     with:
       environment: release
+      canGoAlone: true
 
   plan:
     needs: approval
@@ -159,7 +161,7 @@ jobs:
         env:
           COPY: ${{ matrix.copy }}
         run: echo "sum$COPY=$(cd out && LC_ALL=C sha256sum -- * | sha256sum | cut -c1-64)" | tee -a "$GITHUB_OUTPUT"
-      - name: What the owner approves
+      - name: What is about to be released
         if: matrix.copy == 1
         env:
           VERSION: ${{ needs.plan.outputs.version }}
@@ -177,7 +179,7 @@ jobs:
           name: build-${{ matrix.copy }}
           path: out/
           if-no-files-found: error
-          retention-days: 31 # GitHub waits up to 30 days for the approval
+          retention-days: 31 # with a reviewer, GitHub waits up to 30 days
 
   sign:
     needs: [plan, test, build]
@@ -263,7 +265,7 @@ jobs:
             echo "$tag is out already"
             exit
           fi
-          # The approval can come weeks later, and another version may be out since then. A VPS never goes back to an older one.
+          # With a reviewer, this can be weeks later, and another version may be out since then. A VPS never goes back to an older one.
           last=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
           go run ./cmd/vps-release newer "$VERSION" "${last#v}"
           # With the rights of a workflow, GitHub makes no release from a commit whose workflows are not those of main, and

@@ -188,11 +188,15 @@ done
 # For each socket that a project gets from the VPS, Incus runs a program outside of the limits of the project. It takes 55 KB
 # for a connection, so a project that opens very many could use up the memory of the VPS. With a limit, Linux ends the
 # largest of these programs, and Incus goes on. The projects themselves do not count here. It works without a restart.
+# This is a third of the memory, as a number: a percentage would follow what a virtual machine has while it starts, which
+# can be little. Incus itself needs some of it to unpack images and backups.
 limit=/etc/systemd/system/incus.service.d/vps-control.conf
 install -d -m 755 "${limit%/*}"
-cat >$limit.new <<'LIMIT'
+most=$(($(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 3 / 1024))
+[ $most -ge 1536 ] || most=1536
+cat >$limit.new <<LIMIT
 [Service]
-MemoryMax=33%
+MemoryMax=${most}M
 MemorySwapMax=0
 OOMPolicy=continue
 LIMIT

@@ -91,7 +91,7 @@ func (s *server) mayStill(r *http.Request, allowed rule) error {
 	if now, ok := s.Accounts.Find(visitor(r).ID); !ok || !allowed(now, r) {
 		return errNotAllowed
 	}
-	return nil
+	return s.keyMayStill(r)
 }
 
 // ownersOf names the person of each project. Without another one, it is the owner of the VPS.

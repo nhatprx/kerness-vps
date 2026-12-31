@@ -1,6 +1,8 @@
 package accounts
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"time"
 )
@@ -28,4 +30,17 @@ func (m *Manager) VerifyMember(name, password string) (Person, error) {
 		return Person{}, ErrExpired
 	}
 	return found.Person, nil
+}
+
+// Stamp says which password a person has, without anything that helps to guess it. What was made for the person ends when it
+// changes, also when the dashboard was off meanwhile. It is "" for somebody who may do nothing now.
+func (m *Manager) Stamp(id string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, ok := m.find(id)
+	if !ok || a.Disabled || a.MustChoosePassword() {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("stamp of " + a.ID + " " + a.PasswordHash))
+	return hex.EncodeToString(sum[:16])
 }

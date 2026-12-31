@@ -35,6 +35,9 @@ func (f fakeApps) Save(_ context.Context, name string, c apps.Config, env map[st
 	}
 	return f.record(append([]any{"save app"}, did...)...)
 }
+func (f fakeApps) SetEnv(_ context.Context, name string, env map[string]string) error {
+	return f.record("variables of app", name, len(env))
+}
 func (f fakeApps) Deploy(_ context.Context, name string) error { return f.record("deploy app", name) }
 func (f fakeApps) GoTo(_ context.Context, name string, version int) error {
 	return f.record("app to", name, version)
@@ -60,7 +63,7 @@ func appRequests(name string) [][3]string {
 	path := "/api/projects/" + name + "/app"
 	return [][3]string{
 		{"GET", path, ""}, {"PUT", path, `{"repository":"a/b","branch":"main","private":false,"folder":".","kind":"auto","port":3000,"follow":true,"env":{"A":null}}`},
-		{"POST", path + "/deploy", ""}, {"POST", path + "/version", `{"version":3}`}, {"GET", path + "/log?deployment=1", ""}, {"GET", path + "/output", ""},
+		{"PUT", path + "/variables", `{"env":{"A":"b"}}`}, {"POST", path + "/deploy", ""}, {"POST", path + "/version", `{"version":3}`}, {"GET", path + "/log?deployment=1", ""}, {"GET", path + "/output", ""},
 		{"PUT", path + "/databases/redis", ""}, {"DELETE", path + "/databases/redis", `{"confirm":"redis"}`}, {"DELETE", path, `{"confirm":"` + name + `"}`},
 	}
 }
@@ -109,7 +112,7 @@ func TestAppIsForWhoeverManagesTheProject(t *testing.T) {
 	try(lan, "shop", 200)
 	try(minh, "own", 200)
 	try(f, "bank", 200)
-	want := []string{"save app shop a/b 1", "deploy app shop", "app to shop 3", "database shop redis", "drop shop redis", "no app shop"}
+	want := []string{"save app shop a/b 1", "variables of app shop 1", "deploy app shop", "app to shop 3", "database shop redis", "drop shop redis", "no app shop"}
 	if got := ofApp(f.machine.recorded())[:len(want)]; !slices.Equal(got, want) {
 		t.Errorf("did %q, want %q", got, want)
 	}

@@ -75,7 +75,7 @@ func (s *server) newName(r *http.Request, name string) (note string, release fun
 		return note, release, nil
 	}
 	release()
-	if errors.As(err, new(domains.TakenError)) && !visitor(r).IsOwner() && !domains.IsReserved(name) {
+	if errors.As(err, new(domains.TakenError)) && !seesVPS(r) && !domains.IsReserved(name) {
 		err = errNameTaken
 	}
 	return "", func() {}, err

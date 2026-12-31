@@ -120,7 +120,7 @@ func (s *server) publicPort(r *http.Request) (d domains.Domain, release func(), 
 
 // forVisitor keeps what an error says about Cloudflare and the VPS away from members. The owner finds it in the events.
 func forVisitor(r *http.Request, err error) error {
-	if err == nil || visitor(r).IsOwner() {
+	if err == nil || seesVPS(r) {
 		return err
 	}
 	if errors.As(err, new(domains.TakenError)) { // by what is not for everybody

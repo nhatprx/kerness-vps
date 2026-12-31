@@ -18,6 +18,8 @@ import (
 //	ownProject         a project of the person's own; developer and publisher are next to what they are for
 //	anyMember          answers to all, so the handler must leave out what visitor(r) may not see
 //	ownAccount         a person's own account, also before they have chosen a password
+//
+// A key for an agent is refused by every route that is not in agentRoutes, whatever its rule says.
 type rule func(p accounts.Person, r *http.Request) bool
 
 func ownerOnly(p accounts.Person, _ *http.Request) bool { return p.IsOwner() }
@@ -38,13 +40,14 @@ type router struct {
 func (s *server) newRouter() *router {
 	rt := &router{s, http.NewServeMux(), map[string]rule{}}
 	// Strangers must not learn which routes exist.
-	rt.mux.Handle("/", s.whileAllowed(s.signedIn(ownAccount), http.NotFoundHandler()))
+	rt.mux.Handle("/", s.slowAgents(s.whileAllowed(s.signedInOrKey(ownAccount, nil), http.NotFoundHandler())))
 	return rt
 }
 
 func (rt *router) handle(pattern string, allowed rule, handler http.Handler) {
 	rt.routes[pattern] = allowed
-	rt.mux.Handle(pattern, rt.server.whileAllowed(rt.server.signedIn(allowed), rt.server.unlessUpdating(handler)))
+	s := rt.server
+	rt.mux.Handle(pattern, s.slowAgents(s.whileAllowed(s.signedInOrKey(allowed, openToAgents(pattern)), s.asAgent(s.unlessUpdating(handler)))))
 }
 
 var (
@@ -177,5 +180,8 @@ func (s *server) whileAllowed(allowed check, next http.Handler) http.Handler {
 
 // event records what the sender of a request did.
 func (s *server) event(r *http.Request, kind store.EventKind, message string, ok bool) {
+	if key := agentOf(r); key != nil {
+		message = "Key " + key.Name + ": " + message
+	}
 	s.Monitor.EventBy(visitor(r).Name, kind, message, ok)
 }

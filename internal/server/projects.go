@@ -33,6 +33,9 @@ func (s *server) listProjects(_ http.ResponseWriter, r *http.Request) (any, erro
 	if err != nil {
 		return nil, err
 	}
+	if key := agentOf(r); key != nil {
+		return s.viewForAgent(*key, visitor(r), list), nil
+	}
 	return s.viewProjects(visitor(r), list), nil
 }
 
@@ -43,6 +46,9 @@ func (s *server) createProject(_ http.ResponseWriter, r *http.Request) (any, err
 		Limits project.Limits `json:"limits"`
 	}
 	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if err := s.mayStill(r, developer); err != nil {
 		return nil, err
 	}
 	note := ""
@@ -61,6 +67,9 @@ func (s *server) createProject(_ http.ResponseWriter, r *http.Request) (any, err
 		}
 		return s.Projects.Create(ctx, in.Name, in.Image, in.Limits)
 	})
+	if key := agentOf(r); err == nil && key != nil {
+		err = s.AgentKeys.Include(key.ID, in.Name)
+	}
 	return created{true, note}, err
 }
 
@@ -88,7 +97,7 @@ func (s *server) setProjectState(_ http.ResponseWriter, r *http.Request) (any, e
 	act, ok := map[system.Verb]func(context.Context, string) error{
 		"start": s.Projects.Start, "stop": s.Projects.Stop, "restart": s.Projects.Restart,
 	}[in.Verb]
-	if !ok {
+	if !ok || agentOf(r) != nil && in.Verb == "stop" { // that takes a website away, and nobody needs it to deploy
 		return nil, badRequest("This action is not valid")
 	}
 	if err := s.mayStill(r, onProject(accounts.Manage)); err != nil {
@@ -119,6 +128,9 @@ func (s *server) deleteProject(_ http.ResponseWriter, r *http.Request) (any, err
 	}
 	if err := s.Accounts.ForgetProject(name); err != nil {
 		s.event(r, store.Alert, "Permissions on "+name+": "+err.Error(), false)
+	}
+	if err := s.AgentKeys.ForgetProject(name); err != nil {
+		s.event(r, store.Alert, "Keys for agents of "+name+": "+err.Error(), false)
 	}
 	if err := s.Apps.Forget(name); err != nil {
 		s.event(r, store.Alert, "The app of "+name+": "+err.Error(), false)

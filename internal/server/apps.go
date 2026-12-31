@@ -18,6 +18,7 @@ type Apps interface {
 	Exists(project string) bool
 	Get(project string) apps.View
 	Save(ctx context.Context, project string, c apps.Config, env map[string]*string) error
+	SetEnv(ctx context.Context, project string, env map[string]string) error
 	Deploy(ctx context.Context, project string) error
 	GoTo(ctx context.Context, project string, version int) error
 	Disconnect(ctx context.Context, project string) error
@@ -44,7 +45,7 @@ func (s *server) changeApp(r *http.Request, label string, work func(ctx context.
 
 // appError keeps what an error says about the VPS away from members. The owner finds it in the events.
 func appError(r *http.Request, err error) error {
-	if err == nil || visitor(r).IsOwner() || errors.As(err, new(project.InputError)) {
+	if err == nil || seesVPS(r) || errors.As(err, new(project.InputError)) {
 		return err
 	}
 	for _, known := range []error{deploykey.ErrDenied, deploykey.ErrNotPublic, deploykey.ErrNotGitHub, deploykey.ErrUnreachable, deploykey.ErrTooLarge} {
@@ -66,6 +67,9 @@ func (s *server) saveApp(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
+	}
+	if agentOf(r) != nil {
+		in.Env = s.keepVariables(r.PathValue("project"), in.Env)
 	}
 	return s.changeApp(r, "Change the app of project %s", func(ctx context.Context, name string) error {
 		return s.Apps.Save(ctx, name, in.Config, in.Env)

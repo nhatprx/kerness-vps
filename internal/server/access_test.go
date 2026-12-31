@@ -100,6 +100,7 @@ func memberLogin(name, password string) string {
 var openToMembers = []string{
 	"GET /api/domains", "GET /api/me", "GET /api/projects", "POST /api/logout", "PUT /api/me/password",
 	"GET /api/second-step", "POST /api/second-step/begin", "POST /api/second-step/confirm", "DELETE /api/second-step", // their own
+	"GET /api/keys", "POST /api/keys", "DELETE /api/keys/{id}", "GET /api/key", // too
 }
 
 func TestEveryRouteNeedsASession(t *testing.T) {

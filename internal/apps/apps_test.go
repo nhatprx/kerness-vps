@@ -467,6 +467,37 @@ func TestVariablesThatChangeDuringADeployment(t *testing.T) {
 	}
 }
 
+func TestSetEnv(t *testing.T) {
+	f := setup(t)
+	f.must(f.SetEnv(t.Context(), "shop", map[string]string{"A": "1", "B": "1"})) // before there is a repository
+	if v := f.Get("shop"); !slices.Equal(v.Env, []string{"A", "B"}) || len(v.Deployments) != 0 {
+		t.Errorf("without a repository: %+v", v)
+	}
+	f.must(f.Save(t.Context(), "shop", shop, map[string]*string{"A": nil, "B": nil}))
+	f.look(t.Context(), "shop")
+	f.settle()
+	f.last(Ready, 1, 1)
+	f.must(f.SetEnv(t.Context(), "shop", map[string]string{"B": "2", "C": ""}))
+	f.settle()
+	f.last(Ready, 1, 1)
+	a, _ := f.get("shop")
+	if a.Last != 2 || a.Env["A"] != "1" || a.Env["B"] != "2" || len(a.Env) != 3 || !strings.Contains(f.machine.input["start"], `"B":"2"`) {
+		t.Errorf("the app has %v after %d deployments", a.Env, a.Last)
+	}
+	f.must(f.SetEnv(t.Context(), "shop", map[string]string{"B": "2"})) // nothing new, so nothing starts again
+	if a, _ := f.get("shop"); a.Last != 2 {
+		t.Error("the app starts again for nothing")
+	}
+	for _, bad := range []map[string]string{nil, {"1A": "x"}, {"A": "x\x00"}} {
+		if err := f.SetEnv(t.Context(), "shop", bad); !errors.As(err, new(project.InputError)) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	if err := f.SetEnv(t.Context(), "gone", map[string]string{"A": "1"}); err == nil || f.Exists("gone") {
+		t.Errorf("a project that does not exist: %v", err)
+	}
+}
+
 func TestStoppedProject(t *testing.T) {
 	f := setup(t)
 	f.machine.isOff = true

@@ -80,6 +80,7 @@ func (s *server) atDoor(door string, private http.Handler) http.Handler {
 	public.Handle("POST /api/login/code", api(s.loginCode))
 	public.Handle("/api/", private)
 	public.Handle("/ws/", private)
+	s.serveAgents(public)
 	public.Handle("/", http.FileServerFS(s.UI))
 	next := http.NewCrossOriginProtection().Handler(public)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

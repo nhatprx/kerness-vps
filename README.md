@@ -18,7 +18,7 @@
 - **Storage & Backups:** Files for your apps like Amazon S3, a snapshot every night, and encrypted copies outside your home.
 - **Private by Default:** The dashboard opens through WireGuard, with a key file for each device.
 - **Your Own Address:** With a domain at Cloudflare, also at `vps.your-domain.com`: only from addresses that you allow, with a password and a code from your phone.
-- **Developers:** They get `dev.your-domain.com`, make projects within the limits that you set, and publish them at `project.your-domain.com`.
+- **Developers:** They get `dev.your-domain.com`, make projects and static sites within the limits that you set, and publish them at `project.your-domain.com`.
 - **Several VPSs:** `vps add NAME` makes another one on the same PC, with its own disk, key and password.
 - **One Command:** `vps` starts, stops and updates everything, protected by an SSH key on your PC.
 - **Agent Pool:** Your own Claude and Codex accounts behind one address. Optional, [read this first](docs/dashboard.md#agent-pool).

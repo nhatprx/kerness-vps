@@ -1,7 +1,8 @@
 # The address where Docker in the projects asks for images first, see internal/imagecache. Nobody has it on the internet, so
 # the network rules of the projects can go on to refuse all private ones. Only one port of it answers, and only to projects.
 # It is apart from the socket, because it has to stay when that one fails: Docker then hears at once that nobody is there, and
-# asks the registry itself. Without the address, it would wait for an answer each time.
+# asks the registry itself. Without the address, it would wait for an answer each time. The socket opens the port, and only
+# while it is there: otherwise projects would get to any other program that uses this port on all addresses.
 [Unit]
 Description=Address of the images for VPS Control projects
 After=docker.service ufw.service incus.service
@@ -10,9 +11,9 @@ After=docker.service ufw.service incus.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/sbin/iptables -w -I INPUT -d 192.0.2.1 -j DROP
-ExecStart=/usr/sbin/iptables -w -I INPUT -i vc-+ -d 192.0.2.1 -p tcp --dport 5000 -j ACCEPT
+ExecStart=/usr/sbin/iptables -w -I INPUT -i vc-+ -d 192.0.2.1 -p tcp -j REJECT --reject-with tcp-reset
 ExecStart=/usr/sbin/ip address replace 192.0.2.1/32 dev lo
-ExecStop=-/usr/sbin/iptables -w -D INPUT -i vc-+ -d 192.0.2.1 -p tcp --dport 5000 -j ACCEPT
+ExecStop=-/usr/sbin/iptables -w -D INPUT -i vc-+ -d 192.0.2.1 -p tcp -j REJECT --reject-with tcp-reset
 ExecStop=-/usr/sbin/iptables -w -D INPUT -d 192.0.2.1 -j DROP
 ExecStop=-/usr/sbin/ip address delete 192.0.2.1/32 dev lo
 

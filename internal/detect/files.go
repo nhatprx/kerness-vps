@@ -65,6 +65,7 @@ func Read(code io.Reader, folder string) (Files, error) {
 		if h.Typeflag == tar.TypeDir || strings.Count(name, "/") > 1 || len(name) > maxName || len(f.texts) >= maxNames {
 			continue
 		}
+		name = strings.Clone(name) // or it keeps all that the tar file says about it
 		f.texts[name] = ""
 		if h.Typeflag == tar.TypeReg && h.Size <= min(maxFile, left) && !strings.Contains(name, "/") && read.MatchString(strings.ToLower(name)) {
 			raw, err := io.ReadAll(io.LimitReader(in, maxFile))

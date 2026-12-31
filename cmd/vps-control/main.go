@@ -279,6 +279,7 @@ func serve(ctx context.Context, dir string) error {
 		return err
 	}
 	running.GitHub = hub
+	running.OwnerOf = func(project string) string { return people.ProjectOwner(project).ID }
 	mon = monitor.New(name, st, machine, windows)
 	// In the cache, because it is large and nobody needs it to go on. An update copies all other data, and a backup saves it.
 	statistics, err := stats.New(filepath.Join(cacheFolder(dir), stats.File), stats.Parts{

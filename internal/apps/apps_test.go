@@ -118,7 +118,7 @@ type fakeBuilder struct {
 	forgotten []string // the caches
 }
 
-func (b *fakeBuilder) Turn(ctx context.Context, waits func()) (func(), error) {
+func (b *fakeBuilder) Turn(ctx context.Context, _ string, waits func()) (func(), error) {
 	done := func() { <-b.turn }
 	select {
 	case b.turn <- struct{}{}:
@@ -232,7 +232,7 @@ func (f *fixture) open(dir string) {
 // settle does everything that waits, as Run would.
 func (f *fixture) settle() {
 	f.t.Helper()
-	fetches := make(chan struct{}, 1)
+	fetches := project.NewTurns(1)
 	for range 20 {
 		f.work(f.t.Context(), "shop", fetches)
 		f.Manager.mu.Lock()
@@ -601,7 +601,7 @@ func TestForget(t *testing.T) {
 	f.must(f.Save(t.Context(), "shop", shop, map[string]*string{"API_KEY": &value}))
 	f.look(t.Context(), "shop")
 	f.builds.block = "docker"
-	f.work(t.Context(), "shop", make(chan struct{}, 1))
+	f.work(t.Context(), "shop", project.NewTurns(1))
 	<-f.builds.blocked
 	f.must(f.Forget("shop"))
 	if _, err := os.Stat(f.private("shop")); !errors.Is(err, os.ErrNotExist) {

@@ -199,6 +199,8 @@ type Manager struct {
 	// repository is where git finds a source. Tests replace it.
 	repository func(s Source, keyFile string) repository
 	GitHub     *github.Connection // nil when there is none, as in many tests
+	// OwnerOf says for whom a project is built, so that all people get their turn. It is set before Run, and may be nil.
+	OwnerOf func(project string) string
 
 	busy sync.Mutex // one change by people at a time
 	wake chan struct{}
@@ -249,6 +251,13 @@ func New(store Store, machine Machine, builder Builder, dir string, notice func(
 		}
 	}
 	return m, nil
+}
+
+func (m *Manager) personOf(name string) string {
+	if m.OwnerOf == nil {
+		return ""
+	}
+	return m.OwnerOf(name)
 }
 
 func (m *Manager) index(name string) int {

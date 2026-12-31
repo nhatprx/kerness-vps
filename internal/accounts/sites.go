@@ -28,6 +28,18 @@ func (m *Manager) SiteOwner(site string) Person {
 	return m.owner.Person
 }
 
+// ProjectOwner is the same for a project.
+func (m *Manager) ProjectOwner(project string) Person {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, a := range m.members {
+		if slices.Contains(a.Own, project) {
+			return a.Person
+		}
+	}
+	return m.owner.Person
+}
+
 // GiveSite makes a new site the person's own.
 func (m *Manager) GiveSite(id, site string) error {
 	return m.change(id, func(a *account) {

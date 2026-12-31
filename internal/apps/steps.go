@@ -37,6 +37,7 @@ const (
 	quickly       = time.Minute
 	installWithin = 15 * time.Minute
 	buildWithin   = 30 * time.Minute
+	codeWithin    = 5 * time.Minute  // for the code on its way into the project
 	answerWithin  = 90 * time.Second // for a new version, until its port answers
 	stopWithin    = 5 * time.Minute
 	oldStaysFor   = 10 * time.Second // for what visitors are loading from the version before

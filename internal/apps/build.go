@@ -25,7 +25,7 @@ var maxImages int64 = 8 << 30
 // Builder has the machines in which apps are built, one build at a time for the whole VPS. What comes out of them is no
 // more to be trusted than the code that went in.
 type Builder interface {
-	Turn(ctx context.Context, waits func()) (done func(), err error)
+	Turn(ctx context.Context, person string, waits func()) (done func(), err error)
 	BuildApp(ctx context.Context, project string, log io.Writer, use func(project.Runner) error) error
 	ForgetCache(ctx context.Context, project string) error
 	CleanAppBuilds(ctx context.Context, isThere func(project string) bool) error
@@ -48,7 +48,7 @@ type source struct {
 }
 
 // build gets the newest commit and makes its images. Nothing of it changes what visitors see.
-func (m *Manager) build(ctx context.Context, s steps, a app, d *Deployment, env map[string]string, set func(func(*app, *Deployment)) error, fetches chan struct{}) error {
+func (m *Manager) build(ctx context.Context, s steps, a app, d *Deployment, env map[string]string, set func(func(*app, *Deployment)) error, fetches *project.Turns) error {
 	src, err := m.fetch(ctx, s, a, d, env, set, fetches)
 	if err != nil {
 		return err
@@ -56,7 +56,7 @@ func (m *Manager) build(ctx context.Context, s steps, a app, d *Deployment, env 
 	defer func() { src.close() }()
 	if len(src.built) > 0 {
 		hasWaited := false
-		done, err := m.builder.Turn(ctx, func() {
+		done, err := m.builder.Turn(ctx, m.personOf(a.Project), func() {
 			// The code would fill the disk of the VPS meanwhile, and there may be newer one afterwards.
 			src.close()
 			hasWaited = true
@@ -97,13 +97,13 @@ func buildFailed(err error) error {
 
 // fetch gets the code, and finds out how it is built. Only a Compose app needs its code in the project, because its
 // containers can use files of it.
-func (m *Manager) fetch(ctx context.Context, s steps, a app, d *Deployment, env map[string]string, set func(func(*app, *Deployment)) error, places chan struct{}) (src source, err error) {
-	select {
-	case places <- struct{}{}:
-	case <-ctx.Done():
-		return src, ctx.Err()
+func (m *Manager) fetch(ctx context.Context, s steps, a app, d *Deployment, env map[string]string, set func(func(*app, *Deployment)) error, places *project.Turns) (src source, err error) {
+	// The place is also held during the steps in the project. Whoever is root there can make them last as long as they may.
+	done, err := places.Take(ctx, m.personOf(a.Project), nil)
+	if err != nil {
+		return src, err
 	}
-	defer func() { <-places }()
+	defer done()
 	if src.code, err = m.code(ctx, a.Project, a.Config, s.log); err != nil {
 		return src, err
 	}
@@ -133,7 +133,7 @@ func (m *Manager) fetch(ctx context.Context, s steps, a app, d *Deployment, env 
 	if err := src.again(); err != nil {
 		return src, err
 	}
-	if _, err := s.run(ctx, buildWithin, src.tar, "code", strconv.Itoa(d.Version), a.Folder); err != nil {
+	if _, err := s.run(ctx, codeWithin, src.tar, "code", strconv.Itoa(d.Version), a.Folder); err != nil {
 		return src, err
 	}
 	src.model, src.built, err = s.model(ctx, "build", *d, a.Port, env, true)

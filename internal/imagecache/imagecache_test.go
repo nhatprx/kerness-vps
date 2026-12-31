@@ -1,8 +1,11 @@
 package imagecache
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,6 +25,7 @@ type registry struct {
 	blobs  map[string]string // by name and checksum
 	lies   string            // comes instead of every blob
 	latest string            // the manifest that has the tag "latest"
+	kind   string            // what it says that all are, "" for an index
 }
 
 func (f *registry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -50,7 +54,7 @@ func (f *registry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		content = f.lies
 	}
 	w.Header().Set("Docker-Content-Digest", reference)
-	w.Header().Set("Content-Type", "application/vnd.oci.image.index.v1+json")
+	w.Header().Set("Content-Type", cmp.Or(f.kind, "application/vnd.oci.image.index.v1+json"))
 	http.ServeContent(w, r, "", time.Time{}, strings.NewReader(content))
 }
 
@@ -144,7 +148,7 @@ func TestPartsAreNotStored(t *testing.T) {
 
 func TestTagsMove(t *testing.T) {
 	_, f, get := setup(t)
-	for _, f.latest = range []string{`{"one":1}`, `{"two":2}`} {
+	for _, f.latest = range []string{`{"manifests":[1]}`, `{"manifests":[2]}`} {
 		reference := f.add(f.latest)
 		for range 2 {
 			w := get("GET", "/v2/library/node/manifests/latest?ns=docker.io")
@@ -283,6 +287,95 @@ func TestOneProjectCannotTakeAllPlaces(t *testing.T) {
 	}
 	last()
 	if _, ok := c.enter("10.0.0.1"); !ok {
+		t.Error("a place that is free is not given")
+	}
+}
+
+// The same manifest can be in the repository of somebody else, who says that it is something else.
+func TestKindOfAManifestIsNotForged(t *testing.T) {
+	c, f, get := setup(t)
+	reference := f.add(`{"manifests":[]}`)
+	f.kind = "text/plain"
+	get("GET", "/v2/evil/copy/manifests/"+reference)
+	f.kind = ""
+	if w := get("GET", "/v2/library/node/manifests/"+reference); w.Header().Get("Content-Type") != "application/vnd.oci.image.index.v1+json" {
+		t.Errorf("others get it as %q", w.Header().Get("Content-Type"))
+	}
+	if c.count != 1 {
+		t.Errorf("%d files are stored", c.count)
+	}
+	for content, want := range map[string]string{
+		`{"mediaType":"application/vnd.docker.distribution.manifest.v2+json","layers":[]}`: "application/vnd.docker.distribution.manifest.v2+json",
+		`{"config":{},"layers":[]}`: "application/vnd.oci.image.manifest.v1+json", `{"manifests":[],"layers":[]}`: "", "x": "",
+	} {
+		if got := kindOf([]byte(content)); got != want {
+			t.Errorf("%s is %q, want %q", content, got, want)
+		}
+	}
+}
+
+func TestManySmallFiles(t *testing.T) {
+	before := mostFiles
+	t.Cleanup(func() { mostFiles = before })
+	mostFiles = 20
+	c, f, get := setup(t)
+	for i := range 50 {
+		get("GET", "/v2/evil/small/blobs/"+f.add(fmt.Sprint(i)))
+		if files, _ := c.files(); len(files) > mostFiles || len(files) != c.count {
+			t.Fatalf("%d files, and it counts %d", len(files), c.count)
+		}
+	}
+	if c.count < mostFiles/2 {
+		t.Errorf("only %d files are left", c.count)
+	}
+}
+
+func TestOneProjectCannotTakeAllConnections(t *testing.T) {
+	if a, b := projectOf("10.1.2.3:5"), projectOf("10.1.2.250:6"); a != b || a == projectOf("10.1.3.3:5") {
+		t.Errorf("%s and %s", a, b)
+	}
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := Limit(inner)
+	defer listener.Close()
+	taken := make(chan net.Conn, 2*connectionsPerProject)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			taken <- conn
+		}
+	}()
+	dial := func() net.Conn {
+		conn, err := net.Dial("tcp", inner.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		return conn
+	}
+	for range connectionsPerProject {
+		dial()
+	}
+	first := <-taken
+	refused := dial()
+	_ = refused.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if _, err := refused.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("one too many: %v", err)
+	}
+	first.Close()
+	first.Close()
+	for range connectionsPerProject - 1 {
+		<-taken
+	}
+	dial()
+	select {
+	case <-taken:
+	case <-time.After(10 * time.Second):
 		t.Error("a place that is free is not given")
 	}
 }

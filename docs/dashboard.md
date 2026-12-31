@@ -249,7 +249,7 @@ An instance from before version 1.4.0 gets Docker the first time, which takes a 
 **Builds:**
 
 - Each build runs in a new machine that is deleted afterwards. It uses no memory of the instance, and cannot reach its files, its databases or other instances. So an app that changes its database does that when it starts, not while it is built.
-- One build runs at a time on the whole VPS, also of [static sites](#static-sites). The others wait, and their log says so.
+- One build runs at a time on the whole VPS, also of [static sites](#static-sites). The others wait, and their log says so. When several wait, the next one is that of the person whose last build is longest ago.
 - A build can use up to 4 GB of memory, but not more than half of the VPS, and has 30 minutes. Running instances come first when the processor is busy.
 - What a build has downloaded is kept for the next one of the same instance, and never given to another instance. When the disk has less than 40 GB left, builds delete what is kept for other instances.
 - The variables of the app are there during the build. Everybody can read those that begin with `NEXT_PUBLIC_` or `VITE_`, because they end up in the pages. A `Dockerfile` only gets those that it asks for with `ARG`, and they stay readable in its image. So never ask for a password that way.

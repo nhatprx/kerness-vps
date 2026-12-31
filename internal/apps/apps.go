@@ -178,6 +178,7 @@ const (
 	errBadCommand  = project.InputError("A command must be one line with at most 1000 characters")
 	errBadVersion  = project.InputError("A version looks like 22 or 3.12")
 	errBadKind     = project.InputError("Choose how the app is built")
+	errNoVariables = project.InputError("There are no variables in this request")
 	errRestarted   = "The VPS or its dashboard restarted during this deployment. Deploy again"
 	errTooLarge    = project.InputError("The repositories are too large. Together at most 1 GB is possible")
 	cannotContinue = "Project %s: could not save its deployments: %v"
@@ -436,6 +437,38 @@ func (m *Manager) Save(ctx context.Context, name string, c Config, env map[strin
 	err = errors.Join(err, m.useKeys(name, err == nil))
 	m.checkSoon(name)
 	return err
+}
+
+// SetEnv sets some variables, and leaves all others as they are. A running app starts again with them. It also works before
+// there is a repository, so that the first deployment has them.
+func (m *Manager) SetEnv(ctx context.Context, name string, env map[string]string) error {
+	m.busy.Lock()
+	defer m.busy.Unlock()
+	if len(env) == 0 {
+		return errNoVariables
+	}
+	if _, err := m.machine.IsRunning(ctx, name); err != nil { // also when there is no such project
+		return err
+	}
+	before, _ := m.get(name)
+	wanted := map[string]*string{}
+	for variable := range before.Env {
+		wanted[variable] = nil
+	}
+	for variable, value := range env {
+		wanted[variable] = &value
+	}
+	merged, err := sites.Merge(before.Env, wanted)
+	if err != nil {
+		return err
+	}
+	return m.changeOrAdd(name, func(a *app) error {
+		if !maps.Equal(a.Env, merged) {
+			a.Env = merged
+			a.again()
+		}
+		return nil
+	})
 }
 
 // Deploy builds the newest commit, whether it is new or not.

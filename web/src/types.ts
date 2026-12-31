@@ -503,3 +503,6 @@ export interface BackupVersions {
   snapshots: { name: string; createdAt: number; automatic: boolean }[]
   copies: { id: string; createdAt: number; size: number }[]
 }
+
+/** A key for an AI agent, without the key itself. `all` is for every project and site that the person may manage, and `projects` has the names of both. `usedAt` is 0 for never. */
+export interface AgentKey { id: string; name: string; all: boolean; projects: string[]; mayCreate: boolean; mayReadGitHub: boolean; createdAt: number; until: number; usedAt: number }

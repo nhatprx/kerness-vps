@@ -82,6 +82,7 @@ func (s *server) atDoor(door string, private http.Handler) http.Handler {
 	public.HandleFunc("GET "+github.ReturnPath, gitHubReturn)
 	public.Handle("/api/", private)
 	public.Handle("/ws/", private)
+	s.serveAgents(public)
 	public.Handle("/", http.FileServerFS(s.UI))
 	next, forms := http.NewCrossOriginProtection().Handler(public), ""
 	if door == domains.OwnerDoor {

@@ -1,6 +1,7 @@
 import { Menu, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { usePoll } from '../lib.ts'
+import { AgentKeys } from '../pages/AgentKeys.tsx'
 import { AppPage } from '../pages/AppPage.tsx'
 import { BackupsPage } from '../pages/BackupsPage.tsx'
 import { CloudflarePage } from '../pages/CloudflarePage.tsx'
@@ -56,6 +57,7 @@ function pageOf({ page, project, site, app, stats }: Route, snap: Snapshot, me: 
     case 'pool': return me.door ? <Notice tone="info">Agent Pool opens only on your connected devices, at http://localhost:8787.</Notice> : <PoolPage />
     case 'people': return <PeoplePage />
     case 'devices': return <DevicesPage />
+    case 'keys': return <AgentKeys me={me} />
     case 'events': return <EventsPage lastEventId={snap.lastEvent?.id} />
     case 'cloudflare': return <CloudflarePage isAtDoor={me.door === 'owner'} />
     case 'github': return <GitHubPage isOwner />
@@ -91,7 +93,7 @@ function MembersShell({ me: before, onSignOut }: ShellProps) {
     <Frame me={me} route={route} vpsName="Kerness" status={error ? { tone: 'danger', text: 'Connection lost' } : { tone: 'success', text: 'Connected' }} isOnline={!error} onSignOut={onSignOut}>
       {route.project ? <TerminalPage key={route.project} project={route.project} /> : route.app && route.stats ? <InstanceStats project={route.app} isOwner={false} /> : route.app ? <AppPage key={route.app} project={route.app} />
         : route.site && route.stats ? <SiteStats site={route.site} isOwner={false} /> : route.site ? <SitePage key={route.site} name={route.site} me={me} /> : route.page.id === 'sites' ? <SitesPage me={me} />
-        : route.page.id === 'github' ? <GitHubPage /> : route.page.id === 'cloudflare' ? <MyCloudflarePage /> : <ProjectsPage me={me} />}
+        : route.page.id === 'github' ? <GitHubPage /> : route.page.id === 'cloudflare' ? <MyCloudflarePage /> : route.page.id === 'keys' ? <AgentKeys me={me} /> : <ProjectsPage me={me} />}
     </Frame>
   )
 }

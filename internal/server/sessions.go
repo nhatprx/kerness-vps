@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/agentkeys"
 	"vps-control/internal/tunnel"
 )
 
@@ -49,6 +50,7 @@ type session struct {
 	person accounts.Person // as they were when they signed in
 	from   origin          // the only place where it can be used
 	began  time.Time
+	agent  *agentkeys.Key // of a request with a key, which has no session. nil for people
 }
 
 // origin is where a session began: on a device in the tunnel, or at a door to the internet. A session of one place is worth
@@ -210,7 +212,7 @@ func (s *sessions) create(p accounts.Person, from origin) (token, key string) {
 	ctx, end := context.WithTimeout(s.base, sessionLife)
 	s.mu.Lock()
 	s.makeRoom(p.ID)
-	s.live[token] = session{ctx, end, key, p, from, time.Now()}
+	s.live[token] = session{ctx: ctx, end: end, key: key, person: p, from: from, began: time.Now()}
 	s.mu.Unlock()
 	context.AfterFunc(ctx, func() {
 		s.mu.Lock()

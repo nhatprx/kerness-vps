@@ -22,6 +22,19 @@ func (s *server) detect(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if in.Project != "" && !person.May(accounts.Manage, in.Project) {
 		return nil, errNotAllowed
 	}
+	if key := agentOf(r); key != nil {
+		// The project is not in the path here, so nothing has looked at it yet.
+		var before []string
+		if in.Project != "" {
+			if !s.covers(*key, person, in.Project) {
+				return nil, errNotForKeys
+			}
+			before = throughGitHub(s.Apps.Get(in.Project).Config)
+		}
+		if err := mayRead(r, before, throughGitHub(apps.Config{Repository: in.Repository, Via: in.Via})); err != nil {
+			return nil, err
+		}
+	}
 	in.Folder = cmp.Or(in.Folder, ".")
 	answer, err := s.Apps.Detect(r.Context(), person.ID, in.Project, in.Source)
 	if err != nil {

@@ -26,6 +26,7 @@ import (
 	"github.com/coder/websocket"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/agentkeys"
 	"vps-control/internal/allowed"
 	"vps-control/internal/backups"
 	"vps-control/internal/cloudflare"
@@ -431,7 +432,8 @@ func newHandler(t *testing.T) *fixture {
 	}
 	steps, err1 := secondstep.New(st)
 	list, err2 := allowed.New(st)
-	if err := errors.Join(err1, err2); err != nil {
+	agents, err3 := agentkeys.New(st, people.Stamp)
+	if err := errors.Join(err1, err2, err3); err != nil {
 		t.Fatal(err)
 	}
 	f.access, err = NewPoolAccess(PoolAccessParts{
@@ -457,7 +459,7 @@ func newHandler(t *testing.T) *fixture {
 		Network:    f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, Cloudflare: noCloudflare(t), GitHub: noGitHub(t), DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Apps: fakeApps{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
 		Stats: fakeStats{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, HostKey: settings, UI: ui,
-		SecondSteps: steps, Allowed: list, PublicAddresses: func(context.Context) []netip.Addr { return []netip.Addr{netip.MustParseAddr(homeAddress)} },
+		SecondSteps: steps, AgentKeys: agents, Allowed: list, PublicAddresses: func(context.Context) []netip.Addr { return []netip.Addr{netip.MustParseAddr(homeAddress)} },
 	})
 	f.sites = f.server.sites()
 	f.handler = f.sites.Dashboard

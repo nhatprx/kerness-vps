@@ -28,6 +28,7 @@ A PC with Ubuntu can also be both: `vps-setup` then runs `deploy/install.sh` on 
 | `internal/server` | The API. Every route names who may use it, see `access.go` |
 | `internal/accounts` | People, passwords, access per project and site, and the limits of developers |
 | `internal/secondstep`, `internal/allowed` | Codes of authenticator apps, and the addresses from which the owner may come through the internet |
+| `internal/agentkeys` | Keys with which AI coding agents deploy for a person. Their guide and script are in `internal/server/guide` |
 | `internal/tunnel` | WireGuard and the list of devices |
 | `internal/project` | Projects and snapshots, through the API of Incus. `ready.go` makes the machines with Docker that new ones are copied from |
 | `internal/reclaim` | Takes memory back from idle projects. A timer runs `vps-control reclaim` as root |
@@ -151,6 +152,8 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 
 - The dashboard has two doors to the internet, `internal/server/doors.go`. The socket tells which door a request came through, never a header or the name. Only there `CF-Connecting-IP` is believed, so nothing but `cloudflared` may get the group `vps-control-door`, and no kind of domain may lead to `/run/vps-control-door` but `Door`. Not even the web server for static sites has that group.
 - A handler that asks `s.caller` works only for devices. One for both asks `s.cameFrom`. What decides about a session has to be in `enter` or `mayUseDoor`: they run for every request, and again while one is answered. After a change of what they look at, call `checkAgain`.
+- A key for an agent (`internal/agentkeys`) is refused by every route that is not in `agentRoutes` in `internal/server/agents.go`. A new line there needs one in `openToKeys` in the test, and an example in `internal/server/guide/agents.md`, which the test sends. Name the subject of such a route `{project}` or `{name}`: `subjectOf` reads it. A handler that is open to keys leaves out what `agentOf(r)` may not see, and asks `mayStill` before it changes something.
+- `visitor(r)` is the person also when a key asks. What only a person may do needs no check in the handler, because the route is closed.
 - `internal/apps` runs nothing from a repository on the VPS. Git reads it there, `internal/detect` looks at some of its files as data, and all else is a step of `image.sh` in the machine of a build or of `app.sh` in the project. What a step answers is not to be trusted, a Compose file is only read by Docker in one of the two, and an image passes the VPS as a stream that nothing reads. Secrets go through its input, never as an argument.
 - What builds keep (`vps-control-app-cache-NAME` in Incus) belongs to one project. A build can put anything into it, so another project would run what the first one wants.
 - All people share one GitHub App. So `internal/github` asks GitHub with the account of a person before it reads a repository for them, and again for each new token. The ID of an installation is never taken from a request, and neither is a `Grant`. Who changes an app or a site comes with the context, see `github.ForPerson`.

@@ -1,5 +1,3 @@
-Deploy from GitHub: open a project, connect a repository with a Dockerfile or compose.yaml, and each push goes live. A version that does not start leaves the one before in place, and you can go back to the last versions.
-PostgreSQL, MySQL and Redis for a project with one click. The app gets the address in a variable.
-Several VPSs on one PC: vps add NAME makes another one. Each has its own disk, SSH key and password.
-A PC with Ubuntu 24.04 or newer can be the VPS itself, without a virtual machine. Setup asks for that at the start, and needs a USB stick for the spare key.
+The dashboard has the new name of this project, Kerness. The commands, the programs and their folders keep their names.
+To install it on another computer, the command is now: npx kerness
 Nothing changes for the VPS that you have. Websites stay online during this update.

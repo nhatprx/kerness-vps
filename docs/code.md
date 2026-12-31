@@ -29,7 +29,9 @@ A PC with Ubuntu can also be both: `vps-setup` then runs `deploy/install.sh` on 
 | `internal/accounts` | People, passwords, access per project and site, and the limits of developers |
 | `internal/secondstep`, `internal/allowed` | Codes of authenticator apps, and the addresses from which the owner may come through the internet |
 | `internal/tunnel` | WireGuard and the list of devices |
-| `internal/project` | Projects and snapshots, through the API of Incus |
+| `internal/project` | Projects and snapshots, through the API of Incus. `ready.go` makes the machines with Docker that new ones are copied from |
+| `internal/reclaim` | Takes memory back from idle projects. A timer runs `vps-control reclaim` as root |
+| `internal/imagecache` | Public images for Docker in the projects. systemd starts `vps-control images` when a project asks, and it ends by itself |
 | `internal/cloudflare` | The connection to the Cloudflare account. `cloudflaretest` in it is a small Cloudflare for tests |
 | `internal/github` | The GitHub App of the VPS, the accounts that people connect with it, and reading repositories through it. `githubtest` in it is a small GitHub for tests |
 | `internal/domains`, `internal/dyndns` | Domain names, also the automatic ones in `automatic.go`, and Auto-update IP |
@@ -70,6 +72,9 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - It pins `cloudflared`, Garage, restic and Node.js by version and SHA-256.
 - An update only restarts what has changed. So nothing in `vps-sites` and `agent-pool.tar` may name the version of a release, and a new `vps-sites` answers before the old one ends.
 - `app.sh` stays in a project as it was at the last deployment, for the start of the project. So a new version of it has to understand the file `live` of an old one.
+- `192.0.2.1` is the address of the images for Docker, on the VPS itself. It is one for documentation, so the network rules of the projects can go on to refuse all private addresses. It is in `daemon.json` of the projects, which nobody can change later, so it stays.
+- `ready.sh` and the step `setup` of `app.sh` write the same settings for Docker, and a test compares them. They leave a `daemon.json` that is there alone.
+- `internal/reclaim` asks for files only (`swappiness=0`). A kernel that does not know this refuses, and then nothing is taken.
 - To back up another folder, add a `Folder` in `cmd/vps-control/main.go`.
 - The dashboard is among the last to end when the memory runs out, and what it starts would inherit that. So a program that can need much memory gets `system.Ordinary`.
 - The key of the first repository of an app is the file `key`. The others are named by their repository, see `internal/apps/sources.go`.
@@ -123,6 +128,7 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - `internal/apps` runs nothing from a repository on the VPS. Git reads it there, and all else is a step of `app.sh` in the project. What a step answers is not to be trusted, and a Compose file is only read by Docker in the project. Secrets go through its input, never as an argument.
 - All people share one GitHub App. So `internal/github` asks GitHub with the account of a person before it reads a repository for them, and again for each new token. The ID of an installation is never taken from a request, and neither is a `Grant`. Who changes an app or a site comes with the context, see `github.ForPerson`.
 - `github.json` holds the key of the App, and is not in the backups. A `Grant` in the database names only a person and a repository, so it works again after a restore as soon as that person has connected.
+- `internal/imagecache` answers all projects, so it must stay a program that only reads: no account for a registry, no private image, nothing stored before its checksum is right, and no address on the VPS or at home, wherever a registry sends it.
 - Everything at a door says that Cloudflare must not cache it. Otherwise scripts would reach people who are not allowed.
 - `domains.Domain` without a known goal is dropped at the start. That is what a door is after an older version has saved the settings.
 - An order of the host counts by its signature, never because the agent brought it. The agent only sees the password as a hash, and can hold orders back, but not make them or use them twice.

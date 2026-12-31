@@ -185,27 +185,20 @@ until timeout 30 incus storage show projects >/dev/null 2>&1; do
   timeout 120 incus storage create projects zfs size=$((size * 3 / 4))GiB volume.zfs.use_refquota=true || sleep 5
 done
 unit vps-control-firewall.service
-# Docker in the projects asks here for images first, see internal/imagecache. The address is one that nobody has on the
-# internet, so that the network rules of the projects can go on to refuse all private ones. Only this port of it answers, and
-# only to projects. Without the cache, Docker asks the registries itself.
+# Docker in the projects gets public images from the VPS, see internal/imagecache. Without it, Docker asks the registries.
+unit vps-control-address.service || true
 copy_unit vps-control-images.service
 made vps-control-images.socket <<'UNIT' || true
 [Unit]
 Description=Images of Docker for all projects of VPS Control
-After=docker.service ufw.service incus.service
+After=vps-control-address.service
 
 [Socket]
 ListenStream=192.0.2.1:5000
 FreeBind=yes
-ExecStartPre=/usr/sbin/ip address replace 192.0.2.1/32 dev lo
-ExecStartPre=/usr/sbin/iptables -w -I INPUT -d 192.0.2.1 -j DROP
-ExecStartPre=/usr/sbin/iptables -w -I INPUT -i vc-+ -d 192.0.2.1 -p tcp --dport 5000 -j ACCEPT
-ExecStopPost=-/usr/sbin/iptables -w -D INPUT -i vc-+ -d 192.0.2.1 -p tcp --dport 5000 -j ACCEPT
-ExecStopPost=-/usr/sbin/iptables -w -D INPUT -d 192.0.2.1 -j DROP
-ExecStopPost=-/usr/sbin/ip address delete 192.0.2.1/32 dev lo
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=sockets.target
 UNIT
 
 # cloudflared brings visitors to the projects that have a domain. The checksums are from Cloudflare's release notes:

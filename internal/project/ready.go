@@ -61,7 +61,8 @@ func (m *Manager) copyReady(ctx context.Context, name, image string, limits Limi
 	}
 	for _, i := range all {
 		if i.Config[readyKey] == image {
-			err := m.build(ctx, name, image, limits, object{"type": "copy", "source": i.Name, "instance_only": true}, nil, nil)
+			err := m.build(ctx, name, image, limits, object{"type": "copy", "source": i.Name, "instance_only": true},
+				map[string]string{readyKey: "", recipeKey: ""}, nil)
 			return err == nil, err
 		}
 	}

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Turns this computer into a VPS, and tries what an owner does with it: install, install again, Agent Pool on and off,
-# update, a broken update, an exchanged one, an older one, one that is cut off, the build of a website, and an app in a
-# project.
+# update, a broken update, an exchanged one, an older one, one that is cut off, giving back memory and disk, new projects,
+# the build of a website, and an app in a project.
 #
 #   deploy/test-vps.sh make FOLDER   builds the versions for that. Needs web/dist and node_modules, and changes nothing else
 #   deploy/test-vps.sh try FOLDER    installs them. Only for a computer that is thrown away afterwards, with Ubuntu 26.04
@@ -200,10 +200,28 @@ if [ -e "$work/first/agent-pool.tar" ]; then
   ! sudo -u nobody curl -s -m 5 -o /dev/null --unix-socket /run/vps-control-pool/page.sock http://localhost/ || fail "Everybody can open page.sock"
 fi
 
+say "What projects do not use goes back"
+# Something that was deleted has to make the file of the projects smaller.
+image=/var/lib/incus/disks/projects.img
+size() { sudo du -BM "$image" | tr -dc '0-9\n' | head -n1; }
+sudo zfs create -o mountpoint=/mnt/vps-trial -o compression=off projects/trial
+sudo head -c 1G /dev/urandom | sudo tee /mnt/vps-trial/file >/dev/null
+sudo zpool sync projects
+full=$(size)
+sudo zfs destroy projects/trial
+sudo zpool sync projects
+sleep 15 # ZFS keeps the last changes for a power cut, and does not trim them
+sudo systemctl start vps-control-trim.service
+is "The end of the trim" "$(systemctl show --value -p Result vps-control-trim.service)" success
+echo "The file had $full MB with 1 GB more in it, and has $(size) MB after the trim"
+[ $((full - $(size))) -gt 700 ] || fail "The file of the projects did not get smaller"
+for timer in reclaim trim; do systemctl is-active --quiet vps-control-$timer.timer || fail "Nothing starts vps-control-$timer"; done
+sudo systemctl start vps-control-reclaim.service
+
 say "Update"
 before=$(sudo sha256sum /var/lib/vps-control/tunnel.json)
 # Visitors only notice the update of a part that is another one than before, and here just the dashboard is.
-others() { systemctl show -p Id -p InvocationID "${services[@]}" vps-control-firewall incus ssh; }
+others() { systemctl show -p Id -p InvocationID "${services[@]}" vps-control-firewall vps-control-address vps-control-images.socket incus ssh; }
 ran=$(others)
 offer 0.0.2
 update 0.0.2
@@ -246,6 +264,26 @@ if [ -e "$work/first/agent-pool.tar" ]; then
   sudo systemctl start vps-control-pool
   ! systemctl is-active --quiet vps-control-pool || fail "Agent Pool runs although it is off"
 fi
+say "Memory of files goes back from a project that does nothing"
+sudo env HOME=/root RECLAIM_FOR_REAL=1 "$work/project.test" -test.run '^TestRealReclaim$' -test.v -test.timeout 15m
+
+say "New projects have Docker, and share the images of the VPS"
+sudo env HOME=/root READY_FOR_REAL="debian/13 ubuntu/26.04" IMAGES_STOP="systemctl stop vps-control-images.socket vps-control-images.service" \
+  "$work/project.test" -test.run '^(TestRealReady|TestRealImages)$' -test.v -test.timeout 40m
+sudo systemctl start vps-control-images.socket
+# The program for the images, with its own user and all its walls, must not reach the VPS or a private network.
+wall() {
+  { grep -vE '^(Requires|ExecStart|CacheDirectory)' /etc/systemd/system/vps-control-images.service; printf '%s\n' Type=oneshot "ExecStart=/usr/bin/curl -s -m 5 -o /dev/null $1"; } |
+    sudo tee /run/systemd/system/vps-control-trial.service >/dev/null
+  sudo systemctl daemon-reload
+  sudo systemctl start vps-control-trial 2>/dev/null || true
+  systemctl show --value -p ExecMainStatus vps-control-trial
+}
+is "The way to the internet" "$(wall https://registry-1.docker.io/v2/)" 0
+[ "$(wall "http://127.0.0.1:$port/")" != 0 ] || fail "The program for the images reaches the localhost of the VPS"
+sudo rm /run/systemd/system/vps-control-trial.service
+sudo systemctl daemon-reload
+
 say "The build of a website, in a machine that is made for it"
 sudo env HOME=/root BUILD_FOR_REAL=1 "$work/project.test" -test.run '^TestRealBuild$' -test.v -test.timeout 40m
 

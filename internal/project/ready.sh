@@ -32,7 +32,25 @@ $apt update
 $apt upgrade -y >/dev/null
 # shellcheck disable=SC2086
 $apt install -y --no-install-recommends $packages ca-certificates curl iptables >/dev/null
-systemctl enable -q docker
+# Docker takes a lot of memory for a project that may never use it. So the first command that needs it starts it, and after a
+# restart it comes back by itself only when there are containers.
+systemctl disable -q docker.service containerd.service
+systemctl enable -q docker.socket
+cat >/etc/systemd/system/vps-docker.service <<'END'
+[Unit]
+Description=Start Docker when there are containers
+After=docker.socket
+ConditionDirectoryNotEmpty=|/var/lib/docker/containers
+ConditionPathExists=|/var/lib/docker/swarm/docker-state.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl start --no-block docker.service
+
+[Install]
+WantedBy=multi-user.target
+END
+systemctl enable -q vps-docker.service
 tries=0
 until docker info >/dev/null 2>&1; do
   tries=$((tries + 1))

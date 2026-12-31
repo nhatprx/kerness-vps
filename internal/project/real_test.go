@@ -96,6 +96,22 @@ func TestRealReady(t *testing.T) {
 					t.Errorf("%s: %q, want %q", script, answer, want)
 				}
 			}
+			// Docker sleeps until somebody needs it, but containers come back by themselves.
+			restart := func() {
+				t.Helper()
+				if err := m.Restart(t.Context(), name); err != nil {
+					t.Fatal(err)
+				}
+				ask("for i in $(seq 60); do case $(systemctl is-system-running) in running | degraded) exit 0 ;; esac; sleep 0.5; done; exit 1")
+				time.Sleep(2 * time.Second)
+			}
+			restart()
+			if answer := ask("systemctl is-active docker.service || true"); answer != "inactive" {
+				t.Errorf("Docker is %s although nobody uses it", answer)
+			}
+			ask("docker run -d --name always --restart always busybox:1.37 sleep 100000")
+			restart()
+			ask("for i in $(seq 60); do ! systemctl is-active -q docker || break; sleep 0.5; done; sleep 1; systemctl is-active docker && docker ps -q --filter name=always --filter status=running | grep .")
 			if i, err := m.own(t.Context(), name); err != nil || i.limits() != (Limits{1, 1, 6}) || i.Config["limits.cpu.priority"] != "" {
 				t.Errorf("%+v, %v", i.Config, err)
 			}
@@ -161,4 +177,47 @@ func TestRealImages(t *testing.T) {
 		t.Errorf("without the cache: %v\n%s", err, out)
 	}
 	t.Logf("without the cache, a small image comes after %.1f s", took.Seconds())
+}
+
+// TestRealReclaim fills the memory of a project with files, and runs the service of the VPS until most of it is back.
+func TestRealReclaim(t *testing.T) {
+	if os.Getenv("RECLAIM_FOR_REAL") == "" {
+		t.Skip("needs RECLAIM_FOR_REAL, Incus and vps-control-reclaim.service, on a computer that is thrown away")
+	}
+	m := New(Socket, func() uint64 { return 8 << 30 })
+	if err := m.Create(t.Context(), "reclaim", "debian/13", Limits{1, 1, 8}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Delete(context.WithoutCancel(t.Context()), "reclaim") })
+	time.Sleep(20 * time.Second) // until it has started
+	// ZFS keeps the content of most files in a memory of its own, which has a limit for the whole VPS. What it leaves to the
+	// project are programs that run from the disk, and the names and rights of files, so find brings most here.
+	script := "head -c 300M /dev/urandom >/root/file; sync; cat /root/file >/dev/null; find / -xdev >/dev/null"
+	if err := m.Run(t.Context(), "reclaim", nil, io.Discard, io.Discard, "sh", "-c", script); err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string) string {
+		raw, err := os.ReadFile("/sys/fs/cgroup/lxc.payload.reclaim/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(raw))
+	}
+	before := read("memory.current")
+	for range 8 {
+		time.Sleep(20 * time.Second) // it has to have been idle in between
+		if out, err := exec.Command("systemctl", "start", "vps-control-reclaim.service").CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
+	after := read("memory.current")
+	t.Logf("the project had %s bytes, and has %s after 8 runs", before, after)
+	for line := range strings.Lines(read("memory.stat")) {
+		if key, value, _ := strings.Cut(strings.TrimSpace(line), " "); key == "pswpout" && value != "0" {
+			t.Errorf("%s pages went into the swap", value)
+		}
+	}
+	if len(after) > len(before) || len(after) == len(before) && after > before {
+		t.Error("it did not get less")
+	}
 }

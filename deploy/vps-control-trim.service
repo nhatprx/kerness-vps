@@ -1,5 +1,5 @@
 # The disk of the projects is a file that grows with them. This makes it small again where projects have deleted something,
-# and tells the computer that runs the VPS which parts of its disk are free.
+# and tells the computer that runs the VPS which parts of its disk are free. Old logs and packages of the VPS go first.
 [Unit]
 Description=Free disk of VPS Control projects
 After=incus.service
@@ -11,5 +11,5 @@ Nice=19
 IOSchedulingClass=idle
 # Only the pool that install.sh has made, never one of the owner. The limit leaves the disk to the projects.
 ExecStart=/bin/sh -c 'zpool status -LP projects | grep -qF /var/lib/incus/disks/projects.img || exit 0; exec zpool trim -w -r 1G projects'
-# On a PC that is the VPS itself, the disk belongs to its owner, and Ubuntu does this once a week.
-ExecStart=/bin/sh -c 'systemd-detect-virt -q --vm || exit 0; exec fstrim "$$(findmnt -n -o TARGET -T /var/lib/incus)"'
+# On a PC that is the VPS itself, all of this belongs to its owner. A Mac cannot take free parts of the disk back.
+ExecStart=-/bin/sh -c 'systemd-detect-virt -q --vm || exit 0; journalctl -q --vacuum-size=500M; apt-get -qq clean; exec fstrim "$$(findmnt -n -o TARGET -T /var/lib/incus)"'

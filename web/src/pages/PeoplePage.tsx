@@ -58,7 +58,7 @@ export function PeoplePage() {
     const { id, name, isOwner, isDisabled, secondStep } = person
     const signOut = { name: 'Sign out everywhere', onSelect: () => setConfirmation({
       title: isOwner ? 'Sign out everywhere?' : `Sign ${name} out everywhere?`, button: 'Sign out',
-      text: isOwner ? 'You have to sign in again on all your devices, also on this one.' : 'They have to sign in again on all their devices, and their open terminals close.',
+      text: isOwner ? 'You have to sign in again on all your devices, also on this one, and your keys for agents end.' : 'They have to sign in again on all their devices, their open terminals close, and their keys for agents end.',
       action: async () => { await api(`/people/${id}/sign-out`, 'POST'); await reload() },
     }) }
     if (isOwner) return [signOut]

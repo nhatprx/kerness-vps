@@ -204,23 +204,7 @@ if [ -e "$work/first/agent-pool.tar" ]; then
   ! sudo -u nobody curl -s -m 5 -o /dev/null --unix-socket /run/vps-control-pool/page.sock http://localhost/ || fail "Everybody can open page.sock"
 fi
 
-say "What projects do not use goes back"
-# Something that was deleted has to make the file of the projects smaller.
-image=/var/lib/incus/disks/projects.img
-size() { sudo sync "$image"; sudo du -BM "$image" | tr -dc '0-9\n' | head -n1; }
-sudo zfs create -o mountpoint=/mnt/vps-trial -o compression=off projects/trial
-sudo head -c 1G /dev/urandom | sudo tee /mnt/vps-trial/file >/dev/null
-sudo zpool sync projects
-full=$(size)
-sudo zfs destroy projects/trial
-sudo zpool get -Hp freeing,allocated,free projects
-sudo systemctl start vps-control-trim.service
-sudo zpool get -Hp freeing,allocated,free projects
-is "The end of the trim" "$(systemctl show --value -p Result vps-control-trim.service)" success
-echo "The file had $full MB with 1 GB more in it, and has $(size) MB after the trim"
-sudo zpool status -t projects
-late=
-[ $((full - $(size))) -gt 700 ] || late="The file of the projects did not get smaller" # said at the end: the rest works without it
+say "What starts by itself, to give back what projects do not use"
 for timer in reclaim trim; do systemctl is-active --quiet vps-control-$timer.timer || fail "Nothing starts vps-control-$timer"; done
 sudo systemctl start vps-control-reclaim.service
 
@@ -293,6 +277,39 @@ is "The way to the internet" "$(wall https://registry-1.docker.io/v2/)" 0
 [ "$(wall "http://127.0.0.1:$port/")" != 0 ] || fail "The program for the images reaches the localhost of the VPS"
 sudo rm /run/systemd/system/vps-control-trial.service
 sudo systemctl daemon-reload
+
+say "What projects do not use goes back"
+# Something that was deleted has to make the file of the projects smaller. The images of new projects, which came in the
+# background until now, make it larger meanwhile, so this looks at what the file has and the projects do not use.
+image=/var/lib/incus/disks/projects.img
+unused() {
+  sudo zpool sync projects
+  sudo sync "$image"
+  local file used
+  file=$(sudo du -B1 "$image" | cut -f1)
+  used=$(sudo zpool get -Hpo value allocated projects)
+  echo "The file has $((file >> 20)) MB, and the projects use $((used >> 20)) MB of it" >&2
+  echo $(((file - used) >> 20))
+}
+sudo zfs create -o mountpoint=/mnt/vps-trial -o compression=off projects/trial
+sudo dd if=/dev/urandom of=/mnt/vps-trial/file bs=1M count=1024 status=none
+unused >/dev/null
+sudo zfs destroy projects/trial
+freed() { sudo zpool sync projects; [ "$(sudo zpool get -Hpo value freeing projects)" = 0 ]; }
+within 60 freed
+deleted=$(unused)
+sudo systemctl start vps-control-trim.service
+is "The end of the trim" "$(systemctl show --value -p Result vps-control-trim.service)" success
+left=$(unused)
+sudo zpool status -t projects
+late=
+if [ $((deleted - left)) -le 700 ]; then
+  late="The file of the projects did not get smaller" # said at the end: the rest works without it
+  # Whether ZFS needed more time, or does not give this back at all.
+  sudo zpool sync projects
+  sudo zpool trim -w projects
+  unused
+fi
 
 say "The build of a website, in a machine that is made for it"
 sudo env HOME=/root BUILD_FOR_REAL=1 "$work/project.test" -test.run '^TestRealBuild$' -test.v -test.timeout 40m

@@ -3,15 +3,18 @@
 For AI coding agents and scripts. Read it to the end before the first call.
 
 Kerness runs on a private server (a VPS). It runs apps in **instances**: small Linux machines with their own CPU, memory, disk and network. An instance gets its app from a repository at GitHub, builds it with a Dockerfile or a Compose file, and starts it. There is no upload of code: you push to GitHub, then you deploy. The API calls an instance `project`.
+
+A website that is only files, also when a build makes them (React with Vite, Astro, Hugo), needs no instance: it can be a **static site**, see below.
 {{if .Key}}
 **Your key** is "{{.Key}}". It works until {{.Until}} (UTC).
 
-- Instances: {{.Projects}}
-- May make instances: {{if .MayCreate}}yes{{else}}no{{end}}
+- Instances and sites: {{.Projects}}
+- May make new ones: {{if .MayCreate}}yes{{else}}no{{end}}
+- May choose private repositories through GitHub: {{if .MayReadGitHub}}yes{{else}}no{{end}}
 {{- if .Limits}}
-- Limits of its person, for all instances together: {{.Limits.Projects}} instances, {{.Limits.CPU}} CPU cores, {{.Limits.MemoryGB}} GB of memory, {{.Limits.DiskGB}} GB of disk
+- Limits of its person, for all together: {{.Limits.Projects}} instances and sites, {{.Limits.CPU}} CPU cores, {{.Limits.MemoryGB}} GB of memory, {{.Limits.DiskGB}} GB of disk
 {{- if .Used}}
-- In use: {{.Used.Projects}} instances, {{.Used.CPU}} CPU cores, {{.Used.MemoryGB}} GB of memory, {{.Used.DiskGB}} GB of disk
+- Given out: {{.Used.Projects}} instances and sites, {{.Used.CPU}} CPU cores, {{.Used.MemoryGB}} GB of memory, {{.Used.DiskGB}} GB of disk
 {{- end}}{{end}}
 {{end}}
 ## Rules
@@ -38,8 +41,8 @@ A script does all of the steps below for the repository of the current folder. I
 
 ```sh
 export KERNESS_URL={{.Address}}
-printf 'header = "Authorization: Bearer %s"\n' "$KERNESS_KEY" | curl -fsS --config - "$KERNESS_URL/kerness-deploy.sh" -o /tmp/kerness-deploy.sh
-sh /tmp/kerness-deploy.sh my-app --port 3000
+printf 'header = "Authorization: Bearer %s"\n' "$KERNESS_KEY" | curl -fsS --config - "$KERNESS_URL/kerness-deploy.sh" -o ~/.kerness-deploy.sh
+sh ~/.kerness-deploy.sh my-app --port 3000
 ```
 
 It makes the instance `my-app` if it does not exist, connects the repository, deploys the newest pushed commit, shows the log, and ends with:
@@ -51,7 +54,7 @@ It makes the instance `my-app` if it does not exist, connects the repository, de
 | 2 | Wrong use |
 | 3 | The person has to do something first, such as adding a deploy key at GitHub. Then run it again |
 
-`sh /tmp/kerness-deploy.sh --help` shows more. `sh /tmp/kerness-deploy.sh api GET /api/projects` sends one call.
+`sh ~/.kerness-deploy.sh --help` shows more. `sh ~/.kerness-deploy.sh api GET /api/projects` sends one call.
 
 ## Step by step
 
@@ -85,7 +88,7 @@ kerness POST /api/projects '{"name":"my-app","image":"ubuntu/26.04","limits":{"c
 
 ```sh
 kerness PUT /api/projects/my-app/app/variables '{"env":{"LOG_LEVEL":"info"}}'
-kerness PUT /api/projects/my-app/app/variables @/tmp/variables.json
+kerness PUT /api/projects/my-app/app/variables "@$HOME/.kerness-variables.json"
 ```
 
 **4. Add a database,** if the app needs one: `postgres`, `mysql` or `redis`. The app gets the address in `DATABASE_URL` or `REDIS_URL`. The first one of an instance takes some minutes: wait until its `state` under `databases` in step 6 is `running`.
@@ -100,7 +103,7 @@ kerness PUT /api/projects/my-app/app/databases/postgres
 kerness PUT /api/projects/my-app/app '{"repository":"OWNER/NAME","branch":"main","private":false,"folder":".","kind":"auto","port":3000,"follow":true}'
 ```
 
-For a private repository, send `"private":true`. Then `key` in the answer of step 6 is the public half of a deploy key. Show it to the person, who adds it at `https://github.com/OWNER/NAME/settings/keys/new`, without write access. Then deploy.
+For a private repository there are two ways. If `mayReadGitHub` in step 1 is true, and the person has connected their account on the page *GitHub* of the dashboard, add `"via":"github"`, and nothing else is needed. Otherwise, send `"private":true`. Then `key` in the answer of step 6 is the public half of a deploy key. Show it to the person, who adds it at `https://github.com/OWNER/NAME/settings/keys/new`, without write access. Then deploy.
 
 **6. Wait for the deployment.** The newest one comes first in `deployments`. Ask every 3 seconds, not more often, until its `state` is `ready` or `failed`. Before that it is `waiting`, `building` or `starting`. A build can take 10 minutes and more.
 
@@ -140,6 +143,26 @@ kerness POST /api/projects/my-app/state '{"verb":"restart"}'
 ```
 
 **9. Tell the person** the name of the instance and the port, and that they can open it with *Publish* in its menu.
+
+## A static site
+
+The VPS runs the build command in a container of its own, and shows the files of one folder. There is no server program, no database and no port.
+
+```sh
+kerness GET /api/sites
+kerness POST /api/sites '{"name":"my-site","repository":"OWNER/NAME","branch":"main","private":false,"command":"npm ci && npm run build","output":"dist","singlePage":true}'
+kerness GET '/api/sites/my-site/log?deployment=1'
+```
+
+- `command` can be empty: then the files are shown as they are. `output` is the folder to show, `.` for all. With `singlePage`, addresses without a file show `index.html`.
+- A new site is built at once, and then after each push. The list has the `deployments` of each site, with `state` and `error` as above.
+- Private repositories work as above, with `via` or `private`. The variables of the build go into `env`, for example `"env":{"VITE_API":"https://api.example.com"}`. Visitors can read what the build writes into its files, so no secrets.
+- To change something, send all fields again. Variables that you leave out stay. To build once more, deploy.
+
+```sh
+kerness PUT /api/sites/my-site '{"repository":"OWNER/NAME","branch":"main","private":false,"command":"","output":".","singlePage":false}'
+kerness POST /api/sites/my-site/deploy
+```
 
 ## All calls that are open to keys
 

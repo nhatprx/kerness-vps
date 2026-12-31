@@ -187,12 +187,12 @@ func TestRemoveRoutesKeepToTheirKind(t *testing.T) {
 	f := newCloudFixture(t)
 	f.do(200, "POST", "/api/cloudflare/token", `{"token":"`+f.cloud.Token("dns.write argotunnel.write zone.read")+`"}`)
 	f.do(200, "PUT", "/api/projects/shop/domains/project.example.com", `{"port":80}`)
-	f.do(200, "PUT", "/api/sites/shop/domains/site.example.com", `{}`)
+	f.do(200, "PUT", "/api/sites/pages/domains/site.example.com", `{}`)
 	f.do(200, "PUT", "/api/storage/domains/files.example.com", `{}`)
 	if err := f.webs.Set(t.Context(), domains.Domain{Name: "agents.example.com", Pool: true}, false); err != nil {
 		t.Fatal(err)
 	}
-	own := map[string]string{"projects/shop": "project.example.com", "sites/shop": "site.example.com", "storage": "files.example.com", "projects/blog": "", "sites/blog": ""}
+	own := map[string]string{"projects/shop": "project.example.com", "sites/pages": "site.example.com", "storage": "files.example.com", "projects/blog": "", "sites/blog": ""}
 	names := []string{"project.example.com", "site.example.com", "files.example.com", "agents.example.com"}
 	for path, right := range own {
 		for _, name := range names {
@@ -219,7 +219,7 @@ func TestDisconnectSaysWhatIsLeft(t *testing.T) {
 	f.do(200, "PUT", "/api/cloudflare/client", `{"id":"`+cloudflaretest.Client+`"}`)
 	f.do(200, "POST", "/api/cloudflare/finish", address(f.signIn()))
 	f.do(200, "PUT", "/api/storage/domains/files.example.com", `{}`)
-	f.do(200, "PUT", "/api/sites/blog/domains/blog.example.com", `{}`)
+	f.do(200, "PUT", "/api/sites/docs/domains/blog.example.com", `{}`)
 	name := f.cloud.Tunnels()[0].Name
 	f.cloud.SetDown(true)
 	got := f.do(200, "POST", "/api/cloudflare/disconnect", `{"removeDomains":true,"removeAddress":false}`)

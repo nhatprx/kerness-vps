@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"vps-control/internal/accounts"
 	"vps-control/internal/agentkeys"
+	"vps-control/internal/apps"
 	"vps-control/internal/project"
 )
 
@@ -37,8 +39,13 @@ var agentRoutes = []agentRoute{
 	{pattern: "GET /api/projects/{project}/app/log", what: "The log of a deployment"},
 	{pattern: "GET /api/projects/{project}/app/output", what: "What the app has written lately"},
 	{pattern: "PUT /api/projects/{project}/app/databases/{database}", what: "Add a database"},
-	// Once they exist: GET /api/projects/{project}/stats, POST /api/detect, GET /api/github/repositories and
-	// GET /api/github/branches. Routes of static sites would need covers to know about sites first.
+	{pattern: "GET /api/sites", what: "The static sites of this key, with their deployments"},
+	{pattern: "POST /api/sites", what: "Make a static site", isCreating: true},
+	{pattern: "PUT /api/sites/{name}", what: "Change the repository or the build of a static site"},
+	{pattern: "POST /api/sites/{name}/deploy", what: "Build the newest commit of a static site"},
+	{pattern: "GET /api/sites/{name}/log", what: "The log of a deployment of a static site"},
+	// Not the lists of repositories and branches at GitHub: an agent knows its own, and the others are none of its business.
+	// Here is the place for GET /api/projects/{project}/stats and POST /api/detect, once they exist.
 }
 
 func openToAgents(pattern string) *agentRoute {
@@ -56,6 +63,7 @@ const (
 var (
 	errBadKey      = failure{http.StatusUnauthorized, "This key does not work. It is wrong, has ended or was taken back"}
 	errNotForKeys  = failure{http.StatusForbidden, "This key may not do this. GET /agents.md says what it can do. The rest is for the person whose key it is"}
+	errNoGitHub    = failure{http.StatusForbidden, "This key may not choose private repositories through GitHub. The person can connect this one in the dashboard, or make a key that may"}
 	errTooManyKeys = failure{http.StatusTooManyRequests, "Too many requests. Wait a minute, and then ask less often"}
 )
 
@@ -71,6 +79,14 @@ func agentOf(r *http.Request) *agentkeys.Key { return currentSession(r).agent }
 
 // seesVPS says whether the sender of a request may read what an error tells about the VPS and Cloudflare.
 func seesVPS(r *http.Request) bool { return visitor(r).IsOwner() && agentOf(r) == nil }
+
+// forAgent keeps what an error says about the VPS away from agents, where people get all of it.
+func forAgent(r *http.Request, err error) error {
+	if agentOf(r) == nil {
+		return err
+	}
+	return appError(r, err)
+}
 
 // signedInOrKey is signedIn, and also lets keys in if the route is open to them.
 func (s *server) signedInOrKey(allowed rule, open *agentRoute) check {
@@ -95,23 +111,28 @@ func (s *server) signedInOrKey(allowed rule, open *agentRoute) check {
 		if open == nil || allowed == nil || !allowed(p, r) || open.isCreating && !key.MayCreate {
 			return session{}, errNotForKeys
 		}
-		if name := r.PathValue("project"); name != "" && !s.covers(key, p, name) {
+		if name := subjectOf(r); name != "" && !s.covers(key, p, name) {
 			return session{}, errNotForKeys
 		}
 		return session{ctx: s.sessions.base, person: p, from: from, agent: &key}, nil
 	}
 }
 
-// covers says whether a project is one of a key. What its person may do there is asked besides. The owner may do all, so
-// their keys leave out the projects of developers.
+// subjectOf is the project or the site that a route opened to keys is about. They share their names.
+func subjectOf(r *http.Request) string { return cmp.Or(r.PathValue("project"), r.PathValue("name")) }
+
+// covers says whether a project or a site is one of a key, and one that its person may manage now. The owner may do all, so
+// their keys leave out what belongs to developers.
 func (s *server) covers(key agentkeys.Key, p accounts.Person, name string) bool {
-	return (key.All || slices.Contains(key.Projects, name)) && !(p.IsOwner() && s.isOfMember(name))
+	return (key.All || slices.Contains(key.Projects, name)) && (p.May(accounts.Manage, name) || p.MaySite(accounts.Manage, name)) && !(p.IsOwner() && s.isOfMember(name))
 }
 
 func (s *server) isOfMember(name string) bool {
 	creating := s.changes.get(name).person
 	return creating != "" && creating != accounts.Owner ||
-		slices.ContainsFunc(s.Accounts.People()[1:], func(p accounts.Person) bool { return slices.Contains(p.Own, name) })
+		slices.ContainsFunc(s.Accounts.People()[1:], func(p accounts.Person) bool {
+			return slices.Contains(p.Own, name) || slices.Contains(p.OwnSites, name)
+		})
 }
 
 // keyMayStill is the part of mayStill about the key.
@@ -121,7 +142,7 @@ func (s *server) keyMayStill(r *http.Request) error {
 		return nil
 	}
 	key, ok := s.AgentKeys.Get(before.ID)
-	if name := r.PathValue("project"); !ok || name != "" && !s.covers(key, visitor(r), name) {
+	if name := subjectOf(r); !ok || name != "" && !s.covers(key, visitor(r), name) {
 		return errNotForKeys
 	}
 	return nil
@@ -197,4 +218,37 @@ func (s *server) viewForAgent(key agentkeys.Key, p accounts.Person, list project
 		out.Projects[i].CanPublish = false // that is for the person
 	}
 	return out
+}
+
+// sitesForAgent is the same for sites.
+func (s *server) sitesForAgent(key agentkeys.Key, p accounts.Person) []siteView {
+	list := slices.DeleteFunc(s.viewSites(p), func(v siteView) bool { return !s.covers(key, p, v.Name) })
+	for i := range list {
+		list[i].CanPublish = false
+	}
+	return list
+}
+
+// mayRead refuses to choose a private repository with the GitHub account of the person, unless the key is for that. With
+// an app of its own next to it, a stolen key could read all their code. before are those that were chosen already.
+func mayRead(r *http.Request, before, wanted []string) error {
+	if key := agentOf(r); key == nil || key.MayReadGitHub {
+		return nil
+	}
+	for _, one := range wanted {
+		if !slices.ContainsFunc(before, func(known string) bool { return strings.EqualFold(known, one) }) {
+			return errNoGitHub
+		}
+	}
+	return nil
+}
+
+// throughGitHub are the repositories of an app that come through the GitHub App.
+func throughGitHub(c apps.Config) (list []string) {
+	for _, one := range append([]apps.Source{{Repository: c.Repository, Via: c.Via}}, c.Extra...) {
+		if one.Via != "" {
+			list = append(list, one.Repository)
+		}
+	}
+	return list
 }

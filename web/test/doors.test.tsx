@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { Login } from '../src/app/Login.tsx'
 import { Shell } from '../src/app/Shell.tsx'
@@ -6,11 +6,12 @@ import { recall } from '../src/lib.ts'
 import { CloudflarePage } from '../src/pages/CloudflarePage.tsx'
 import { PeoplePage } from '../src/pages/PeoplePage.tsx'
 import { ProjectsPage } from '../src/pages/ProjectsPage.tsx'
+import { SitePage } from '../src/pages/SitePage.tsx'
 import { SitesPage } from '../src/pages/SitesPage.tsx'
-import type { Addresses, Progress } from '../src/types.ts'
+import type { Addresses, Person, Progress } from '../src/types.ts'
 import { ToastProvider } from '../src/ui/toast.tsx'
 import { alerted, button, click, dialog, noDialog, open, row, type } from './owner.tsx'
-import { addresses, answers, cloudflare, developer, newAddresses, noCloudflare, owner, ownProjects, projects, recovery, secret, sites, snapshot } from './samples.ts'
+import { addresses, answers, cloudflare, developer, developerSites, member, newAddresses, noCloudflare, owner, ownProjects, projects, recovery, secret, sites, snapshot } from './samples.ts'
 import { FakeSocket, refuse, serve, serveSockets, type Answers } from './server.ts'
 
 // The own addresses of the VPS on the internet: the first run, the page Cloudflare, signing in there, and developers.
@@ -247,11 +248,11 @@ test('at the door of the owner there is no Agent Pool, and no first run', async 
 })
 
 test('a developer sees their projects and nothing of the VPS', async () => {
-  serve({ 'GET /me': developer, 'GET /projects': ownProjects, 'GET /domains': { domains: [], connected: true, error: null }, 'GET /second-step': { isOn: true, left: 1 } })
+  serve({ 'GET /me': developer, 'GET /projects': ownProjects, 'GET /sites': developerSites(), 'GET /domains': { domains: [], connected: true, error: null }, 'GET /second-step': { isOn: true, left: 1 } })
   render(<ToastProvider><Shell me={developer} onSignOut={() => {}} /></ToastProvider>)
   expect((await row('api')).textContent).toContain('api-8080.example.com')
   expect((await row('shop')).textContent).toContain('Private')
-  expect([...new Set(screen.getAllByRole('link').map(link => link.getAttribute('href')))]).toEqual(['#projects', 'https://api.example.com', 'https://api-8080.example.com'])
+  expect([...new Set(screen.getAllByRole('link').map(link => link.getAttribute('href')))]).toEqual(['#projects', '#sites', '#github', 'https://api.example.com', 'https://api-8080.example.com'])
   click('Change password', screen.getByRole('complementary'))
   const form = await dialog('Change password')
   await within(form).findByText(/1 recovery code left\. You can change this on a connected device\.$/)
@@ -321,7 +322,7 @@ test('without a main domain, Publish leads the owner to the page Cloudflare', as
 
 test('a site is published and unpublished', async () => {
   let list = sites
-  const sent = open(<SitesPage />, {
+  const sent = open(<SitesPage me={owner} />, {
     'GET /sites': () => list, 'DELETE /sites/docs/public': { ok: true },
     'PUT /sites/plain/public': () => { list = sites.map(one => one.name === 'plain' ? { ...one, isPublic: true, progress: { state: 'creating' } } : one); return { address: 'plain.example.com' } },
   })
@@ -337,7 +338,7 @@ test('a site is published and unpublished', async () => {
 
 test('a new site or project says what is not known about its name', async () => {
   const note = 'Cloudflare could not be asked whether blog.example.com is free. If it is not, Publish will say so'
-  open(<SitesPage />, { 'POST /sites': { ok: true, note } })
+  open(<SitesPage me={owner} />, { 'POST /sites': { ok: true, note } })
   await row('docs')
   click('Add site'); type('Name', 'blog'); type('GitHub repository', 'someone/blog'); click('Add')
   await screen.findByText(note)
@@ -345,11 +346,16 @@ test('a new site or project says what is not known about its name', async () => 
 })
 
 test('the owner sees what a developer has used, and changes what they may', async () => {
-  const sent = open(<PeoplePage />, { 'PUT /people/p4/limits': { ok: true }, 'DELETE /people/p4/second-step': { ok: true } })
+  const sent = open(<PeoplePage />, { 'GET /projects': { ...projects, capacity: { ...projects.capacity, cpu: 10, diskGB: 200 } }, 'PUT /people/p4/limits': { ok: true }, 'DELETE /people/p4/second-step': { ok: true } })
   const dana = await row('dana')
   await waitFor(() => expect(dana.textContent).toContain('1 / 3 projects2 / 4 CPU · 2 / 4 GB · 20 / 60 GB disk'))
-  click('Own projects', dana)
-  await dialog('Own projects of dana')
+  click('Limits', dana)
+  const form = await dialog('Limits of dana')
+  // The projects of the owner, and the limits of dana.
+  within(form).getByText(/^This is the most that they can use\. .* The VPS has 10 CPU, /)
+  expect(within(form).queryByText(/^With this, /)).toBeNull()
+  type('CPU', '7')
+  within(form).getByText(/^With this, up to 11 CPU are promised in all, which is more than the VPS has/)
   type('CPU', '6')
   click('Save')
   await waitFor(() => expect(noDialog()).toBeNull())
@@ -360,15 +366,72 @@ test('the owner sees what a developer has used, and changes what they may', asyn
   expect(within(await row('lan')).queryByRole('button', { name: 'Reset second step' })).toBeNull()
 })
 
-test('a new developer gets their limits, and the owner reads where they sign in', async () => {
-  const sent = open(<PeoplePage />, { 'POST /people': { id: 'p9', password: 'first-pass' }, 'PUT /people/p9/limits': { ok: true }, 'POST /devices': { file: 'key' } })
+test('a new person gets limits to start with, and the owner reads where they sign in', async () => {
+  const sent = open(<PeoplePage />, { 'POST /people': { id: 'p9', password: 'first-pass' }, 'PUT /people/p9/rights': { ok: true }, 'PUT /people/p9/site-rights': { ok: true }, 'POST /devices': { file: 'key' } })
   await row('dana')
   click('Add person')
+  const form = await dialog('Add person')
+  expect(within(form).queryByLabelText('What they do')).toBeNull()
   type('Name', 'kim')
-  type('What they do', 'dev')
-  type('Projects', '2')
+  type('Disk, GB', '50')
+  await within(form).findByLabelText('docs (site)', { selector: 'select' })
+  type('shop', 'view')
+  type('docs (site)', 'manage')
   click('Add')
   within(await dialog('Temporary password of kim')).getByText('https://dev.example.com')
-  await waitFor(() => expect(sent()).toHaveLength(3))
-  expect(sent()[1]).toMatchObject({ path: '/people/p9/limits', body: { projects: 2, cpu: 4, memoryGB: 4, diskGB: 60 } })
+  await waitFor(() => expect(sent()).toHaveLength(4))
+  expect(requestsOf(sent).slice(0, 3)).toEqual([
+    ['POST /people', { name: 'kim', limits: { projects: 2, cpu: 2, memoryGB: 4, diskGB: 50 } }],
+    ['PUT /people/p9/rights', { shop: 'view' }], ['PUT /people/p9/site-rights', { docs: 'manage' }],
+  ])
+})
+
+test('sites count for a person, and are shared like projects', async () => {
+  const people = (answers['GET /people'] as Person[]).map(one => one.name === 'dana' ? { ...one, ownSites: ['docs'], siteRights: { docs: 'manage' as const, plain: 'view' as const } } : one)
+  const sent = open(<PeoplePage />, { 'GET /people': people, 'PUT /people/p4/rights': { ok: true }, 'PUT /people/p4/site-rights': { ok: true } })
+  const dana = await row('dana')
+  await waitFor(() => expect(dana.textContent).toContain('2 / 3 projects2 / 4 CPU · 2 / 4 GB · 21 / 60 GB disk'))
+  expect(dana.textContent).toContain('plain (View)')
+  expect(dana.textContent).not.toContain('docs (')
+  click('Remove', dana)
+  within(await dialog('Remove dana?')).getByText(/Their projects and sites \(blog, docs\) keep running and are yours/)
+  click('Cancel')
+  click('Permissions', dana)
+  const form = await dialog('Permissions of dana')
+  await within(form).findByLabelText('plain (site)', { selector: 'select' })
+  // What is their own is not a question.
+  expect(within(form).queryByLabelText('docs (site)')).toBeNull()
+  type('plain (site)', '')
+  click('Save')
+  await waitFor(() => expect(requestsOf(sent)).toEqual([['PUT /people/p4/rights', {}], ['PUT /people/p4/site-rights', {}]]))
+})
+
+test('a developer sees of a site only what they may do with it', async () => {
+  const sent = open(<SitesPage me={developer} />, { 'GET /sites': developerSites(), 'GET /domains': { domains: [], connected: true, error: null } })
+  const own = await row('notes'), seen = await row('plain')
+  const offered = (one: HTMLElement) => within(one).getAllByRole('button').slice(1).map(({ textContent }) => textContent)
+  expect(offered(own)).toEqual(['Deployments', 'Deploy again', 'Publish', 'Change', 'Deploy key', 'Delete'])
+  expect(offered(seen)).toEqual(['Deployments'])
+  expect(button('Add site').disabled).toBe(false)
+  expect(sent()).toEqual([])
+})
+
+test('the page of a site shows no settings and logs to somebody who may only look', async () => {
+  open(<SitePage name="plain" me={developer} />, { 'GET /sites': developerSites(), 'GET /domains': { domains: [], connected: true, error: null } })
+  await screen.findByRole('table', { name: 'Deployments' })
+  expect(screen.queryByText('Repository')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Log' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Open preview' })).toBeNull()
+})
+
+test('who has used everything cannot add a site, and who may have none is not asked', async () => {
+  const full = { ...developer, used: { projects: 3, cpu: 1, memoryGB: 1, diskGB: 10 } }
+  open(<SitesPage me={full} />, { 'GET /sites': developerSites() })
+  await row('notes')
+  expect(button('Add site').disabled).toBe(true)
+  screen.getByText(/^You have used what you were given, so there is no room for another site/)
+  cleanup()
+  open(<SitesPage me={member} />, { 'GET /sites': [] })
+  await screen.findByText('No site is shared with you yet. Ask the owner of the VPS.')
+  expect(screen.queryByRole('button', { name: 'Add site' })).toBeNull()
 })

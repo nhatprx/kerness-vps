@@ -51,6 +51,9 @@ func (s *server) createProject(_ http.ResponseWriter, r *http.Request) (any, err
 	if err := s.mayStill(r, developer); err != nil {
 		return nil, err
 	}
+	if err := checkName(in.Name, project.ErrBadName); err != nil {
+		return nil, err
+	}
 	note := ""
 	err := s.logged(r, "Create project "+in.Name, func(ctx context.Context) (err error) {
 		if !visitor(r).IsOwner() {
@@ -70,7 +73,7 @@ func (s *server) createProject(_ http.ResponseWriter, r *http.Request) (any, err
 	if key := agentOf(r); err == nil && key != nil {
 		err = s.AgentKeys.Include(key.ID, in.Name)
 	}
-	return created{true, note}, err
+	return created{true, note}, forAgent(r, err)
 }
 
 func (s *server) configureProject(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -104,7 +107,7 @@ func (s *server) setProjectState(_ http.ResponseWriter, r *http.Request) (any, e
 		return nil, err
 	}
 	name := r.PathValue("project")
-	return nil, s.logged(r, verbLabel[in.Verb]+" project "+name, func(ctx context.Context) error { return act(ctx, name) })
+	return nil, forAgent(r, s.logged(r, verbLabel[in.Verb]+" project "+name, func(ctx context.Context) error { return act(ctx, name) }))
 }
 
 func (s *server) deleteProject(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -180,5 +183,5 @@ func (s *server) forgetMissing(ctx context.Context, name string) error {
 	if err != nil || list.Has(name) {
 		return err
 	}
-	return errors.Join(s.Accounts.ForgetProject(name), s.Apps.Forget(name))
+	return errors.Join(s.Accounts.ForgetProject(name), s.Apps.Forget(name), s.AgentKeys.ForgetProject(name))
 }

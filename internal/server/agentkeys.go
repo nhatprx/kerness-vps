@@ -7,6 +7,7 @@ import (
 
 	"vps-control/internal/accounts"
 	"vps-control/internal/agentkeys"
+	"vps-control/internal/sites"
 	"vps-control/internal/store"
 )
 
@@ -19,12 +20,13 @@ func (s *server) agentKeys(_ http.ResponseWriter, r *http.Request) (any, error) 
 // makeAgentKey asks for the password, because a key can outlive the session. The answer is the only place where the key is.
 func (s *server) makeAgentKey(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
-		Name      string   `json:"name"`
-		Days      int      `json:"days"`
-		All       bool     `json:"all"`
-		Projects  []string `json:"projects"`
-		MayCreate bool     `json:"mayCreate"`
-		Password  string   `json:"password"`
+		Name          string   `json:"name"`
+		Days          int      `json:"days"`
+		All           bool     `json:"all"`
+		Projects      []string `json:"projects"`
+		MayCreate     bool     `json:"mayCreate"`
+		MayReadGitHub bool     `json:"mayReadGitHub"`
+		Password      string   `json:"password"`
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -32,7 +34,7 @@ func (s *server) makeAgentKey(_ http.ResponseWriter, r *http.Request) (any, erro
 	if in.MayCreate && !developer(visitor(r), r) {
 		return nil, badRequest("You cannot make instances, so your keys cannot either. Ask the owner of the VPS")
 	}
-	want := agentkeys.Key{Name: in.Name, Person: visitor(r).ID, All: in.All, Projects: in.Projects, MayCreate: in.MayCreate}
+	want := agentkeys.Key{Name: in.Name, Person: visitor(r).ID, All: in.All, Projects: in.Projects, MayCreate: in.MayCreate, MayReadGitHub: in.MayReadGitHub}
 	if err := s.checkProjects(r, want); err != nil {
 		return nil, err
 	}
@@ -47,7 +49,7 @@ func (s *server) makeAgentKey(_ http.ResponseWriter, r *http.Request) (any, erro
 	return map[string]any{"key": secret, "made": made}, nil
 }
 
-// checkProjects refuses names of projects that the key could not be used for.
+// checkProjects refuses names of projects and sites that the key could not be used for.
 func (s *server) checkProjects(r *http.Request, want agentkeys.Key) error {
 	if len(want.Projects) == 0 {
 		return nil
@@ -57,7 +59,9 @@ func (s *server) checkProjects(r *http.Request, want agentkeys.Key) error {
 		return err
 	}
 	for _, name := range want.Projects {
-		if p := visitor(r); !list.Has(name) || !p.May(accounts.Manage, name) || !s.covers(want, p, name) {
+		p := visitor(r)
+		isTheirs := list.Has(name) && p.May(accounts.Manage, name) || s.StaticSites.Exists(name) && p.MaySite(accounts.Manage, name)
+		if !isTheirs || !s.covers(want, p, name) {
 			return badRequest("A key can only be for instances of yours, or those that you may manage")
 		}
 	}
@@ -76,14 +80,15 @@ func (s *server) removeAgentKey(_ http.ResponseWriter, r *http.Request) (any, er
 
 // keyView is what an agent learns about its key.
 type keyView struct {
-	Name      string           `json:"name"`
-	Person    string           `json:"person"`
-	Until     time.Time        `json:"until"`
-	MayCreate bool             `json:"mayCreate"`
-	All       bool             `json:"all"`
-	Projects  []string         `json:"projects"`
-	Limits    *accounts.Limits `json:"limits"` // null for none
-	Used      *accounts.Limits `json:"used"`
+	Name          string           `json:"name"`
+	Person        string           `json:"person"`
+	Until         time.Time        `json:"until"`
+	MayCreate     bool             `json:"mayCreate"`
+	MayReadGitHub bool             `json:"mayReadGitHub"`
+	All           bool             `json:"all"`
+	Projects      []string         `json:"projects"`
+	Limits        *accounts.Limits `json:"limits"` // null for none
+	Used          *accounts.Limits `json:"used"`
 }
 
 func (s *server) ownKey(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -91,7 +96,7 @@ func (s *server) ownKey(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if key == nil {
 		return nil, badRequest("This is only for keys of agents")
 	}
-	v := keyView{Name: key.Name, Person: p.Name, Until: time.UnixMilli(key.Until).UTC(), MayCreate: key.MayCreate && developer(p, r), All: key.All, Projects: key.Projects}
+	v := keyView{Name: key.Name, Person: p.Name, Until: time.UnixMilli(key.Until).UTC(), MayCreate: key.MayCreate && developer(p, r), MayReadGitHub: key.MayReadGitHub, All: key.All, Projects: key.Projects}
 	v.Limits, v.Used = s.myLimits(r.Context(), p)
 	return v, nil
 }
@@ -110,9 +115,9 @@ func (s *server) setVariables(_ http.ResponseWriter, r *http.Request) (any, erro
 }
 
 // keepVariables adds the variables that a key has left out: it may not delete any, and would do so by accident.
-func (s *server) keepVariables(name string, env map[string]*string) map[string]*string {
+func keepVariables(there []string, env map[string]*string) map[string]*string {
 	all := map[string]*string{}
-	for _, variable := range s.Apps.Get(name).Env {
+	for _, variable := range there {
 		all[variable] = nil
 	}
 	for variable, value := range env {
@@ -121,4 +126,20 @@ func (s *server) keepVariables(name string, env map[string]*string) map[string]*
 		}
 	}
 	return all
+}
+
+func (s *server) siteNow(name string) sites.View {
+	for _, one := range s.StaticSites.List() {
+		if one.Name == name {
+			return one
+		}
+	}
+	return sites.View{}
+}
+
+func readByGitHub(c sites.Config) []string {
+	if c.Via == "" {
+		return nil
+	}
+	return []string{c.Repository}
 }

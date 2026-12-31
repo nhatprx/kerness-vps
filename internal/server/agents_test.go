@@ -18,6 +18,7 @@ import (
 	"vps-control/internal/apps"
 	"vps-control/internal/domains"
 	"vps-control/internal/project"
+	"vps-control/internal/sites"
 )
 
 // openToKeys is written down a second time on purpose: whatever is added to agentRoutes has to be added here too, by
@@ -27,6 +28,7 @@ var openToKeys = []string{
 	"GET /api/projects/{project}/app", "PUT /api/projects/{project}/app", "PUT /api/projects/{project}/app/variables",
 	"POST /api/projects/{project}/app/deploy", "GET /api/projects/{project}/app/log", "GET /api/projects/{project}/app/output",
 	"PUT /api/projects/{project}/app/databases/{database}",
+	"GET /api/sites", "POST /api/sites", "PUT /api/sites/{name}", "POST /api/sites/{name}/deploy", "GET /api/sites/{name}/log",
 }
 
 type agentKey struct {
@@ -98,7 +100,8 @@ func TestWhatKeysCanDo(t *testing.T) {
 				if !isOpen && (res.StatusCode != 403 || !strings.Contains(body, errNotForKeys.message)) {
 					t.Errorf("a key of %s at %s = %d %s", who, r.pattern, res.StatusCode, body)
 				}
-				if isOpen && r.pattern != "POST /api/projects" && (res.StatusCode == 401 || res.StatusCode == 403) {
+				isLans := r.pattern != "POST /api/projects" && !strings.Contains(r.pattern, " /api/sites/") && r.pattern != "POST /api/sites"
+				if isOpen && (isLans || who == "the owner") && (res.StatusCode == 401 || res.StatusCode == 403) {
 					t.Errorf("a key of %s at %s = %d %s", who, r.pattern, res.StatusCode, body)
 				}
 			}
@@ -106,7 +109,7 @@ func TestWhatKeysCanDo(t *testing.T) {
 		f.server.agents = agentGate{} // this is not about how often
 	}
 	for _, did := range f.machine.recorded() {
-		if !slices.ContainsFunc([]string{"deploy app bank", "save app bank", "variables of app bank", "forget app \n"}, func(may string) bool { return strings.HasPrefix(did, may) }) {
+		if !slices.ContainsFunc([]string{"deploy app bank", "save app bank", "variables of app bank", "forget app \n", "deploy ipad", "update site ipad"}, func(may string) bool { return strings.HasPrefix(did, may) }) {
 			t.Errorf("a key did %q", did)
 		}
 	}
@@ -206,6 +209,78 @@ func TestAKeyReachesItsProjectsOnly(t *testing.T) {
 	minhs, _ := minh.agent("shop", `"all":true`, memberPassword)
 	minhs.expect(200, "GET", fmt.Sprintf(path, "shop"), "")
 	minhs.expect(403, "GET", fmt.Sprintf(path, "blog"), "") // to look is not enough for an app
+}
+
+// Whoever has a key could otherwise build a private repository next to a Dockerfile of theirs, and read it in the log.
+func TestPrivateRepositoriesOfAPerson(t *testing.T) {
+	f := newLoggedInServer(t)
+	view := apps.View{Config: apps.Config{Repository: "lan/shop", Via: "github"}}
+	f.server.Apps = &deployments{fakeApps{f.machine}, &view, new(int), apps.Ready}
+	plain, _ := f.agent("plain", everything, password)
+	trusted, _ := f.agent("trusted", everything+`,"mayReadGitHub":true`, password)
+	app := func(repository, extra string) string {
+		return fmt.Sprintf(`{"repository":%q,"branch":"main","folder":".","kind":"auto","port":3000,"via":"github","extra":[%s]}`, repository, extra)
+	}
+	site := `{"name":"new","repository":"lan/secret","branch":"main","output":".","via":"github"}`
+	plain.says(403, "PUT", "/api/projects/shop/app", app("lan/secret", ""), errNoGitHub.message)
+	plain.says(403, "PUT", "/api/projects/shop/app", app("lan/shop", `{"repository":"lan/secret","branch":"main","folder":"x","via":"github"}`), errNoGitHub.message)
+	plain.says(403, "POST", "/api/sites", site, errNoGitHub.message)
+	plain.says(403, "PUT", "/api/sites/docs", site, errNoGitHub.message)
+	plain.expect(200, "PUT", "/api/projects/shop/app", app("Lan/shop", "")) // was chosen by the person
+	trusted.expect(200, "PUT", "/api/projects/shop/app", app("lan/secret", ""))
+	trusted.expect(200, "POST", "/api/sites", site)
+}
+
+func TestSitesOfAKey(t *testing.T) {
+	f := newLoggedInServer(t)
+	f.server.StaticSites = twoSites{fakeSites{f.machine}}
+	lan, id := f.newDeveloper("lan", 3)
+	if err := f.server.Accounts.GiveSite(id, "pages"); err != nil {
+		t.Fatal(err)
+	}
+	names := func(agent *fixture) string {
+		var list []siteView
+		if err := json.Unmarshal([]byte(agent.expect(200, "GET", "/api/sites", "")), &list); err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, one := range list {
+			if one.CanPublish {
+				t.Error("a key can publish")
+			}
+			names = append(names, one.Name)
+		}
+		return strings.Join(names, " ")
+	}
+	lans, _ := lan.agent("one", `"projects":["pages"],"mayCreate":true`, memberPassword)
+	other, _ := lan.agent("new", `"mayCreate":true`, memberPassword)
+	owners, _ := f.agent("owner", everything, password)
+	if got := names(lans) + "|" + names(other) + "|" + names(owners); got != "pages||docs" {
+		t.Errorf("the keys see %s", got)
+	}
+	body := `{"repository":"a/b","branch":"main","output":"."}`
+	f.machine.actions = nil
+	lans.expect(200, "PUT", "/api/sites/pages", body) // without the variable that it has, which stays
+	other.expect(403, "PUT", "/api/sites/pages", body)
+	owners.expect(403, "PUT", "/api/sites/pages", body)
+	lans.expect(403, "POST", "/api/sites/docs/deploy", "")
+	owners.expect(200, "POST", "/api/sites/docs/deploy", "")
+	lans.expect(403, "PUT", "/api/sites/pages/public", "")
+	if got, want := f.machine.recorded(), []string{"update site pages 1\n", "deploy docs\n"}; !slices.Equal(got, want) {
+		t.Errorf("did %q, want %q", got, want)
+	}
+	other.expect(200, "POST", "/api/sites", `{"name":"made","repository":"a/b","branch":"main","output":"."}`)
+	other.expect(200, "POST", "/api/sites/made/deploy", "")
+}
+
+// twoSites have a variable each.
+type twoSites struct{ fakeSites }
+
+func (twoSites) List() []sites.View {
+	return []sites.View{{Config: sites.Config{Name: "docs"}, Env: []string{"A"}}, {Config: sites.Config{Name: "pages"}, Env: []string{"A"}}}
+}
+func (f twoSites) Update(_ context.Context, c sites.Config, env map[string]*string) error {
+	return f.record("update site", c.Name, len(env))
 }
 
 func TestWhatAKeyDoes(t *testing.T) {
@@ -483,10 +558,11 @@ func TestTheGuideIsRight(t *testing.T) {
 	}
 	mux, tried := f.server.routes().mux, map[string]bool{}
 	for _, call := range callInGuide.FindAllStringSubmatch(guide, -1) {
-		method, path, body := call[1], strings.Trim(call[2], "'"), strings.Trim(call[3], "'")
+		method, path, body := call[1], strings.Trim(call[2], "'"), strings.Trim(call[3], "'\"")
 		if strings.HasPrefix(body, "@") {
 			body = `{"env":{"A":"b"}}`
 		}
+		path = strings.Replace(path, "/api/sites/my-site", "/api/sites/docs", 1)
 		if strings.HasSuffix(path, "/databases/postgres") {
 			path = strings.Replace(path, "postgres", "redis", 1) // the only one that the test knows
 		}
@@ -519,7 +595,7 @@ func TestTheGuideIsRight(t *testing.T) {
 	}
 	lan, _ := f.newDeveloper("lan", 2)
 	lans, _ := lan.agent("new", `"mayCreate":true`, memberPassword)
-	if got := lans.expect(200, "GET", "/agents.md", ""); !strings.Contains(got, "Instances: none yet") || !strings.Contains(got, "2 instances, 4 CPU cores") {
+	if got := lans.expect(200, "GET", "/agents.md", ""); !strings.Contains(got, "Instances and sites: none yet") || !strings.Contains(got, "2 instances and sites, 4 CPU cores") {
 		t.Errorf("a developer reads %s", got)
 	}
 }
@@ -646,6 +722,13 @@ func TestTheScript(t *testing.T) {
 	run(2, "my-app", "--nothing", "x")
 	run(2, "my-app", "--branch", `a","private":true,"x":"`)
 	run(2, "Bad Name")
+	for _, address := range []string{"http://example.com", "http://localhost:x@example.com", "https://dev.example.com@evil.example", "http://10.213.77.1.example.com", ""} {
+		c := exec.Command("sh", "-s", "--", "api", "GET", "/")
+		c.Stdin, c.Env = strings.NewReader(deployScript), append(c.Environ(), "KERNESS_URL="+address, "KERNESS_KEY="+secret)
+		if out, _ := c.CombinedOutput(); c.ProcessState.ExitCode() != 2 {
+			t.Errorf("sends the key to %q: %s", address, out)
+		}
+	}
 	git("remote", "set-url", "origin", "https://gitlab.com/someone/web")
 	run(2, "my-app")
 	if _, err := f.server.AgentKeys.Remove(accounts.Owner, key.ID); err != nil {

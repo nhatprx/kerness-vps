@@ -18,7 +18,8 @@ Options:
   --branch BRANCH    (the current one)
   --folder FOLDER    with the Dockerfile or compose.yaml (.)
   --kind KIND        auto, docker or compose (auto)
-  --private          the repository is private
+  --private          the repository is private, and the VPS gets a deploy key for it
+  --via-github       it is private, and its person has connected GitHub in the dashboard
   --no-follow        do not deploy each push by itself
 
 For an instance that does not exist yet:
@@ -94,7 +95,8 @@ case $1 in -h | --help) usage; exit 0 ;; esac
 : "${KERNESS_URL:=}" "${KERNESS_KEY:=}"
 KERNESS_URL=${KERNESS_URL%/}
 case $KERNESS_URL in
-  https://?* | http://localhost:* | http://10.*) ;;
+  *[!A-Za-z0-9:/.-]*) wrong "KERNESS_URL is not an address" ;; # least of all one with an @, which leads somewhere else
+  https://?* | http://localhost:[0-9]* | http://10.213.77.1) ;;
   '') wrong "Set KERNESS_URL to the address of the dashboard" ;;
   *) wrong "KERNESS_URL has to begin with https://. Only http://localhost and the address in the tunnel go without" ;;
 esac
@@ -119,10 +121,11 @@ fi
 
 name=$1
 shift
-port=3000 branch='' in=. kind=auto private=false follow=true cpu=1 memory=2 disk=10 image=ubuntu/26.04
+port=3000 branch='' in=. kind=auto private=false via="" follow=true cpu=1 memory=2 disk=10 image=ubuntu/26.04
 while [ $# -gt 0 ]; do
   case $1 in
     --private) private=true; shift; continue ;;
+    --via-github) via=github; shift; continue ;;
     --no-follow) follow=false; shift; continue ;;
     -h | --help) usage; exit 0 ;;
   esac
@@ -145,7 +148,8 @@ case $remote in
   https://*@github.com/*) source=${remote#*@github.com/} ;; # with a name or a token
   *) source='' ;;
 esac
-source=${source%/} source=${source%.git}
+source=${source%/}
+source=${source%.git}
 case $source in ?*/?*) ;; *) wrong "The remote origin is not a repository at GitHub" ;; esac
 [ -n "$branch" ] || branch=$(git symbolic-ref --short HEAD 2>/dev/null) || wrong "No branch is checked out. Name one with --branch"
 # These go into JSON as they are.
@@ -174,8 +178,8 @@ app || fail "Could not read the app: $(reason)"
 before=$newest
 if [ -z "$repository" ]; then
   say "Connecting $source, branch $branch."
-  send PUT "/api/projects/$name/app" '{"repository":"'"$source"'","branch":"'"$branch"'","private":'"$private"',"folder":"'"$in"'","kind":"'"$kind"'","port":'"$port"',"follow":'"$follow"'}'
-  must "Could not connect the repository. If it is private, use --private"
+  send PUT "/api/projects/$name/app" '{"repository":"'"$source"'","branch":"'"$branch"'","private":'"$private"',"folder":"'"$in"'","kind":"'"$kind"'","port":'"$port"',"follow":'"$follow"',"via":"'"$via"'"}'
+  must "Could not connect the repository. If it is private, use --via-github or --private"
   app || fail "Could not read the app: $(reason)"
   [ -z "$key" ] || askForKey
 elif [ "$(printf %s "$repository" | tr A-Z a-z)" = "$(printf %s "$source" | tr A-Z a-z)" ]; then

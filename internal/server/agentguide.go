@@ -82,7 +82,7 @@ func (s *server) guide(r *http.Request) (string, error) {
 	p := visitor(r)
 	about := struct {
 		Address, Key, Until, Projects string
-		MayCreate                     bool
+		MayCreate, MayReadGitHub      bool
 		Limits, Used                  *accounts.Limits
 		Routes                        []string
 	}{Address: addressOf(r)}
@@ -91,6 +91,7 @@ func (s *server) guide(r *http.Request) (string, error) {
 	}
 	if key := agentOf(r); key != nil {
 		about.Key, about.Until = key.Name, time.UnixMilli(key.Until).UTC().Format(time.DateOnly)
+		about.MayReadGitHub = key.MayReadGitHub
 		about.MayCreate = key.MayCreate && developer(p, r)
 		about.Limits, about.Used = s.myLimits(r.Context(), p)
 		if about.Projects = strings.Join(key.Projects, ", "); key.All {

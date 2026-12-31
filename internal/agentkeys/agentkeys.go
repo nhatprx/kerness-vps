@@ -50,13 +50,16 @@ type Key struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Person string `json:"person"` // the ID
-	// All is for every project that the person may manage, also later ones. Otherwise Projects names them.
+	// All is for every project and static site that the person may manage, also later ones. Otherwise Projects names them:
+	// a project and a site never have the same name.
 	All       bool     `json:"all"`
 	Projects  []string `json:"projects"` // replaced as a whole, never changed in place
 	MayCreate bool     `json:"mayCreate"`
-	CreatedAt int64    `json:"createdAt"`
-	Until     int64    `json:"until"`
-	UsedAt    int64    `json:"usedAt"` // 0 for never
+	// MayReadGitHub is for choosing private repositories through the GitHub account of the person.
+	MayReadGitHub bool  `json:"mayReadGitHub"`
+	CreatedAt     int64 `json:"createdAt"`
+	Until         int64 `json:"until"`
+	UsedAt        int64 `json:"usedAt"` // 0 for never
 }
 
 // key is never given out.

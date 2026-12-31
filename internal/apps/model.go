@@ -39,7 +39,7 @@ func imageOf(version int) string { return "vps-app:" + strconv.Itoa(version) }
 
 func slotPort(slot int) string { return "6100" + strconv.Itoa(slot) }
 
-// container is the model of an app with a Dockerfile. Only this project can reach its port.
+// container is the model of an app with one image, from a Dockerfile or Railpack. Only this project can reach its port.
 func container(version, slot, port int, env map[string]string) object {
 	all := map[string]string{"PORT": strconv.Itoa(port)}
 	maps.Copy(all, env)
@@ -71,26 +71,27 @@ var errBadModel = errors.New("Compose did not answer with a file that the VPS un
 // only, so nothing in it has to be forbidden: whoever can push has all rights in the project anyway. What it says is
 // data all the same, and nothing of it is used on the VPS.
 //
-// With isBuild the services keep how their images are made. Without it they only use those of this version.
-func composed(text string, version, port int, env map[string]string, isBuild bool) (object, error) {
+// With isBuild the services keep how their images are made. Without it they only use those of this version. built are the
+// names of these images.
+func composed(text string, version, port int, env map[string]string, isBuild bool) (model object, built []string, err error) {
 	d := json.NewDecoder(bytes.NewReader([]byte(text)))
 	d.UseNumber()
-	var model object
 	if err := d.Decode(&model); err != nil {
-		return nil, errBadModel
+		return nil, nil, errBadModel
 	}
 	services, ok := model["services"].(object)
 	if !ok || len(services) == 0 {
-		return nil, errors.New("The Compose file has no services")
+		return nil, nil, errors.New("The Compose file has no services")
 	}
 	isOpen := false
 	for i, name := range slices.Sorted(maps.Keys(services)) {
 		service, ok := services[name].(object)
 		if !ok {
-			return nil, errBadModel
+			return nil, nil, errBadModel
 		}
 		if service["build"] != nil {
-			service["image"] = imageOf(version) + "-" + strconv.Itoa(i)
+			image := imageOf(version) + "-" + strconv.Itoa(i)
+			service["image"], built = image, append(built, image)
 			if !isBuild {
 				delete(service, "build")
 			}
@@ -116,7 +117,7 @@ func composed(text string, version, port int, env map[string]string, isBuild boo
 		isOpen = isOpen || mode == "host" || opens(service, port)
 	}
 	if !isOpen {
-		return nil, fmt.Errorf(`No service in the Compose file opens port %d. Add it to "ports", such as "%d:80", or change the port of the app`, port, port)
+		return nil, nil, fmt.Errorf(`No service in the Compose file opens port %d. Add it to "ports", such as "%d:80", or change the port of the app`, port, port)
 	}
 	all, _ := model["networks"].(object)
 	if all == nil {
@@ -124,7 +125,7 @@ func composed(text string, version, port int, env map[string]string, isBuild boo
 	}
 	maps.Copy(all, networks())
 	model["networks"] = all
-	return model, nil
+	return model, built, nil
 }
 
 func opens(service object, port int) bool {

@@ -16,7 +16,8 @@ import (
 type Whole struct {
 	Projects []string // that somebody has made
 	Running  []string
-	Others   []string // instances of ours that nobody sees, such as those that build sites or that projects are copied from
+	Others   []string // instances of ours that nobody sees: those of builds, and those that projects are copied from
+	Caches   []string // of builds, by project
 	Networks []string
 	HasACL   bool
 	HasPool  bool
@@ -27,7 +28,7 @@ type Whole struct {
 }
 
 func (w Whole) IsEmpty() bool {
-	return len(w.Projects)+len(w.Others)+len(w.Networks) == 0 && !w.HasACL && !w.HasPool
+	return len(w.Projects)+len(w.Others)+len(w.Caches)+len(w.Networks) == 0 && !w.HasACL && !w.HasPool
 }
 
 // Look changes nothing.
@@ -42,7 +43,7 @@ func (m *Manager) Look(ctx context.Context) (w Whole, err error) {
 	ours := []string{}
 	w.isOn = map[string]bool{}
 	for _, i := range instances {
-		isHidden := strings.HasPrefix(i.Name, buildPrefix) || strings.HasPrefix(i.Name, templatePrefix) || strings.HasPrefix(i.Name, readyPrefix)
+		isHidden := isBuild(i.Name) || strings.HasPrefix(i.Name, readyPrefix)
 		switch isUsual := i.Project == "" || i.Project == "default"; {
 		case !isUsual:
 			w.Foreign = append(w.Foreign, i.Name)
@@ -84,12 +85,16 @@ func (m *Manager) Look(ctx context.Context) (w Whole, err error) {
 	}
 	for _, user := range disk.UsedBy {
 		user, room, _ := strings.Cut(user, "?")
+		if name, isCache := strings.CutPrefix(user, volumes+"/"+cachePrefix); isCache && !strings.Contains(room, "project=") {
+			w.Caches = append(w.Caches, name)
+			continue
+		}
 		isOurs := !strings.Contains(room, "project=") && slices.ContainsFunc(ours, func(one string) bool { return user == one || strings.HasPrefix(user, one+"/") })
 		if !isOurs && !strings.HasPrefix(user, "/1.0/images/") { // Incus keeps these itself, and they go with the pool
 			w.PoolUsers = append(w.PoolUsers, strings.TrimPrefix(user, "/1.0/"))
 		}
 	}
-	for _, list := range []*[]string{&w.Projects, &w.Running, &w.Others, &w.Networks, &w.Foreign} {
+	for _, list := range []*[]string{&w.Projects, &w.Running, &w.Others, &w.Caches, &w.Networks, &w.Foreign} {
 		slices.Sort(*list)
 	}
 	return w, nil
@@ -149,6 +154,9 @@ func (m *Manager) RemoveAll(ctx context.Context, each func(name string)) error {
 	for _, name := range slices.Concat(w.Projects, w.Others) {
 		each(name)
 		err = errors.Join(err, m.remove(ctx, name))
+	}
+	for _, name := range w.Caches {
+		err = errors.Join(err, m.ForgetCache(ctx, name))
 	}
 	if err != nil {
 		return err // the rest is still in use

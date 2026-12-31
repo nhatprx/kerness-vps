@@ -32,6 +32,7 @@ func (m *Manager) Run(ctx context.Context) {
 	for _, left := range m.leftovers() {
 		_ = os.RemoveAll(left)
 	}
+	_ = m.builder.CleanAppBuilds(ctx, m.Exists) // what stays goes the next time
 	tick := time.NewTicker(lookEvery)
 	defer tick.Stop()
 	for {
@@ -304,7 +305,7 @@ func (m *Manager) bring(ctx context.Context, a app, d *Deployment, set func(func
 			fmt.Fprintln(log, "\nDone")
 		}
 	}()
-	s := steps{m.machine, a.Project, log}
+	s := steps{m.machine, a.Project, log, ""}
 	if err := s.setUp(ctx); err != nil {
 		return nil, err
 	}
@@ -335,10 +336,10 @@ func (m *Manager) bring(ctx context.Context, a app, d *Deployment, set func(func
 			return nil, err
 		}
 	}
-	if d.Kind == Docker {
-		waited, err = s.startContainer(ctx, before, d.Version, a.Port, env)
-	} else {
+	if d.Kind == Compose {
 		waited, err = s.startCompose(ctx, before, d, a.Port, env)
+	} else {
+		waited, err = s.startContainer(ctx, before, d.Version, a.Port, env)
 	}
 	return waited, err
 }
@@ -356,74 +357,14 @@ func (m *Manager) tidy(ctx context.Context, s steps, name string, version int) {
 	}
 }
 
-// build gets the newest commit and makes its images. Nothing of it changes what visitors see.
-func (m *Manager) build(ctx context.Context, s steps, a app, d *Deployment, env map[string]string, set func(func(*app, *Deployment)) error, fetches chan struct{}) error {
-	select {
-	case fetches <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	kind, err := m.fetch(ctx, s, a, d, set)
-	<-fetches
-	if err != nil {
-		return err
-	}
-	if err := set(func(_ *app, d *Deployment) { d.Kind, d.Folder = kind, a.Folder }); err != nil {
-		return err
-	}
-	version := strconv.Itoa(d.Version)
-	if kind == Docker {
-		_, err := s.run(ctx, buildWithin, nil, "image", version, a.Folder)
-		return buildFailed(err)
-	}
-	model, err := s.model(ctx, "build", *d, a.Port, env, true)
-	if err != nil {
-		return err
-	}
-	_, err = s.send(ctx, buildWithin, model, "images")
-	return buildFailed(err)
-}
-
-func buildFailed(err error) error {
-	if err != nil && strings.HasPrefix(err.Error(), "The step ") {
-		return errors.New("The build failed. See the log")
-	}
-	return err
-}
-
-// fetch brings the code into the project, and finds out how it is built.
-func (m *Manager) fetch(ctx context.Context, s steps, a app, d *Deployment, set func(func(*app, *Deployment)) error) (Kind, error) {
-	code, err := m.code(ctx, a.Project, a.Config, s.log)
-	if err != nil {
-		return "", err
-	}
-	defer code.close()
-	err = set(func(now *app, d *Deployment) {
-		d.Message = code.message(a.sources(), now.builtBefore(d.Number))
-		d.Commit, _, _ = strings.Cut(code.commits, " ")
-		d.Commits, now.Seen = code.commits, code.commits
-	})
-	if err != nil {
-		return "", err
-	}
-	answer, err := s.run(ctx, buildWithin, code.tar, "code", strconv.Itoa(d.Version), a.Folder, string(a.Kind))
-	switch kind := Kind(strings.TrimSpace(answer)); {
-	case err != nil:
-		return "", err
-	case kind == Docker || kind == Compose:
-		return kind, nil
-	}
-	return "", errors.New("The project did not say how the app is built")
-}
-
-// model asks Compose for its file with everything filled in, and makes ours of it. where is "build" or "run".
-func (s steps) model(ctx context.Context, where string, d Deployment, port int, env map[string]string, isBuild bool) (object, error) {
+// model asks Compose for its file with everything filled in, and makes ours of it, see composed. where is "build" or "run".
+func (s steps) model(ctx context.Context, where string, d Deployment, port int, env map[string]string, isBuild bool) (model object, built []string, err error) {
 	text, err := s.run(ctx, quickly, strings.NewReader(envFile(env)), "model", where, d.Folder)
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "The step ") {
-			return nil, errors.New("Compose cannot read the Compose file. See the log")
+			return nil, nil, errors.New("Compose cannot read the Compose file. See the log")
 		}
-		return nil, err
+		return nil, nil, err
 	}
 	return composed(text, d.Version, port, env, isBuild)
 }
@@ -461,7 +402,7 @@ func (s steps) startCompose(ctx context.Context, before running, d *Deployment, 
 	}
 	seconds := strconv.Itoa(int(answerWithin.Seconds()))
 	begin := time.Now()
-	model, err := s.model(ctx, "run", *d, port, env, false)
+	model, _, err := s.model(ctx, "run", *d, port, env, false)
 	changed, lost, isUp := time.Now(), "", err == nil
 	if err == nil {
 		lost, err = s.send(ctx, answerWithin+stopWithin, model, "up", strconv.Itoa(port), seconds)

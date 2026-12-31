@@ -104,7 +104,13 @@ func (m *Manager) KeepReady(ctx context.Context, log io.Writer) error {
 			if free < readyFreeGB*gib {
 				continue
 			}
-			if e := m.makeReady(ctx, image.ID, recipe, log); e != nil {
+			done, e := m.Turn(ctx, func() {}) // like a build, it needs memory
+			if e != nil {
+				return errors.Join(err, e)
+			}
+			e = m.makeReady(ctx, image.ID, recipe, log)
+			done()
+			if e != nil {
 				err = errors.Join(err, fmt.Errorf("%s: %w", image.Label, e))
 				continue // an old one is better than none
 			}

@@ -214,6 +214,7 @@ func (s *server) routes() *router {
 	private.handle("DELETE /api/projects/{project}/public/{port}", publisher, api(s.unpublishProject))
 	private.handle("GET /api/projects/{project}/stats", onProject(accounts.View), api(s.projectStats))
 	private.handle("GET /api/projects/{project}/containers", onProject(accounts.View), api(s.projectContainers))
+	private.handle("POST /api/detect", developer, api(s.detect))
 	private.handle("GET /api/projects/{project}/app", manager, api(s.app))
 	private.handle("PUT /api/projects/{project}/app", manager, api(s.saveApp))
 	private.handle("DELETE /api/projects/{project}/app", manager, api(s.disconnectApp))

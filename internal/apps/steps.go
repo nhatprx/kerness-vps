@@ -2,6 +2,7 @@ package apps
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -27,6 +28,11 @@ type Machine interface {
 //go:embed app.sh
 var script string
 
+// imageScript does the same in the machine of a build.
+//
+//go:embed image.sh
+var imageScript string
+
 const (
 	quickly       = time.Minute
 	installWithin = 15 * time.Minute
@@ -34,18 +40,21 @@ const (
 	answerWithin  = 90 * time.Second // for a new version, until its port answers
 	stopWithin    = 5 * time.Minute
 	oldStaysFor   = 10 * time.Second // for what visitors are loading from the version before
+	bringWithin   = 15 * time.Minute // for images on their way into the project
 
 	maxAnswer = 4 << 20 // of a step. A project can answer anything
 )
 
 // What the exit codes of the script mean. These texts are from here, because those of a project can be anything.
 var exits = map[int]string{
+	80:  "The build ran out of memory",
+	81:  "Railpack could not find out how to build this folder. The log says what it looked for. A Dockerfile always works",
+	88:  "The image could not be brought into the project. Perhaps its disk is full. See the log",
 	90:  fmt.Sprintf("The new version did not answer on its port within %.0f seconds", answerWithin.Seconds()),
 	91:  "The new version ended right after its start",
 	92:  "The files of this version are not in the project any more",
 	93:  "Docker could not be installed or started in the project",
 	94:  "The repository has no such folder",
-	95:  "There is no Dockerfile or compose.yaml in the folder",
 	96:  "Another program in the project uses this port already",
 	97:  "Another change of this app is still running in the project",
 	98:  "It did not start",
@@ -53,40 +62,53 @@ var exits = map[int]string{
 	137: "This took too long, or the project ran out of memory",
 }
 
-// steps runs the script in one project.
+// steps runs a script in one project, or in the machine of a build.
 type steps struct {
 	machine Machine
 	project string
 	log     io.Writer
+	script  string // "" for the one of projects
 }
 
 // run does one step, and returns what it answers.
 func (s steps) run(ctx context.Context, within time.Duration, in io.Reader, step string, args ...string) (string, error) {
+	out := &answer{}
+	ctx, out.stop = context.WithCancel(ctx)
+	defer out.stop()
+	err := s.pour(ctx, within, in, out, step, args...)
+	if out.isTooLong {
+		return "", errors.New("The project answered with too much data")
+	}
+	if err != nil {
+		return "", err
+	}
+	return out.text.String(), nil
+}
+
+// pour is run for an answer that is too large to keep.
+func (s steps) pour(ctx context.Context, within time.Duration, in io.Reader, out io.Writer, step string, args ...string) error {
 	// The limit counts inside too: a step there does not end with the program that has started it.
 	seconds := strconv.Itoa(int(within.Seconds()))
 	ctx, cancel := context.WithTimeoutCause(ctx, within+time.Minute, errors.New(exits[124]))
 	defer cancel()
-	out := &answer{stop: cancel}
-	command := append([]string{"timeout", "-k", "15", seconds, "sh", "-c", script, "app.sh", step}, args...)
+	command := append([]string{"timeout", "-k", "15", seconds, "sh", "-c", cmp.Or(s.script, script), "app.sh", step}, args...)
 	if in == nil {
 		in = strings.NewReader("")
 	}
 	err := s.machine.Run(ctx, s.project, in, out, s.log, command...)
 	var exit interface{ ExitCode() int }
 	switch {
-	case out.isTooLong:
-		return "", errors.New("The project answered with too much data")
 	case err == nil:
-		return out.text.String(), nil
+		return nil
 	case ctx.Err() != nil:
-		return "", context.Cause(ctx)
+		return context.Cause(ctx)
 	case errors.As(err, &exit):
 		if text := exits[exit.ExitCode()]; text != "" {
-			return "", errors.New(text)
+			return errors.New(text)
 		}
-		return "", fmt.Errorf("The step %q ended with exit code %d. See the log", step, exit.ExitCode())
+		return fmt.Errorf("The step %q ended with exit code %d. See the log", step, exit.ExitCode())
 	}
-	return "", err
+	return err
 }
 
 type answer struct {

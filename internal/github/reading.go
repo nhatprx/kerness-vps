@@ -155,10 +155,13 @@ type Reader struct {
 	from  *Connection
 	grant *Grant
 	name  string
+	MaxMB int // for each file that git writes, as in deploykey.Repository
 }
 
 // Reader is for a grant that Choose has given out, or nil when there is none any more.
-func (c *Connection) Reader(g *Grant, repository string) Reader { return Reader{c, g, repository} }
+func (c *Connection) Reader(g *Grant, repository string) Reader {
+	return Reader{from: c, grant: g, name: repository}
+}
 
 func (r Reader) Newest(ctx context.Context, branch string) (commit string, err error) {
 	err = r.read(ctx, func(from deploykey.Repository) error {
@@ -190,7 +193,9 @@ func (r Reader) read(ctx context.Context, work func(deploykey.Repository) error)
 		if err != nil {
 			return err
 		}
-		err = work(deploykey.Installed(r.from.client.at.Web, a.name, a.text))
+		from := deploykey.Installed(r.from.client.at.Web, a.name, a.text)
+		from.MaxMB = r.MaxMB
+		err = work(from)
 		if !errors.Is(err, deploykey.ErrRefused) {
 			return err
 		}
@@ -205,6 +210,9 @@ func (r Reader) read(ctx context.Context, work func(deploykey.Repository) error)
 
 // Repository is for reading a repository once for a person, without an app or a site.
 func (c *Connection) Repository(ctx context.Context, person, name string) (Reader, error) {
+	if c == nil {
+		return Reader{}, errNoApp
+	}
 	g, err := c.grant(ctx, person, name)
 	return c.Reader(&g, name), err
 }

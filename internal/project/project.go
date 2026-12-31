@@ -124,6 +124,8 @@ type Manager struct {
 	kernelLog func(ctx context.Context) ([]byte, error)
 	ready     sync.RWMutex // is locked while machines that projects are copied from are deleted
 
+	turn chan struct{} // see Turn
+
 	mu      sync.Mutex
 	jobs    map[string]job
 	readers map[string]reader
@@ -144,7 +146,7 @@ type sample struct {
 }
 
 func New(socket string, memoryBytes func() uint64) *Manager {
-	return &Manager{incus: newIncus(socket), program: "incus", memoryBytes: memoryBytes, webGroup: webGroup, zfs: runZFS, kernelLog: readKernelLog, jobs: map[string]job{}, readers: map[string]reader{}, samples: map[string]sample{}}
+	return &Manager{incus: newIncus(socket), program: "incus", memoryBytes: memoryBytes, webGroup: webGroup, zfs: runZFS, kernelLog: readKernelLog, turn: make(chan struct{}, 1), jobs: map[string]job{}, readers: map[string]reader{}, samples: map[string]sample{}}
 }
 
 // begin reserves a project for one action. The returned function ends it.

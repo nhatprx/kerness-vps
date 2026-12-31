@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"net/url"
@@ -112,6 +113,9 @@ func (s *server) finishGitHub(w http.ResponseWriter, r *http.Request) (any, erro
 	isApp, err := s.GitHub.Finish(r.Context(), person, currentSession(r).key, in.Address)
 	if err != nil {
 		return nil, err
+	}
+	if _, ok := s.Accounts.Find(person); !ok { // removed while GitHub answered, and nobody else would end this
+		return nil, cmp.Or(s.GitHub.Disconnect(context.WithoutCancel(r.Context()), person), error(errNotSignedIn))
 	}
 	message := "Made the GitHub App of the VPS"
 	if state := s.GitHub.State(person, false, nil); !isApp && state.Account != nil {

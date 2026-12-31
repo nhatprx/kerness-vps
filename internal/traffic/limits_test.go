@@ -384,8 +384,8 @@ func TestLongConnectionsStay(t *testing.T) {
 }
 
 func TestTooManyRequestsInASecond(t *testing.T) {
-	r := &room{limits: normalLimits()}
-	bad, good := r.share(t.TempDir(), "bad"), r.share(t.TempDir(), "good")
+	r := &Room{limits: normalLimits()}
+	bad, good := r.Share(), r.Share()
 	now := time.Now()
 	bad.counted, good.counted = now, now
 	for i := range int(r.burst) {
@@ -403,10 +403,10 @@ func TestTooManyRequestsInASecond(t *testing.T) {
 
 // Several projects that want everything leave some for the others.
 func TestSharesOfTheRoom(t *testing.T) {
-	r := &room{limits: normalLimits()}
-	var all []*share
+	r := &Room{limits: normalLimits()}
+	var all []*Share
 	for i := range 6 {
-		s := r.share(t.TempDir(), strconv.Itoa(i))
+		s := r.Share()
 		all = append(all, s)
 		if i == 5 {
 			break

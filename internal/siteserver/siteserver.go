@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -117,16 +118,23 @@ func (d deployment) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d deployment) notFound(w http.ResponseWriter, r *http.Request) {
-	page, err := d.root.ReadFile(FilesFolder + "/404.html")
+	page, err := d.root.Open(FilesFolder + "/404.html")
 	if err != nil {
 		http.Error(w, "Not found", http.StatusNotFound)
 		return
 	}
+	defer page.Close()
+	info, err := page.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.Error(w, "Not found", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	w.Header().Set("Content-Type", contentType("404.html"))
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusNotFound)
 	if r.Method != http.MethodHead {
-		_, _ = w.Write(page) // the visitor is gone if this fails
+		_, _ = io.Copy(w, page) // little by little, because it can be large. The visitor is gone if this fails
 	}
 }
 

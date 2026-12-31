@@ -19,7 +19,9 @@ RuntimeDirectoryMode=0750
 RuntimeDirectoryPreserve=yes
 Restart=always
 RestartSec=5
+# As in vps-control-traffic.service.
 MemoryMax=512M
+Environment=GOMEMLIMIT=320MiB
 # Visitors do not feel it when something else on the VPS uses up the memory.
 OOMScoreAdjust=-900
 MemorySwapMax=0

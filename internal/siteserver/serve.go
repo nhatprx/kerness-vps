@@ -2,6 +2,7 @@ package siteserver
 
 import (
 	"context"
+	"log"
 	"maps"
 	"net/http"
 	"os"
@@ -10,7 +11,10 @@ import (
 	"time"
 
 	"vps-control/internal/handover"
+	"vps-control/internal/traffic"
 )
+
+const requestsPerSecond = 2000 // to one site
 
 // Counter counts the visits to a site, see internal/traffic.
 type Counter func(name string, site http.Handler) http.Handler
@@ -18,16 +22,20 @@ type Counter func(name string, site http.Handler) http.Handler
 // Serve answers for all sites until ctx ends, and calls ready when it does so for the first time. It runs as a user of its
 // own that can read their files and nothing else, and follows the folders in public, so that nobody has to give it orders.
 func Serve(ctx context.Context, public, sockets string, count Counter, ready func()) error {
+	return serve(ctx, public, sockets, count, traffic.RoomForSites(requestsPerSecond), ready)
+}
+
+func serve(ctx context.Context, public, sockets string, count Counter, all *traffic.Room, ready func()) error {
 	open := map[string]*handover.Door{}
 	defer func() { handover.Close(slices.Collect(maps.Values(open))) }()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	for {
+	for tries := 0; ; tries++ {
 		folders, err := os.ReadDir(public)
 		if err != nil {
 			return err
 		}
-		found := map[string]bool{}
+		found, failed := map[string]bool{}, false
 		for _, f := range folders {
 			name := f.Name()
 			if !f.IsDir() || !ValidName.MatchString(name) {
@@ -36,16 +44,18 @@ func Serve(ctx context.Context, public, sockets string, count Counter, ready fun
 			found[name] = true
 			s := open[name]
 			if s == nil {
-				site := Handler(filepath.Join(public, name))
+				var visits func(http.Handler) http.Handler
 				if count != nil {
-					site = count(name, site)
+					visits = func(site http.Handler) http.Handler { return count(name, site) }
 				}
-				s = handover.New(filepath.Join(sockets, name+".sock"), &http.Server{Handler: site, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute})
+				s = all.Share().Door(filepath.Join(sockets, name+".sock"), visits, Handler(filepath.Join(public, name)))
+				open[name] = s
 			}
+			// One that fails must not take the others with it.
 			if err := s.Keep(); err != nil {
-				return err
+				failed = true
+				log.Printf("%s: %v", name, err)
 			}
-			open[name] = s
 		}
 		for name, s := range open {
 			if !found[name] {
@@ -53,7 +63,8 @@ func Serve(ctx context.Context, public, sockets string, count Counter, ready fun
 				delete(open, name)
 			}
 		}
-		if ready != nil {
+		// The one from before ends then, so it waits for one that fails, but not for ever.
+		if ready != nil && (!failed || tries >= 10) {
 			ready()
 			ready = nil
 		}

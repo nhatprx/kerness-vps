@@ -258,6 +258,7 @@ Static websites from GitHub: *Sites*, *Add site*. The VPS looks at the repositor
 - Everybody can read variables that begin with `VITE_`, because they end up in the website.
 - [Developers](#people) can have sites of their own. Only the owner can open a preview or add other domain names. Everybody with *Manage* can change a site, deploy it and read its logs. Only the person whose site it is, or the owner of the VPS, can delete it.
 - One build runs at a time on the whole VPS, also of apps. When several sites wait, the next one is that of the person whose last build is longest ago.
+- One site can serve 500 connections at the same time. With more, or with more than 2000 requests in a second, its visitors get the answer 503. Downloads that have begun go on, and so do other sites.
 - Limits: Node.js 24, 15 minutes per build, 500 MB and 20,000 files per site, no submodules, no Git LFS.
 
 ## Storage

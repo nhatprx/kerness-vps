@@ -1,8 +1,9 @@
-// Package apps runs what is in a repository at GitHub inside a project: each push is built there, with a Dockerfile or
-// with Compose, and visitors get it as soon as it answers.
+// Package apps runs what is in a repository at GitHub inside a project: each push is built, with Compose, a Dockerfile or
+// Railpack, and visitors get it as soon as it answers.
 //
 // The repository is not to be trusted, and neither is the project. On the VPS itself only git reads the repository, and
-// the code of several ones is put together there. All the rest happens in the project, with its limits and its network.
+// the code of several ones is put together there. It is built in a machine that is thrown away, and runs in the project,
+// with its limits and its network.
 package apps
 
 import (
@@ -14,11 +15,13 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"vps-control/internal/buildlog"
 	"vps-control/internal/deploykey"
@@ -43,6 +46,7 @@ type Kind string
 
 const (
 	Automatic Kind = "auto"
+	Railpack  Kind = "railpack" // finds out by itself how the code is built
 	Docker    Kind = "docker"
 	Compose   Kind = "compose"
 )
@@ -58,6 +62,10 @@ type Config struct {
 	Follow     bool   `json:"follow"` // whether each push is deployed
 	// Extra are other repositories, whose code goes into folders of the first one.
 	Extra []Source `json:"extra"`
+	// These are for Railpack, which finds out what is "".
+	BuildCommand string `json:"buildCommand"`
+	StartCommand string `json:"startCommand"`
+	Version      string `json:"version"` // of the language, such as 22 for Node.js
 }
 
 type State string
@@ -163,6 +171,8 @@ const (
 	errBadPort     = project.InputError("A port is a number from 1 to 65535")
 	errBadFolder   = project.InputError(`The folder must be one inside the repository, such as api. Use "." for the whole repository`)
 	errManyExtra   = project.InputError("At most 5 more repositories are possible")
+	errBadCommand  = project.InputError("A command must be one line with at most 1000 characters")
+	errBadVersion  = project.InputError("A version looks like 22 or 3.12")
 	errBadKind     = project.InputError("Choose how the app is built")
 	errRestarted   = "The VPS or its dashboard restarted during this deployment. Deploy again"
 	errTooLarge    = project.InputError("The repositories are too large. Together at most 1 GB is possible")
@@ -172,6 +182,7 @@ const (
 type Manager struct {
 	store   Store
 	machine Machine
+	builder Builder
 	dir     string // private: keys and logs
 	notice  func(message string, ok bool)
 	// repository is where git finds a source. Tests replace it.
@@ -185,6 +196,7 @@ type Manager struct {
 	checks  map[string]check
 	working map[string]working
 	outputs map[string]int
+	looks   looks
 }
 
 // check is how looking for new commits goes.
@@ -200,8 +212,8 @@ type working struct {
 	done chan struct{}
 }
 
-func New(store Store, machine Machine, dir string, notice func(message string, ok bool)) (*Manager, error) {
-	m := &Manager{store: store, machine: machine, dir: dir, notice: notice, wake: make(chan struct{}, 1), checks: map[string]check{}, working: map[string]working{}, outputs: map[string]int{}}
+func New(store Store, machine Machine, builder Builder, dir string, notice func(message string, ok bool)) (*Manager, error) {
+	m := &Manager{store: store, machine: machine, builder: builder, dir: dir, notice: notice, wake: make(chan struct{}, 1), checks: map[string]check{}, working: map[string]working{}, outputs: map[string]int{}}
 	m.repository = func(s Source, keyFile string) repository {
 		if s.Private {
 			return deploykey.Private(s.Repository, keyFile)
@@ -337,14 +349,24 @@ func (c Config) check() error {
 		return project.InputError(deploykey.ErrBadBranch.Error())
 	case !isFolder(c.Folder):
 		return errBadFolder
-	case c.Kind != Automatic && c.Kind != Docker && c.Kind != Compose:
+	case !slices.Contains([]Kind{Automatic, Railpack, Docker, Compose}, c.Kind):
 		return errBadKind
 	case c.Port < 1 || c.Port > 65535:
 		return errBadPort
 	case slices.Contains([]int{3466, 3900, 61001, 61002}, c.Port): // Agent Pool, Storage, and the two places of a container
 		return errPortInUse
+	case !isCommand(c.BuildCommand) || !isCommand(c.StartCommand):
+		return errBadCommand
+	case c.Version != "" && !validVersion.MatchString(c.Version):
+		return errBadVersion
 	}
 	return c.checkExtra()
+}
+
+var validVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_-]{0,39}$`)
+
+func isCommand(text string) bool {
+	return len(text) <= 1000 && !strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsPrint(r) })
 }
 
 func (m *Manager) mustRun(ctx context.Context, name string) error {
@@ -488,9 +510,12 @@ func (m *Manager) Disconnect(ctx context.Context, name string) error {
 		return err
 	}
 	if a.Last > 0 {
-		if _, err := (steps{m.machine, name, nil}).run(ctx, stopWithin, nil, "remove"); err != nil {
+		if _, err := (steps{m.machine, name, nil, ""}).run(ctx, stopWithin, nil, "remove"); err != nil {
 			return err
 		}
+	}
+	if err := m.builder.ForgetCache(ctx, name); err != nil {
+		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -529,15 +554,16 @@ func (m *Manager) Forget(name string) error {
 	defer m.busy.Unlock()
 	m.mu.Lock()
 	i := m.index(name)
-	if i < 0 {
-		m.mu.Unlock()
-		return nil
+	var err error
+	if i >= 0 {
+		err = m.forget(i)
 	}
-	err := m.forget(i)
 	m.mu.Unlock()
 	m.interrupt(name)
-	// Once more: what was going on may have written a log meanwhile.
-	return errors.Join(err, os.RemoveAll(m.private(name)))
+	ctx, cancel := context.WithTimeout(context.Background(), stopWithin)
+	defer cancel()
+	// The files once more: what was going on may have written a log meanwhile.
+	return errors.Join(err, os.RemoveAll(m.private(name)), m.builder.ForgetCache(ctx, name))
 }
 
 // forget needs the lock.
@@ -586,7 +612,7 @@ func (m *Manager) Output(ctx context.Context, name string) (string, error) {
 			delete(m.outputs, name)
 		}
 	}()
-	text, err := steps{m.machine, name, nil}.run(ctx, quickly, nil, "output", strconv.Itoa(outputLines))
+	text, err := steps{m.machine, name, nil, ""}.run(ctx, quickly, nil, "output", strconv.Itoa(outputLines))
 	var clean bytes.Buffer
 	log := buildlog.New(&clean, a.secrets())
 	_, _ = log.Write([]byte(text))

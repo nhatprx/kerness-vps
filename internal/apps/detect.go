@@ -1,0 +1,134 @@
+package apps
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"vps-control/internal/deploykey"
+	"vps-control/internal/detect"
+	"vps-control/internal/project"
+)
+
+const (
+	// looksFolder is next to the folders of the projects, none of which can have this name.
+	looksFolder   = ".looks"
+	lookWithin    = time.Minute
+	maxLookMB     = 200 // for each file that git writes
+	looksAtOnce   = 2
+	looksInAWhile = 30 // of one person
+	aWhile        = 10 * time.Minute
+
+	errNoKey      = project.InputError("The VPS can only look into a private repository after its deploy key is at GitHub. Leave the choice to the VPS, or make it yourself")
+	errManyLooks  = project.InputError("You have looked into many repositories. Try again in a few minutes")
+	errBusyLooks  = project.InputError("The VPS is looking into other repositories. Try again in a moment")
+	errLargeLook  = project.InputError("The repository is too large to look into. Choose yourself how it is built")
+	errSlowLook   = project.InputError("It took too long to read the repository. Choose yourself how it is built")
+	errLookFolder = project.InputError("The repository has no such folder")
+)
+
+// looks keeps people from filling the disk and the line of the VPS by looking into repositories.
+type looks struct {
+	mu   sync.Mutex
+	now  int
+	last map[string][]time.Time // by person
+}
+
+func (l *looks) begin(person string) (end func(), err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for one, times := range l.last {
+		times = slices.DeleteFunc(times, func(t time.Time) bool { return time.Since(t) > aWhile })
+		if l.last[one] = times; len(times) == 0 {
+			delete(l.last, one)
+		}
+	}
+	switch {
+	case len(l.last[person]) >= looksInAWhile:
+		return nil, errManyLooks
+	case l.now >= looksAtOnce:
+		return nil, errBusyLooks
+	case l.last == nil:
+		l.last = map[string][]time.Time{}
+	}
+	l.now++
+	l.last[person] = append(l.last[person], time.Now())
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.now--
+	}, nil
+}
+
+// Detect says how the newest code of a repository can be built. It only reads the code. person is who asks. A private
+// repository needs a key, so it has to be one of the app of the project name, on which the person has all rights.
+func (m *Manager) Detect(ctx context.Context, person, name string, s Source) (detect.Answer, error) {
+	c := Config{Repository: s.Repository, Branch: s.Branch, Private: s.Private, Folder: s.Folder, Kind: Automatic, Port: 1}
+	if err := c.check(); err != nil {
+		return detect.Answer{}, err
+	}
+	key := ""
+	if s.Private {
+		if key = m.keyFor(name, s); key == "" {
+			return detect.Answer{}, errNoKey
+		}
+	}
+	end, err := m.looks.begin(person)
+	if err != nil {
+		return detect.Answer{}, err
+	}
+	defer end()
+	ctx, cancel := context.WithTimeoutCause(ctx, lookWithin, errSlowLook)
+	defer cancel()
+	answer, err := m.lookInto(ctx, s, key)
+	switch {
+	case err != nil && errors.Is(context.Cause(ctx), errSlowLook):
+		return answer, errSlowLook
+	case errors.Is(err, deploykey.ErrTooLarge):
+		return answer, errLargeLook
+	case errors.Is(err, detect.ErrNoFolder):
+		return answer, errLookFolder
+	}
+	return answer, err
+}
+
+func (m *Manager) lookInto(ctx context.Context, s Source, key string) (detect.Answer, error) {
+	if _, err := m.head(ctx, s, key); err != nil {
+		return detect.Answer{}, err
+	}
+	dir := filepath.Join(m.dir, looksFolder)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return detect.Answer{}, err
+	}
+	from := m.repository(s, key)
+	if git, ok := from.(deploykey.Repository); ok {
+		git.MaxMB = maxLookMB
+		from = git
+	}
+	code, err := from.Code(ctx, dir, s.Branch, ".")
+	if err != nil {
+		return detect.Answer{}, err
+	}
+	defer code.Tar.Close()
+	files, err := detect.Read(code.Tar, s.Folder)
+	if err != nil {
+		return detect.Answer{}, err
+	}
+	return files.Look().BuildIn(s.Folder), nil
+}
+
+// keyFor is the key that a project has for a repository, or "".
+func (m *Manager) keyFor(name string, s Source) string {
+	a, _ := m.get(name)
+	files := m.keyFiles(name, a.Config)
+	i := slices.IndexFunc(a.sources(), func(one Source) bool { return one.Private && strings.EqualFold(one.Repository, s.Repository) })
+	if i < 0 {
+		return ""
+	}
+	return files[i]
+}

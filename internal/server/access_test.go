@@ -202,11 +202,11 @@ func TestEveryRouteRefusesMembersByDefault(t *testing.T) {
 		}
 		lan.expect(403, r.method, r.path, "{}")
 	}
-	// Limits open one route more, and nothing about the projects of others.
+	// Limits open two routes more, and nothing about the projects of others.
 	minh, _ := f.newDeveloper("minh", 2)
 	f.machine.actions = nil
 	for _, r := range routes {
-		if !slices.Contains(openToMembers, r.pattern) && r.pattern != "POST /api/projects" {
+		if !slices.Contains(openToMembers, r.pattern) && !slices.Contains([]string{"POST /api/projects", "POST /api/detect"}, r.pattern) {
 			minh.expect(403, r.method, r.path, "{}")
 		}
 	}

@@ -243,7 +243,7 @@ func serve(ctx context.Context, dir string) error {
 		return err
 	}
 	// Those who may push to a project write no alerts: these are for the owner, and reach a phone.
-	running, err := apps.New(st, projects, filepath.Join(dir, "apps"), func(message string, ok bool) { mon.Event(store.Action, message, ok) })
+	running, err := apps.New(st, projects, projects, filepath.Join(dir, "apps"), func(message string, ok bool) { mon.Event(store.Action, message, ok) })
 	if err != nil {
 		return err
 	}

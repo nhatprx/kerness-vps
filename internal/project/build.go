@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,20 +55,49 @@ elif [ -n "$(hostname -I | xargs)" ]; then echo "The internet does not answer. T
 else echo "This container got no network address. The build goes on without internet."; fi
 eval "$script"`
 
+// begin is the first part of what makes a machine for builds.
+//
+//go:embed machine.sh
+var begin string
+
 // prepareBuilds makes the machine that every build starts from.
 //
 //go:embed build.sh
 var prepareBuilds string
 
+// purpose is a kind of build with a machine of its own.
+type purpose struct {
+	prefix, template string // of the names of its containers
+	recipe           string
+	processes        string // the most at a time, also threads
+}
+
+var (
+	websites  = purpose{buildPrefix, templatePrefix, begin + prepareBuilds, "2048"}
+	appBuilds = purpose{appBuildPrefix, appTemplatePrefix, begin + prepareAppBuilds, "4096"}
+)
+
+// isBuild says whether an instance is one of those that nobody sees.
+func isBuild(name string) bool {
+	return slices.ContainsFunc([]string{buildPrefix, templatePrefix, appBuildPrefix, appTemplatePrefix}, func(prefix string) bool {
+		return strings.HasPrefix(name, prefix)
+	})
+}
+
 // Build runs b with the network rules of a project. The code sees neither the VPS nor any project.
 func (m *Manager) Build(ctx context.Context, b Build) error {
-	template, err := m.buildTemplate(ctx, b.Log)
+	done, err := m.Turn(ctx, func() { fmt.Fprintln(b.Log, "Another build is running on the VPS. This one waits for its turn") })
+	if err != nil {
+		return err
+	}
+	defer done()
+	template, err := m.buildTemplate(ctx, websites, b.Log)
 	if err != nil {
 		return fmt.Errorf("Could not prepare the machine for builds: %w", err)
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, buildWithin, fmt.Errorf("The build took longer than %.0f minutes", buildWithin.Minutes()))
 	defer cancel()
-	return m.throwaway(ctx, object{"type": "copy", "source": template, "instance_only": true}, func(name string) error {
+	return m.throwaway(ctx, websites, object{"type": "copy", "source": template, "instance_only": true}, nil, func(name string) error {
 		if err := m.exec(ctx, name, builder, b.Source, b.Log, "tar", "-x", "-f", "-", "-C", "/build/code"); err != nil {
 			return fmt.Errorf("Could not copy the code into the build: %w", err)
 		}
@@ -84,7 +114,7 @@ func (m *Manager) Build(ctx context.Context, b Build) error {
 	})
 }
 
-// CleanBuilds deletes what builds left behind when the VPS stopped in the middle. No build may be running.
+// CleanBuilds deletes what builds of websites left behind when the VPS stopped in the middle. None may be running.
 func (m *Manager) CleanBuilds(ctx context.Context) error {
 	return m.discard(ctx, func(name string) bool { return strings.HasPrefix(name, buildPrefix) })
 }
@@ -105,9 +135,9 @@ func (m *Manager) discard(ctx context.Context, isOld func(name string) bool) err
 
 // buildTemplate returns the name of the machine that builds are copied from. It is made again when its recipe
 // changes, and once a month for the security updates.
-func (m *Manager) buildTemplate(ctx context.Context, log io.Writer) (string, error) {
-	recipe := sha256.Sum256([]byte(buildImage + prepareBuilds + time.Now().UTC().Format("2006-01")))
-	template := templatePrefix + hex.EncodeToString(recipe[:6])
+func (m *Manager) buildTemplate(ctx context.Context, of purpose, log io.Writer) (string, error) {
+	recipe := sha256.Sum256([]byte(buildImage + of.recipe + time.Now().UTC().Format("2006-01")))
+	template := of.template + hex.EncodeToString(recipe[:6])
 	err := m.incus.call(ctx, http.MethodGet, instancePath(template), nil, nil)
 	if err == nil || !isStatus(err, http.StatusNotFound) {
 		return template, err
@@ -126,8 +156,8 @@ func (m *Manager) buildTemplate(ctx context.Context, log io.Writer) (string, err
 	} else if err != nil {
 		return "", err
 	}
-	err = m.throwaway(ctx, object{"type": "image", "protocol": "simplestreams", "server": imageServer, "alias": buildImage}, func(name string) error {
-		if err := m.exec(ctx, name, root, strings.NewReader(prepareBuilds), log, "sh", "-s"); err != nil {
+	err = m.throwaway(ctx, of, object{"type": "image", "protocol": "simplestreams", "server": imageServer, "alias": buildImage}, nil, func(name string) error {
+		if err := m.exec(ctx, name, root, strings.NewReader(of.recipe), log, "sh", "-s"); err != nil {
 			return m.whyNoNetwork(ctx, name, log, err)
 		}
 		if err := m.shutDown(ctx, name); err != nil {
@@ -139,7 +169,7 @@ func (m *Manager) buildTemplate(ctx context.Context, log io.Writer) (string, err
 	if err != nil {
 		return "", err
 	}
-	return template, m.discard(ctx, func(name string) bool { return strings.HasPrefix(name, templatePrefix) && name != template })
+	return template, m.discard(ctx, func(name string) bool { return strings.HasPrefix(name, of.template) && name != template })
 }
 
 // whyNoNetwork says more about a container that build.sh found without internet.
@@ -174,11 +204,11 @@ func readKernelLog(ctx context.Context) ([]byte, error) {
 	return exec.CommandContext(ctx, "journalctl", "-q", "-o", "cat", fmt.Sprintf("--since=-%dmin", int(prepareWithin.Minutes())), "_TRANSPORT=kernel", "+", "_TRANSPORT=audit").Output()
 }
 
-// throwaway starts a container, and deletes it after its use.
-func (m *Manager) throwaway(ctx context.Context, source object, use func(name string) error) (err error) {
+// throwaway starts a container, and deletes it after its use. cache is a disk that it gets on top of its own, or nil.
+func (m *Manager) throwaway(ctx context.Context, of purpose, source object, cache map[string]string, use func(name string) error) (err error) {
 	suffix := make([]byte, 4)
 	rand.Read(suffix)
-	name := buildPrefix + hex.EncodeToString(suffix)
+	name := of.prefix + hex.EncodeToString(suffix)
 	defer func() {
 		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanWithin)
 		defer cancel()
@@ -190,17 +220,20 @@ func (m *Manager) throwaway(ctx context.Context, source object, use func(name st
 	limits := Limits{CPU: max(1, runtime.NumCPU()/2), MemoryGB: min(4, max(1, int(m.memoryBytes()/gib/2))), DiskGB: buildDiskGB}
 	config := limits.config()
 	config["limits.cpu.priority"] = "1" // projects go first
-	config["limits.processes"] = "2048"
+	config["limits.processes"] = of.processes
 	// As a project has it. Without it, AppArmor keeps the systemd of Debian 13 from starting the network on newer kernels.
 	config["security.nesting"] = "true"
 	config["security.idmap.isolated"] = "true"
 	config[guestAPIKey] = "false"
+	devices := object{
+		"root": limits.root(),
+		"eth0": map[string]string{"type": "nic", "name": "eth0", "network": bridge(buildNetwork)},
+	}
+	if cache != nil {
+		devices["cache"] = cache
+	}
 	err = m.incus.call(ctx, http.MethodPost, "/1.0/instances", object{
-		"name": name, "type": "container", "profiles": []string{}, "config": config, "source": source,
-		"devices": object{
-			"root": limits.root(),
-			"eth0": map[string]string{"type": "nic", "name": "eth0", "network": bridge(buildNetwork)},
-		},
+		"name": name, "type": "container", "profiles": []string{}, "config": config, "source": source, "devices": devices,
 	}, nil)
 	if err != nil {
 		return err

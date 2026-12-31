@@ -85,7 +85,8 @@ func newWhole(t *testing.T) (*Manager, *wholeIncus) {
 		templatePrefix + "abc": made(templatePrefix+"abc", "Stopped", map[string]string{}), "his": made("his", "Running", map[string]string{}),
 	}, others: map[string]any{
 		"/1.0/networks/" + bridge("shop"): network(bridge("shop"), acl), "/1.0/networks/incusbr0": network("incusbr0", ""), "/1.0/networks/vc-his": network("vc-his", ""),
-		"/1.0/network-acls/" + acl: map[string]any{}, "/1.0/storage-pools/" + pool: map[string]any{"used_by": []string{"/1.0/instances/shop", "/1.0/instances/blog/snapshots/a", "/1.0/images/123"}},
+		"/1.0/network-acls/" + acl: map[string]any{}, "/1.0/storage-pools/" + pool: map[string]any{"used_by": []string{"/1.0/instances/shop", "/1.0/instances/blog/snapshots/a", "/1.0/images/123", volumePath("shop")}},
+		volumePath("shop"): map[string]any{},
 	}}
 	srv := &http.Server{Handler: fake}
 	go srv.Serve(listener)
@@ -96,7 +97,7 @@ func newWhole(t *testing.T) (*Manager, *wholeIncus) {
 func TestStopAndStartAll(t *testing.T) {
 	m, fake := newWhole(t)
 	w, err := m.Look(t.Context())
-	if err != nil || !slices.Equal(w.Projects, []string{"blog", "half", "shop"}) || !slices.Equal(w.Running, []string{"shop"}) || !slices.Equal(w.Foreign, []string{"his"}) || len(w.PoolUsers) > 0 || len(w.Networks) != 1 {
+	if err != nil || !slices.Equal(w.Projects, []string{"blog", "half", "shop"}) || !slices.Equal(w.Running, []string{"shop"}) || !slices.Equal(w.Foreign, []string{"his"}) || !slices.Equal(w.Caches, []string{"shop"}) || len(w.PoolUsers) > 0 || len(w.Networks) != 1 {
 		t.Fatalf("%+v, %v", w, err)
 	}
 	for range 2 { // the second time there is nothing to do
@@ -131,6 +132,9 @@ func TestRemoveAllLeavesOthersAlone(t *testing.T) {
 		}
 		if _, hasPool := fake.others["/1.0/storage-pools/"+pool]; hasPool != isUsed || fake.others["/1.0/networks/incusbr0"] == nil || fake.others["/1.0/networks/vc-his"] == nil {
 			t.Errorf("used by him %v: %v", isUsed, fake.others)
+		}
+		if fake.others[volumePath("shop")] != nil && !isUsed {
+			t.Error("the cache of builds stays")
 		}
 		if w, err := m.Look(t.Context()); err != nil || !w.IsEmpty() && !isUsed || isUsed && !slices.Contains(w.PoolUsers, "instances/his") {
 			t.Errorf("%+v, %v", w, err)

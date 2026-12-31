@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,6 +26,21 @@ func (r commands) Run(ctx context.Context, _ string, in io.Reader, out, log io.W
 	cmd := exec.CommandContext(ctx, all[0], all[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = in, out, log, 5*time.Second
 	return cmd.Run()
+}
+
+// builder builds in the same computer that is thrown away. The real one needs Incus.
+type builder struct{ commands }
+
+func (builder) Turn(context.Context, func()) (func(), error)                    { return func() {}, nil }
+func (builder) ForgetCache(context.Context, string) error                       { return nil }
+func (builder) CleanAppBuilds(context.Context, func(project string) bool) error { return nil }
+func (b builder) BuildApp(ctx context.Context, _ string, log io.Writer, use func(project.Runner) error) error {
+	if err := b.Run(ctx, "", nil, log, log, "rm", "-rf", "/build"); err != nil {
+		return err
+	}
+	return use(func(ctx context.Context, in io.Reader, out, log io.Writer, command ...string) error {
+		return b.Run(ctx, "", in, out, log, command...)
+	})
 }
 
 type realMachine struct{ Machine }
@@ -131,9 +147,11 @@ func TestReal(t *testing.T) {
 		t.Skip("needs APPS_PROJECT and Incus, or APPS_MACHINE, a computer that is thrown away")
 	}
 	f := setup(t)
-	f.open(f.dir)
-	f.machine = nil
-	f.Manager.machine = r.Machine
+	f.Manager.machine, f.Manager.builder = r.Machine, builder{commands(words)}
+	if real, ok := r.Machine.(*project.Manager); ok {
+		f.Manager.builder = real
+	}
+	f.machine, f.builds = nil, nil
 	shows := func(want string) {
 		t.Helper()
 		if got := r.sh(t, "curl -s -m 5 http://127.0.0.1:3000/ || true"); got != want {
@@ -269,4 +287,118 @@ func TestReal(t *testing.T) {
 	}
 	f.must(f.Disconnect(t.Context(), "shop"))
 	shows("")
+}
+
+// samples are small apps of the kinds that have to work without a Dockerfile, with what they show at "/".
+var samples = []struct {
+	name, technology, shows string
+	files                   map[string]string
+}{
+	{"node", "Express 5", "node shop.example", map[string]string{
+		"package.json": `{"scripts":{"start":"node index.js"},"dependencies":{"express":"^5.1.0"}}`,
+		"index.js":     `require("express")().get("/", (_, res) => res.send("node " + process.env.NEXT_PUBLIC_SITE)).listen(process.env.PORT)`,
+	}},
+	{"react", "React with Vite", "/assets/index-", map[string]string{
+		"package.json":   `{"scripts":{"build":"vite build"},"dependencies":{"react":"^19.0.0","react-dom":"^19.0.0"},"devDependencies":{"vite":"^7.0.0"}}`,
+		"index.html":     `<div id="root"></div><script type="module" src="/main.js"></script>`,
+		"main.js":        `import { createRoot } from "react-dom/client"; createRoot(document.getElementById("root")).render("react " + import.meta.env.VITE_SITE)`,
+		"vite.config.js": "export default {}",
+	}},
+	{"next", "Next.js 15", "next shop.example", map[string]string{
+		"package.json":  `{"scripts":{"build":"next build","start":"next start"},"dependencies":{"next":"^15.5.0","react":"^19.0.0","react-dom":"^19.0.0"}}`,
+		"app/layout.js": "export default function Layout({ children }) { return <html><body>{children}</body></html> }",
+		"app/page.js":   "export default function Page() { return <p>{`next ${process.env.NEXT_PUBLIC_SITE}`}</p> }",
+	}},
+	{"python", "FastAPI", "python", map[string]string{
+		"requirements.txt": "fastapi\nuvicorn\n",
+		"main.py":          "from fastapi import FastAPI\napp = FastAPI()\n@app.get(\"/\")\ndef root():\n    return \"python\"\n",
+	}},
+	{"php", "PHP", "php 8", map[string]string{"index.php": `<?php echo "php ", PHP_VERSION;`}},
+	{"java", "Spring Boot", "java", map[string]string{
+		"pom.xml": `<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
+<parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId><version>3.5.0</version></parent>
+<groupId>demo</groupId><artifactId>demo</artifactId><version>1</version><properties><java.version>21</java.version></properties>
+<dependencies><dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency></dependencies>
+<build><plugins><plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build></project>`,
+		"src/main/java/demo/App.java": `package demo;
+import org.springframework.boot.*; import org.springframework.boot.autoconfigure.*; import org.springframework.web.bind.annotation.*;
+@SpringBootApplication @RestController public class App {
+  @GetMapping("/") String root() { return "java"; }
+  public static void main(String[] args) { SpringApplication.run(App.class, args); }
+}`,
+	}},
+	{"dotnet", ".NET 8", "dotnet", map[string]string{
+		"shop.csproj": `<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`,
+		"Program.cs":  `var app = Microsoft.AspNetCore.Builder.WebApplication.Create(args); app.MapGet("/", () => "dotnet"); app.Run();`,
+	}},
+}
+
+// TestRealRailpack builds the samples that APPS_RAILPACK names, one after the other in the same app.
+func TestRealRailpack(t *testing.T) {
+	wanted, image := strings.Fields(os.Getenv("APPS_RAILPACK")), os.Getenv("APPS_PROJECT")
+	if len(wanted) == 0 || image == "" {
+		t.Skip("needs APPS_RAILPACK, APPS_PROJECT and Incus, on a computer that is thrown away")
+	}
+	projects := realProject(t, image)
+	r := realMachine{projects}
+	f := setup(t)
+	f.Manager.machine, f.Manager.builder, f.machine, f.builds = projects, projects, nil, nil
+	t.Cleanup(func() {
+		if err := projects.CleanAppBuilds(context.WithoutCancel(t.Context()), func(string) bool { return false }); err != nil {
+			t.Error(err)
+		}
+	})
+	site, hidden := "shop.example", "a-secret-that-nobody-sees"
+	f.must(f.Save(t.Context(), "shop", shop, map[string]*string{"NEXT_PUBLIC_SITE": &site, "VITE_SITE": &site, "API_KEY": &hidden}))
+	version := 0
+	for _, one := range samples {
+		if !slices.Contains(wanted, one.name) {
+			continue
+		}
+		f.git("rm", "-r", "-q", "--ignore-unmatch", ".")
+		f.push(one.files)
+		// What everybody on the VPS can read, during the whole build.
+		watching, stop := context.WithCancel(t.Context())
+		seen := make(chan bool)
+		go func() {
+			found := false
+			for watching.Err() == nil {
+				out, _ := exec.Command("ps", "axww", "-o", "args").Output()
+				found = found || strings.Contains(string(out), hidden)
+				time.Sleep(100 * time.Millisecond)
+			}
+			seen <- found
+		}()
+		version++
+		begin := time.Now()
+		f.step()
+		stop()
+		if <-seen {
+			t.Errorf("%s: a variable was in the list of processes", one.name)
+		}
+		d := f.last(Ready, version, version)
+		log, _ := f.Log("shop", version)
+		if d.Kind != Railpack || !strings.Contains(log, "Found "+one.technology) || strings.Contains(log, hidden) {
+			t.Errorf("%s: %+v\n%s", one.name, d, log)
+		}
+		page := r.sh(t, "curl -s -m 5 http://127.0.0.1:3000/")
+		if !strings.Contains(page, one.shows) {
+			t.Errorf("%s shows %q", one.name, page)
+		}
+		if one.name == "react" {
+			if script := r.sh(t, "curl -s http://127.0.0.1:3000$(curl -s http://127.0.0.1:3000/ | grep -o '/assets/[^\"]*js')"); !strings.Contains(script, site) {
+				t.Error("the build of Vite did not get its variable")
+			}
+		}
+		t.Logf("%s is live after %.0f s", one.name, time.Since(begin).Seconds())
+	}
+	// Once more: from the cache, and visitors notice nothing.
+	f.push(nil)
+	stop, begin := r.visit(t), time.Now()
+	f.step()
+	f.last(Ready, version+1, version+1)
+	if seen := stop(); seen.failed > 0 {
+		t.Errorf("visitors got no answer: %v", seen)
+	}
+	t.Logf("the same once more is live after %.0f s", time.Since(begin).Seconds())
 }

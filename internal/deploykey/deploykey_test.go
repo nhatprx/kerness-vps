@@ -90,7 +90,7 @@ func TestRefusalsOfARealServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	address, host := server(t)
-	r := Repository{"ssh://git@" + address + "/a/b.git", key.File}
+	r := Repository{Address: "ssh://git@" + address + "/a/b.git", KeyFile: key.File}
 	real := hostKeys
 	t.Cleanup(func() { hostKeys = real })
 	if _, err := r.Refs(t.Context(), "*"); err != ErrNotGitHub {

@@ -95,10 +95,11 @@ func create(file string) ([]byte, error) {
 type Repository struct {
 	Address string // git may use no other protocol than the one of this address
 	KeyFile string // "" for a public one
+	MaxMB   int    // for each file that git writes, 0 for the usual limit
 }
 
 func Private(name, keyFile string) Repository {
-	return Repository{"ssh://git@github.com/" + name + ".git", keyFile}
+	return Repository{Address: "ssh://git@github.com/" + name + ".git", KeyFile: keyFile}
 }
 
 func Public(name string) Repository {
@@ -152,9 +153,13 @@ func (r Repository) Git(ctx context.Context, args ...string) (string, error) {
 			" -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="+quote(`"`+hosts+`"`)+
 			" -o IdentitiesOnly=yes -o IdentityAgent=none -i "+quote(r.KeyFile))
 	}
+	most := maxFile
+	if r.MaxMB > 0 {
+		most = min(most, r.MaxMB<<20/512)
+	}
 	var stdout, stderr bytes.Buffer
 	// The first part is as in system.Ordinary: a large repository must end before the dashboard when there is no memory left.
-	cmd := exec.CommandContext(ctx, "sh", append([]string{"-c", fmt.Sprintf(`{ echo 0 >/proc/self/oom_score_adj; } 2>/dev/null; ulimit -f %d && exec git "$@"`, maxFile), "git",
+	cmd := exec.CommandContext(ctx, "sh", append([]string{"-c", fmt.Sprintf(`{ echo 0 >/proc/self/oom_score_adj; } 2>/dev/null; ulimit -f %d && exec git "$@"`, most), "git",
 		"-c", "core.hooksPath=/dev/null", "-c", "core.bigFileThreshold=16m", "-c", "fetch.fsckObjects=true", "-c", "gc.auto=0",
 		"-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"}, args...)...)
 	cmd.Env, cmd.Stdout, cmd.Stderr = env, &stdout, &stderr

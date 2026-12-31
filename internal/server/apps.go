@@ -10,6 +10,7 @@ import (
 	"vps-control/internal/accounts"
 	"vps-control/internal/apps"
 	"vps-control/internal/deploykey"
+	"vps-control/internal/detect"
 	"vps-control/internal/project"
 )
 
@@ -22,6 +23,7 @@ type Apps interface {
 	GoTo(ctx context.Context, project string, version int) error
 	Disconnect(ctx context.Context, project string) error
 	Forget(project string) error
+	Detect(ctx context.Context, person, project string, s apps.Source) (detect.Answer, error)
 	Log(project string, deployment int) (string, error)
 	Output(ctx context.Context, project string) (string, error)
 	AddDatabase(ctx context.Context, project, kind string) error

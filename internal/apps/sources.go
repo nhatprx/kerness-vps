@@ -312,7 +312,7 @@ type merged struct {
 }
 
 func newMerged(to io.Writer, extra []Source) *merged {
-	return &merged{tar.NewWriter(&limited{to, maxCode}), extra, map[string]bool{}}
+	return &merged{tar.NewWriter(&limited{to, maxCode, errTooLarge}), extra, map[string]bool{}}
 }
 
 // add puts the files of one repository into its folder. It returns how many are left out, because the folder of another
@@ -386,15 +386,16 @@ func (m *merged) add(from io.Reader, s Source) (left int, err error) {
 	}
 }
 
-// limited keeps the code of an app from filling the disk.
+// limited keeps the code of an app, or what came of it, from filling a disk.
 type limited struct {
 	to   io.Writer
 	left int64
+	over error // what it says then
 }
 
 func (l *limited) Write(p []byte) (int, error) {
 	if l.left -= int64(len(p)); l.left < 0 {
-		return 0, errTooLarge
+		return 0, l.over
 	}
 	return l.to.Write(p)
 }

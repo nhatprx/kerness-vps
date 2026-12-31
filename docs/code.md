@@ -31,6 +31,7 @@ A PC with Ubuntu can also be both: `vps-setup` then runs `deploy/install.sh` on 
 | `internal/tunnel` | WireGuard and the list of devices |
 | `internal/project` | Projects and snapshots, through the API of Incus |
 | `internal/cloudflare` | The connection to the Cloudflare account. `cloudflaretest` in it is a small Cloudflare for tests |
+| `internal/github` | The GitHub App of the VPS, the accounts that people connect with it, and reading repositories through it. `githubtest` in it is a small GitHub for tests |
 | `internal/domains`, `internal/dyndns` | Domain names, also the automatic ones in `automatic.go`, and Auto-update IP |
 | `internal/sites`, `internal/siteserver`, `internal/deploykey` | Static sites, the server that shows them, and reading their repositories at GitHub |
 | `internal/apps`, `internal/buildlog` | Apps from GitHub and databases in projects, and the log of a build, also for sites. `app.sh` is what runs inside the project, one step at a time |
@@ -120,6 +121,8 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - The dashboard has two doors to the internet, `internal/server/doors.go`. The socket tells which door a request came through, never a header or the name. Only there `CF-Connecting-IP` is believed, so nothing but `cloudflared` may get the group `vps-control-door`, and no kind of domain may lead to `/run/vps-control-door` but `Door`. Not even the web server for static sites has that group.
 - A handler that asks `s.caller` works only for devices. One for both asks `s.cameFrom`. What decides about a session has to be in `enter` or `mayUseDoor`: they run for every request, and again while one is answered. After a change of what they look at, call `checkAgain`.
 - `internal/apps` runs nothing from a repository on the VPS. Git reads it there, and all else is a step of `app.sh` in the project. What a step answers is not to be trusted, and a Compose file is only read by Docker in the project. Secrets go through its input, never as an argument.
+- All people share one GitHub App. So `internal/github` asks GitHub with the account of a person before it reads a repository for them, and again for each new token. The ID of an installation is never taken from a request, and neither is a `Grant`. Who changes an app or a site comes with the context, see `github.ForPerson`.
+- `github.json` holds the key of the App, and is not in the backups. A `Grant` in the database names only a person and a repository, so it works again after a restore as soon as that person has connected.
 - Everything at a door says that Cloudflare must not cache it. Otherwise scripts would reach people who are not allowed.
 - `domains.Domain` without a known goal is dropped at the start. That is what a door is after an older version has saved the settings.
 - An order of the host counts by its signature, never because the agent brought it. The agent only sees the password as a hash, and can hold orders back, but not make them or use them twice.

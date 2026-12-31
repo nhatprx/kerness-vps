@@ -3,6 +3,7 @@
 - [Overview](#overview)
 - [Host](#host)
 - [Cloudflare](#cloudflare)
+- [GitHub](#github)
 - [The dashboard on the internet](#the-dashboard-on-the-internet)
 - [Projects](#projects)
 - [Apps from GitHub](#apps-from-github)
@@ -76,6 +77,21 @@ At any other address, the page stays an empty *403*. When your provider changes 
 
 If you go back to version 1.0.x, the two names stay at Cloudflare and lead to an error page. When you update again, the VPS removes them, and you set the main domain once more.
 
+## GitHub
+
+With a GitHub App, people choose their repositories from a list, also private ones, instead of typing a name and adding a deploy key. This is optional: names and deploy keys go on working without it, and next to it.
+
+**The owner, once:** on the page *GitHub*, press *Make the GitHub App*. All is filled in, you only confirm at GitHub. The App can read code and nothing else, and it belongs to you or to an organization of yours. If the addresses of the dashboard change later, the page says which one to add at GitHub.
+
+**Everybody, once:** press *Connect GitHub*, on the page *GitHub* or in the form of an app or a site. Then choose at GitHub which repositories the App may read, all or only some.
+
+- You see only the repositories that your own account can see and that you have chosen at GitHub. Other people on the VPS do not see them, and the owner's do not appear in the lists of developers. When you share a project, its other people can use the code that is in it.
+- The VPS still looks for new commits every minute by itself. GitHub sends it nothing.
+- When you take a repository away from the App, lose access to it, disconnect, or are removed from the VPS, what runs goes on running. New commits do not come, and the page of the app or site says why. If the VPS reads the repository at that moment, it can take up to an hour until it stops.
+- To repair that, connect again, or have somebody else who can see the repository choose it again. The VPS tries again after at most 32 minutes, and *Deploy* tries at once.
+- On an address that GitHub does not know, such as that of a phone in WireGuard, you copy the address of the last page at the end.
+- *Disconnect* and *Remove* are on the page *GitHub*. The App itself, and what it may read, you delete at GitHub.
+
 ## Projects
 
 ![The page Projects, with made-up data](images/projects.png)
@@ -116,13 +132,13 @@ A project can build and run an app from a repository. In its menu, choose *App a
 
 1. The repository needs a `Dockerfile` or a `compose.yaml`. With a folder in the form, the VPS looks there.
 2. Enter the port of the app. An app with a Dockerfile also gets it in the variable `PORT`. A Compose file has to publish this port, for example `3000:80`.
-3. For a private repository, the dashboard makes a deploy key that can only read, and shows where to paste it.
+3. Choose the repository from the list, see [GitHub](#github). Or type its name: for a private one, the dashboard then makes a deploy key that can only read, and shows where to paste it.
 4. Publish the port, or give it a name under *Domains*, as for every project. Without a domain, use *Open in browser*.
 
 **Several repositories:** an app can use up to 6, for example a backend and a frontend. Choose *Add another repository*, and give it a branch and a folder.
 
 - Its files go into this folder of the first repository, so a `compose.yaml` there can say `build: ./web`. The first repository can also have nothing but a `compose.yaml`. Files that it has in that folder are left out, and the log says so.
-- Each private repository needs a deploy key of its own, because GitHub takes a key for one repository only. Add all of them at GitHub, then press *Check and deploy*.
+- Without the GitHub App, each private repository needs a deploy key of its own, because GitHub takes a key for one repository only. Add all of them at GitHub, then press *Check and deploy*.
 - A push to any of them deploys all of them together as one version. *Go back to this* goes back with all of them.
 - All their code together can have at most 1 GB.
 
@@ -161,7 +177,7 @@ The project gets Docker the first time, which takes a few minutes. Give it at le
 
 Static websites from GitHub: *Sites*, *Add site*. The VPS looks at the repository every minute, builds each new commit, and puts it online.
 
-- For a private repository, the dashboard makes a deploy key that can only read, and shows where to paste it.
+- Choose the repository from the list, see [GitHub](#github). Or type its name: for a private one, the dashboard then makes a deploy key that can only read, and shows where to paste it.
 - When a build fails, visitors keep seeing the last version. The five newest ones are kept, and you can go back to one of them.
 - *Open preview* shows a site without a domain, on a computer that is connected with `connect`.
 - An app with a server, such as an API, belongs in a project, see [Apps from GitHub](#apps-from-github).
@@ -197,12 +213,12 @@ Snapshots need no setup: every night at 03:00, kept for 7 days. *Schedule* chang
 
 Somebody who takes over the VPS could also delete the copies. The page shows the settings at R2 and B2 that prevent this.
 
-**After you have lost the computer:** install a new VPS. Set up the same bucket and folder with the password that you kept, and choose *Restore everything*. Projects, files, settings, people, sites and Agent Pool come back. You then make new key files for your devices, connect Cloudflare again, and turn Agent Pool on. Do this only when the old VPS is gone for good.
+**After you have lost the computer:** install a new VPS. Set up the same bucket and folder with the password that you kept, and choose *Restore everything*. Projects, files, settings, people, sites and Agent Pool come back. You then make new key files for your devices, connect Cloudflare again, make a new GitHub App if you had one, and turn Agent Pool on. Do this only when the old VPS is gone for good.
 
 - A running database is saved as if the power had gone out. PostgreSQL, MySQL and SQLite recover from that.
 - The settings and variables of an app from GitHub come back with the settings of the dashboard. Its versions and databases come back with the project.
 - Restoring the settings of the dashboard also takes domain names off the internet that the backup does not have.
-- Not in the backups: the connection to Cloudflare, built files of sites, Docker containers that run directly on the VPS, and the history of the charts.
+- Not in the backups: the connection to Cloudflare, the GitHub App and the accounts connected with it, built files of sites, Docker containers that run directly on the VPS, and the history of the charts.
 
 ## Agent Pool
 

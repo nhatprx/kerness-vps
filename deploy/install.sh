@@ -34,20 +34,18 @@ unit() {
   systemctl enable -q "$1"
   systemctl start "$1"
 }
-# timer NAME LINE...: starts NAME.service at the times that the lines say.
-timer() {
-  unit=$1.timer file=/etc/systemd/system/$1.timer name=$1
-  shift
-  printf '%s\n' '[Unit]' "Description=Times of $name.service" '' '[Timer]' "$@" '' '[Install]' WantedBy=timers.target >"$file.new" || exit 1
-  if cmp -s "$file.new" "$file"; then
-    rm "$file.new"
+# The same for a unit that comes from stdin: made NAME.
+made() {
+  cat >"/etc/systemd/system/$1.new" || exit 1
+  if cmp -s "/etc/systemd/system/$1.new" "/etc/systemd/system/$1"; then
+    rm "/etc/systemd/system/$1.new"
   else
-    stop "$unit"
-    place 644 "$file"
+    stop "$1"
+    place 644 "/etc/systemd/system/$1"
     systemctl daemon-reload || exit 1
   fi
-  systemctl enable -q "$unit"
-  systemctl start "$unit"
+  systemctl enable -q "$1"
+  systemctl start "$1"
 }
 
 # The web server for static sites changes without closing its door. A second one, "next", starts with the new program and
@@ -125,8 +123,29 @@ systemctl daemon-reload
 systemctl enable -q vps-control-recover
 unit vps-control-swap.service || true
 # Both give back what projects do not use any more. The first trim comes soon, for a VPS that never did it before.
-timer vps-control-reclaim OnCalendar=*:0/10 AccuracySec=2min
-timer vps-control-trim OnActiveSec=1h "OnCalendar=Sun 04:30" RandomizedDelaySec=30min
+made vps-control-reclaim.timer <<'UNIT'
+[Unit]
+Description=Memory that idle projects of VPS Control do not use
+
+[Timer]
+OnCalendar=*:0/10
+AccuracySec=2min
+
+[Install]
+WantedBy=timers.target
+UNIT
+made vps-control-trim.timer <<'UNIT'
+[Unit]
+Description=Free disk of VPS Control projects
+
+[Timer]
+OnActiveSec=1h
+OnCalendar=Sun 04:30
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target
+UNIT
 
 # Incus runs the projects, and ZFS gives each of them a disk with a size of its own.
 if ! command -v incus >/dev/null || ! command -v zpool >/dev/null; then
@@ -166,6 +185,28 @@ until timeout 30 incus storage show projects >/dev/null 2>&1; do
   timeout 120 incus storage create projects zfs size=$((size * 3 / 4))GiB volume.zfs.use_refquota=true || sleep 5
 done
 unit vps-control-firewall.service
+# Docker in the projects asks here for images first, see internal/imagecache. The address is one that nobody has on the
+# internet, so that the network rules of the projects can go on to refuse all private ones. Only this port of it answers, and
+# only to projects. Without the cache, Docker asks the registries itself.
+copy_unit vps-control-images.service
+made vps-control-images.socket <<'UNIT' || true
+[Unit]
+Description=Images of Docker for all projects of VPS Control
+After=docker.service ufw.service incus.service
+
+[Socket]
+ListenStream=192.0.2.1:5000
+FreeBind=yes
+ExecStartPre=/usr/sbin/ip address replace 192.0.2.1/32 dev lo
+ExecStartPre=/usr/sbin/iptables -w -I INPUT -d 192.0.2.1 -j DROP
+ExecStartPre=/usr/sbin/iptables -w -I INPUT -i vc-+ -d 192.0.2.1 -p tcp --dport 5000 -j ACCEPT
+ExecStopPost=-/usr/sbin/iptables -w -D INPUT -i vc-+ -d 192.0.2.1 -p tcp --dport 5000 -j ACCEPT
+ExecStopPost=-/usr/sbin/iptables -w -D INPUT -d 192.0.2.1 -j DROP
+ExecStopPost=-/usr/sbin/ip address delete 192.0.2.1/32 dev lo
+
+[Install]
+WantedBy=multi-user.target
+UNIT
 
 # cloudflared brings visitors to the projects that have a domain. The checksums are from Cloudflare's release notes:
 # https://github.com/cloudflare/cloudflared/releases

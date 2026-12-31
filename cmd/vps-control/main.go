@@ -67,6 +67,8 @@ func main() {
 		err = backups.Work(ctx)
 	case "reclaim": // only for vps-control-reclaim.service
 		err = takeBack(ctx, os.Getenv("RUNTIME_DIRECTORY"))
+	case "images": // only for vps-control-images.service
+		err = serveImages(ctx, os.Getenv("CACHE_DIRECTORY"))
 	// Units of systemd use these, see internal/update.
 	case "update":
 		stop() // systemd ends it at once, and has it undone by the next one
@@ -324,6 +326,7 @@ func serve(ctx context.Context, dir string) error {
 		go files.Run(ctx)
 		go programs.Run(ctx)
 		go poolAccess.Run(ctx)
+		go keepReady(ctx, projects)
 		protect(ctx, time.Minute, projects.CloseGuestAPI, notice)
 	}()
 	if dir := os.Getenv("RUNTIME_DIRECTORY"); dir != "" { // only as a service

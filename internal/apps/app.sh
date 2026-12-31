@@ -95,12 +95,30 @@ files() {
 has_docker() { docker compose version && docker buildx version && command -v curl && command -v iptables; } >/dev/null 2>&1
 has_systemd() { [ -d /run/systemd/system ]; }
 
+# docker_settings: the same as in internal/project/ready.sh, for a project that has none of its own. What runs keeps its old
+# ones until Docker starts again. An option of the program that is also in the file would keep it from starting.
+docker_settings() {
+  [ ! -e /etc/docker/daemon.json ] || return 0
+  ! cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\0' '\n' | grep -qE -e '^--(log-driver|log-opt|registry-mirror|config-file)(=|$)' || return 0
+  mkdir -p /etc/docker
+  cat >/etc/docker/daemon.json.new <<'END'
+{
+  "log-driver": "json-file",
+  "log-opts": {"max-size": "10m", "max-file": "3"},
+  "registry-mirrors": ["http://192.0.2.1:5000"]
+}
+END
+  chmod 644 /etc/docker/daemon.json.new
+  mv /etc/docker/daemon.json.new /etc/docker/daemon.json
+}
+
 case $command in
 setup) # reads this script, which also has to run when the project starts
   mkdir -p "$dir/versions"
   chmod 755 "$dir"
   cat >"$dir/app.sh.new"
   mv "$dir/app.sh.new" "$dir/app.sh"
+  docker_settings
   if ! has_docker; then
     echo "Installing Docker in the project. This happens once." >&2
     ! command -v docker >/dev/null || dpkg -s docker.io >/dev/null 2>&1 || fail 93 "There is a Docker in the project that is not from its operating system, and that has no Compose or Buildx"

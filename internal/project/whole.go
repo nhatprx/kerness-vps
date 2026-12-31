@@ -16,7 +16,7 @@ import (
 type Whole struct {
 	Projects []string // that somebody has made
 	Running  []string
-	Others   []string // instances of ours that nobody sees, such as those that build sites
+	Others   []string // instances of ours that nobody sees, such as those that build sites or that projects are copied from
 	Networks []string
 	HasACL   bool
 	HasPool  bool
@@ -42,7 +42,7 @@ func (m *Manager) Look(ctx context.Context) (w Whole, err error) {
 	ours := []string{}
 	w.isOn = map[string]bool{}
 	for _, i := range instances {
-		isHidden := strings.HasPrefix(i.Name, buildPrefix) || strings.HasPrefix(i.Name, templatePrefix)
+		isHidden := strings.HasPrefix(i.Name, buildPrefix) || strings.HasPrefix(i.Name, templatePrefix) || strings.HasPrefix(i.Name, readyPrefix)
 		switch isUsual := i.Project == "" || i.Project == "default"; {
 		case !isUsual:
 			w.Foreign = append(w.Foreign, i.Name)

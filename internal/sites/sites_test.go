@@ -123,7 +123,7 @@ func (f *fixture) restart() {
 	if f.Manager != nil {
 		dir, public = f.dir, f.public
 	}
-	m, err := New(f.store, f.builder, dir, public, func(message string, _ bool) {
+	m, err := New(f.store, f.builder, dir, public, func(_, message string, _ bool) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.notices = append(f.notices, message)
@@ -339,7 +339,7 @@ func TestPrivateRepositoryHasItsOwnKey(t *testing.T) {
 		t.Error("the key file stayed")
 	}
 	if a, b := f.atGitHub(Config{Repository: "a/b"}), f.atGitHub(Config{Name: "blog", Repository: "a/b", Private: true}); a != (deploykey.Repository{Address: "https://github.com/a/b.git"}) || b.Address != "ssh://git@github.com/a/b.git" || b.KeyFile != f.keyFile("blog") {
-		t.Errorf("%s, %s", a, b)
+		t.Errorf("%+v, %+v", a, b)
 	}
 }
 
@@ -560,8 +560,8 @@ func TestUnpackTakesOnlyOrdinaryFiles(t *testing.T) {
 		return tar.Header{Name: name, Linkname: to, Typeflag: kind}
 	}
 	var log bytes.Buffer
-	err := unpack(archive(t, file("./index.html"), link("passwd", "/etc/passwd", tar.TypeSymlink), link("up", "../../..", tar.TypeSymlink), link("hard", "/etc/passwd", tar.TypeLink),
-		link("pipe", "", tar.TypeFifo), link("disk", "", tar.TypeBlock), file(".env"), file("a/.git/config"), file(".well-known/security.txt"), file("up/a.txt")), target, &log)
+	_, err := unpack(archive(t, file("./index.html"), link("passwd", "/etc/passwd", tar.TypeSymlink), link("up", "../../..", tar.TypeSymlink), link("hard", "/etc/passwd", tar.TypeLink),
+		link("pipe", "", tar.TypeFifo), link("disk", "", tar.TypeBlock), file(".env"), file("a/.git/config"), file(".well-known/security.txt"), file("up/a.txt")), target, noLimit, &log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -588,7 +588,7 @@ func TestUnpackTakesOnlyOrdinaryFiles(t *testing.T) {
 		"twice": {file("a"), file("a")}, "file as folder": {file("a"), file("a/b")}, "long": {file(strings.Repeat("a/", 300) + "b")},
 	} {
 		dir := t.TempDir()
-		if err := unpack(archive(t, headers...), filepath.Join(dir, "in", "x"), io.Discard); err == nil {
+		if err := unpackAll(archive(t, headers...), filepath.Join(dir, "in", "x")); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
 		if left, _ := os.ReadDir(dir); len(left) != 1 {
@@ -614,10 +614,10 @@ func TestUnpackHasLimits(t *testing.T) {
 		t.Cleanup(func() { r.Close() })
 		return r
 	}
-	if err := unpack(endless(1<<40, 1), filepath.Join(t.TempDir(), "x"), io.Discard); err == nil || !strings.Contains(err.Error(), "too large") {
+	if err := unpackAll(endless(1<<40, 1), filepath.Join(t.TempDir(), "x")); err == nil || !strings.Contains(err.Error(), "too large") {
 		t.Errorf("size: %v", err)
 	}
-	if err := unpack(endless(0, maxFiles+1), filepath.Join(t.TempDir(), "x"), io.Discard); err == nil || !strings.Contains(err.Error(), "too many") {
+	if err := unpackAll(endless(0, maxFiles+1), filepath.Join(t.TempDir(), "x")); err == nil || !strings.Contains(err.Error(), "too many") {
 		t.Errorf("count: %v", err)
 	}
 }
@@ -638,7 +638,7 @@ func TestServing(t *testing.T) {
 			_, _ = io.WriteString(w, body)
 		}
 		w.Close()
-		if err := unpack(&headers, filepath.Join(folder, "1"), io.Discard); err != nil {
+		if err := unpackAll(&headers, filepath.Join(folder, "1")); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -79,7 +79,7 @@ const memberPassword = "the password of a member"
 func (f *fixture) newMember(name, rights string) (member *fixture, id string) {
 	f.t.Helper()
 	var made struct{ ID, Password string }
-	if err := json.Unmarshal([]byte(f.expect(200, "POST", "/api/people", fmt.Sprintf(`{"name":%q}`, name))), &made); err != nil {
+	if err := json.Unmarshal([]byte(f.expect(200, "POST", "/api/people", fmt.Sprintf(`{"name":%q,"limits":{"projects":0}}`, name))), &made); err != nil {
 		f.t.Fatal(err)
 	}
 	device := name + "-pc"
@@ -98,7 +98,8 @@ func memberLogin(name, password string) string {
 // openToMembers are the only routes that a member without any right can use. Whatever is added to it must leave out
 // what the visitor may not see.
 var openToMembers = []string{
-	"GET /api/domains", "GET /api/me", "GET /api/projects", "POST /api/logout", "PUT /api/me/password",
+	"GET /api/domains", "GET /api/me", "GET /api/projects", "GET /api/sites", "POST /api/logout", "PUT /api/me/password",
+	"GET /api/github", "DELETE /api/github", "POST /api/github/sign-in", "POST /api/github/finish", "GET /api/github/repositories", "GET /api/github/branches", // with their own account
 	"GET /api/second-step", "POST /api/second-step/begin", "POST /api/second-step/confirm", "DELETE /api/second-step", // their own
 }
 
@@ -206,7 +207,7 @@ func TestEveryRouteRefusesMembersByDefault(t *testing.T) {
 	minh, _ := f.newDeveloper("minh", 2)
 	f.machine.actions = nil
 	for _, r := range routes {
-		if !slices.Contains(openToMembers, r.pattern) && !slices.Contains([]string{"POST /api/projects", "POST /api/detect"}, r.pattern) {
+		if !slices.Contains(openToMembers, r.pattern) && !slices.Contains([]string{"POST /api/projects", "POST /api/sites", "POST /api/detect"}, r.pattern) {
 			minh.expect(403, r.method, r.path, "{}")
 		}
 	}

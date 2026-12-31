@@ -102,8 +102,14 @@ func (s *server) restoreProject(_ http.ResponseWriter, r *http.Request) (any, er
 	if in.As != name {
 		label += " as " + in.As
 	}
-	return nil, s.logged(r, label, func(ctx context.Context) error {
+	note := ""
+	err := s.logged(r, label, func(ctx context.Context) (err error) {
 		if in.As != name { // a project that comes back under its own name also gets its people back
+			var release func()
+			if note, release, err = s.newName(r, in.As); err != nil {
+				return err
+			}
+			defer release()
 			if err := s.forgetMissing(ctx, in.As); err != nil {
 				return err
 			}
@@ -117,12 +123,13 @@ func (s *server) restoreProject(_ http.ResponseWriter, r *http.Request) (any, er
 		if in.As != name {
 			return s.PoolAccess.Copy(ctx, name, in.As, in.Copy != "", restore)
 		}
-		err := restore()
+		err = restore()
 		if err == nil && in.Copy != "" {
 			s.PoolAccess.CameBack(ctx, name)
 		}
 		return err
 	})
+	return created{true, note}, err
 }
 
 func (s *server) restoreFolder(_ http.ResponseWriter, r *http.Request) (any, error) {

@@ -328,8 +328,8 @@ import org.springframework.boot.*; import org.springframework.boot.autoconfigure
 }`,
 	}},
 	{"dotnet", ".NET 8", "dotnet", map[string]string{
-		"shop.csproj": `<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>`,
-		"Program.cs":  `var app = Microsoft.AspNetCore.Builder.WebApplication.Create(args); app.MapGet("/", () => "dotnet"); app.Run();`,
+		"shop.csproj": `<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup></Project>`,
+		"Program.cs":  `var app = WebApplication.Create(args); app.MapGet("/", () => "dotnet"); app.Run();`,
 	}},
 }
 

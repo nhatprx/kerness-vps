@@ -108,6 +108,8 @@ type fixture struct {
 	store      *memory
 	alerts     []string
 	events     []string
+	here       []string // the names of all projects and sites
+	answers    map[string]answer
 }
 
 // foreign is what is at Cloudflare already.
@@ -145,6 +147,13 @@ func (f *fixture) open() {
 	})
 	if err != nil {
 		f.t.Fatal(err)
+	}
+	f.Names = func(context.Context) ([]string, error) { return f.here, nil }
+	f.ask = func(_ context.Context, zone, name string) (answer, string) {
+		if !strings.HasSuffix(name, zone) {
+			f.t.Errorf("%s is not in %s", name, zone)
+		}
+		return f.answers[name], "missing"
 	}
 }
 

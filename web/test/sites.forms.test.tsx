@@ -4,7 +4,7 @@ import { placeBefore } from '../src/app/routes.ts'
 import { SitePage } from '../src/pages/SitePage.tsx'
 import { SitesPage } from '../src/pages/SitesPage.tsx'
 import type { DomainState, Site } from '../src/types.ts'
-import { answers, noCloudflare } from './samples.ts'
+import { answers, noCloudflare, owner } from './samples.ts'
 import { refuse, type Answers } from './server.ts'
 import { alertText, button, click, dialog, held, row, start, type } from './submitting.tsx'
 
@@ -12,7 +12,7 @@ const [docs, plain] = answers['GET /sites'] as [Site, Site]
 const web = answers['GET /domains'] as DomainState
 
 async function open(more: Answers = {}) {
-  const sent = start(<SitesPage />, more)
+  const sent = start(<SitesPage me={owner} />, more)
   await screen.findByRole('table', { name: 'Sites' })
   // Domains come with a request of their own.
   await screen.findByRole('link', { name: 'docs.example.com' })
@@ -163,7 +163,7 @@ test('a domain of a site is added without a port, and is blocked while busy', as
   expect(button('Save').disabled).toBe(true)
   expect(button('Remove', dialog()).disabled).toBe(true)
   wait.release()
-  await screen.findByText(/^www.example.com is set up/)
+  await screen.findByText('Creating www.example.com')
   // The window stays for the next one.
   expect(dialog('Domains of docs').getByLabelText<HTMLInputElement>('Domain').value).toBe('')
   expect(sent()).toEqual([{ method: 'PUT', path: '/sites/docs/domains/www.example.com', body: { takeOver: false } }])
@@ -185,7 +185,7 @@ test('a refused domain stays typed, and a domain is removed from its own site', 
 })
 
 test('the first domain needs Cloudflare, and the way there is offered instead of the form', async () => {
-  start(<SitesPage />, { 'GET /domains': { ...web, domains: [] }, 'GET /cloudflare': noCloudflare })
+  start(<SitesPage me={owner} />, { 'GET /domains': { ...web, domains: [] }, 'GET /cloudflare': noCloudflare })
   await screen.findByRole('table', { name: 'Sites' })
   await waitFor(() => { click('Domains', row('docs')); dialog() })
   await screen.findByText(/^Connect the VPS with your Cloudflare account first/)
@@ -208,7 +208,7 @@ test('an older deployment goes live only after a confirmation', async () => {
   let isRefused = true
   const wait = held()
   location.hash = 'sites/docs'
-  const sent = start(<SitePage name="docs" />, { 'POST /sites/docs/live': () => isRefused ? refuse(409, 'A build is running')() : wait.answer() })
+  const sent = start(<SitePage name="docs" me={owner} />, { 'POST /sites/docs/live': () => isRefused ? refuse(409, 'A build is running')() : wait.answer() })
   await screen.findByRole('table', { name: 'Deployments' })
   click('Make live')
   expect(sent()).toEqual([])
@@ -225,7 +225,7 @@ test('an older deployment goes live only after a confirmation', async () => {
 
 test('deleting a site from its own page leads back to the list', async () => {
   location.hash = 'sites/docs'
-  const sent = start(<SitePage name="docs" />, { 'DELETE /sites/docs': { ok: true } })
+  const sent = start(<SitePage name="docs" me={owner} />, { 'DELETE /sites/docs': { ok: true } })
   await screen.findByRole('table', { name: 'Deployments' })
   click('Delete')
   type('Type "docs" to confirm', 'docs')
@@ -238,7 +238,7 @@ test('a preview opens in a tab of its own, with an address that is asked for eac
   const tab = { opener: window as unknown, close: vi.fn(), location: { replace: vi.fn() } }
   const opened = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window)
   let passes = 0
-  const sent = start(<SitePage name="docs" />, { 'POST /sites/docs/open': () => ({ url: `http://docs.vps.localhost:8790/open?pass=${++passes}` }) })
+  const sent = start(<SitePage name="docs" me={owner} />, { 'POST /sites/docs/open': () => ({ url: `http://docs.vps.localhost:8790/open?pass=${++passes}` }) })
   await screen.findByRole('table', { name: 'Deployments' })
   for (const press of screen.getAllByRole('button', { name: 'Open preview' })) {
     press.click()
@@ -258,7 +258,7 @@ test('where a preview cannot open, its action says where it does', async () => {
   const opened = vi.spyOn(window, 'open')
   try {
     at('http://10.213.77.1/')
-    const sent = start(<SitePage name="docs" />, { 'GET /domains': { ...web, domains: [] } })
+    const sent = start(<SitePage name="docs" me={owner} />, { 'GET /domains': { ...web, domains: [] } })
     await screen.findByText('Private. Only you can see the site, on a computer with VPS Connect.')
     click('Open preview')
     dialog('Open preview of docs').getByText(/^A preview opens only on a computer that is connected with VPS Connect\./)

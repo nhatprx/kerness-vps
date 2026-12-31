@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"vps-control/internal/deploykey"
+	"vps-control/internal/github"
 	"vps-control/internal/project"
 )
 
@@ -33,6 +34,7 @@ type Source struct {
 	Branch     string `json:"branch"`
 	Private    bool   `json:"private"`
 	Folder     string `json:"folder"` // where its files go in the code of the main repository
+	Via        string `json:"via"`    // github.Via, or "" for a deploy key or a public one
 }
 
 // repository is what git can do with a deploykey.Repository.
@@ -46,7 +48,64 @@ func (c Config) sources() []Source {
 	if c.Repository == "" {
 		return nil
 	}
-	return append([]Source{{c.Repository, c.Branch, c.Private, "."}}, c.Extra...)
+	return append([]Source{{Repository: c.Repository, Branch: c.Branch, Private: c.Private, Folder: ".", Via: c.Via}}, c.Extra...)
+}
+
+// checkVia knows the ways to a repository without a deploy key: the person chose it from the list of theirs.
+func checkVia(via string) error {
+	if via != "" && via != github.Via {
+		return project.InputError("Choose how the VPS reads the repository")
+	}
+	return nil
+}
+
+// withoutKeys drops what a source cannot be at the same time: one that comes through the GitHub App has no deploy key.
+func (c Config) withoutKeys() Config {
+	c.Private, c.Extra = c.Private && c.Via == "", slices.Clone(c.Extra)
+	for i := range c.Extra {
+		c.Extra[i].Private = c.Extra[i].Private && c.Extra[i].Via == ""
+	}
+	return c
+}
+
+func grantName(repository string) string { return strings.ToLower(repository) }
+
+// choose has a grant for each source that comes through the GitHub App, and none for others.
+func (m *Manager) choose(ctx context.Context, before app, c Config) (map[string]github.Grant, error) {
+	var grants map[string]github.Grant
+	for _, s := range c.sources() {
+		if s.Via == "" {
+			continue
+		}
+		name := grantName(s.Repository)
+		var old *github.Grant
+		if g, ok := before.Grants[name]; ok {
+			old = &g
+		}
+		m.mu.Lock()
+		isWorking := m.checks[before.Project].err == nil
+		m.mu.Unlock()
+		g, err := m.GitHub.Choose(ctx, s.Repository, old, isWorking)
+		if err != nil {
+			return nil, c.about(s, err)
+		}
+		if grants == nil {
+			grants = map[string]github.Grant{}
+		}
+		grants[name] = g
+	}
+	return grants, nil
+}
+
+// reader is how the code of a source comes to the VPS. grants are those of its app.
+func (m *Manager) reader(s Source, keyFile string, grants map[string]github.Grant) repository {
+	if s.Via == "" {
+		return m.repository(s, keyFile)
+	}
+	if g, ok := grants[grantName(s.Repository)]; ok {
+		return m.GitHub.Reader(&g, s.Repository)
+	}
+	return m.GitHub.Reader(nil, s.Repository)
 }
 
 func (c Config) equal(other Config) bool {
@@ -86,6 +145,8 @@ func (c Config) checkExtra() error {
 			return about(deploykey.ErrBadRepository.Error())
 		case deploykey.CheckBranch(s.Branch) != nil:
 			return about(deploykey.ErrBadBranch.Error())
+		case checkVia(s.Via) != nil:
+			return about(checkVia(s.Via).Error())
 		case !isFolder(s.Folder) || s.Folder == "." || slices.ContainsFunc(strings.Split(s.Folder, "/"), isGit):
 			return about("The folder for its files must have a name, such as web or services/web")
 		}
@@ -196,9 +257,10 @@ func (m *Manager) tidyKeys(name string, c Config) (failed error) {
 
 // heads returns the newest commits of all sources, with a space between them.
 func (m *Manager) heads(ctx context.Context, name string, c Config) (string, error) {
+	a, _ := m.get(name)
 	commits, files := []string{}, m.keyFiles(name, c)
 	for i, s := range c.sources() {
-		commit, err := m.head(ctx, s, files[i])
+		commit, err := m.head(ctx, s, files[i], a.Grants)
 		if err != nil {
 			return "", c.about(s, err)
 		}
@@ -208,8 +270,12 @@ func (m *Manager) heads(ctx context.Context, name string, c Config) (string, err
 }
 
 // head returns the newest commit of one branch.
-func (m *Manager) head(ctx context.Context, s Source, keyFile string) (string, error) {
-	commit, err := m.repository(s, keyFile).Newest(ctx, s.Branch)
+func (m *Manager) head(ctx context.Context, s Source, keyFile string, grants map[string]github.Grant) (string, error) {
+	return newest(ctx, m.reader(s, keyFile, grants), s)
+}
+
+func newest(ctx context.Context, from repository, s Source) (string, error) {
+	commit, err := from.Newest(ctx, s.Branch)
 	if err == nil && commit == "" {
 		return "", project.InputError(fmt.Sprintf("The repository %s has no branch %s", s.Repository, s.Branch))
 	}
@@ -232,9 +298,10 @@ func (c code) close() {
 // the disk of the VPS never holds more than one of them besides the result.
 func (m *Manager) code(ctx context.Context, name string, c Config, log io.Writer) (code, error) {
 	all := code{}
+	a, _ := m.get(name)
 	get := func(i int, s Source) (deploykey.Code, error) {
 		fmt.Fprintf(log, "Getting branch %s of %s\n", s.Branch, s.Repository)
-		one, err := m.repository(s, m.keyFiles(name, c)[i]).Code(ctx, m.private(name), s.Branch, ".")
+		one, err := m.reader(s, m.keyFiles(name, c)[i], a.Grants).Code(ctx, m.private(name), s.Branch, ".")
 		if err != nil {
 			return one, c.about(s, err)
 		}

@@ -30,7 +30,7 @@ export interface Me {
   rights: Record<string, Right>
   /** The address on the internet that this session belongs to, or '' on a connected device. */
   door: '' | Door['kind']
-  /** Of a member. null for the owner. */
+  /** null for the owner. */
   limits: Allowance | null
   /** null for the owner, and while nobody knows. */
   used: Allowance | null
@@ -47,9 +47,12 @@ export interface Person {
   limits: Allowance | null
   /** Their own projects. */
   own: string[]
+  /** The same for static sites. */
+  siteRights: Record<string, Right>
+  ownSites: string[]
   secondStep: boolean
 }
-/** What a member may give to projects of their own, all together. Without projects they only get what is shared with them. */
+/** The most that the own projects and sites of a person may use, all together. A site counts as a project, and with its disk. Without projects they only get what is shared with them. */
 export interface Allowance { projects: number; cpu: number; memoryGB: number; diskGB: number }
 
 /** The own addresses of the VPS on the internet. `base` is the main domain, or ''. */
@@ -125,7 +128,7 @@ export interface Project {
   address: string
   /** An automatic name leads to it. Domains of its own are in DomainState. */
   isPublic: boolean
-  publicPorts: { port: number; address: string }[]
+  publicPorts: { port: number; address: string; progress?: Progress }[]
   /** Whether the person who asks may publish it. */
   canPublish: boolean
 }
@@ -134,14 +137,16 @@ export interface ProjectLimits { cpu: number; memoryGB: number; diskGB: number }
 export interface ProjectUsage { cpu: number; memory: number; disk: number | null }
 export interface ProjectList {
   projects: Project[]
-  /** What one project may be given at most, and the images it can start from. diskFreeGB is what the pool has left. All zero for members. */
-  /** `memoryGB` is the most that the VPS can have, and `memoryNowGB` what it has at this moment, or 0. All are 0 for members. */
+  /** What one project may be given at most, and the images it can start from. diskFreeGB is what the pool has left. All zero for everybody but the owner. */
+  /** `memoryGB` is the most that the VPS can have, and `memoryNowGB` what it has at this moment, or 0. */
   capacity: { cpu: number; memoryGB: number; memoryNowGB: number; diskGB: number; diskFreeGB: number }
   images: { id: string; label: string }[]
 }
 
+/** How far a new address is. There is none once it works. Only 'silent' and 'unchecked' may be opened: the app behind the first does not answer, and the VPS cannot look whether the second works. `problem` is for 'late'. */
+export interface Progress { state: 'creating' | 'late' | 'silent' | 'unchecked'; problem?: string }
 /** A domain name that leads to a port of a project, to a site, to Storage, to Agent Pool, or to the dashboard. `automatic` ones were not typed by anybody. */
-export interface Domain { name: string; project?: string; port?: number; site?: string; storage?: boolean; pool?: boolean; door?: Door['kind']; automatic?: 'main' | 'port' }
+export interface Domain { name: string; project?: string; port?: number; site?: string; storage?: boolean; pool?: boolean; door?: Door['kind']; automatic?: 'main' | 'port'; progress?: Progress }
 export interface DomainState { domains: Domain[]; connected: boolean; error: string | null }
 
 /** How the VPS uses the Cloudflare account of the owner. Asking for it does not ask Cloudflare. */
@@ -163,7 +168,7 @@ export interface CloudflareState {
 /** A domain at Cloudflare. Its status is 'active' once it can be used. */
 export interface CloudflareZone { name: string; account: string; status: string }
 
-/** What the owner decides about a static site. An empty command publishes the files as they are. */
+/** What people decide about a static site. An empty command publishes the files as they are. */
 export interface SiteConfig {
   name: string
   repository: string
@@ -172,11 +177,20 @@ export interface SiteConfig {
   command: string
   output: string
   singlePage: boolean
+  via?: Via
 }
 export interface Site extends SiteConfig {
+  /** The name of the person whose site it is, as of a project. */
+  owner: string
+  /** Whether the person who asks may change and deploy it. Without that, the config, `key`, `env` and the commits are empty. */
+  canManage: boolean
+  canPublish: boolean
+  /** What it counts for, at least 1. */
+  diskGB: number
   /** The automatic name, as of a project. */
   address: string
   isPublic: boolean
+  progress?: Progress
   /** Only the names. The values never leave the VPS. */
   env: string[]
   /** The public half of the deploy key, for a private repository. */
@@ -189,7 +203,26 @@ export interface Site extends SiteConfig {
   deployments: Deployment[]
 }
 /** Another repository of an app. Its files go into this folder of the main one. */
-export interface AppSource { repository: string; branch: string; private: boolean; folder: string }
+/** How the VPS reads a repository: through its GitHub App, or with a deploy key or none. */
+export type Via = '' | 'github'
+/** What a person sees of the GitHub App of the VPS. */
+export interface GitHubState {
+  /** The owner has made the App. Without it, people type the names of repositories. */
+  isReady: boolean
+  name: string
+  /** Where people choose what the App may read. */
+  installPage: string
+  /** The account that this person has connected. */
+  account: { login: string; since: number; ended: boolean } | null
+  /** Only for the owner. `missing` are addresses of the dashboard that GitHub does not send anybody back to. */
+  app: { owner: string; page: string; since: number; people: number; missing: string[] } | null
+  error: string | null
+}
+export interface Repository { name: string; private: boolean; branch: string; pushedAt: number }
+export interface RepositoryPage { repositories: Repository[]; total: number; page: number; pages: number; isPartial: boolean }
+export interface BranchList { main: string; names: string[]; isPartial: boolean }
+
+export interface AppSource { repository: string; branch: string; private: boolean; folder: string; via?: Via }
 /** What a project runs from GitHub. */
 export interface AppConfig {
   repository: string
@@ -204,6 +237,7 @@ export interface AppConfig {
   port: number
   follow: boolean
   extra: AppSource[]
+  via?: Via
 }
 /** The answer of POST /detect: what a repository has, before anything of it runs. */
 export interface Detected {
@@ -255,6 +289,8 @@ export interface AppDeployment {
 export interface Database { kind: 'postgres' | 'mysql' | 'redis'; state: 'making' | 'running' | 'failed' | 'deleting'; error: string; createdAt: number }
 export interface Deployment {
   number: number
+  /** What its files take on the disk, in bytes. 0 for one that has none any more, or never had. */
+  size: number
   state: 'waiting' | 'building' | 'ready' | 'failed'
   commit: string
   message: string

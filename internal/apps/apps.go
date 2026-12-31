@@ -25,6 +25,7 @@ import (
 
 	"vps-control/internal/buildlog"
 	"vps-control/internal/deploykey"
+	"vps-control/internal/github"
 	"vps-control/internal/project"
 	"vps-control/internal/sites"
 )
@@ -62,6 +63,7 @@ type Config struct {
 	Follow     bool   `json:"follow"` // whether each push is deployed
 	// Extra are other repositories, whose code goes into folders of the first one.
 	Extra []Source `json:"extra"`
+	Via   string   `json:"via"` // see Source
 	// These are for Railpack, which finds out what is "".
 	BuildCommand string `json:"buildCommand"`
 	StartCommand string `json:"startCommand"`
@@ -113,11 +115,13 @@ type app struct {
 	Last        int               `json:"last"`
 	Deployments []Deployment      `json:"deployments"` // the newest first
 	Databases   []database        `json:"databases"`
+	// Grants are for the sources that come through the GitHub App, by their names. They are never taken from a request.
+	Grants map[string]github.Grant `json:"grants,omitempty"`
 }
 
 func (a app) clone() app {
 	a.Env, a.Deployments, a.Databases = maps.Clone(a.Env), slices.Clone(a.Deployments), slices.Clone(a.Databases)
-	a.Extra, a.ExtraKeys = slices.Clone(a.Extra), slices.Clone(a.ExtraKeys)
+	a.Extra, a.ExtraKeys, a.Grants = slices.Clone(a.Extra), slices.Clone(a.ExtraKeys), maps.Clone(a.Grants)
 	return a
 }
 
@@ -187,6 +191,7 @@ type Manager struct {
 	notice  func(message string, ok bool)
 	// repository is where git finds a source. Tests replace it.
 	repository func(s Source, keyFile string) repository
+	GitHub     *github.Connection // nil when there is none, as in many tests
 
 	busy sync.Mutex // one change by people at a time
 	wake chan struct{}
@@ -347,6 +352,8 @@ func (c Config) check() error {
 		return project.InputError(deploykey.ErrBadRepository.Error())
 	case deploykey.CheckBranch(c.Branch) != nil:
 		return project.InputError(deploykey.ErrBadBranch.Error())
+	case checkVia(c.Via) != nil:
+		return checkVia(c.Via)
 	case !isFolder(c.Folder):
 		return errBadFolder
 	case !slices.Contains([]Kind{Automatic, Railpack, Docker, Compose}, c.Kind):
@@ -393,15 +400,19 @@ func (m *Manager) Save(ctx context.Context, name string, c Config, env map[strin
 	if err != nil {
 		return err
 	}
-	c.Extra = slices.Clone(c.Extra)
+	c = c.withoutKeys()
+	grants, err := m.choose(ctx, before, c)
+	if err != nil {
+		return err
+	}
 	for _, s := range c.sources() {
 		isKnown := slices.ContainsFunc(before.sources(), func(old Source) bool {
-			return old.Repository == s.Repository && old.Branch == s.Branch && old.Private == s.Private
+			return old.Repository == s.Repository && old.Branch == s.Branch && old.Private == s.Private && old.Via == s.Via
 		})
 		if s.Private || isKnown {
 			continue
 		}
-		if _, err := m.head(ctx, s, ""); err != nil {
+		if _, err := m.head(ctx, s, "", grants); err != nil {
 			return c.about(s, err)
 		}
 	}
@@ -419,7 +430,7 @@ func (m *Manager) Save(ctx context.Context, name string, c Config, env map[strin
 			a.again()
 		}
 		a.Ask = a.Ask || c.Follow && !old.Follow
-		a.Config, a.Env, a.Key, a.ExtraKeys = c, merged, keys[0], keys[1:]
+		a.Config, a.Env, a.Key, a.ExtraKeys, a.Grants = c, merged, keys[0], keys[1:], grants
 		return nil
 	})
 	err = errors.Join(err, m.useKeys(name, err == nil))

@@ -66,14 +66,15 @@ func (l *looks) begin(person string) (end func(), err error) {
 }
 
 // Detect says how the newest code of a repository can be built. It only reads the code. person is who asks. A private
-// repository needs a key, so it has to be one of the app of the project name, on which the person has all rights.
+// repository needs a key, so it has to be one of the app of the project name, on which the person has all rights. Or the
+// person has chosen it from the list of theirs at GitHub.
 func (m *Manager) Detect(ctx context.Context, person, name string, s Source) (detect.Answer, error) {
-	c := Config{Repository: s.Repository, Branch: s.Branch, Private: s.Private, Folder: s.Folder, Kind: Automatic, Port: 1}
+	c := Config{Repository: s.Repository, Branch: s.Branch, Private: s.Private, Folder: s.Folder, Via: s.Via, Kind: Automatic, Port: 1}
 	if err := c.check(); err != nil {
 		return detect.Answer{}, err
 	}
 	key := ""
-	if s.Private {
+	if s.Private && s.Via == "" {
 		if key = m.keyFor(name, s); key == "" {
 			return detect.Answer{}, errNoKey
 		}
@@ -85,7 +86,7 @@ func (m *Manager) Detect(ctx context.Context, person, name string, s Source) (de
 	defer end()
 	ctx, cancel := context.WithTimeoutCause(ctx, lookWithin, errSlowLook)
 	defer cancel()
-	answer, err := m.lookInto(ctx, s, key)
+	answer, err := m.lookInto(ctx, person, s, key)
 	switch {
 	case err != nil && errors.Is(context.Cause(ctx), errSlowLook):
 		return answer, errSlowLook
@@ -97,18 +98,17 @@ func (m *Manager) Detect(ctx context.Context, person, name string, s Source) (de
 	return answer, err
 }
 
-func (m *Manager) lookInto(ctx context.Context, s Source, key string) (detect.Answer, error) {
-	if _, err := m.head(ctx, s, key); err != nil {
+func (m *Manager) lookInto(ctx context.Context, person string, s Source, key string) (detect.Answer, error) {
+	from, err := m.lookFrom(ctx, person, s, key)
+	if err != nil {
+		return detect.Answer{}, err
+	}
+	if _, err := newest(ctx, from, s); err != nil {
 		return detect.Answer{}, err
 	}
 	dir := filepath.Join(m.dir, looksFolder)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return detect.Answer{}, err
-	}
-	from := m.repository(s, key)
-	if git, ok := from.(deploykey.Repository); ok {
-		git.MaxMB = maxLookMB
-		from = git
 	}
 	code, err := from.Code(ctx, dir, s.Branch, ".")
 	if err != nil {
@@ -120,6 +120,21 @@ func (m *Manager) lookInto(ctx context.Context, s Source, key string) (detect.An
 		return detect.Answer{}, err
 	}
 	return files.Look().BuildIn(s.Folder), nil
+}
+
+// lookFrom is how the code comes to the VPS, with a smaller limit than for a deployment.
+func (m *Manager) lookFrom(ctx context.Context, person string, s Source, key string) (repository, error) {
+	if s.Via != "" {
+		from, err := m.GitHub.Repository(ctx, person, s.Repository)
+		from.MaxMB = maxLookMB
+		return from, err
+	}
+	from := m.repository(s, key)
+	if git, ok := from.(deploykey.Repository); ok {
+		git.MaxMB = maxLookMB
+		return git, nil
+	}
+	return from, nil
 }
 
 // keyFor is the key that a project has for a repository, or "".

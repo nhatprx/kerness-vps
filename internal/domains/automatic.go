@@ -8,16 +8,14 @@ import (
 	"strconv"
 	"strings"
 
-	"vps-control/internal/cloudflare"
 	"vps-control/internal/project"
 )
 
 // Automatic says why a project or a site has a name under the main domain of the VPS that nobody typed. For the project
 // shop that is shop.example.com, and shop-8080.example.com for a second port.
 //
-// Two of them can want the same name: the project shop with its port 8080, and a project called shop-8080. The rule is:
-// a name that something else has or is called is taken, and a number is added until one is free. So what is published
-// never moves, whatever is made later.
+// The name is exactly that, or none. Two of them can want the same one: the project shop with its port 8080, and a project
+// called shop-8080. Whoever comes later is refused, see names.go. So what is published never moves.
 type Automatic string
 
 const (
@@ -25,17 +23,13 @@ const (
 	OfAPort Automatic = "port"
 )
 
-const (
-	mostNames = 10 // of one project, because each is a record at Cloudflare
-	mostTries = 9  // shop-9 is the last
-)
+const mostNames = 10 // of one project, because each is a record at Cloudflare
 
 // These are for everybody who may publish. They tell nothing about the rest of the VPS.
 const (
 	ErrNoBase       = project.InputError("The VPS has no main domain yet. The owner sets it on the page Cloudflare")
 	ErrBadPort      = project.InputError("The port must be from 1 to 65535")
 	ErrManyNames    = project.InputError("A project can have at most 10 public ports")
-	ErrNoFreeName   = project.InputError("All addresses that begin with this name are reserved or in use. Choose another name")
 	ErrNotPublished = project.InputError("This port is not public")
 )
 
@@ -66,102 +60,96 @@ func automatic(list []Domain, of Domain, base string) (names []Domain) {
 	return names
 }
 
-// candidates are the names that a new port of a project, or a site, can get now. others are the names of all projects
-// and sites.
-func candidates(list []Domain, of Domain, base string, others []string) (names []string, kind Automatic) {
-	first, kind := of.called(), Main
-	if slices.ContainsFunc(automatic(list, of, base), func(d Domain) bool { return d.Automatic == Main }) {
-		first, kind = first+"-"+strconv.Itoa(of.Port), OfAPort
+// labelOf is the first part of the name that a port of a project, or a site, gets when it is published now.
+func (s settings) labelOf(of Domain, base string) (label string, kind Automatic) {
+	port := 0
+	label, kind = of.called(), Main
+	if slices.ContainsFunc(automatic(s.Domains, of, base), func(d Domain) bool { return d.Automatic == Main }) {
+		port, kind = of.Port, OfAPort
+		label += "-" + strconv.Itoa(port)
 	}
-	for i := 1; i <= mostTries; i++ {
-		label := first
-		if i > 1 {
-			label += "-" + strconv.Itoa(i)
+	if at := slices.IndexFunc(s.Kept, func(k Domain) bool { return k.target() == of.target() && k.Port == port }); at >= 0 {
+		label = s.Kept[at].Name
+	}
+	return label, kind
+}
+
+// keepLabels remembers the addresses that are not what they would be today, such as shop-2.example.com: versions up to
+// 1.3.0 added a number when a name was taken. They stay the same also after another port is published, or under another
+// main domain.
+func (s *settings) keepLabels() {
+	for _, d := range s.Domains {
+		label, _, _ := strings.Cut(d.Name, ".")
+		usual, k := d.called(), d.target()
+		if d.Automatic == OfAPort {
+			usual, k.Port = usual+"-"+strconv.Itoa(d.Port), d.Port
 		}
-		name := label + "." + base
-		isElsewhere := label != of.called() && slices.Contains(others, label)
-		if !isElsewhere && !IsReserved(label) && !slices.ContainsFunc(list, func(d Domain) bool { return d.Name == name }) {
-			names = append(names, name)
+		isKept := slices.ContainsFunc(s.Kept, func(o Domain) bool { return o.target() == k.target() && o.Port == k.Port })
+		if d.Automatic != "" && label != usual && !isKept {
+			k.Name = label
+			s.Kept = append(s.Kept, k)
 		}
 	}
-	return names, kind
 }
 
 // AddressOf is the automatic name of a project or a site, also when it is not public yet. Only when it is published,
-// Cloudflare is asked whether the name is really free. It is "" when there is none.
-func AddressOf(list []Domain, of Domain, base string, others []string) (name string, isPublic bool) {
-	if base == "" {
+// Cloudflare is asked whether the name is really free. It is "" without a main domain.
+func (m *Manager) AddressOf(of Domain) (name string, isPublic bool) {
+	s := m.current()
+	if s.Base == "" {
 		return "", false
 	}
-	now := automatic(list, of, base)
+	now := automatic(s.Domains, of, s.Base)
 	for _, d := range now {
 		if d.Automatic == Main {
 			return d.Name, true
 		}
 	}
-	if names, _ := candidates(list, of, base, others); len(names) > 0 {
-		name = names[0]
-	}
-	return name, len(now) > 0
+	label, _ := s.labelOf(of, s.Base)
+	return label + "." + s.Base, len(now) > 0
 }
 
-// Publish gives a port of a project, or a site, its automatic name. wanted is the name that it would have got if that
-// was free. A record that somebody else made is never changed, the next name is taken instead.
-func (m *Manager) Publish(ctx context.Context, base string, of Domain, others []string) (name, wanted string, err error) {
+// Publish gives a port of a project, or a site, its automatic name. When something else has it, that is a TakenError.
+func (m *Manager) Publish(ctx context.Context, base string, of Domain) (name string, err error) {
+	others, err := m.names(ctx)
+	if err != nil {
+		return "", err
+	}
+	return m.publishNext(ctx, base, of, others)
+}
+
+func (m *Manager) publishNext(ctx context.Context, base string, of Domain, others []string) (name string, err error) {
 	switch {
 	case base == "":
-		return "", "", ErrNoBase
+		return "", ErrNoBase
 	case of.Project != "" && (of.Port < 1 || of.Port > 65535):
-		return "", "", ErrBadPort
+		return "", ErrBadPort
 	}
 	m.busy.Lock()
 	defer m.busy.Unlock()
 	s := m.current()
 	if s.Base != base { // it was changed since it was asked for, and what follows such a change is over
-		return "", "", ErrNoBase
+		return "", ErrNoBase
 	}
-	list := s.taken()
-	now := automatic(list, of, base)
+	now := automatic(s.Domains, of, base)
 	if at := slices.IndexFunc(now, func(d Domain) bool { return d.Port == of.Port }); at >= 0 {
-		return now[at].Name, now[at].Name, m.set(ctx, now[at], false) // once more, in case something is missing
+		return now[at].Name, m.set(ctx, now[at], false) // once more, in case something is missing
 	}
 	if len(now) >= mostNames {
-		return "", "", ErrManyNames
+		return "", ErrManyNames
 	}
-	names, kind := candidates(list, of, base, others)
-	wanted = of.called()
-	if kind == OfAPort {
-		wanted += "-" + strconv.Itoa(of.Port)
-	}
-	of.Automatic = kind
-	if of.Name, err = m.firstFree(ctx, base, names); err != nil {
-		return "", "", err
-	}
-	return of.Name, wanted + "." + base, m.set(ctx, of, false)
-}
-
-func (m *Manager) firstFree(ctx context.Context, base string, names []string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, callWithin)
-	defer cancel()
-	client, err := m.cloud.Client(ctx)
-	if err != nil {
-		return "", err
-	}
-	zone, err := findZone(ctx, client, base)
-	if err != nil {
-		return "", err
-	}
-	s := m.current()
-	for _, name := range names {
-		_, err := s.find(ctx, client, zone.ID, name, false)
-		if err == nil {
-			return name, nil
-		}
-		if !errors.As(err, new(project.InputError)) && !errors.As(err, new(cloudflare.OtherVPSError)) {
+	label, kind := s.labelOf(of, base)
+	why := s.taken(of, label, others)
+	if why == "" {
+		if why, err = m.takenAtCloudflare(ctx, s, label+"."+base); err != nil {
 			return "", err
 		}
 	}
-	return "", ErrNoFreeName
+	if why != "" {
+		return "", TakenError(why + ". So this cannot be published at " + label + "." + base + ". The owner can give it another address under Domains")
+	}
+	of.Name, of.Automatic = label+"."+base, kind
+	return of.Name, m.set(ctx, of, false)
 }
 
 // Unpublish takes the automatic name of a port, or of a site, off the internet. Names that were typed stay.
@@ -175,7 +163,7 @@ func (m *Manager) Unpublish(ctx context.Context, of Domain) error {
 
 // MoveAutomatic follows a change of the main domain: what is public gets its name under the new one before it loses the
 // old one. Without a new one, it is not public any more. One failure does not keep the others from moving.
-func (m *Manager) MoveAutomatic(ctx context.Context, base string, others []string) error {
+func (m *Manager) MoveAutomatic(ctx context.Context, base string) error {
 	var old []Domain
 	for _, d := range m.State().Domains {
 		if d.Automatic != "" && !isUnder(d.Name, base) {
@@ -183,10 +171,17 @@ func (m *Manager) MoveAutomatic(ctx context.Context, base string, others []strin
 		}
 	}
 	slices.SortStableFunc(old, func(a, b Domain) int { return strings.Compare(string(a.Automatic), string(b.Automatic)) }) // main before port
+	var others []string
+	if base != "" && len(old) > 0 { // taking them off the internet needs no names
+		var err error
+		if others, err = m.names(ctx); err != nil {
+			return err
+		}
+	}
 	var failed error
 	for _, d := range old {
 		if base != "" {
-			if _, _, err := m.Publish(ctx, base, Domain{Project: d.Project, Site: d.Site, Port: d.Port}, others); err != nil {
+			if _, err := m.publishNext(ctx, base, Domain{Project: d.Project, Site: d.Site, Port: d.Port}, others); err != nil {
 				failed = errors.Join(failed, fmt.Errorf("%s keeps its address: %w", d.Name, err))
 				continue
 			}

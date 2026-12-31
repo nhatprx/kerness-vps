@@ -153,8 +153,8 @@ func with(extra ...Source) Config {
 }
 
 var (
-	web = Source{"someone/web", "main", true, "web"}
-	api = Source{"someone/api", "main", true, "services/api"}
+	web = Source{Repository: "someone/web", Branch: "main", Private: true, Folder: "web"}
+	api = Source{Repository: "someone/api", Branch: "main", Private: true, Folder: "services/api"}
 )
 
 func TestSeveralRepositoriesAreOneVersion(t *testing.T) {
@@ -296,7 +296,7 @@ func TestEachRepositoryKeepsItsKey(t *testing.T) {
 		t.Error("another order mixed up the keys")
 	}
 	// What is the main one and what is another one can change too.
-	c = with(Source{"someone/shop", "main", true, "shop"}, api)
+	c = with(Source{Repository: "someone/shop", Branch: "main", Private: true, Folder: "shop"}, api)
 	c.Repository = "someone/web"
 	if got := save(c); !slices.Equal(got, []string{first[1], first[0], first[2]}) {
 		t.Error("a change of places mixed up the keys")
@@ -406,7 +406,7 @@ func TestMergedCode(t *testing.T) {
 		"a pipe":                          {nil, []entry{{name: "p", kind: tar.TypeFifo}}, nil, 0, "no file, folder or link"},
 	} {
 		var out bytes.Buffer
-		extra := Source{"someone/web", "main", true, "a/web"}
+		extra := Source{Repository: "someone/web", Branch: "main", Private: true, Folder: "a/web"}
 		m := newMerged(&out, []Source{extra})
 		left, err := m.add(bytes.NewReader(tarOf(tc.main...)), with().sources()[0])
 		if err == nil {
@@ -436,7 +436,7 @@ func TestBadExtraRepositories(t *testing.T) {
 	in := func(folder string) []Source { return one(func(s *Source) { s.Folder = folder }) }
 	many := []Source{}
 	for i := range maxExtra + 1 {
-		many = append(many, Source{fmt.Sprint("a/r", i), "main", false, fmt.Sprint("r", i)})
+		many = append(many, Source{Repository: fmt.Sprint("a/r", i), Branch: "main", Folder: fmt.Sprint("r", i)})
 	}
 	for name, extra := range map[string][]Source{
 		"no repository":              one(func(s *Source) { s.Repository = "" }),

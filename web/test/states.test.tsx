@@ -94,7 +94,7 @@ test('projects do not offer Agent Pool when the VPS has none', async () => {
 
 test('a site that gets a new deploy key by a change shows it', async () => {
   const [docs, plain] = answers['GET /sites'] as [Site, Site]
-  const { server } = await open(<SitesPage />, { 'PUT /sites/plain': { ok: true }, 'PUT /sites/docs': { ok: true } })
+  const { server } = await open(<SitesPage me={owner} />, { 'PUT /sites/plain': { ok: true }, 'PUT /sites/docs': { ok: true } })
   await click('Change', row('plain'))
   type('Who can see the repository', 'private')
   server['GET /sites'] = [docs, { ...plain, private: true, key: 'ssh-ed25519 AAAA new' }]

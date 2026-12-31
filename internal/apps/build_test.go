@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"vps-control/internal/github"
 	"vps-control/internal/project"
 	"vps-control/internal/unixtest"
 )
@@ -194,6 +195,29 @@ func TestDetect(t *testing.T) {
 	s.Repository = "someone/else"
 	if _, err := f.Detect(t.Context(), "lan", "shop", s); !errors.Is(err, errNoKey) {
 		t.Errorf("another private one: %v", err)
+	}
+}
+
+// Only the account of the person who asks counts, not that of somebody who has chosen the repository before.
+func TestDetectThroughTheGitHubApp(t *testing.T) {
+	f := setup(t)
+	s := Source{Repository: "someone/shop", Branch: "main", Folder: ".", Via: github.Via}
+	if _, err := f.Detect(t.Context(), "m-minh", "", s); !errors.As(err, new(project.InputError)) {
+		t.Errorf("without a GitHub App: %v", err)
+	}
+	f.atGitHub()
+	if got, err := f.Detect(t.Context(), "m-minh", "", s); err != nil || got.Kind != "docker" {
+		t.Errorf("%+v, %v", got, err)
+	}
+	if _, err := f.Detect(t.Context(), "m-lan", "", s); !errors.As(err, new(project.InputError)) {
+		t.Errorf("somebody without the account: %v", err)
+	}
+	s.Branch = "none"
+	if _, err := f.Detect(t.Context(), "m-minh", "", s); !errors.As(err, new(project.InputError)) {
+		t.Errorf("no such branch: %v", err)
+	}
+	if left := f.leftovers(); len(left) > 0 {
+		t.Errorf("left %q", left)
 	}
 }
 

@@ -1,5 +1,5 @@
-// Package deploykey reads the repositories of Sites at GitHub: private ones with a key of their own, which the owner adds there as a
-// read-only deploy key, and public ones without.
+// Package deploykey reads the repositories of apps and sites at GitHub: private ones with a key of their own, which people
+// add there as a read-only deploy key, or with a token of internal/github, and public ones without.
 package deploykey
 
 import (
@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -32,6 +33,7 @@ var (
 	ErrBadRepository = errors.New("This is not the name of a repository. It looks like owner/name, as in its address at GitHub")
 	ErrDenied        = errors.New("GitHub does not let the VPS read this repository yet. Add the deploy key that the dashboard shows to it at GitHub, and check the name of the repository. Then try again")
 	ErrNotPublic     = errors.New(`GitHub has no public repository with this name. If it is private, choose "Private"`)
+	ErrRefused       = errors.New("GitHub does not let the VPS read this repository any more. Choose it again for the GitHub App of the VPS, then try again")
 	ErrNotGitHub     = errors.New("The server that answered did not prove that it is GitHub, so nothing was downloaded. If this goes on, the dashboard needs an update")
 	ErrUnreachable   = errors.New("The VPS cannot reach GitHub. Check its internet connection, then try again")
 	ErrTooLarge      = errors.New("The repository is too large. At most 1 GB is possible")
@@ -41,7 +43,8 @@ var (
 // Tests make it smaller.
 var maxFile = 1 << 30 / 512
 
-var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
+// The name of an account that a company manages has an underscore.
+var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
 
 // Check accepts names that are safe in an address and on a command line.
 func Check(name string) error {
@@ -96,6 +99,7 @@ type Repository struct {
 	Address string // git may use no other protocol than the one of this address
 	KeyFile string // "" for a public one
 	MaxMB   int    // for each file that git writes, 0 for the usual limit
+	token   string // instead of a key, see Installed
 }
 
 func Private(name, keyFile string) Repository {
@@ -104,6 +108,11 @@ func Private(name, keyFile string) Repository {
 
 func Public(name string) Repository {
 	return Repository{Address: "https://github.com/" + name + ".git"}
+}
+
+// Installed is a repository that a GitHub App may read, with a token that ends soon. web is the address of GitHub.
+func Installed(web, name, token string) Repository {
+	return Repository{Address: web + "/" + name + ".git", token: token}
 }
 
 // Refs returns the commits of the branches or tags that fit a pattern, by their full names. It costs next to nothing.
@@ -153,6 +162,9 @@ func (r Repository) Git(ctx context.Context, args ...string) (string, error) {
 			" -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile="+quote(`"`+hosts+`"`)+
 			" -o IdentitiesOnly=yes -o IdentityAgent=none -i "+quote(r.KeyFile))
 	}
+	if r.token != "" {
+		env = append(env, r.withToken()...)
+	}
 	most := maxFile
 	if r.MaxMB > 0 {
 		most = min(most, r.MaxMB<<20/512)
@@ -168,6 +180,17 @@ func (r Repository) Git(ctx context.Context, args ...string) (string, error) {
 		return "", r.explain(ctx, err, stderr.String())
 	}
 	return strings.TrimSpace(stdout.String()), nil
+}
+
+// withToken hands git the token as a setting in its environment. In an address or an argument it would get into the list
+// of processes, into errors and into the files of git. It is for this server only, and git follows it nowhere else.
+func (r Repository) withToken() []string {
+	protocol, rest, _ := strings.Cut(r.Address, "://")
+	host, _, _ := strings.Cut(rest, "/")
+	login := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + r.token))
+	return []string{"GIT_CONFIG_COUNT=2",
+		"GIT_CONFIG_KEY_0=http." + protocol + "://" + host + "/.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic " + login,
+		"GIT_CONFIG_KEY_1=http.followRedirects", "GIT_CONFIG_VALUE_1=false"}
 }
 
 // writeHosts replaces the file as a whole: ssh may be reading it for another call.
@@ -216,6 +239,8 @@ func (r Repository) explain(ctx context.Context, err error, output string) error
 		return ErrTooLarge
 	case r.KeyFile != "" && has("Permission denied", "Repository not found"):
 		return ErrDenied
+	case r.token != "" && has("could not read Username", "Authentication failed", "not found", "returned error: 403"):
+		return ErrRefused
 	case r.KeyFile == "" && has("could not read Username", "not found"):
 		return ErrNotPublic
 	}

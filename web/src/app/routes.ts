@@ -1,4 +1,4 @@
-import { Archive, Boxes, Cloud, Cog, Container, Database, Globe, LayoutDashboard, MonitorSmartphone, ScrollText, Server, Settings, SquareTerminal, Users, UsersRound } from 'lucide-react'
+import { Archive, Boxes, Cloud, Cog, Container, Database, GitBranch, Globe, LayoutDashboard, MonitorSmartphone, ScrollText, Server, Settings, SquareTerminal, Users, UsersRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 /** The sidebar, from top to bottom. Pages are for the owner, unless they say `forMembers`. */
@@ -6,7 +6,7 @@ const GROUPS = [
   { name: 'Resources', pages: [
     { id: 'overview', name: 'Overview', icon: LayoutDashboard },
     { id: 'projects', name: 'Projects', icon: Boxes, forMembers: true },
-    { id: 'sites', name: 'Sites', icon: Globe },
+    { id: 'sites', name: 'Sites', icon: Globe, forMembers: true },
     { id: 'storage', name: 'Storage', icon: Database },
     { id: 'backups', name: 'Backups', icon: Archive },
     { id: 'host', name: 'Host', icon: Server },
@@ -22,6 +22,7 @@ const GROUPS = [
     { id: 'devices', name: 'Devices', icon: MonitorSmartphone },
     { id: 'events', name: 'Events', icon: ScrollText },
     { id: 'cloudflare', name: 'Cloudflare', icon: Cloud },
+    { id: 'github', name: 'GitHub', icon: GitBranch, forMembers: true },
     { id: 'settings', name: 'Settings', icon: Settings },
   ] },
 ] as const

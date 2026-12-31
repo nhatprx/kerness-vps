@@ -5,8 +5,9 @@ import (
 	"slices"
 )
 
-// Limits are what the projects of one member may have together. Without any projects, a member makes none, as before
-// there were developers.
+// Limits are what the projects and static sites of one member may have together. A site counts as a project, and with its
+// disk. Each number is the sum of what they can use at most, not of what they do use. Without any projects, a member makes
+// none, as before there were developers.
 type Limits struct {
 	Projects int `json:"projects"`
 	CPU      int `json:"cpu"`
@@ -14,19 +15,23 @@ type Limits struct {
 	DiskGB   int `json:"diskGB"`
 }
 
+// Usual is what somebody new gets, unless the owner says otherwise.
+var Usual = Limits{Projects: 2, CPU: 2, MemoryGB: 4, DiskGB: 40}
+
 // mostOfAnything only keeps sums far away from an overflow. What the VPS really has is checked for each project.
 const mostOfAnything = 1_000_000
 
 var (
 	ErrBadLimits  = errors.New("These limits are not valid")
 	ErrOwnProject = errors.New("Somebody always has full access to a project of their own")
+	ErrOwnSite    = errors.New("Somebody always has full access to a site of their own")
 )
 
 func (l Limits) isValid() bool {
 	return !slices.ContainsFunc([]int{l.Projects, l.CPU, l.MemoryGB, l.DiskGB}, func(n int) bool { return n < 0 || n > mostOfAnything })
 }
 
-// IsDeveloper says whether a member may make projects.
+// IsDeveloper says whether a member may make projects and sites.
 func (p Person) IsDeveloper() bool {
 	return !p.IsOwner() && p.ID != "" && !p.Disabled && !p.MustChoosePassword() && p.Limits.Projects > 0
 }

@@ -155,7 +155,7 @@ export function AppPage({ project: name, isOwner = false }: { project: string; i
 /** The names of the port that the app uses. Other ports of the project may be public for something else. */
 function Address({ project, port, onOpen }: { project: ProjectList['projects'][number] | undefined; port: number; onOpen: (() => void) | undefined }) {
   if (!project) return '–'
-  const names = project.publicPorts.filter(one => one.port === port).map(({ address }) => address)
+  const names = project.publicPorts.filter(one => one.port === port).map(({ address, progress }) => ({ name: address, progress }))
   if (names.length > 0) return <Names names={names} />
   return (
     <>

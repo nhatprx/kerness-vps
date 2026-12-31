@@ -12,6 +12,7 @@ import (
 
 	"vps-control/internal/accounts"
 	"vps-control/internal/domains"
+	"vps-control/internal/github"
 	"vps-control/internal/store"
 )
 
@@ -78,10 +79,14 @@ func (s *server) atDoor(door string, private http.Handler) http.Handler {
 	public.Handle("POST /api/login", api(s.login))
 	public.Handle("POST /api/login/setup", api(s.loginSetup))
 	public.Handle("POST /api/login/code", api(s.loginCode))
+	public.HandleFunc("GET "+github.ReturnPath, gitHubReturn)
 	public.Handle("/api/", private)
 	public.Handle("/ws/", private)
 	public.Handle("/", http.FileServerFS(s.UI))
-	next := http.NewCrossOriginProtection().Handler(public)
+	next, forms := http.NewCrossOriginProtection().Handler(public), ""
+	if door == domains.OwnerDoor {
+		forms = gitHubForms
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		// Cloudflare would keep files such as scripts, and give them to everybody without asking here.
@@ -96,7 +101,7 @@ func (s *server) atDoor(door string, private http.Handler) http.Handler {
 		if door == domains.OwnerDoor {
 			s.Allowed.Used(address)
 		}
-		protect(h, fmt.Sprintf("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' wss://%s; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'", r.Host))
+		protect(h, fmt.Sprintf("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' wss://%s; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'%s", r.Host, forms))
 		h.Set("Strict-Transport-Security", "max-age=31536000")
 		// Browsers only believe the line above when they come with HTTPS, which Cloudflare does not ask for by itself.
 		if r.Header.Get("X-Forwarded-Proto") == "http" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {

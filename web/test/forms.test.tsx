@@ -121,7 +121,7 @@ test('the owner is told when the VPS has less RAM now than a project may use', a
 
 test('a developer changes and deletes only their own projects, within what is left', async () => {
   const { actions, row, sent } = await openProjects(developer, ownProjects)
-  expect(actions('api')).toEqual(['Terminal', 'Upload files', 'Statistics', 'App and databases', 'Publish', 'Change resources', 'Restart', 'Stop', 'Delete'])
+  expect(actions('api')).toEqual(['Terminal', 'Upload files', 'Statistics', 'App and databases', 'Publish', 'Change resources', 'Domains', 'Restart', 'Stop', 'Delete'])
   expect(actions('shop')).toEqual(['Statistics', 'App and databases', 'Publish', 'Start'])
   within(screen.getByLabelText('What you may use')).getByText('1 / 3')
   // The own limit of the project counts as free for itself.

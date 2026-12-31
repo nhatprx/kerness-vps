@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,10 +45,15 @@ func (m *Manager) Readings(ctx context.Context) ([]Reading, error) {
 		}
 		r := Reading{Name: i.Name, State: "other", CreatedAt: i.CreatedAt.UnixMilli(), Limits: i.limits()}
 		for device := range i.Devices {
-			if port, err := strconv.Atoi(strings.TrimPrefix(device, webDevice)); err == nil && strings.HasPrefix(device, webDevice) {
-				r.Ports = append(r.Ports, port)
+			for _, prefix := range []string{webDevice, ownWebDevice} { // never both for one port
+				if number, ok := strings.CutPrefix(device, prefix); ok {
+					if port, err := strconv.Atoi(number); err == nil {
+						r.Ports = append(r.Ports, port)
+					}
+				}
 			}
 		}
+		slices.Sort(r.Ports)
 		if i.State != nil {
 			if root, ok := i.State.Disk["root"]; ok {
 				r.Disk = &root.Usage

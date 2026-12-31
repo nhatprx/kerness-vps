@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, bytes, num, usePoll } from '../lib.ts'
-import type { Allowance, DomainState, Me, Project, ProjectList, Site, Verb } from '../types.ts'
+import type { Allowance, DomainState, Me, OwnDomain, Project, ProjectList, Site, Verb } from '../types.ts'
 import type { Action } from '../ui/ActionMenu.tsx'
 import { Button } from '../ui/Button.tsx'
 import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
@@ -12,6 +12,7 @@ import { useToast } from '../ui/toast.tsx'
 import { useAction } from '../ui/useAction.ts'
 import { overOf } from './Ceilings.tsx'
 import { Names } from './DomainParts.tsx'
+import { OwnDomainsModal } from './OwnDomains.tsx'
 import { ProjectKeyModal } from './PoolShare.tsx'
 import { DomainsModal } from './ProjectDomains.tsx'
 import { canGrow, isEnough, leftOf, LimitsModal, NewProjectModal, roomFor, sumOf } from './ProjectForms.tsx'
@@ -29,6 +30,7 @@ const STATES = {
 export function ProjectsPage({ me: { name: myName, isOwner, rights, limits: allowed }, hasPool = false }: { me: Me; hasPool?: boolean }) {
   const { data, error, reload } = usePoll<ProjectList>('/projects', 5000)
   const { data: web, error: webError, reload: reloadWeb } = usePoll<DomainState>('/domains', 5000)
+  const { data: own } = usePoll<OwnDomain[]>('/own-domains', 5000)
   const { data: sites } = usePoll<Site[]>('/sites', 10_000)
   const { run } = useAction()
   const toast = useToast()
@@ -88,7 +90,7 @@ export function ProjectsPage({ me: { name: myName, isOwner, rights, limits: allo
     const publish = project.canPublish && (isOwner || project.address) ? [{ name: 'Publish', onSelect: () => setPublishing(name) }] : []
     const app = { name: 'App and databases', onSelect: () => { location.hash = `projects/${name}` } }
     const isOwn = isOwner || isMine(project)
-    const settings = [...(isOwner && state === 'running' ? [{ name: 'Open in browser', onSelect: () => setOpening(name) }] : []), ...publish, ...(isOwn ? [limits] : []), ...(isOwner ? [domains, ...(project.pool || hasPool ? [changePool] : [])] : [])]
+    const settings = [...(isOwner && state === 'running' ? [{ name: 'Open in browser', onSelect: () => setOpening(name) }] : []), ...publish, ...(isOwn ? [limits, domains] : []), ...(isOwner && (project.pool || hasPool) ? [changePool] : [])]
     const remove = { name: 'Delete', onSelect: () => ask({
       title: `Delete project ${name}?`, button: 'Delete', isDanger: true, typeName: name,
       text: 'This Linux machine and all data in it are deleted for good. This cannot be undone.',
@@ -140,14 +142,15 @@ export function ProjectsPage({ me: { name: myName, isOwner, rights, limits: allo
           ) },
           // Without the domains nobody knows whether it is private.
           { name: 'Address', width: 'w-48', show: ({ name, isPublic, publicPorts }) => web
-            ? <Names names={[...web.domains.filter(({ project }) => project === name), ...(isPublic ? publicPorts.map(({ address, progress }) => ({ name: address, progress })) : [])]} /> : '–' },
+            ? <Names names={[...web.domains.filter(({ project }) => project === name), ...(own ?? []).filter(({ project }) => project === name), ...(isPublic ? publicPorts.map(({ address, progress }) => ({ name: address, progress })) : [])]} /> : '–' },
           { name: 'CPU', width: 'w-30', show: ({ limits, usage }) => <Share label="CPU" percent={usage?.cpu} text={usage ? `${num(usage.cpu)}% of ${limits.cpu} CPU` : `${limits.cpu} CPU`} /> },
           { name: 'RAM', width: 'w-30', show: ({ limits, usage }) => <Size label="RAM" used={usage?.memory} limitGB={limits.memoryGB} /> },
           { name: 'Disk', width: 'w-30', show: ({ limits, usage }) => <Size label="Disk" used={usage?.disk} limitGB={limits.diskGB} /> },
         ]} />
       {isCreating && <NewProjectModal list={data} capacity={left ?? data.capacity} left={left ?? undefined} onClose={() => setIsCreating(false)} onCreate={project => { setIsCreating(false); start('/projects', 'POST', project) }} />}
       {changing && <LimitsModal project={changing} capacity={left ? roomFor(changing, left) : data.capacity} list={data} onClose={() => setChanging(null)} onSaved={reload} />}
-      {naming && web && <DomainsModal target={{ project: naming }} state={web} onChanged={reloadWeb} onClose={() => setNaming(null)} />}
+      {naming && !isOwner && <OwnDomainsModal project={naming} onClose={() => setNaming(null)} />}
+      {naming && isOwner && web && <DomainsModal target={{ project: naming }} state={web} onChanged={reloadWeb} onClose={() => setNaming(null)} />}
       {shown && <PublishModal project={shown} onChanged={async () => { await Promise.all([reload(), reloadWeb()]) }} onClose={() => setPublishing(null)} />}
       {opening && <OpenPortModal project={opening} onClose={() => setOpening(null)} />}
       {uploading && <UploadModal project={uploading} onClose={() => setUploading(null)} />}

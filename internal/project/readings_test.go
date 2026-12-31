@@ -28,7 +28,7 @@ func TestReadings(t *testing.T) {
 	m, fake := newManager(t)
 	shop := fake.instances["shop"]
 	shop["last_used_at"] = "2026-12-31T14:12:32Z"
-	shop["devices"] = map[string]any{"root": map[string]string{"size": "20GiB"}, "web-3000": map[string]string{}, "view-80": map[string]string{}}
+	shop["devices"] = map[string]any{"root": map[string]string{"size": "20GiB"}, "web-3000": map[string]string{}, "ownweb-80": map[string]string{}, "view-80": map[string]string{}}
 	shop["state"] = map[string]any{"cpu": map[string]any{"usage": 5e9}, "memory": map[string]any{"usage": 1000}, "disk": map[string]any{"root": map[string]any{"usage": 7}},
 		"network": map[string]any{"eth0": map[string]any{"counters": map[string]any{"bytes_received": 11, "bytes_sent": 12}}}}
 	fake.instances["off"] = map[string]any{"name": "off", "status": "Stopped", "config": map[string]string{imageKey: "debian/13"}, "last_used_at": "2026-12-31T14:12:32Z",
@@ -47,7 +47,7 @@ func TestReadings(t *testing.T) {
 		}
 		got.CreatedAt = 0
 		want := Reading{Name: "shop", State: "running", StartedAt: time.Date(2026, 12, 31, 14, 12, 32, 0, time.UTC).UnixMilli(), Limits: Limits{2, 3, 20}, CPU: 5 * time.Second,
-			Memory: 550, Disk: &disk, RX: 11, TX: 12, Kills: 1, OverLimit: 2, Ports: []int{3000}}
+			Memory: 550, Disk: &disk, RX: 11, TX: 12, Kills: 1, OverLimit: 2, Ports: []int{80, 3000}}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%+v, want %+v", got, want)
 		}

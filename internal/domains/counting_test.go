@@ -46,6 +46,10 @@ func TestVisitorsComeThroughTheCounter(t *testing.T) {
 		t.Error("it switches twice")
 	}
 
+	if got := f.Way("shop", 80); got != traffic.Socket("shop", 80) {
+		t.Errorf("own domains go to %s", got)
+	}
+
 	works = false
 	for i := range proxyFailures {
 		if goal() != counted {
@@ -55,6 +59,9 @@ func TestVisitorsComeThroughTheCounter(t *testing.T) {
 	}
 	if goal() != direct || len(f.alerts) != 1 {
 		t.Errorf("without the proxy, visitors go to %s, and the owner hears %q", goal(), f.alerts)
+	}
+	if got := f.Way("shop", 80); got != project.WebSocket("shop", 80) {
+		t.Errorf("without the proxy, own domains go to %s", got)
 	}
 	f.set("two.example.com", "shop", 3000) // does not wait for it
 	works = true

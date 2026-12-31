@@ -74,6 +74,18 @@ func (c *counting) look(s settings) {
 	}
 }
 
+// Way is the socket for the visitors of a port who come through a tunnel inside the project. Until the first look, the
+// proxy counts as there: each change of the way touches the project.
+func (m *Manager) Way(name string, port int) string {
+	c := &m.counting
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.works || !c.hasBegun && c.answers != nil {
+		return traffic.Socket(name, port)
+	}
+	return project.WebSocket(name, port)
+}
+
 func (m *Manager) mustSwitch(s settings) bool {
 	return s.Tunnel != "" && slices.ContainsFunc(s.Domains, func(d Domain) bool { return d.Project != "" }) && s.Counted != m.counting.isOn()
 }

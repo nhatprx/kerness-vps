@@ -92,7 +92,8 @@ func TestADeveloperAndTheirProject(t *testing.T) {
 		"PUT /api/projects/{project}/public/{port}", "DELETE /api/projects/{project}/public/{port}", "GET /ws/projects/{project}/terminal", "PUT /api/projects/{project}/files",
 		"GET /api/projects/{project}/app", "PUT /api/projects/{project}/app", "DELETE /api/projects/{project}/app", "POST /api/projects/{project}/app/deploy", "POST /api/projects/{project}/app/version",
 		"GET /api/projects/{project}/stats", "GET /api/projects/{project}/containers",
-		"GET /api/projects/{project}/app/log", "GET /api/projects/{project}/app/output", "PUT /api/projects/{project}/app/databases/{database}", "DELETE /api/projects/{project}/app/databases/{database}"}
+		"GET /api/projects/{project}/app/log", "GET /api/projects/{project}/app/output", "PUT /api/projects/{project}/app/databases/{database}", "DELETE /api/projects/{project}/app/databases/{database}",
+		"PUT /api/projects/{project}/own-domains/{domain}", "DELETE /api/projects/{project}/own-domains/{domain}"}
 	for _, r := range f.routes() {
 		if !strings.Contains(r.pattern, "{project}") {
 			continue

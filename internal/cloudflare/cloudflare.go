@@ -22,6 +22,8 @@ const (
 	// Mark is the comment on the DNS records made here. Records without it belong to something else, such as a website.
 	// Auto-update IP adds a number of its own to it, because an address does not show which VPS it is for.
 	Mark = "vps-control"
+	// OwnMark is on the records in the accounts of developers, so that nobody takes them for those of the owner.
+	OwnMark = Mark + " own domain"
 
 	userAgent = "vps-control"
 )

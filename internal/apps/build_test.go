@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -29,7 +31,7 @@ func TestRailpack(t *testing.T) {
 	if got, want := f.builds.did(), []string{"code .", "railpack vps-app:1 . 22", "save vps-app:1", "tidy 4"}; !slices.Equal(got, want) {
 		t.Errorf("built with %q, want %q", got, want)
 	}
-	if got := f.builds.input["railpack"]; got != `export RAILPACK_START_CMD='node it'\''s.js'`+"\nnames='RAILPACK_START_CMD'\n" {
+	if got := f.builds.input["railpack"]; got != "RAILPACK_START_CMD\n"+`export RAILPACK_START_CMD='node it'\''s.js'`+"\n" {
 		t.Errorf("the variables are %s", got)
 	}
 	// The same as with a Dockerfile, and "docker" also for a dashboard of before that comes back after an update.
@@ -154,9 +156,61 @@ func TestCarry(t *testing.T) {
 func TestShellVariables(t *testing.T) {
 	unixtest.Needs(t, "sh")
 	env := map[string]string{"A": "it's $HOME `x`\nsecond \\n", "EMPTY": "", "PATH": "/evil", "LD_PRELOAD": "x", "NEXT_PUBLIC_A": "b"}
-	out, err := exec.Command("sh", "-c", shellVariables(env)+`printf '%s|%s' "$A" "$names"`).Output()
+	names, variables, _ := strings.Cut(shellVariables(env), "\n")
+	out, err := exec.Command("sh", "-c", variables+`printf '%s|%s' "$A" "`+names+`"`).Output()
 	if want := env["A"] + "|A NEXT_PUBLIC_A"; err != nil || string(out) != want {
 		t.Errorf("%q, want %q, %v", out, want, err)
+	}
+}
+
+// An app can call its variables as image.sh calls its own.
+func TestVariablesWithTheNamesOfTheScript(t *testing.T) {
+	unixtest.Needs(t, "sh")
+	top := t.TempDir()
+	write := func(name, text string) {
+		path := filepath.Join(top, name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(text), 0o755)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("code/web/Dockerfile", "FROM scratch\nARG version\nARG image\n")
+	write("frontend", "the-frontend")
+	// They say with what they run. The one that makes the plan fails the first time, as without a network.
+	write("bin/docker", "#!/bin/sh\necho \"docker $*\"\nenv\n")
+	write("bin/railpack", "#!/bin/sh\necho x >>"+top+"/plans\n[ \"$(wc -l <"+top+"/plans)\" -gt 1 ] || exit 75\necho \"railpack $*\"\nenv\n")
+	write("bin/sleep", "#!/bin/sh\n")
+	write("bin/jq", "#!/bin/sh\necho php\n")
+	script := strings.NewReplacer("/build/code", top+"/code", "/etc/railpack-frontend", top+"/frontend").Replace(imageScript)
+	env := map[string]string{"RAILPACK_PACKAGES": "jq"}
+	for name := range strings.FieldsSeq("asked code command image language more name names out sum tries values version") {
+		env[name] = "of the app; echo " + name
+	}
+	for step, options := range map[string][]string{
+		"docker":   {"vps-app:7", "web"},
+		"railpack": {"vps-app:7", "web", "8.4"},
+	} {
+		cmd := exec.Command("sh", append([]string{"-c", script, "sh", step}, options...)...)
+		cmd.Stdin, cmd.Env = strings.NewReader(shellVariables(env)), []string{"PATH=" + top + "/bin:" + os.Getenv("PATH"), "TMPDIR=" + top}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", step, err, out)
+		}
+		want := []string{"docker buildx build --load -t vps-app:7 "}
+		for name, value := range env {
+			if name != "RAILPACK_PACKAGES" {
+				want = append(want, name+"="+value+"\n")
+			}
+		}
+		if step == "railpack" {
+			want = append(want, "RAILPACK_PACKAGES=jq php@8.4\n", "--secret id=version,env=version ")
+		} else {
+			want = append(want, " --build-arg image --build-arg version .\n")
+		}
+		for _, part := range want {
+			if !strings.Contains(string(out), part) {
+				t.Errorf("%s: no %q in\n%s", step, part, out)
+			}
+		}
 	}
 }
 

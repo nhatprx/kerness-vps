@@ -256,8 +256,7 @@ func shellVariables(env map[string]string) string {
 		names = append(names, name)
 		fmt.Fprintf(&b, "export %s='%s'\n", name, strings.ReplaceAll(env[name], "'", `'\''`))
 	}
-	fmt.Fprintf(&b, "names='%s'\n", strings.Join(names, " "))
-	return b.String()
+	return strings.Join(names, " ") + "\n" + b.String()
 }
 
 // forRailpack adds what the person has chosen to the variables.

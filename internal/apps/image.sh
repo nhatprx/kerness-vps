@@ -20,12 +20,20 @@ why() {
   exit 1
 }
 
-# variables reads NAME='VALUE' for each one, and the list names. They come through a pipe, and go on as the environment of
-# the programs, because everybody on the VPS can read arguments.
+# variables reads the list names, and NAME='VALUE' for each one. They come through a pipe, and go on as the environment of
+# the programs, because everybody on the VPS can read arguments. This shell itself never has them: a variable of the app can
+# have the same name as one of this script.
 variables() {
-  names=
-  eval "$(cat)"
+  read -r names
+  values=$(cat) more=
 }
+
+# with runs a program that gets the variables: with PROGRAM ARGUMENT...
+with() (
+  eval "$values
+$more"
+  exec "$@"
+)
 
 case $command in
 code) # FOLDER: reads the code as a tar file
@@ -44,7 +52,7 @@ railpack) # IMAGE FOLDER VERSION: reads the variables
     set --
     for name in $names; do set -- "$@" --env "$name"; done
     tries=0
-    until railpack prepare . --plan-out "$out/railpack-plan.json" --info-out "$out/info.json" "$@" >"$out/log" 2>&1; do
+    until with railpack prepare . --plan-out "$out/railpack-plan.json" --info-out "$out/info.json" "$@" >"$out/log" 2>&1; do
       [ $? = 75 ] && [ $tries -lt 3 ] || { cat "$out/log" >&2; fail 81 "Railpack does not know how to build this"; }
       tries=$((tries + 1))
       sleep 5
@@ -60,10 +68,10 @@ railpack) # IMAGE FOLDER VERSION: reads the variables
       NODE) [ "$(jq -r '.metadata.nodeRuntime // ""' "$out/info.json")" != bun ] || language=BUN ;;
     esac
     if [ "$language" = PHP ]; then
-      export RAILPACK_PACKAGES="${RAILPACK_PACKAGES:-} php@$version"
+      more="export RAILPACK_PACKAGES=\"\${RAILPACK_PACKAGES:-} php@$version\""
       names="$names RAILPACK_PACKAGES"
     else
-      export "RAILPACK_${language}_VERSION=$version"
+      more="export RAILPACK_${language}_VERSION=$version"
       names="$names RAILPACK_${language}_VERSION"
     fi
     plan
@@ -72,8 +80,8 @@ railpack) # IMAGE FOLDER VERSION: reads the variables
   set --
   for name in $names; do set -- "$@" --secret "id=$name,env=$name"; done
   # The values are not part of what BuildKit compares, so it has to know when they change.
-  sum=$(for name in $names; do printenv "$name"; done | sha256sum | cut -d' ' -f1)
-  docker buildx build --load -t "$image" -f "$out/railpack-plan.json" --build-arg "BUILDKIT_SYNTAX=$(cat /etc/railpack-frontend)" \
+  sum=$(for name in $names; do with printenv "$name"; done | sha256sum | cut -d' ' -f1)
+  with docker buildx build --load -t "$image" -f "$out/railpack-plan.json" --build-arg "BUILDKIT_SYNTAX=$(cat /etc/railpack-frontend)" \
     --build-arg "secrets-hash=$sum" "$@" . >&2 || why
   ;;
 
@@ -84,7 +92,7 @@ docker) # IMAGE FOLDER: reads the variables, of which a Dockerfile gets those th
   asked=" $(sed -nE 's/^[[:space:]]*[Aa][Rr][Gg][[:space:]]+(.*)$/\1/p' Dockerfile | tr '[:space:]' '\n' | sed 's/=.*//' | tr '\n' ' ') "
   set --
   for name in $names; do case $asked in *" $name "*) set -- "$@" --build-arg "$name" ;; esac; done
-  docker buildx build --load -t "$image" "$@" . >&2 || why
+  with docker buildx build --load -t "$image" "$@" . >&2 || why
   ;;
 
 model) # FOLDER: as in app.sh

@@ -467,7 +467,7 @@ func TestSecretsStayInside(t *testing.T) {
 	if !strings.Contains(string(view), "API_KEY") || !strings.Contains(string(view), "DATABASE_URL") || !strings.Contains(log, "the app says ***") || !strings.Contains(output, "***") {
 		t.Errorf("view %s\nlog %s\noutput %s", view, log, output)
 	}
-	if got := f.builds.input["railpack"]; !strings.Contains(got, "export API_KEY='"+secret+"'") || !strings.Contains(got, "names='API_KEY DATABASE_URL POSTGRES_URL'") {
+	if got := f.builds.input["railpack"]; !strings.Contains(got, "export API_KEY='"+secret+"'") || !strings.Contains(got, "API_KEY DATABASE_URL POSTGRES_URL\n") {
 		t.Errorf("the build got %s", got)
 	}
 	for what, text := range map[string]string{"the processes of the build": strings.Join(f.builds.commands, "\n"), "the answer": string(view), "the log": log, "the output": output, "the events": strings.Join(f.notices, "\n"), "the list of processes": strings.Join(f.machine.commands, "\n")} {

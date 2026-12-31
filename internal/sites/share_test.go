@@ -87,7 +87,7 @@ func TestNobodyKeepsTheOthersWaiting(t *testing.T) {
 		if !f.buildNext(t.Context()) {
 			break
 		}
-		order = append(order, strings.Fields(f.notices[before])[1])
+		order = append(order, strings.Fields(f.notices[before])[2])
 	}
 	if got := strings.Join(order, " "); got != "a1: b1: a2: a3:" {
 		t.Errorf("built %s", got)

@@ -32,6 +32,7 @@ func TestTurnsAreFair(t *testing.T) {
 		}
 		first()
 		time.Sleep(time.Hour)
+		synctest.Wait()
 		if want := []string{"modest", "greedy", "greedy", "greedy"}; !slices.Equal(order, want) {
 			t.Errorf("order %q, want %q", order, want)
 		}

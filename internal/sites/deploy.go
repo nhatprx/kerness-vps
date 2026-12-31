@@ -251,7 +251,7 @@ func (m *Manager) deploy(ctx context.Context, s site, number int) (made result, 
 		err = receive(code.Tar)
 	default:
 		_ = m.builder.CleanBuilds(ctx)
-		err = m.builder.Build(ctx, project.Build{Source: code.Tar, Script: script(s), Output: s.Output, Log: log, Receive: receive})
+		err = m.builder.Build(ctx, project.Build{Person: m.ownerOf(s.Name), Source: code.Tar, Script: script(s), Output: s.Output, Log: log, Receive: receive})
 	}
 	if err == nil {
 		if _, missing := os.Stat(unfinished + "/" + siteserver.FilesFolder + "/index.html"); missing != nil {

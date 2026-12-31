@@ -104,7 +104,7 @@ func (m *Manager) KeepReady(ctx context.Context, log io.Writer) error {
 			if free < readyFreeGB*gib {
 				continue
 			}
-			done, e := m.Turn(ctx, func() {}) // like a build, it needs memory
+			done, e := m.Turn(ctx, "the VPS", nil) // like a build, it needs memory
 			if e != nil {
 				return errors.Join(err, e)
 			}

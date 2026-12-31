@@ -31,7 +31,7 @@ func (r commands) Run(ctx context.Context, _ string, in io.Reader, out, log io.W
 // builder builds in the same computer that is thrown away. The real one needs Incus.
 type builder struct{ commands }
 
-func (builder) Turn(context.Context, func()) (func(), error)                    { return func() {}, nil }
+func (builder) Turn(context.Context, string, func()) (func(), error)            { return func() {}, nil }
 func (builder) ForgetCache(context.Context, string) error                       { return nil }
 func (builder) CleanAppBuilds(context.Context, func(project string) bool) error { return nil }
 func (b builder) BuildApp(ctx context.Context, _ string, log io.Writer, use func(project.Runner) error) error {

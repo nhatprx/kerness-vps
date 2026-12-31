@@ -68,7 +68,7 @@ func TestBuildWaitsForItsTurn(t *testing.T) {
 	f.must(f.Save(t.Context(), "shop", shop, nil))
 	f.look(t.Context(), "shop")
 	f.builds.turn <- struct{}{}
-	fetches := make(chan struct{}, 1)
+	fetches := project.NewTurns(1)
 	f.work(t.Context(), "shop", fetches)
 	says := func(want string) {
 		t.Helper()
@@ -85,9 +85,9 @@ func TestBuildWaitsForItsTurn(t *testing.T) {
 		t.Fatalf("the log does not say %q:\n%s", want, log)
 	}
 	says("waits for its turn")
-	if len(fetches) > 0 {
-		t.Error("nobody else gets code while this one waits")
-	}
+	free, err := fetches.Take(t.Context(), "somebody else", func() { t.Error("nobody else gets code while this one waits") })
+	f.must(err)
+	free()
 	f.push(map[string]string{"index.html": "newer"})
 	<-f.builds.turn
 	f.settle()
@@ -256,4 +256,31 @@ func TestOldAppsStayAsTheyAre(t *testing.T) {
 	f.didInOrder("start 1", "live docker 1 1 3000", "stop vps-app-2 10")
 	f.step()
 	f.last(Ready, 3, 3)
+}
+
+// Whoever is root in a project can make every step there last for ever.
+func TestSlowProjectKeepsNobodyWaiting(t *testing.T) {
+	f := setup(t)
+	f.OwnerOf = func(project string) string { return "the owner of " + project }
+	f.use(Compose)
+	f.must(f.Save(t.Context(), "shop", shop, nil))
+	f.look(t.Context(), "shop")
+	f.machine.block = "code"
+	fetches := project.NewTurns(maxFetches)
+	ctx, stop := context.WithCancel(t.Context())
+	f.work(ctx, "shop", fetches)
+	<-f.machine.blocked
+	waiting, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := fetches.Take(waiting, "the owner of shop", nil); err == nil {
+		t.Error("the same person gets all places")
+	}
+	done, err := fetches.Take(t.Context(), "the owner of blog", func() { t.Error("somebody else has to wait") })
+	f.must(err)
+	done()
+	if last := f.machine.commands[len(f.machine.commands)-1]; !strings.HasPrefix(last, "timeout -k 15 300 ") {
+		t.Errorf("the step can last long: %.40s", last)
+	}
+	stop()
+	f.interrupt("shop")
 }

@@ -106,12 +106,18 @@ func TestRealReady(t *testing.T) {
 				time.Sleep(2 * time.Second)
 			}
 			restart()
+			if list, err := m.Containers(t.Context(), name); err != nil || len(list) != 0 {
+				t.Errorf("containers %+v, %v", list, err)
+			}
 			if answer := ask("systemctl is-active docker.service || true"); answer != "inactive" {
 				t.Errorf("Docker is %s although nobody uses it", answer)
 			}
 			ask("docker run -d --name always --restart always busybox:1.37 sleep 100000")
 			restart()
 			ask("for i in $(seq 60); do ! systemctl is-active -q docker || break; sleep 0.5; done; sleep 1; systemctl is-active docker && docker ps -q --filter name=always --filter status=running | grep .")
+			if list, err := m.Containers(t.Context(), name); err != nil || len(list) != 1 || list[0].Name != "always" {
+				t.Errorf("containers %+v, %v", list, err)
+			}
 			if i, err := m.own(t.Context(), name); err != nil || i.limits() != (Limits{1, 1, 6}) || i.Config["limits.cpu.priority"] != "" {
 				t.Errorf("%+v, %v", i.Config, err)
 			}

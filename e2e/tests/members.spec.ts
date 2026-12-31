@@ -99,7 +99,7 @@ test('a member with Manage runs their project, until they are disabled', async (
   await expectOnlyMembersThings(page)
 
   await page.getByRole('button', { name: 'Actions for shop' }).click()
-  await expect(page.locator('[popover]:popover-open').getByRole('button')).toHaveText(['Terminal', 'App and databases', 'Restart', 'Stop'])
+  await expect(page.locator('[popover]:popover-open').getByRole('button')).toHaveText(['Terminal', 'Upload files', 'App and databases', 'Restart', 'Stop'])
   await shot(page, 'member-manage')
   await page.keyboard.press('Escape')
   // Their app has what equals a terminal, so blog, which they only see, says no.

@@ -130,7 +130,7 @@ for (const look of Object.keys(LOOKS)) {
     await answer(owner, {
       'GET /me': () => ({ json: { name: 'dana', isOwner: false, mustChoosePassword: false, rights: { shop: 'manage' }, door: 'dev', secondStep: true, limits: { projects: 3, cpu: 4, memoryGB: 4, diskGB: 60 }, used: null } }),
       'GET /domains': () => ({ json: { domains: [], connected: true, error: null } }),
-      'GET /projects': () => ({ json: { capacity: { cpu: 0, memoryGB: 0, diskGB: 0, diskFreeGB: 0 }, images: [{ id: 'ubuntu/26.04', label: 'Ubuntu 26.04' }], projects: [
+      'GET /projects': () => ({ json: { capacity: { cpu: 0, memoryGB: 0, memoryNowGB: 0, diskGB: 0, diskFreeGB: 0 }, images: [{ id: 'ubuntu/26.04', label: 'Ubuntu 26.04' }], projects: [
         { ...project, name: 'api', owner: 'dana', limits, address: 'api.example.com', isPublic: ports.length > 0, publicPorts: ports },
         { ...project, name: 'shop', owner: '', limits, address: 'shop.example.com' },
       ] } }),
@@ -147,7 +147,7 @@ for (const look of Object.keys(LOOKS)) {
     await check('create')
     await owner.keyboard.press('Escape')
     await owner.getByRole('button', { name: 'Actions for api' }).click()
-    await expect(owner.locator('[popover]:popover-open').getByRole('button')).toHaveText(['Terminal', 'App and databases', 'Publish', 'Change resources', 'Restart', 'Stop', 'Delete'])
+    await expect(owner.locator('[popover]:popover-open').getByRole('button')).toHaveText(['Terminal', 'Upload files', 'App and databases', 'Publish', 'Change resources', 'Restart', 'Stop', 'Delete'])
     await owner.getByRole('button', { name: 'Publish', exact: true }).click()
     const form = owner.getByRole('dialog', { name: 'Publish api' })
     await form.getByLabel('Port').fill('3000')

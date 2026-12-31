@@ -218,7 +218,7 @@ func (p *pretendPC) script(_ context.Context, each func(string), program string,
 			p.Fatal(err)
 		}
 	}
-	for _, file := range []string{"usr/local/bin/vps-control", "etc/sudoers.d/vps-control", sshRule[1:], cacheRule[1:]} {
+	for _, file := range []string{"usr/local/bin/vps-control", "etc/sudoers.d/vps-control", sshRule[1:], cacheRule[1:], "etc/systemd/system/incus.service.d/vps-control.conf"} {
 		write(p.T, filepath.Join(p.root, file), "x")
 	}
 	write(p.T, filepath.Join(p.root, cacheLimit), "1073741824\n")

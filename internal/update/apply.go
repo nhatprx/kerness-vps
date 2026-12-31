@@ -53,6 +53,7 @@ const (
 // systemFiles are all files that deploy/install.sh may change. What it installs from now on has to fit in here.
 var systemFiles = []string{
 	unitFolder + "vps-control*",
+	unitFolder + "incus.service.d/vps-control.conf",
 	program,
 	"/usr/local/lib/vps-control/*",
 	"/etc/sudoers.d/vps-control",

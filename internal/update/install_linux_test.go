@@ -193,6 +193,10 @@ func TestInstallTwice(t *testing.T) {
 			t.Errorf("an update cannot put %s back", name)
 		}
 	}
+	// Without the second line, systemd would stop Incus when one of its programs took too much.
+	if limit := first["/etc/systemd/system/incus.service.d/vps-control.conf"]; !strings.Contains(limit, "\nMemoryMax=") || !strings.Contains(limit, "\nOOMPolicy=continue\n") {
+		t.Errorf("projects can use up the memory through Incus: %q", limit)
+	}
 	for _, unit := range []string{"firewall", "web", "traffic", "storage", "sites", "pool", "swap", "address"} {
 		if first["/running/vps-control-"+unit+".service"] == "" {
 			t.Errorf("%s does not run", unit)

@@ -249,13 +249,15 @@ var wholeFiles = []string{
 	"/usr/local/bin/vps-control", "/usr/local/bin/vps-control.new", "/usr/local/lib/vps-control",
 	"/etc/sudoers.d/vps-control", "/etc/sudoers.d/vps-control.new", ownerRule, ownerRule + newFile,
 	sshRule, "/etc/ssh/sshd_config.d/vps-control.conf.new", cacheRule, cacheRule + ".new",
+	incusRules + "/vps-control.conf*",
 	"/var/lib/vps-control", "/var/lib/vps-control-web", "/var/lib/vps-control-sites", "/var/lib/vps-control-pool", "/var/lib/vps-control-storage", "/var/lib/vps-control-update", "/var/lib/vps-control-swap",
 	"/var/cache/vps-control", "/var/cache/vps-control-copy", "/var/cache/vps-control-images", "/var/cache/private/vps-control-images", "/run/vps-control*",
 }
 
 const (
-	sshRule   = "/etc/ssh/sshd_config.d/vps-control.conf"
-	cacheRule = "/etc/modprobe.d/vps-control.conf"
+	sshRule    = "/etc/ssh/sshd_config.d/vps-control.conf"
+	cacheRule  = "/etc/modprobe.d/vps-control.conf"
+	incusRules = unitFolder + "/incus.service.d"
 )
 
 func (w whole) ownPaths() (paths []string) {
@@ -285,6 +287,7 @@ func (w whole) programsTrace() trace {
 			for _, path := range w.ownPaths() {
 				err = errors.Join(err, os.RemoveAll(path))
 			}
+			_ = os.Remove(w.pc.path(incusRules))                    // it stays when the owner has something in there
 			_ = w.pc.systemctl(ctx, "reset-failed", "vps-control*") // nothing has to have failed
 			if hadSSH {
 				_ = w.pc.systemctl(ctx, "try-reload-or-restart", "ssh.service")

@@ -123,6 +123,10 @@ fi
 is "The protection of the dashboard" "$(sudo cat "/proc/$(systemctl show -P MainPID vps-control)/oom_score_adj")" -900
 is "The protection of the web server" "$(sudo cat "/proc/$(systemctl show -P MainPID vps-control-sites)/oom_score_adj")" -900
 
+say "Incus cannot take all of the memory"
+[ "$(cat /sys/fs/cgroup/system.slice/incus.service/memory.max)" != max ] || fail "Incus has no limit"
+is "What Incus does when one of its programs took too much" "$(systemctl show -P OOMPolicy incus)" continue
+
 say "Install again"
 sudo sh "$work/first/install.sh" "$user"
 sleep 5
@@ -178,7 +182,7 @@ done
 
 say "Every file that install.sh makes can be put back"
 # These are systemFiles in internal/update/apply.go.
-back='^(/etc/systemd/system/vps-control[^/]*|/usr/local/bin/vps-control|/usr/local/lib/vps-control/[^/]+|/etc/sudoers\.d/vps-control|/etc/modprobe\.d/vps-control\.conf|/etc/ssh/sshd_config\.d/vps-control\.conf)$'
+back='^(/etc/systemd/system/(vps-control[^/]*|incus\.service\.d/vps-control\.conf)|/usr/local/bin/vps-control|/usr/local/lib/vps-control/[^/]+|/etc/sudoers\.d/vps-control|/etc/modprobe\.d/vps-control\.conf|/etc/ssh/sshd_config\.d/vps-control\.conf)$'
 # These come from the packages of Ubuntu while they are installed, from useradd, and from the first use of incus. /opt/hca is the program of GitHub that runs these jobs.
 ubuntu='^(/opt/hca/.*|/etc/(passwd|shadow|group|gshadow|subuid|subgid)-?|/etc/(hostid|ld\.so\.cache|zfs/zpool\.cache)|/etc/apparmor\.d/local/.*|/root/\.config/incus/.*|/usr/(lib|src)/.*(\.cache|\.pyc|/modules/.*|/zfs-.*)|/usr/share/.*(\.cache|\.compiled|\.pyc))$'
 sudo find /etc /opt /root /usr -xdev -type f -newer "$work/before" | sort >"$work/changed"
@@ -271,6 +275,10 @@ say "New projects have Docker, and share the images of the VPS"
 sudo env HOME=/root READY_FOR_REAL="debian/13 ubuntu/26.04" IMAGES_STOP="systemctl stop vps-control-images.socket vps-control-images.service" \
   "$work/project.test" -test.run '^(TestRealReady|TestRealImages)$' -test.v -test.timeout 40m
 sudo systemctl start vps-control-images.socket
+# The socket opens its port, and has to do so again after the address, which closes all of them.
+sudo systemctl restart vps-control-address
+open_port() { sudo iptables -S INPUT | awk '/192\.0\.2\.1/ && !n++ && /--dport 5000 -j ACCEPT/ { ok = 1 } END { exit !ok }'; }
+within 10 open_port
 # The program for the images, with its own user and all its walls, must not reach the VPS or a private network.
 wall() {
   { grep -vE '^(Requires|ExecStart|CacheDirectory)' /etc/systemd/system/vps-control-images.service; printf '%s\n' Type=oneshot "ExecStart=/usr/bin/curl -s -m 5 -o /dev/null $1"; } |

@@ -185,6 +185,19 @@ until timeout 30 incus storage show projects >/dev/null 2>&1; do
   size=$(df --output=avail -BG /var/lib | tail -1 | tr -dc 0-9)
   timeout 120 incus storage create projects zfs size=$((size * 3 / 4))GiB volume.zfs.use_refquota=true || sleep 5
 done
+# For each socket that a project gets from the VPS, Incus runs a program outside of the limits of the project. It takes 55 KB
+# for a connection, so a project that opens very many could use up the memory of the VPS. With a limit, Linux ends the
+# largest of these programs, and Incus goes on. The projects themselves do not count here. It works without a restart.
+limit=/etc/systemd/system/incus.service.d/vps-control.conf
+install -d -m 755 "${limit%/*}"
+cat >$limit.new <<'LIMIT'
+[Service]
+MemoryMax=33%
+MemorySwapMax=0
+OOMPolicy=continue
+LIMIT
+place 644 $limit
+systemctl daemon-reload
 unit vps-control-firewall.service
 # Docker in the projects gets public images from the VPS, see internal/imagecache. Without it, Docker asks the registries.
 unit vps-control-address.service || true

@@ -257,3 +257,23 @@ func TestComingBackToABusyTerminal(t *testing.T) {
 		t.Error("the program goes on")
 	}
 }
+
+// Who may not have the terminal any more hears that it is closed. After a lost connection the page would try again for long.
+func TestThePageHearsThatItsRightsAreOver(t *testing.T) {
+	for _, isBack := range []bool{false, true} {
+		p, conn, program := openScreen(t, time.Hour)
+		p.types(conn, "x")
+		p.sees(conn, "x")
+		if isBack {
+			conn.CloseNow()
+			conn, _ = p.back()
+		}
+		p.expect(200, "POST", "/api/logout", "")
+		if _, err := readAll(p.ctx, conn); websocket.CloseStatus(err) != statusGone && websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+			t.Errorf("after coming back: %v: %v", isBack, err)
+		}
+		if !program.hasEnded(5 * time.Second) {
+			t.Error("the program goes on")
+		}
+	}
+}

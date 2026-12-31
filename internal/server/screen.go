@@ -229,9 +229,12 @@ func (t *screen) show(ctx context.Context, conn *websocket.Conn, v *viewer) {
 }
 
 // listen passes on what somebody types. It says whether they have left, and not only lost the connection.
-func (t *screen) listen(ctx context.Context, conn *websocket.Conn) (hasLeft bool) {
+func (t *screen) listen(ctx, allowed context.Context, conn *websocket.Conn) (hasLeft bool) {
 	for {
 		m, err := readMessage(ctx, conn)
+		if allowed.Err() != nil {
+			return true
+		}
 		if err != nil {
 			status := websocket.CloseStatus(err)
 			return status != -1 && status != statusLost || isBroken(err)
@@ -259,10 +262,15 @@ func isBroken(err error) bool {
 	return errors.As(err, new(*json.SyntaxError)) || errors.As(err, new(*json.UnmarshalTypeError))
 }
 
-// watch connects somebody with a terminal, until one of the two ends.
-func (s *server) watch(ctx context.Context, conn *websocket.Conn, t *screen, at int64, within time.Duration) {
-	ctx, cancel := context.WithCancel(ctx)
+// watch connects somebody with a terminal, until one of the two ends, or allowed is over.
+func (s *server) watch(allowed context.Context, conn *websocket.Conn, t *screen, at int64, within time.Duration) {
+	// A context that is over cuts the connection. The page would take that for a lost one, and try again.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(allowed))
 	defer cancel()
+	defer context.AfterFunc(allowed, func() {
+		conn.Close(statusGone, "")
+		cancel()
+	})()
 	v := t.attach(at, cancel)
 	if at >= 0 { // the page has to know where the output goes on
 		raw, _ := json.Marshal(map[string]int64{"at": v.at})
@@ -273,7 +281,7 @@ func (s *server) watch(ctx context.Context, conn *websocket.Conn, t *screen, at 
 	left := make(chan bool, 1)
 	go func() {
 		defer cancel()
-		left <- t.listen(ctx, conn)
+		left <- t.listen(ctx, allowed, conn)
 	}()
 	go func() {
 		defer cancel()

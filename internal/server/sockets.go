@@ -164,6 +164,7 @@ func (s *server) terminal(w http.ResponseWriter, r *http.Request, where string, 
 	defer s.event(r, store.Action, "Closed terminal"+where, true)
 	defer term.Close() // unblocks whoever writes to a program that does not read
 	defer t.finish()
+	defer context.AfterFunc(ctx, func() { t.finish(); term.Close() })() // at once, whatever the connection does
 	if key, ok := screenKeyOf(r); ok {
 		if remove, ok := s.screens.add(key, t); ok {
 			defer remove() // first, so that nobody comes back to one that ends

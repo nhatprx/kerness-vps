@@ -176,7 +176,7 @@ function AllowanceFields({ draft, others, vps, onChange }: Room & { draft: Draft
   return (
     <fieldset className="min-w-0">
       <legend className="mb-3">For all their own instances together. With 0 instances, they only use what you share with them:</legend>
-      <div className="grid grid-cols-4 gap-4 max-sm:grid-cols-2">{field('projects', 'Projects', 100)}{field('cpu', 'CPU', 1000)}{field('memoryGB', 'RAM, GB', 10_000)}{field('diskGB', 'Disk, GB', 100_000)}</div>
+      <div className="grid grid-cols-4 gap-4 max-sm:grid-cols-2">{field('projects', 'Instances', 100)}{field('cpu', 'CPU', 1000)}{field('memoryGB', 'RAM, GB', 10_000)}{field('diskGB', 'Disk, GB', 100_000)}</div>
       {others && vps && <div className="mt-3 flex flex-col gap-3"><Ceilings what="they" sum={plus(others, allowanceOf(draft))} vps={vps} /></div>}
     </fieldset>
   )

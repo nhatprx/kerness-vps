@@ -12,7 +12,7 @@ async function addPerson(owner: Page, name: string, rights: Record<string, strin
   await owner.getByRole('button', { name: 'Add person' }).click()
   await owner.getByLabel('Name').fill(name)
   // They only work on what is shared with them.
-  await owner.getByLabel('Projects', { exact: true }).fill('0')
+  await owner.getByLabel('Instances', { exact: true }).fill('0')
   for (const [project, right] of Object.entries(rights)) await owner.getByLabel(project, { exact: true }).selectOption(right)
   await shot(owner, `add-person-${name}`)
   await owner.getByRole('button', { name: 'Add', exact: true }).click()
@@ -34,13 +34,13 @@ async function firstSignIn(page: Page, name: string, temporary: string) {
   await page.getByLabel('New password', { exact: true }).fill(OWN)
   await page.getByLabel('New password again').fill(OWN)
   await page.getByRole('button', { name: 'Save' }).click()
-  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Instances' })).toBeVisible()
 }
 
 /** Everything that the pages of the owner ask for, and some of what they do. */
 const OWNERS = [
   ...['people', 'snapshot', 'history?range=1h', 'events', 'devices', 'endpoint', 'dyndns', 'backups', 'storage', 'host', 'pool',
-    'containers', 'services', 'processes', 'settings', 'update', 'cloudflare'].map(path => ['GET', path] as const),
+    'containers', 'services', 'processes', 'settings', 'update', 'cloudflare', 'stats?range=24h'].map(path => ['GET', path] as const),
   ['POST', 'people'], ['POST', 'devices'], ['DELETE', 'devices/first'], ['PUT', 'endpoint'], ['POST', 'projects'], ['PUT', 'projects/shop'],
   ['DELETE', 'projects/shop'], ['PUT', 'projects/shop/domains/example.com'], ['POST', 'projects/shop/snapshots'], ['PUT', 'settings'], ['POST', 'update'], ['POST', 'update/check'], ['POST', 'update/programs'],
   ['PUT', 'projects/shop/pool'], ['POST', 'sites'], ['PUT', 'sites/docs'], ['DELETE', 'sites/docs'], ['POST', 'sites/docs/deploy'], ['POST', 'sites/docs/open'],
@@ -51,13 +51,14 @@ const OWNERS = [
 
 /** What somebody who is not the owner gets when their browser asks for more than the pages offer. */
 async function expectOnlySharedThings(page: Page) {
-  await expect(page.getByRole('navigation').getByRole('link')).toHaveText(['Projects', 'Sites', 'Keys for agents', 'Cloudflare', 'GitHub'])
-  for (const id of [...Object.keys(PAGES), 'pool']) {
+  await expect(page.getByRole('navigation').getByRole('link')).toHaveText(['Instances', 'Keys for agents', 'Cloudflare', 'GitHub'])
+  // Also at the addresses of the two lists that there were before.
+  for (const id of [...Object.keys(PAGES), 'pool', 'projects', 'sites']) {
     await page.evaluate(id => { location.hash = id }, id)
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(id === 'sites' || id === 'keys' || id === 'cloudflare' ? PAGES[id] : 'Projects')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(id === 'keys' || id === 'cloudflare' ? PAGES[id] : 'Instances')
   }
-  await page.evaluate(() => { location.hash = 'projects' })
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Projects')
+  await page.evaluate(() => { location.hash = 'instances' })
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Instances')
   for (const [method, path] of OWNERS) {
     expect(await statusOf(page, method, path), `${method} ${path}`).toBe(403)
   }
@@ -68,7 +69,7 @@ async function expectOnlySharedThings(page: Page) {
 /** What a browser reports when it asks for a socket that is not for it, and when the person is disabled. */
 const REFUSED = /WebSocket connection to .* failed|^GET \/: 403$/
 
-test('somebody with View sees a project and can do nothing to it', async ({ owner, openWith }) => {
+test('somebody with View sees an instance and can do nothing to it', async ({ owner, openWith }) => {
   const { password, key } = await addPerson(owner, 'vera', { shop: 'view' })
   const page = await openWith(key, REFUSED)
   // Their device never opens the account of the owner.
@@ -78,23 +79,27 @@ test('somebody with View sees a project and can do nothing to it', async ({ owne
 
   const row = page.getByRole('row', { name: 'shop' })
   await expect(row).toContainText('Running')
-  await expect(row).toContainText('10.20.30.2')
-  await expect(page.getByRole('button', { name: 'Actions for shop' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Actions for shop' }).click()
+  await expect(page.locator('[popover]:popover-open').getByRole('button')).toHaveText(['Statistics'])
+  await page.keyboard.press('Escape')
   await expect(page.getByText(/blog|secret/)).toHaveCount(0)
   await shot(page, 'member-view')
+  await row.getByRole('link', { name: 'shop' }).click()
+  await expect(page.getByRole('navigation', { name: 'Parts of shop' }).getByRole('link')).toHaveText(['Overview', 'Statistics'])
+  await expect(page.getByRole('main')).toContainText('10.20.30.2')
   await expectOnlySharedThings(page)
   expect(await statusOf(page, 'POST', 'projects/shop/state', { verb: 'stop' })).toBe(403)
   expect(await opensSocket(page, 'projects/shop/terminal')).toBe(false)
 
   await expect(owner.getByRole('row', { name: 'vera' })).toContainText('Active')
-  // The owner takes the project away, and it leaves the page of vera by itself.
+  // The owner takes the instance away, and it leaves the page of vera by itself.
   await act(owner, 'vera', 'Permissions')
   await owner.getByLabel('shop').selectOption('')
   await owner.getByRole('button', { name: 'Save' }).click()
-  await expect(page.getByText('No project is shared with you yet')).toBeVisible()
+  await expect(page.getByText('No instance is shared with you yet')).toBeVisible()
 })
 
-test('somebody with Manage runs their project, until they are disabled', async ({ owner, openWith }) => {
+test('somebody with Manage runs their instance, until they are disabled', async ({ owner, openWith }) => {
   const { password, key } = await addPerson(owner, 'mark', { shop: 'manage', blog: 'view' })
   const page = await openWith(key, REFUSED)
   await firstSignIn(page, 'mark', password)
@@ -103,16 +108,16 @@ test('somebody with Manage runs their project, until they are disabled', async (
   await expectOnlySharedThings(page)
 
   await page.getByRole('button', { name: 'Actions for shop' }).click()
-  await expect(page.locator('[popover]:popover-open').getByRole('button')).toHaveText(['Terminal', 'Upload files', 'App and databases', 'Restart', 'Stop'])
+  await expect(page.locator('[popover]:popover-open').getByRole('button')).toHaveText(['Terminal', 'Upload files', 'Statistics', 'Restart', 'Stop'])
   await shot(page, 'member-manage')
   await page.keyboard.press('Escape')
   // Their app has what equals a terminal, so blog, which they only see, says no.
-  await act(page, 'shop', 'App and databases')
-  await expect(page.getByRole('button', { name: 'Connect a repository' })).toBeVisible()
+  await page.getByRole('row', { name: 'shop' }).getByRole('link', { name: 'shop' }).click()
+  await expect(page.getByRole('link', { name: 'Connect a repository' })).toBeVisible()
   await shot(page, 'member-app')
   expect(await statusOf(page, 'GET', 'projects/shop/app')).toBe(200)
   expect(await statusOf(page, 'GET', 'projects/blog/app')).toBe(403)
-  await open(page, 'projects')
+  await open(page, 'instances')
   await act(page, 'shop', 'Stop')
   await page.getByRole('dialog').getByRole('button', { name: 'Stop' }).click()
   await expect(page.getByRole('row', { name: 'shop' })).toContainText('Stopped')
@@ -138,5 +143,5 @@ test('somebody with Manage runs their project, until they are disabled', async (
   await expect(owner.getByRole('row', { name: 'mark' })).toContainText('Active')
   await expect(page.getByLabel('Name')).toBeVisible()
   await signIn(page, 'mark', OWN)
-  await expect(page.getByRole('heading', { name: 'Terminal' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Inside shop' })).toBeVisible()
 })

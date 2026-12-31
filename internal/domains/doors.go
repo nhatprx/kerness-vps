@@ -85,20 +85,6 @@ func (m *Manager) DoorName(kind string) string {
 	return d.Name
 }
 
-// taken are all names that nothing else can get: also those of the doors while they are off.
-func (s settings) taken() []Domain {
-	list := s.Domains
-	for _, kind := range DoorKinds {
-		if _, isOn := s.door(kind); !isOn && s.Base != "" {
-			list = append(slices.Clip(list), Domain{Name: s.label(kind) + "." + s.Base, Door: kind})
-		}
-	}
-	return list
-}
-
-// Taken is for AddressOf.
-func (m *Manager) Taken() []Domain { return m.current().taken() }
-
 func (m *Manager) Doors() (list []Door) {
 	s := m.current()
 	for _, kind := range DoorKinds {
@@ -166,10 +152,14 @@ func (m *Manager) SetBase(ctx context.Context, base string, labels map[string]st
 			wanted = append(wanted, Domain{Name: next.label(kind) + "." + base, Door: kind})
 		}
 	}
+	others, _ := m.names(ctx) // a new VPS gets its address also while Incus is not ready yet
 	// All of them first: with only one in the way, nothing shall have changed.
 	for _, d := range wanted {
 		if at := before.index(d.Name); at >= 0 && before.Domains[at].Door == "" {
 			return TakenError(d.Name + " is already used here for something else. Choose another name")
+		}
+		if label := next.label(d.Door); !slices.Contains(reserved, label) && slices.Contains(others, label) {
+			return TakenError(label + " is the name of an instance, and " + d.Name + " is kept for it. Choose another name")
 		}
 		_, err := before.find(ctx, client, zone.ID, d.Name, takeOver)
 		var used project.InputError

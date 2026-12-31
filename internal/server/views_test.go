@@ -55,7 +55,7 @@ func TestViewOfAProject(t *testing.T) {
 	}
 	pass := w.Result().Cookies()[0]
 	for host, want := range map[string]int{
-		shop: isOpen, "3001-shop." + tunnel.LocalSites: 401, "3000-blog." + tunnel.LocalSites: 401, "blog." + tunnel.LocalSites: 401,
+		shop: isOpen, "3001-shop." + tunnel.LocalSites: 401, "3000-blog." + tunnel.LocalSites: 401, "docs." + tunnel.LocalSites: 401,
 		"03000-shop." + tunnel.LocalSites: 403, "99999-shop." + tunnel.LocalSites: 403, "3000-." + tunnel.LocalSites: 403, "3000-shop.evil.example": 403,
 	} {
 		if w := send(f.sites.Previews, "GET", host, "/", pass); w.Code != want {

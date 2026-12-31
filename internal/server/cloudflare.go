@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"vps-control/internal/cloudflare"
@@ -22,19 +21,9 @@ type Cloudflare interface {
 	Disconnect(ctx context.Context) (left string, err error)
 }
 
-// cloudflareReturn is where Cloudflare sends the browser after signing in. The strict cookie does not come along from
-// another website, so there is no session, and this does nothing but pass the answer on to our own page.
+// cloudflareReturn is where Cloudflare sends the browser after signing in, see passOn.
 func cloudflareReturn(w http.ResponseWriter, r *http.Request) {
-	answer, known := url.Values{}, r.URL.Query()
-	for _, name := range []string{"code", "state", "error", "iss"} {
-		if value := known.Get(name); value != "" && len(value) <= 2<<10 {
-			answer.Set(name, value)
-		}
-	}
-	// Not http.Redirect, which also writes the address into a page.
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Location", "/#cloudflare/return?"+answer.Encode())
-	w.WriteHeader(http.StatusSeeOther)
+	passOn(w, r, "/#cloudflare/return?", "code", "state", "error", "iss")
 }
 
 func (s *server) cloudflareState(http.ResponseWriter, *http.Request) (any, error) {

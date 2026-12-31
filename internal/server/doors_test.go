@@ -175,7 +175,7 @@ func (f *doorFixture) ownerAtDoor(step int64) *browser {
 func (f *doorFixture) newDeveloper(name, address string) (b *browser, id, secret string) {
 	f.t.Helper()
 	var made struct{ ID, Password string }
-	if err := json.Unmarshal([]byte(f.do(200, "POST", "/api/people", fmt.Sprintf(`{"name":%q}`, name))), &made); err != nil {
+	if err := json.Unmarshal([]byte(f.do(200, "POST", "/api/people", fmt.Sprintf(`{"name":%q,"limits":{"projects":0}}`, name))), &made); err != nil {
 		f.t.Fatal(err)
 	}
 	b = f.at(domains.DevDoor, address)
@@ -691,16 +691,13 @@ func TestDeveloperAtTheDoor(t *testing.T) {
 	f.do(200, "PUT", "/api/addresses/base", `{"domain":"example.com","vps":"vps","dev":"home"}`)
 	b.expect(403, "GET", "/api/me", "") // the name is another one now
 	b.host = "home.example.com"
-	b.expect(200, "POST", "/api/projects", newProject("home", 1, 1, 5))
-	f.machine.moreProjects = append(f.machine.moreProjects, "home")
 	f.do(200, "PUT", "/api/addresses/doors/dev", `{"isOn":false}`)
-	if name, _ := domains.AddressOf(f.webs.Taken(), domains.Domain{Project: "home"}, "example.com", nil); name != "home-2.example.com" {
-		t.Errorf("a project would get the name of a door that is off: %s", name)
-	}
-	f.do(200, "PUT", "/api/projects/home/public/80", "")
+	f.says(409, "POST", "/api/projects", newProject("home", 1, 1, 5), "home.example.com is already used here") // also while it is off
+	f.machine.moreProjects = append(f.machine.moreProjects, "home")                                            // it was there before
+	f.says(409, "PUT", "/api/projects/home/public/80", "", "home.example.com is already used here")
 	f.do(200, "PUT", "/api/addresses/doors/dev", `{"isOn":true}`)
 	b.expect(401, "GET", "/api/me", "")
-	if got := f.names(); !slices.Equal(got, []string{"home-2.example.com", "home.example.com", "vps.example.com"}) {
+	if got := f.names(); !slices.Equal(got, []string{"home.example.com", "vps.example.com"}) {
 		t.Errorf("records: %v", got)
 	}
 	f.do(200, "DELETE", "/api/addresses/base", "")

@@ -278,7 +278,7 @@ test.for(FORMS)('$name: a name of another VPS is only taken over after a questio
   click(form.submit)
   ask = await dialog('Use new.example.com here?')
   click('Use it here', ask)
-  await screen.findByText(/^(new.example.com is set up|Auto-update IP is on)/)
+  await screen.findByText(/^((Creating new.example.com|new.example.com is set up)|Auto-update IP is on)/)
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Use new.example.com here?' })).toBeNull())
   const request = (takeOver: boolean) => ({ method: 'PUT', path: form.request, body: { ...form.body, takeOver } })
   expect(sent()).toEqual([request(false), request(false), request(true)])

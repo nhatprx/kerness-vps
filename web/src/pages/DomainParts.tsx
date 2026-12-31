@@ -1,7 +1,7 @@
 import { useId, useState, type ComponentProps } from 'react'
 import { goToCloudflare } from '../app/routes.ts'
 import { api, ApiError, usePoll } from '../lib.ts'
-import type { CloudflareState, Domain } from '../types.ts'
+import type { CloudflareState, Domain, Progress } from '../types.ts'
 import { Button } from '../ui/Button.tsx'
 import type { Confirmation } from '../ui/ConfirmModal.tsx'
 import { LabelledField } from '../ui/LabelledField.tsx'
@@ -12,17 +12,46 @@ import { useAction, useWhileShown } from '../ui/useAction.ts'
 
 // What all places have in common that give a domain name to something.
 
+type Named = Pick<Domain, 'name'> & { progress?: Progress | undefined }
+
 /** All names that lead to a project or a site, or that nobody else can open it. */
-export const Names = ({ names }: { names: string[] }) => names.length > 0
-  ? <div className="flex min-w-0 flex-col">{[...new Set(names)].map(name => <DomainLink key={name} domain={{ name }} />)}</div>
+export const Names = ({ names }: { names: Named[] }) => names.length > 0
+  ? <div className="flex min-w-0 flex-col">{[...new Map(names.map(one => [one.name, one])).values()].map(one => <DomainLink key={one.name} domain={one} />)}</div>
   : <Status tone="neutral">Private</Status>
 
 /** People often paste the whole address. */
 export const hostOf = (typed: string) => typed.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '')
 
-export const DomainLink = ({ domain: { name } }: { domain: Pick<Domain, 'name'> }) => (
-  <a href={`https://${name}`} target="_blank" rel="noreferrer" className="block truncate text-text underline decoration-line-strong underline-offset-2 hover:decoration-current">{name}</a>
+const link = 'block truncate text-text underline decoration-line-strong underline-offset-2 hover:decoration-current'
+const HOW_FAR: Record<Progress['state'], string> = {
+  creating: 'Creating the address…', late: 'Takes longer than usual', silent: 'The app does not answer', unchecked: 'Not checked',
+}
+export const isComing = (progress: Progress | undefined) => progress?.state === 'creating' || progress?.state === 'late'
+
+/** A new address is only text until it works. Browsers look up the names of links before anyone opens them, and then a network remembers for a long time that the name is not there. */
+export const DomainLink = ({ domain: { name, progress } }: { domain: Named }) => (
+  <span className="block min-w-0">
+    {isComing(progress) ? <span className="block truncate text-text">{name}</span>
+      : <a href={`https://${name}`} target="_blank" rel="noreferrer" className={link}>{name}</a>}
+    {progress && <span className="block truncate text-micro text-text-muted">{HOW_FAR[progress.state]}</span>}
+  </span>
 )
+
+/** What to do about a new address that does not work yet, where there is room for it. */
+export function ProgressNotes({ names }: { names: Named[] }) {
+  const has = (state: Progress['state']) => names.filter(({ progress }) => progress?.state === state)
+  const late = has('late'), silent = has('silent')
+  return (
+    <div role="status" className="flex flex-col gap-2 empty:hidden">
+      {has('creating').length > 0 && <Notice tone="info">Creating the address. This usually takes less than a minute, and the link appears when it works.</Notice>}
+      {late.map(({ name, progress }) => <Notice key={name} tone="warning">
+        {name} takes longer than usual. {progress?.problem ? `${progress.problem}. ` : ''}The VPS goes on trying. Do not open it before the link appears: your network could remember for half an hour that it does not exist.
+      </Notice>)}
+      {silent.map(({ name }) => <Notice key={name} tone="warning">{name} works, but nothing answers behind it. Is the app running, and is this its port?</Notice>)}
+      {has('unchecked').length > 0 && <Notice tone="info">The VPS cannot check from its network whether the address works. Open it to find out.</Notice>}
+    </div>
+  )
+}
 
 /** For what the VPS cannot do in a project: the app itself answers there. A static site leads visitors to HTTPS by itself. */
 export const HttpsHint = () => (

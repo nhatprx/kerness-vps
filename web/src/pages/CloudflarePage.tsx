@@ -13,7 +13,7 @@ import { useToast } from '../ui/toast.tsx'
 import { useAction, useWhileShown } from '../ui/useAction.ts'
 import { AddressPanels } from './AddressPanels.tsx'
 import { ConnectPanel, useReturn } from './CloudflareConnect.tsx'
-import { DomainLink } from './DomainParts.tsx'
+import { DomainLink, isComing } from './DomainParts.tsx'
 
 const NEW_DOMAIN_PAGE = 'https://dash.cloudflare.com/?to=/:account/add-site'
 
@@ -53,7 +53,7 @@ export function CloudflarePage({ isAtDoor = false }: { isAtDoor?: boolean }) {
   const repair = () => run(async () => { await api('/cloudflare/repair', 'POST'); await reloadWeb() }, 'The domains are being repaired. This can take a minute.')
   const names: Name[] = [
     ...domains.map(domain => ({ name: domain.name, show: <DomainLink domain={domain} />, leadsTo: targetOf(domain),
-      state: !isConnected ? <Status tone="warning">Waiting for Cloudflare</Status> : <Status tone={web?.connected ? 'success' : 'info'}>{web?.connected ? 'Connected' : 'Connecting…'}</Status> })),
+      state: !isConnected ? <Status tone="warning">Waiting for Cloudflare</Status> : isComing(domain.progress) ? <Status tone={domain.progress?.state === 'late' ? 'warning' : 'info'}>{domain.progress?.state === 'late' ? 'Not working yet' : 'Creating…'}</Status> : <Status tone={web?.connected ? 'success' : 'info'}>{web?.connected ? 'Connected' : 'Connecting…'}</Status> })),
     ...(address?.name ? [{ name: address.name, show: address.name, leadsTo: `Your home, by Auto-update IP${address.ip ? `, ${address.ip}` : ''}`,
       state: address.error ? <Status tone="warning">Not working</Status> : <Status tone={address.ip ? 'success' : 'info'}>{address.ip ? 'Up to date' : 'Checking…'}</Status> }] : []),
   ]

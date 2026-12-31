@@ -16,6 +16,7 @@ import (
 //	ownerOnly          whatever is about the VPS itself, or about other people
 //	onProject(right)   one project, which the pattern of the route calls {project}
 //	ownProject         a project of the person's own; developer and publisher are next to what they are for
+//	onSite, ownSite    the same for a static site, which the pattern calls {name}; see siteowners.go
 //	anyMember          answers to all, so the handler must leave out what visitor(r) may not see
 //	ownAccount         a person's own account, also before they have chosen a password
 type rule func(p accounts.Person, r *http.Request) bool

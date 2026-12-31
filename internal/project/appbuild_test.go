@@ -125,7 +125,7 @@ func TestBuildsLeaveDiskForProjects(t *testing.T) {
 	}
 	m, fake := newManager(t)
 	fake.volumes = []string{cachePrefix + "shop"}
-	if err := m.ensureCache(t.Context(), "shop", 6); err != nil || !slices.Equal(fake.requests, []string{"PATCH " + volumePath("shop")}) || !strings.Contains(string(fake.body), `"6GiB"`) {
+	if err := m.ensureCache(t.Context(), "shop", 6); err != nil || !slices.Equal(fake.requests, []string{"PATCH " + volumePath("shop")}) || !strings.Contains(string(fake.body), `"8GiB"`) {
 		t.Errorf("%v: %q with %s", err, fake.requests, fake.body)
 	}
 	fake.requests, fake.fail = nil, "PATCH "+volumePath("shop") // it holds more than that

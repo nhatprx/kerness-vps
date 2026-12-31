@@ -124,11 +124,21 @@ func buildDisks(free uint64) (machineGB, cacheGB int, err error) {
 	return machineGB, min(cacheDiskGB, left-machineGB), nil
 }
 
-func (m *Manager) ensureCache(ctx context.Context, name string, sizeGB int) error {
+// ensureCache makes the cache, or lets the one that is there grow by moreGB.
+func (m *Manager) ensureCache(ctx context.Context, name string, moreGB int) error {
 	var now struct {
 		Config map[string]string `json:"config"`
 	}
+	var state struct {
+		Usage struct {
+			Used uint64 `json:"used"`
+		} `json:"usage"`
+	}
 	err := m.incus.call(ctx, http.MethodGet, volumePath(name), nil, &now)
+	if err == nil { // without an answer it can grow less, which is no reason not to build
+		_ = m.incus.call(ctx, http.MethodGet, volumePath(name)+"/state", nil, &state)
+	}
+	sizeGB := min(cacheDiskGB, moreGB+int(state.Usage.Used/gib)) // what it holds is no longer free
 	if err == nil && now.Config["size"] == gibibytes(sizeGB) {
 		return nil
 	}

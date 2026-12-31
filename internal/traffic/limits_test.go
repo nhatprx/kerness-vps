@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -152,6 +153,11 @@ func lines(n, size int) string {
 	return b.String()
 }
 
+// isRefused is for a visitor who still sends when the answer comes. Windows then throws the answer away.
+func isRefused(status, want int) bool {
+	return status == want || runtime.GOOS == "windows" && status == 0
+}
+
 func TestHeadsOfVisitors(t *testing.T) {
 	v := two(t, http.HandlerFunc(okay))
 	send := func(head string) (int, string) {
@@ -163,10 +169,10 @@ func TestHeadsOfVisitors(t *testing.T) {
 	if status, text := send(lines(450, 320) + "\r\n"); status != 200 {
 		t.Errorf("a large head: %d %q", status, text)
 	}
-	if status, _ := send(lines(2000, 1)); status != 431 {
+	if status, _ := send(lines(2000, 1)); !isRefused(status, 431) {
 		t.Errorf("too many headers: %d", status)
 	}
-	if status, _ := send("X: " + strings.Repeat("v", 1<<20)); status != 431 {
+	if status, _ := send("X: " + strings.Repeat("v", 1<<20)); !isRefused(status, 431) {
 		t.Errorf("a head without end: %d", status)
 	}
 	// One line at a time would hold a connection for ever.
@@ -181,7 +187,7 @@ func TestHeadsOfVisitors(t *testing.T) {
 		fmt.Fprint(v.dial("bad.3000.sock"), "GET / HTTP/1.1\r\nHost: x\r\n"+lines(200, 1))
 	}
 	time.Sleep(100 * time.Millisecond)
-	if status, text := send(lines(200, 1) + "\r\n"); status != 503 {
+	if status, text := send(lines(200, 1) + "\r\n"); !isRefused(status, 503) {
 		t.Errorf("too many large heads: %d %q", status, text)
 	}
 	if status, _ := v.ask("bad.3000.sock", "/"); status != 200 {
@@ -202,6 +208,9 @@ func TestHeadsThatFollowAtOnce(t *testing.T) {
 	reader := bufio.NewReader(conn)
 	for i, want := range []int{200, 200, 431} {
 		res, err := http.ReadResponse(reader, nil)
+		if err != nil && want == 431 && isRefused(0, want) {
+			return
+		}
 		if err != nil || res.StatusCode != want {
 			t.Fatalf("answer %d: %v %v", i, res, err)
 		}

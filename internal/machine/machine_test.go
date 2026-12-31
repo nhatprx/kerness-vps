@@ -202,7 +202,7 @@ func TestHistory(t *testing.T) {
 }
 
 func TestQuietConsoleShowsALonelyAt(t *testing.T) {
-	c := newConsole()
+	c := newConsole(viewerWithin)
 	c.Write([]byte("mail: me@"))
 	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if text, _, _ := c.quiet.since(0); string(text) == "mail: me@" {

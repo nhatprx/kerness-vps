@@ -16,12 +16,13 @@ const (
 	marker = "@@vps "
 )
 
-var viewerWithin = 10 * time.Second
+const viewerWithin = 10 * time.Second
 
 // console is the text console of the VPS. It lives longer than a virtual machine, so a viewer sees a restart.
 type console struct {
 	all, quiet history // quiet is without the lines for setup
 	place      chan struct{}
+	within     time.Duration // a viewer that does not read for so long goes
 
 	mu    sync.Mutex
 	in    io.Writer // nil while there is no virtual machine
@@ -29,8 +30,8 @@ type console struct {
 	flush *time.Timer
 }
 
-func newConsole() *console {
-	c := &console{place: make(chan struct{}, 1)}
+func newConsole(within time.Duration) *console {
+	c := &console{place: make(chan struct{}, 1), within: within}
 	c.flush = time.AfterFunc(time.Hour, func() {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -87,7 +88,7 @@ func (c *console) press(b []byte) {
 		return
 	}
 	if slow, ok := in.(interface{ SetWriteDeadline(time.Time) error }); ok {
-		_ = slow.SetWriteDeadline(time.Now().Add(viewerWithin))
+		_ = slow.SetWriteDeadline(time.Now().Add(c.within))
 	}
 	_, _ = in.Write(b)
 }
@@ -112,7 +113,7 @@ func (c *console) serve(l net.Listener) {
 // view shows the console to one viewer: first what it kept, then what follows. The first line of the viewer says what it
 // wants to see.
 func (c *console) view(conn net.Conn, over <-chan struct{}) {
-	_ = conn.SetReadDeadline(time.Now().Add(viewerWithin))
+	_ = conn.SetReadDeadline(time.Now().Add(c.within))
 	from := &c.quiet
 	switch line, _ := firstLine(conn); line {
 	case "all":
@@ -126,7 +127,7 @@ func (c *console) view(conn net.Conn, over <-chan struct{}) {
 	case c.place <- struct{}{}:
 		defer func() { <-c.place }()
 	case <-time.After(time.Second): // the one before may be on its way out
-		_ = conn.SetWriteDeadline(time.Now().Add(viewerWithin))
+		_ = conn.SetWriteDeadline(time.Now().Add(c.within))
 		_, _ = io.WriteString(conn, "Another window shows this console. Close that one first.\r\n")
 		return
 	case <-over:
@@ -149,7 +150,7 @@ func (c *console) view(conn net.Conn, over <-chan struct{}) {
 		at = end
 		if len(text) > 0 {
 			// Somebody who does not read must not hold the place for ever.
-			_ = conn.SetWriteDeadline(time.Now().Add(viewerWithin))
+			_ = conn.SetWriteDeadline(time.Now().Add(c.within))
 			if _, err := conn.Write(text); err != nil {
 				return
 			}

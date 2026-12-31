@@ -44,13 +44,14 @@ type times struct {
 	first  time.Duration // before a virtual machine starts again that ended on its own, then twice as long
 	most   time.Duration // and never longer
 	calm   time.Duration // when it lived this long, the waiting begins from first
+	viewer time.Duration // for a viewer of the console that does not read
 }
 
 func usual() times {
 	t := times{
 		settle: 2 * time.Second, unlock: 15 * time.Second, proof: 20 * time.Second,
 		press: 20 * time.Second, stop: 3 * time.Minute, leave: 3 * time.Minute,
-		first: 5 * time.Second, most: time.Minute, calm: 5 * time.Minute,
+		first: 5 * time.Second, most: time.Minute, calm: 5 * time.Minute, viewer: viewerWithin,
 	}
 	if runtime.GOOS == "darwin" {
 		t.leave = 50 * time.Second // launchd kills after 60
@@ -97,7 +98,7 @@ func Run(ctx context.Context, s Settings) error {
 
 func newSupervisor(s Settings, h hypervisor, n network, run string, t times) *supervisor {
 	return &supervisor{
-		Settings: s, times: t, h: h, network: n, run: run, console: newConsole(),
+		Settings: s, times: t, h: h, network: n, run: run, console: newConsole(t.viewer),
 		wait: t.first, asks: make(chan ask), over: make(chan struct{}),
 		now: Status{State: Starting, Port: s.Port, LimitCPU: s.LimitCPU, LimitMemoryGB: s.LimitMemoryGB},
 	}

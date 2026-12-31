@@ -229,7 +229,7 @@ type rig struct {
 func quick() times {
 	return times{
 		settle: 200 * time.Millisecond, unlock: 5 * time.Second, proof: 600 * time.Millisecond, press: 300 * time.Millisecond,
-		stop: 2 * time.Second, leave: 700 * time.Millisecond, first: 100 * time.Millisecond, most: 400 * time.Millisecond, calm: time.Minute,
+		stop: 2 * time.Second, leave: 700 * time.Millisecond, first: 100 * time.Millisecond, most: 400 * time.Millisecond, calm: time.Minute, viewer: viewerWithin,
 	}
 }
 
@@ -951,10 +951,7 @@ func TestConsole(t *testing.T) {
 }
 
 func TestAViewerThatDoesNotRead(t *testing.T) {
-	was := viewerWithin
-	viewerWithin = 500 * time.Millisecond
-	r := begin(t, settings(t), nil)
-	t.Cleanup(func() { r.end(); <-r.done; viewerWithin = was })
+	r := begin(t, settings(t), func(wait *times) { wait.viewer = 500 * time.Millisecond })
 	r.untilRunning()
 	slow := r.look(true)
 	fmt.Fprintln(slow, "flood")                                                        // 6 MB
@@ -966,7 +963,7 @@ func TestAViewerThatDoesNotRead(t *testing.T) {
 		}
 	}
 	r.mustPing()
-	time.Sleep(2 * viewerWithin)
+	time.Sleep(time.Second)
 	next := r.look(true) // it lost its place
 	next.until("flood over")
 	fmt.Fprintln(next, "hello")
@@ -1021,7 +1018,7 @@ func TestConsoleOfVfkit(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	c := newConsole()
+	c := newConsole(viewerWithin)
 	done := make(chan struct{})
 	go func() { defer close(done); c.follow(ctx, open) }()
 	shows := func(text string) {

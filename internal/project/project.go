@@ -122,6 +122,7 @@ type Manager struct {
 	webGroup  func() (id string, err error)
 	zfs       func(ctx context.Context, args ...string) ([]byte, error)
 	kernelLog func(ctx context.Context) ([]byte, error)
+	ready     sync.RWMutex // is locked while machines that projects are copied from are deleted
 
 	turn chan struct{} // see Turn
 
@@ -385,8 +386,7 @@ func (m *Manager) Create(ctx context.Context, name, image string, limits Limits)
 	}
 	defer end()
 
-	err = m.build(ctx, name, image, limits, object{"type": "image", "protocol": "simplestreams", "server": imageServer, "alias": image}, nil, nil)
-	if err != nil {
+	if err := m.buildNew(ctx, name, image, limits); err != nil {
 		return err
 	}
 	return m.orRemove(ctx, name, m.setState(ctx, name, "start", false))

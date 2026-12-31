@@ -1,0 +1,37 @@
+# Keeps the public images that Docker in the projects downloads, see internal/imagecache. install.sh makes the socket that
+# starts it when a project asks. It ends by itself when nobody does any more.
+[Unit]
+Description=Images of Docker for all projects of VPS Control
+Requires=vps-control-images.socket
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/local/bin/vps-control images
+CacheDirectory=vps-control-images
+CacheDirectoryMode=0700
+UMask=0077
+MemoryMax=256M
+Nice=5
+
+# Projects can send it anything. It gets to registries on the internet, and to nothing on the VPS or at home. What it answers
+# goes through the socket of systemd, which has no such list.
+IPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
+IPAddressAllow=1.1.1.1 1.0.0.1
+BindReadOnlyPaths=/usr/local/lib/vps-control/web-resolv.conf:/etc/resolv.conf
+InaccessiblePaths=-/run/snapd.socket -/run/snapd-snap.socket -/run/dbus -/run/systemd/journal
+RestrictAddressFamilies=AF_INET AF_INET6
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM

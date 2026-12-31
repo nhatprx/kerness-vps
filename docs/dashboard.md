@@ -123,8 +123,24 @@ With a GitHub App, people choose their repositories from a list, also private on
 - The limits are the most that a project can use. Nothing is kept aside: CPU, memory and disk that a project leaves unused are free for the others.
 - So all limits together may be more than the VPS has. One project cannot get more than the VPS has. The page shows what is really in use, and says when more is promised than there is. If all projects need it at the same time, they get slower, run short of memory, or cannot write any more data. Watch *Disk in use*.
 - A project can be given more memory than the VPS has at this moment. The page says how much that is.
-- A project reaches the internet, but not other projects, the VPS or your home network.
+- A new project has Docker already, and is ready in seconds. Docker starts with the first command that needs it, so it takes no memory before. The VPS prepares this in the background, for the first time a few minutes after it starts, and again each month. It needs about 1 GB of disk. While it is not ready, or with less than 20 GB of free disk, a project starts without Docker and gets it with its first app.
+- A project reaches the internet, but not other projects, the VPS or your home network. The one exception is a store of public images for Docker, see below.
 - Deleting a project deletes its data and its snapshots. Copies outside the VPS stay.
+
+**What a project does not use goes back:**
+
+- **Memory:** Linux remembers files that a program has read, in case that somebody needs them again. Every ten minutes, the VPS takes a part of that back from projects that do nothing. It leaves the memory of programs alone, takes only what was not used lately, and leaves a project alone for an hour or longer when it reads the same files again.
+- **Disk:** once a week, on Sunday morning, the VPS frees what projects have deleted, and shortens its own old logs. What the computer that runs the VPS gets back depends on its system:
+
+| The VPS runs on | Memory | Disk |
+|---|---|---|
+| Windows | Goes back while the VPS needs less than its maximum | The VPS uses the space again, but the file `disk.vhdx` does not get smaller by itself. For that, stop the VPS and use *Optimize-VHD* of Hyper-V |
+| Linux | Goes back | The file `disk.raw` takes less space |
+| macOS | Stays with the VPS | Stays with the VPS, which uses it again |
+
+- **Logs:** Docker keeps at most 30 MB of the output of each container. A project from before this has it for new containers, after its next deployment and restart. To choose something else, change `/etc/docker/daemon.json` in the project. Images and volumes that you have made are never deleted.
+
+**Images for Docker** come from the internet only once for all projects. The VPS keeps up to 10 GB of public images from Docker Hub, but never more than a tenth of its disk, and deletes what was not used for the longest time. Private images are never in there: Docker gets them directly, with the account that you have entered in the project. When the store does not answer, Docker gets everything directly.
 
 **Terminal:** when the connection is lost, the terminal goes on for 10 minutes, and the page comes back to it by itself. Leaving the page, loading it again or signing out ends it. For work that takes long, use a program such as `tmux`.
 
@@ -188,7 +204,7 @@ A project can build and run an app from a repository. In its menu, choose *App a
 - A push to any of them deploys all of them together as one version. *Go back to this* goes back with all of them.
 - All their code together can have at most 1 GB.
 
-The project gets Docker the first time, which takes a few minutes.
+A project from before version 1.4.0 gets Docker the first time, which takes a few minutes.
 
 **Builds:**
 

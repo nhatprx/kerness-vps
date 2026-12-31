@@ -193,9 +193,14 @@ func TestInstallTwice(t *testing.T) {
 			t.Errorf("an update cannot put %s back", name)
 		}
 	}
-	for _, unit := range []string{"firewall", "web", "traffic", "storage", "sites", "pool", "swap"} {
+	for _, unit := range []string{"firewall", "web", "traffic", "storage", "sites", "pool", "swap", "address"} {
 		if first["/running/vps-control-"+unit+".service"] == "" {
 			t.Errorf("%s does not run", unit)
+		}
+	}
+	for name, line := range map[string]string{"reclaim.timer": "\nOnCalendar=", "trim.timer": "\nOnCalendar=", "images.socket": "\nListenStream=192.0.2.1:5000\n"} {
+		if unit := first["/running/vps-control-"+name]; !strings.Contains(unit, line) || !strings.Contains(unit, "\nWantedBy=") {
+			t.Errorf("%s is %q", name, unit)
 		}
 	}
 
@@ -226,8 +231,8 @@ func TestInstallCutOffAnywhere(t *testing.T) {
 			after, before := in.state(), map[string]string{}
 			for name, content := range after {
 				before[name] = "# old\n" + content
-				// The programs of the units for the firewall and the swap file are a part of Linux.
-				if onlyPrograms && (strings.HasPrefix(name, "/etc/") || strings.HasPrefix(name, "/loaded/") || strings.Contains(name, "firewall") || strings.Contains(name, "swap")) {
+				// The programs of the units for the firewall, the address and the swap file are a part of Linux, and timers and sockets have none.
+				if onlyPrograms && (strings.HasPrefix(name, "/etc/") || strings.HasPrefix(name, "/loaded/") || strings.Contains(name, "firewall") || strings.Contains(name, "swap") || strings.Contains(name, "address") || strings.HasSuffix(name, ".timer") || strings.HasSuffix(name, ".socket")) {
 					before[name] = content
 				}
 			}

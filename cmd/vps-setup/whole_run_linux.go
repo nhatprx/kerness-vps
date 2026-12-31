@@ -26,7 +26,7 @@ import (
 
 // wholeServices are what the VPS runs, in the order in which they stop. vps-control-recover stays on, because it repairs an
 // update that was cut off.
-var wholeServices = []string{dashboardService, "vps-control-web.service", "vps-control-traffic.service", "vps-control-sites.service", "vps-control-pool.service", "vps-control-storage.service", "vps-control-firewall.service", "vps-control-swap.service"}
+var wholeServices = []string{dashboardService, "vps-control-web.service", "vps-control-traffic.service", "vps-control-sites.service", "vps-control-pool.service", "vps-control-storage.service", "vps-control-images.socket", "vps-control-address.service", "vps-control-firewall.service", "vps-control-reclaim.timer", "vps-control-trim.timer", "vps-control-swap.service"}
 
 // stoppedFile says that somebody has stopped the VPS, and which projects ran then.
 func (p places) stoppedFile() string { return filepath.Join(p.settings, "stopped_projects.json") }
@@ -250,7 +250,7 @@ var wholeFiles = []string{
 	"/etc/sudoers.d/vps-control", "/etc/sudoers.d/vps-control.new", ownerRule, ownerRule + newFile,
 	sshRule, "/etc/ssh/sshd_config.d/vps-control.conf.new", cacheRule, cacheRule + ".new",
 	"/var/lib/vps-control", "/var/lib/vps-control-web", "/var/lib/vps-control-sites", "/var/lib/vps-control-pool", "/var/lib/vps-control-storage", "/var/lib/vps-control-update", "/var/lib/vps-control-swap",
-	"/var/cache/vps-control", "/var/cache/vps-control-copy", "/run/vps-control*",
+	"/var/cache/vps-control", "/var/cache/vps-control-copy", "/var/cache/vps-control-images", "/var/cache/private/vps-control-images", "/run/vps-control*",
 }
 
 const (

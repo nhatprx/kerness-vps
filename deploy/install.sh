@@ -34,6 +34,19 @@ unit() {
   systemctl enable -q "$1"
   systemctl start "$1"
 }
+# The same for a unit that comes from stdin: made NAME.
+made() {
+  cat >"/etc/systemd/system/$1.new" || exit 1
+  if cmp -s "/etc/systemd/system/$1.new" "/etc/systemd/system/$1"; then
+    rm "/etc/systemd/system/$1.new"
+  else
+    stop "$1"
+    place 644 "/etc/systemd/system/$1"
+    systemctl daemon-reload || exit 1
+  fi
+  systemctl enable -q "$1"
+  systemctl start "$1"
+}
 
 # The web server for static sites and the proxy that counts requests change without closing their doors: serve_on UNIT
 # PROGRAM. A second one, "next", starts with the new program and takes over the sockets, see internal/handover. Then there
@@ -105,9 +118,35 @@ if [ ! -e $swap/file ] && [ -z "$(swapon --show=NAME --noheadings)" ] && ! grep 
 fi
 copy_unit vps-control-update@.service
 copy_unit vps-control-recover.service
+copy_unit vps-control-reclaim.service
+copy_unit vps-control-trim.service
 systemctl daemon-reload
 systemctl enable -q vps-control-recover
 unit vps-control-swap.service || true
+# Both give back what projects do not use any more. The first trim comes soon, for a VPS that never did it before.
+made vps-control-reclaim.timer <<'UNIT'
+[Unit]
+Description=Memory that idle projects of VPS Control do not use
+
+[Timer]
+OnCalendar=*:0/10
+AccuracySec=2min
+
+[Install]
+WantedBy=timers.target
+UNIT
+made vps-control-trim.timer <<'UNIT'
+[Unit]
+Description=Free disk of VPS Control projects
+
+[Timer]
+OnActiveSec=1h
+OnCalendar=Sun 04:30
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target
+UNIT
 
 # Incus runs the projects, and ZFS gives each of them a disk with a size of its own.
 if ! command -v incus >/dev/null || ! command -v zpool >/dev/null; then
@@ -147,6 +186,21 @@ until timeout 30 incus storage show projects >/dev/null 2>&1; do
   timeout 120 incus storage create projects zfs size=$((size * 3 / 4))GiB volume.zfs.use_refquota=true || sleep 5
 done
 unit vps-control-firewall.service
+# Docker in the projects gets public images from the VPS, see internal/imagecache. Without it, Docker asks the registries.
+unit vps-control-address.service || true
+copy_unit vps-control-images.service
+made vps-control-images.socket <<'UNIT' || true
+[Unit]
+Description=Images of Docker for all projects of VPS Control
+After=vps-control-address.service
+
+[Socket]
+ListenStream=192.0.2.1:5000
+FreeBind=yes
+
+[Install]
+WantedBy=sockets.target
+UNIT
 
 # cloudflared brings visitors to the projects that have a domain. The checksums are from Cloudflare's release notes:
 # https://github.com/cloudflare/cloudflared/releases

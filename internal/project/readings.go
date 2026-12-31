@@ -122,8 +122,10 @@ const (
 	mostSaid = 512 << 10
 )
 
-// innerScript ends by itself, because ending "incus exec" from here can leave the program in the project.
+// innerScript ends by itself, because ending "incus exec" from here can leave the program in the project. It does not wake
+// Docker when that sleeps, see ready.sh: then nothing runs.
 const innerScript = `command -v docker >/dev/null || exit 0
+! systemctl is-active -q docker.socket 2>/dev/null || systemctl is-active -q docker.service || exit 0
 timeout -k 1 5 docker ps -a --format '{{json .}}' && timeout -k 1 8 docker stats --no-stream --format '{{json .}}'`
 
 // Containers asks Docker in a project. Without Docker there are none.

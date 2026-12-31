@@ -20,10 +20,11 @@ cd /
 rm -rf "$OLDPWD"
 
 # All that Docker keeps goes to one place, where each build gets the cache of its project. Railpack needs the images of
-# containerd, because only with them BuildKit can put layers together.
+# containerd, because only with them BuildKit can put layers together. The address is the cache of the VPS for public images,
+# see internal/imagecache.
 systemctl disable --quiet --now docker.socket docker containerd
 rm -rf /var/lib/docker /var/lib/containerd
 mkdir -p /var/lib/docker /etc/docker /etc/containerd /build/code
-echo '{"features": {"containerd-snapshotter": true}, "log-driver": "none"}' >/etc/docker/daemon.json
+echo '{"features": {"containerd-snapshotter": true}, "log-driver": "none", "registry-mirrors": ["http://192.0.2.1:5000"]}' >/etc/docker/daemon.json
 printf 'version = 2\nroot = "/var/lib/docker/containerd"\ndisabled_plugins = ["io.containerd.grpc.v1.cri"]\n' >/etc/containerd/config.toml
 echo "The machine for builds of apps is ready"

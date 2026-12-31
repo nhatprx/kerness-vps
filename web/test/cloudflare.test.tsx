@@ -329,3 +329,13 @@ test('domains are offered so that they go on from what is typed', () => {
   expect(offers('shop.ex', zones)).toEqual(['shop.example.com', 'shop.my.site'])
   expect(offers('shop.example.com', zones)).toEqual(['shop.my.site'])
 })
+
+test('the page says that Cloudflare is optional, as long as nothing here needs it', async () => {
+  const optional = () => screen.queryByText(/^This is optional\./)
+  open(<CloudflarePage />, { 'GET /cloudflare': noCloudflare })
+  await screen.findByText(/^The domains below need Cloudflare/)
+  expect(optional()).toBeNull()
+  cleanup()
+  open(<CloudflarePage />, { 'GET /cloudflare': noCloudflare, 'GET /domains': { domains: [], connected: false, error: null }, 'GET /dyndns': { name: '', ip: '', error: null } })
+  await waitFor(() => expect(optional()).not.toBeNull())
+})

@@ -95,6 +95,8 @@ type server struct {
 	requests requests
 	previews previews
 	shells   shells
+	uploads  shells
+	screens  screens
 	orders   orders
 	doors    map[string]*door
 	tickets  tickets
@@ -103,7 +105,10 @@ type server struct {
 	here     here
 	changes  changes
 
-	firstWithin time.Duration // the tests shorten it
+	// The tests replace these.
+	firstWithin time.Duration
+	keepFor     time.Duration
+	openConsole func(cols, rows uint16, command ...string) (console, error)
 }
 
 // Sites are the handlers of the tunnel's ports, and of the doors to the internet.
@@ -117,8 +122,11 @@ func New(ctx context.Context, parts Parts) Sites {
 }
 
 func build(ctx context.Context, parts Parts) *server {
-	s := &server{Parts: parts, sessions: newSessions(ctx), requests: requests{open: map[*func()]struct{}{}}, firstWithin: firstWithin}
+	s := &server{Parts: parts, sessions: newSessions(ctx), requests: requests{open: map[*func()]struct{}{}}, firstWithin: firstWithin, keepFor: keepFor}
 	s.doors = map[string]*door{domains.OwnerDoor: newDoor(), domains.DevDoor: newDoor()}
+	s.openConsole = func(cols, rows uint16, command ...string) (console, error) {
+		return s.Machine.OpenTerminal(cols, rows, command...)
+	}
 	s.orders.challenge = rand.Text()
 	s.Windows.Obey(s.obey)
 	s.tellHost()
@@ -190,6 +198,8 @@ func (s *server) routes() *router {
 	private.handle("PUT /api/projects/{project}", ownProject, api(s.configureProject))
 	private.handle("POST /api/projects/{project}/state", onProject(accounts.Manage), api(s.setProjectState))
 	private.handle("DELETE /api/projects/{project}", ownProject, api(s.deleteProject))
+	private.handle("PUT /api/projects/{project}/files", onProject(accounts.Manage), api(s.uploadFile))
+	private.handle("POST /api/projects/{project}/open/{port}", ownerOnly, api(s.openProject))
 	private.handle("PUT /api/projects/{project}/public/{port}", publisher, api(s.publishProject))
 	private.handle("DELETE /api/projects/{project}/public/{port}", publisher, api(s.unpublishProject))
 	private.handle("GET /api/projects/{project}/app", manager, api(s.app))
@@ -313,8 +323,7 @@ func (s *server) guard(next http.Handler) http.Handler {
 			s.agentOnly(w, r)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, limitBody(w, r))
 	})
 }
 

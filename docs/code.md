@@ -70,6 +70,8 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - An update only restarts what has changed. So nothing in `vps-sites` and `agent-pool.tar` may name the version of a release, and a new `vps-sites` answers before the old one ends.
 - `app.sh` stays in a project as it was at the last deployment, for the start of the project. So a new version of it has to understand the file `live` of an old one.
 - To back up another folder, add a `Folder` in `cmd/vps-control/main.go`.
+- The dashboard is among the last to end when the memory runs out, and what it starts would inherit that. So a program that can need much memory gets `system.Ordinary`.
+- The key of the first repository of an app is the file `key`. The others are named by their repository, see `internal/apps/sources.go`.
 - `vps-control-pool.service` may not make links. The dashboard connects to its sockets, and has the rights for Docker and Incus.
 
 **A PC that is the VPS itself**

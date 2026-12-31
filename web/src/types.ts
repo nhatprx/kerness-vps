@@ -135,7 +135,8 @@ export interface ProjectUsage { cpu: number; memory: number; disk: number | null
 export interface ProjectList {
   projects: Project[]
   /** What one project may be given at most, and the images it can start from. diskFreeGB is what the pool has left. All zero for members. */
-  capacity: { cpu: number; memoryGB: number; diskGB: number; diskFreeGB: number }
+  /** `memoryGB` is the most that the VPS can have, and `memoryNowGB` what it has at this moment, or 0. All are 0 for members. */
+  capacity: { cpu: number; memoryGB: number; memoryNowGB: number; diskGB: number; diskFreeGB: number }
   images: { id: string; label: string }[]
 }
 
@@ -187,6 +188,8 @@ export interface Site extends SiteConfig {
   /** The newest first. */
   deployments: Deployment[]
 }
+/** Another repository of an app. Its files go into this folder of the main one. */
+export interface AppSource { repository: string; branch: string; private: boolean; folder: string }
 /** What a project runs from GitHub. */
 export interface AppConfig {
   repository: string
@@ -196,6 +199,7 @@ export interface AppConfig {
   kind: 'auto' | 'docker' | 'compose'
   port: number
   follow: boolean
+  extra: AppSource[]
 }
 /** Without a repository there is no app, but there can be databases. */
 export interface App extends AppConfig {
@@ -204,6 +208,8 @@ export interface App extends AppConfig {
   /** The names of those that come from databases. */
   added: string[]
   key: string
+  /** In the order of `extra`, '' for a public one. */
+  extraKeys: string[]
   /** The version that visitors see, or 0. */
   live: number
   error: string

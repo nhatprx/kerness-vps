@@ -1,8 +1,8 @@
 // Package apps runs what is in a repository at GitHub inside a project: each push is built there, with a Dockerfile or
 // with Compose, and visitors get it as soon as it answers.
 //
-// The repository is not to be trusted, and neither is the project. On the VPS itself only git reads the repository. All
-// the rest happens in the project, with its limits and its network.
+// The repository is not to be trusted, and neither is the project. On the VPS itself only git reads the repository, and
+// the code of several ones is put together there. All the rest happens in the project, with its limits and its network.
 package apps
 
 import (
@@ -10,18 +10,15 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"maps"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"vps-control/internal/buildlog"
 	"vps-control/internal/deploykey"
@@ -59,6 +56,8 @@ type Config struct {
 	Kind       Kind   `json:"kind"`
 	Port       int    `json:"port"`   // where the app answers in the project
 	Follow     bool   `json:"follow"` // whether each push is deployed
+	// Extra are other repositories, whose code goes into folders of the first one.
+	Extra []Source `json:"extra"`
 }
 
 type State string
@@ -78,6 +77,7 @@ type Deployment struct {
 	Version    int    `json:"version"`
 	State      State  `json:"state"`
 	Commit     string `json:"commit"`
+	Commits    string `json:"commits"` // those of all repositories that were built, as in app.Seen
 	Message    string `json:"message"`
 	Kind       Kind   `json:"kind"` // "" until it is found
 	Folder     string `json:"folder"`
@@ -96,11 +96,12 @@ type app struct {
 	Config
 	Project     string            `json:"project"`
 	Env         map[string]string `json:"env"`
-	Key         string            `json:"key"`   // the public half
-	Seen        string            `json:"seen"`  // the newest commit that got a deployment
-	Ask         bool              `json:"ask"`   // to build the newest commit, whether it is new or not
-	Stale       bool              `json:"stale"` // changed while a deployment went on, which has the old variables
-	Live        int               `json:"live"`  // a version
+	Key         string            `json:"key"`       // the public half
+	ExtraKeys   []string          `json:"extraKeys"` // those of Extra, in the same order. "" for a public repository
+	Seen        string            `json:"seen"`      // the newest commit that got a deployment. With Extra, those of all, with spaces
+	Ask         bool              `json:"ask"`       // to build the newest commit, whether it is new or not
+	Stale       bool              `json:"stale"`     // changed while a deployment went on, which has the old variables
+	Live        int               `json:"live"`      // a version
 	Last        int               `json:"last"`
 	Deployments []Deployment      `json:"deployments"` // the newest first
 	Databases   []database        `json:"databases"`
@@ -108,6 +109,7 @@ type app struct {
 
 func (a app) clone() app {
 	a.Env, a.Deployments, a.Databases = maps.Clone(a.Env), slices.Clone(a.Deployments), slices.Clone(a.Databases)
+	a.Extra, a.ExtraKeys = slices.Clone(a.Extra), slices.Clone(a.ExtraKeys)
 	return a
 }
 
@@ -145,6 +147,7 @@ type View struct {
 	Env         []string     `json:"env"`   // only the names
 	Added       []string     `json:"added"` // the names that come from databases
 	Key         string       `json:"key"`
+	ExtraKeys   []string     `json:"extraKeys"` // in the order of Extra
 	Live        int          `json:"live"`
 	Error       string       `json:"error"` // why the VPS cannot look for new commits
 	Deployments []Deployment `json:"deployments"`
@@ -159,8 +162,10 @@ const (
 	errPortInUse   = project.InputError("This port is for the VPS itself. Choose another one")
 	errBadPort     = project.InputError("A port is a number from 1 to 65535")
 	errBadFolder   = project.InputError(`The folder must be one inside the repository, such as api. Use "." for the whole repository`)
+	errManyExtra   = project.InputError("At most 5 more repositories are possible")
 	errBadKind     = project.InputError("Choose how the app is built")
 	errRestarted   = "The VPS or its dashboard restarted during this deployment. Deploy again"
+	errTooLarge    = project.InputError("The repositories are too large. Together at most 1 GB is possible")
 	cannotContinue = "Project %s: could not save its deployments: %v"
 )
 
@@ -169,8 +174,8 @@ type Manager struct {
 	machine Machine
 	dir     string // private: keys and logs
 	notice  func(message string, ok bool)
-	// repository is where git finds an app. Tests replace it.
-	repository func(name string, c Config) deploykey.Repository
+	// repository is where git finds a source. Tests replace it.
+	repository func(s Source, keyFile string) repository
 
 	busy sync.Mutex // one change by people at a time
 	wake chan struct{}
@@ -197,11 +202,11 @@ type working struct {
 
 func New(store Store, machine Machine, dir string, notice func(message string, ok bool)) (*Manager, error) {
 	m := &Manager{store: store, machine: machine, dir: dir, notice: notice, wake: make(chan struct{}, 1), checks: map[string]check{}, working: map[string]working{}, outputs: map[string]int{}}
-	m.repository = func(name string, c Config) deploykey.Repository {
-		if c.Private {
-			return deploykey.Private(c.Repository, m.keyFile(name))
+	m.repository = func(s Source, keyFile string) repository {
+		if s.Private {
+			return deploykey.Private(s.Repository, keyFile)
 		}
-		return deploykey.Public(c.Repository)
+		return deploykey.Public(s.Repository)
 	}
 	if err := store.Apps(&m.apps); err != nil {
 		return nil, err
@@ -244,7 +249,8 @@ func (m *Manager) Exists(name string) bool {
 // Get returns what is known about a project, which may be nothing.
 func (m *Manager) Get(name string) View {
 	a, _ := m.get(name)
-	v := View{Config: a.Config, Env: append([]string{}, slices.Sorted(maps.Keys(a.Env))...), Added: []string{}, Key: a.Key, Live: a.Live, Deployments: append([]Deployment{}, a.Deployments...), Databases: []Database{}}
+	v := View{Config: a.Config, Env: append([]string{}, slices.Sorted(maps.Keys(a.Env))...), Added: []string{}, Key: a.Key, ExtraKeys: append([]string{}, a.ExtraKeys...), Live: a.Live, Deployments: append([]Deployment{}, a.Deployments...), Databases: []Database{}}
+	v.Extra = append([]Source{}, a.Extra...)
 	for variable := range a.variables() {
 		if _, isOwn := a.Env[variable]; !isOwn {
 			v.Added = append(v.Added, variable)
@@ -329,7 +335,7 @@ func (c Config) check() error {
 		return project.InputError(deploykey.ErrBadRepository.Error())
 	case deploykey.CheckBranch(c.Branch) != nil:
 		return project.InputError(deploykey.ErrBadBranch.Error())
-	case c.Folder == "" || len(c.Folder) > 200 || strings.ContainsFunc(c.Folder, func(r rune) bool { return !unicode.IsPrint(r) }) || strings.ContainsAny(c.Folder, `\:`) || path.Clean(c.Folder) != c.Folder || !filepath.IsLocal(c.Folder):
+	case !isFolder(c.Folder):
 		return errBadFolder
 	case c.Kind != Automatic && c.Kind != Docker && c.Kind != Compose:
 		return errBadKind
@@ -338,7 +344,7 @@ func (c Config) check() error {
 	case slices.Contains([]int{3466, 3900, 61001, 61002}, c.Port): // Agent Pool, Storage, and the two places of a container
 		return errPortInUse
 	}
-	return nil
+	return c.checkExtra()
 }
 
 func (m *Manager) mustRun(ctx context.Context, name string) error {
@@ -349,7 +355,7 @@ func (m *Manager) mustRun(ctx context.Context, name string) error {
 	return err
 }
 
-// Save connects a project with a repository, or changes that. A nil value of a variable keeps the one that is stored.
+// Save connects a project with its repositories, or changes that. A nil value of a variable keeps the one that is stored.
 // The first deployment of a private repository starts when its key is known at GitHub.
 func (m *Manager) Save(ctx context.Context, name string, c Config, env map[string]*string) error {
 	m.busy.Lock()
@@ -365,47 +371,36 @@ func (m *Manager) Save(ctx context.Context, name string, c Config, env map[strin
 	if err != nil {
 		return err
 	}
-	isMoved := c.Repository != before.Repository || c.Private != before.Private
-	if !c.Private && (isMoved || c.Branch != before.Branch) {
-		if _, err := m.head(ctx, name, c); err != nil {
-			return err
+	c.Extra = slices.Clone(c.Extra)
+	for _, s := range c.sources() {
+		isKnown := slices.ContainsFunc(before.sources(), func(old Source) bool {
+			return old.Repository == s.Repository && old.Branch == s.Branch && old.Private == s.Private
+		})
+		if s.Private || isKnown {
+			continue
+		}
+		if _, err := m.head(ctx, s, ""); err != nil {
+			return c.about(s, err)
 		}
 	}
-	key, next := before.Key, m.keyFile(name)+".next"
-	if isMoved { // GitHub accepts a key for one repository only
-		key = ""
-		if err := errors.Join(os.MkdirAll(m.private(name), 0o700), os.RemoveAll(next)); err != nil {
-			return err
-		}
-		defer os.Remove(next) // the old key stays in use when the app cannot be saved
-		if c.Private {
-			secret, err := deploykey.Open(next)
-			if err != nil {
-				return err
-			}
-			key = secret.Public
-		}
+	keys, err := m.makeKeys(name, before.Config, c)
+	if err != nil {
+		return errors.Join(err, m.useKeys(name, false))
 	}
 	err = m.changeOrAdd(name, func(a *app) error {
 		source, old := c, a.Config
 		source.Port, source.Follow = old.Port, old.Follow
 		switch {
-		case source != old:
+		case !source.equal(old):
 			a.Ask = true
 		case c.Port != old.Port || !maps.Equal(a.Env, merged):
 			a.again()
 		}
 		a.Ask = a.Ask || c.Follow && !old.Follow
-		a.Config, a.Env, a.Key = c, merged, key
+		a.Config, a.Env, a.Key, a.ExtraKeys = c, merged, keys[0], keys[1:]
 		return nil
 	})
-	switch {
-	case err != nil || !isMoved:
-	case c.Private:
-		err = os.Rename(next, m.keyFile(name))
-	default:
-		err = os.RemoveAll(m.keyFile(name))
-	}
+	err = errors.Join(err, m.useKeys(name, err == nil))
 	m.checkSoon(name)
 	return err
 }
@@ -419,21 +414,22 @@ func (m *Manager) Deploy(ctx context.Context, name string) error {
 	if err := m.mustRun(ctx, name); err != nil {
 		return err
 	}
-	commit, err := m.head(ctx, name, a.Config)
+	commits, err := m.heads(ctx, name, a.Config)
 	if err != nil {
 		return err
 	}
 	m.checkSoon(name)
-	return m.queue(name, commit, true)
+	return m.queue(name, commits, true)
 }
 
-// queue adds a deployment of the newest commit, or brings the one that is still waiting up to date.
-func (m *Manager) queue(name, commit string, isForced bool) error {
+// queue adds a deployment of the newest commits, or brings the one that is still waiting up to date.
+func (m *Manager) queue(name, commits string, isForced bool) error {
 	return m.change(name, func(a *app) error {
-		if a.Seen == commit && !a.Ask && !isForced {
+		if a.Seen == commits && !a.Ask && !isForced {
 			return nil
 		}
-		a.Seen, a.Ask = commit, false
+		a.Seen, a.Ask = commits, false
+		commit, _, _ := strings.Cut(commits, " ")
 		if len(a.Deployments) > 0 && a.Deployments[0].State == Waiting && a.Deployments[0].Version == a.Deployments[0].Number {
 			a.Deployments[0].Commit = commit
 			return nil
@@ -599,16 +595,6 @@ func (m *Manager) Output(ctx context.Context, name string) (string, error) {
 }
 
 func (m *Manager) private(name string) string { return filepath.Join(m.dir, name) }
-func (m *Manager) keyFile(name string) string { return filepath.Join(m.dir, name, "key") }
 func (m *Manager) logFile(name string, number int) string {
 	return filepath.Join(m.dir, name, strconv.Itoa(number)+".log")
-}
-
-// head returns the newest commit of the branch.
-func (m *Manager) head(ctx context.Context, name string, c Config) (string, error) {
-	commit, err := m.repository(name, c).Newest(ctx, c.Branch)
-	if err == nil && commit == "" {
-		return "", project.InputError(fmt.Sprintf("The repository %s has no branch %s", c.Repository, c.Branch))
-	}
-	return commit, err
 }

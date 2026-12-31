@@ -22,7 +22,7 @@ export function SitesPage() {
   return (
     <>
       <div className="flex shrink-0 items-center justify-between gap-3">
-        <p className="max-w-180 text-mini text-text-secondary">Static websites from GitHub. The VPS looks for new commits every minute, builds them and puts them online by itself.</p>
+        <p className="max-w-180 text-mini text-text-secondary">Static websites from GitHub. The VPS looks for new commits every minute, and builds them by itself. With a main domain, a new site is online at once. Without one, it is private, and only you can open it.</p>
         {data.length > 0 && add}
       </div>
       {error && <Notice tone="danger">{error}</Notice>}

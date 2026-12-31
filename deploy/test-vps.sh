@@ -1,6 +1,7 @@
 #!/bin/bash
 # Turns this computer into a VPS, and tries what an owner does with it: install, install again, Agent Pool on and off,
-# update, a broken update, an exchanged one, an older one, one that is cut off, and an app in a project.
+# update, a broken update, an exchanged one, an older one, one that is cut off, the build of a website, and an app in a
+# project.
 #
 #   deploy/test-vps.sh make FOLDER   builds the versions for that. Needs web/dist and node_modules, and changes nothing else
 #   deploy/test-vps.sh try FOLDER    installs them. Only for a computer that is thrown away afterwards, with Ubuntu 26.04
@@ -51,6 +52,7 @@ if [ "$command" = make ]; then
     fi
   done
   go test -c -o "$work/apps.test" ./internal/apps
+  go test -c -o "$work/project.test" ./internal/project
   mkdir "$work/first"
   tar -xzf "$releases/download/v0.0.1/$file" -C "$work/first"
   exit
@@ -101,12 +103,25 @@ server=$!
 trap 'kill $server' EXIT
 
 say "Install"
+# As a cloud image comes, without swap.
+sudo swapoff -a
+sudo sed -i -E '/^[^#]+[[:space:]]swap[[:space:]]/d' /etc/fstab
 touch "$work/before"
 sudo install -d -m 700 -o "$user" /var/lib/vps-control
 printf 'password-for-ci\npassword-for-ci\n127.0.0.1\n' | "$work/first/vps-control" setup
 sudo sh "$work/first/install.sh" "$user"
 runs 0.0.1
 sudo incus storage show projects >/dev/null
+
+say "Swap, and what goes last when the memory runs out"
+if sudo test -e /var/lib/vps-control-swap/file; then
+  is "The swap" "$(swapon --show=NAME --noheadings)" /var/lib/vps-control-swap/file
+else
+  [ "$(df --output=avail -BG /var/lib | tail -1 | tr -dc 0-9)" -lt 24 ] || fail "There is room for a swap file, and there is none"
+  echo "This computer has too little space for a swap file"
+fi
+is "The protection of the dashboard" "$(sudo cat "/proc/$(systemctl show -P MainPID vps-control)/oom_score_adj")" -900
+is "The protection of the web server" "$(sudo cat "/proc/$(systemctl show -P MainPID vps-control-sites)/oom_score_adj")" -900
 
 say "Install again"
 sudo sh "$work/first/install.sh" "$user"
@@ -231,6 +246,9 @@ if [ -e "$work/first/agent-pool.tar" ]; then
   sudo systemctl start vps-control-pool
   ! systemctl is-active --quiet vps-control-pool || fail "Agent Pool runs although it is off"
 fi
+say "The build of a website, in a machine that is made for it"
+sudo env HOME=/root BUILD_FOR_REAL=1 "$work/project.test" -test.run '^TestRealBuild$' -test.v -test.timeout 40m
+
 # Each system for projects on one kind of computer.
 system=ubuntu/26.04
 # GitHub has MySQL on its computers, whose AppArmor profile goes by the path of the program. It also counts in projects, and

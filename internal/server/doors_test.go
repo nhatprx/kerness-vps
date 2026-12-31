@@ -201,6 +201,11 @@ func TestOwnerDoorFromStartToEnd(t *testing.T) {
 		h.Get("Cache-Control") != "no-store" || h.Get("Cloudflare-CDN-Cache-Control") != "no-store" || h.Get("X-Frame-Options") != "DENY" {
 		t.Errorf("the page: %d %s %v", page.Code, page.Body, h)
 	}
+	r, w := b.request("GET", "/?x=1", ""), httptest.NewRecorder()
+	r.Header.Set("X-Forwarded-Proto", "http")
+	if b.door.ServeHTTP(w, r); w.Code != 307 || w.Header().Get("Location") != "https://"+b.host+"/?x=1" {
+		t.Errorf("without HTTPS: %d %v", w.Code, w.Header())
+	}
 	if got := b.expect(200, "GET", "/api/login", ""); got != `{"asksName":false,"door":"owner"}`+"\n" {
 		t.Errorf("the form: %s", got)
 	}

@@ -6,7 +6,7 @@ import { ConfirmModal } from '../ui/ConfirmModal.tsx'
 import { LabelledField } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
 import { useAction } from '../ui/useAction.ts'
-import { CloudflareNotice, DomainField, DomainLink, hostOf, useCloudflare, useSetDomain } from './DomainParts.tsx'
+import { CloudflareNotice, DomainField, DomainLink, hostOf, HttpsHint, useCloudflare, useSetDomain } from './DomainParts.tsx'
 
 /** What the domains lead to. */
 type Target = { project: string; site?: never } | { site: string; project?: never }
@@ -35,7 +35,9 @@ export function DomainsModal({ target: { project, site }, state: { domains, conn
   if (question) return <ConfirmModal confirmation={question} onClose={() => { answer(); void onChanged() }} />
   return (
     <Modal title={`Domains of ${project ?? site}`} size="medium" submitLabel={cloudflare.isMissing ? undefined : 'Save'} isPending={isPending} onSubmit={add} onClose={onClose}>
-      <p>Anyone on the internet can open the {project ? 'web app' : 'site'} at the domain, with HTTPS. You do not have to open a port on your home modem.</p>
+      <p>{cloudflare.isMissing && mine.length === 0
+        ? <>With a domain, anyone on the internet can open the {project ? 'web app' : 'site'}. To see it only yourself, you need none: choose <em>{project ? 'Open in browser' : 'Open preview'}</em> in the menu.</>
+        : <>Anyone on the internet can open the {project ? 'web app' : 'site'} at the domain, with HTTPS. You do not have to open a port on your home modem.</>}</p>
       {mine.length > 0 && <ul className="divide-y divide-line rounded-frame border border-line">
         {mine.map(domain => (
           <li key={domain.name} className="flex items-center justify-between gap-3 px-3 py-2">
@@ -44,6 +46,7 @@ export function DomainsModal({ target: { project, site }, state: { domains, conn
           </li>
         ))}
       </ul>}
+      {project && mine.length > 0 && <HttpsHint />}
       <CloudflareNotice cloudflare={cloudflare} />
       {!cloudflare.isMissing && <div className={project ? 'grid grid-cols-[minmax(0,1fr)_8rem] gap-4' : ''}>
         <DomainField label="Domain" hint="A name you do not use yet. Its main domain must be at Cloudflare." placeholder="shop.example.com" required zones={cloudflare.zones} value={name} onChange={setName} />

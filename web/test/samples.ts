@@ -49,7 +49,7 @@ export const projects: ProjectList = {
     project('blog', { state: 'stopped', ip: null, usage: null }),
     project('new', { state: 'other', busy: 'Creating', ip: null, usage: null, image: 'gone/1' }),
   ],
-  capacity: { cpu: 4, memoryGB: 8, diskGB: 50, diskFreeGB: 45 }, images: [{ id: 'ubuntu/26.04', label: 'Ubuntu 26.04' }, { id: 'debian/13', label: 'Debian 13' }],
+  capacity: { cpu: 4, memoryGB: 8, memoryNowGB: 7.8, diskGB: 50, diskFreeGB: 45 }, images: [{ id: 'ubuntu/26.04', label: 'Ubuntu 26.04' }, { id: 'debian/13', label: 'Debian 13' }],
 }
 /** What the developer gets. */
 export const ownProjects: ProjectList = {
@@ -57,7 +57,7 @@ export const ownProjects: ProjectList = {
     project('api', { owner: 'dana', limits: { cpu: 1, memoryGB: 1, diskGB: 10 }, isPublic: true, publicPorts: [{ port: 3000, address: 'api.example.com' }, { port: 8080, address: 'api-8080.example.com' }] }),
     project('shop', { owner: '', canPublish: true, usage: null, state: 'stopped', ip: null }),
   ],
-  capacity: { cpu: 0, memoryGB: 0, diskGB: 0, diskFreeGB: 0 }, images: projects.images,
+  capacity: { cpu: 0, memoryGB: 0, memoryNowGB: 0, diskGB: 0, diskFreeGB: 0 }, images: projects.images,
 }
 const domains: DomainState = {
   connected: true, error: null,
@@ -104,7 +104,7 @@ const sites: Site[] = [
 
 const appDeployment = { commit: 'fedcba9876543210', message: 'Show the price', createdAt: NOW, startedAt: NOW, finishedAt: NOW + 40_000, error: '', kept: true, state: 'ready' as const, waitedMs: 0 }
 export const app: App = {
-  repository: 'someone/shop', branch: 'main', private: true, folder: '.', kind: 'auto', port: 3000, follow: true, env: ['API_KEY'], added: ['DATABASE_URL', 'POSTGRES_URL'], key: 'ssh-ed25519 AAAA shop', live: 1, error: '',
+  repository: 'someone/shop', branch: 'main', private: true, folder: '.', kind: 'auto', port: 3000, follow: true, extra: [], env: ['API_KEY'], added: ['DATABASE_URL', 'POSTGRES_URL'], key: 'ssh-ed25519 AAAA shop', extraKeys: [], live: 1, error: '',
   deployments: [
     { ...appDeployment, number: 4, version: 4, state: 'failed', error: 'The new version did not answer on its port within 90 seconds', kept: false, waitedMs: null },
     { ...appDeployment, number: 3, version: 1 }, { ...appDeployment, number: 2, version: 2, waitedMs: 2300 }, { ...appDeployment, number: 1, version: 1, message: '', waitedMs: 1 },

@@ -85,8 +85,13 @@ func (m *Machine) Metrics() (Metrics, error) {
 
 // MemoryTotal is the most memory, in bytes, that this machine can have.
 func (m *Machine) MemoryTotal() uint64 {
+	return max(m.MemoryNow(), m.ceiling())
+}
+
+// MemoryNow is the memory, in bytes, that this machine has at this moment. Windows may have taken some of it back.
+func (*Machine) MemoryNow() uint64 {
 	raw, _ := os.ReadFile("/proc/meminfo") // always there on Linux
-	return max(parseMemory(string(raw)).MemTotal, m.ceiling())
+	return parseMemory(string(raw)).MemTotal
 }
 
 func rates(prev, now counters) (cpu, rx, tx float64) {

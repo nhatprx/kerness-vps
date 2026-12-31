@@ -37,6 +37,6 @@ test('events lead to older ones and back, and can be filtered', async () => {
 
 test('a refused terminal is shown as closed', async () => {
   render(<TerminalPage project="shop" />)
-  act(() => FakeSocket.to('/ws/projects/shop/terminal').onclose!())
+  act(() => FakeSocket.to('/ws/projects/shop/terminal').onclose!({ code: 1006 }))
   screen.getByText('Session closed')
 })

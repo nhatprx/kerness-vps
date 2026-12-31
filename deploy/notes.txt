@@ -1,3 +1,7 @@
 The dashboard has the new name of this project, Kerness. The commands, the programs and their folders keep their names.
 To install it on another computer, the command is now: npx kerness
-Nothing changes for the VPS that you have. Websites stay online during this update.
+
+Websites are built again on VPSs with a new kernel, where "No internet in the container" ended every build.
+An app can use several repositories. You can upload files to a project, open an app without a domain, and a terminal goes on when the connection is lost.
+The VPS gets 4 GB of swap if it has none, and the dashboard and the way in for visitors are the last to end when the memory runs out.
+Websites stay online during this update.

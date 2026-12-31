@@ -51,6 +51,12 @@ func Handler(folder string) http.Handler {
 			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		// Cloudflare says how the visitor came. Without its setting "Always Use HTTPS" it lets http:// through. The dashboard,
+		// which shows a site to its owner, does not say anything.
+		if r.Header.Get("X-Forwarded-Proto") == "http" {
+			http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusMovedPermanently)
+			return
+		}
 		var now Live
 		raw, err := os.ReadFile(filepath.Join(folder, LiveFile))
 		if errors.Is(err, fs.ErrNotExist) {

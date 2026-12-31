@@ -12,7 +12,8 @@ import { Table, TwoLines } from '../ui/Table.tsx'
 import { useAction } from '../ui/useAction.ts'
 import { AppModal } from './AppForms.tsx'
 import { Names } from './DomainParts.tsx'
-import { DeployKeyModal } from './SiteForms.tsx'
+import { OpenPortModal } from './OpenPort.tsx'
+import { DeployKeyModal, type RepositoryKey } from './SiteForms.tsx'
 
 const STATES = {
   waiting: { tone: 'info', text: 'Waiting' },
@@ -40,13 +41,21 @@ function AppState({ app: { live, error, deployments: [last] } }: { app: App }) {
 const waitOf = ({ waitedMs }: AppDeployment) => waitedMs === null ? '–' : waitedMs === 0 ? 'None' : waitedMs < 1000 ? 'Under 1 s' : `${num(waitedMs / 1000, 1)} s`
 const timeOf = ({ startedAt, finishedAt }: AppDeployment) => startedAt && finishedAt ? duration(Math.max(1, (finishedAt - startedAt) / 1000)) : '–'
 
+/** Those of the private repositories. */
+const keysOf = ({ repository, key, extra, extraKeys }: App): RepositoryKey[] =>
+  [{ repository, key }, ...extra.map((one, i) => ({ repository: one.repository, key: extraKeys[i] ?? '' }))].filter(one => one.key !== '')
+
+const RepositoryLink = ({ repository, branch }: { repository: string; branch: string }) =>
+  <a href={`https://github.com/${repository}/tree/${branch}`} target="_blank" rel="noreferrer" className="underline decoration-line-strong underline-offset-2 hover:decoration-current">{repository}, {branch}</a>
+
 /** What a project runs from GitHub, at `#projects/NAME`. For whoever may manage the project. */
-export function AppPage({ project: name }: { project: string }) {
+export function AppPage({ project: name, isOwner = false }: { project: string; isOwner?: boolean }) {
   const path = `/projects/${name}/app`
   const { data: app, error, reload } = usePoll<App>(path, 3000)
   const { data: list } = usePoll<ProjectList>('/projects', 5000)
   const { run } = useAction()
-  const [open, setOpen] = useState<'change' | 'key' | 'output' | number | null>(null)
+  const [open, setOpen] = useState<'change' | 'output' | 'browser' | number | null>(null)
+  const [keys, setKeys] = useState<RepositoryKey[]>([])
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   if (!app) return <Loading error={error} />
 
@@ -54,15 +63,18 @@ export function AppPage({ project: name }: { project: string }) {
   const isOff = project?.state === 'stopped'
   const isConnected = app.repository !== ''
   const [last] = app.deployments
+  const allKeys = keysOf(app)
+  const [firstKey, ...moreKeys] = keys
   const close = () => setOpen(null)
-  /** A key that is new has to go to GitHub before anything can happen. */
+  /** Keys that are new have to go to GitHub before anything can happen. */
   const onSaved = async () => {
-    const before = app.key
+    const before = keysOf(app).map(({ key }) => key)
     await reload()
-    const { key } = await api<App>(path)
-    setOpen(key && key !== before ? 'key' : null)
+    const now = await api<App>(path)
+    setKeys(keysOf(now).filter(({ key }) => !before.includes(key)))
+    setOpen(null)
   }
-  const deploy = () => { void run(() => api(`${path}/deploy`, 'POST'), 'The newest commit is built').then(reload) }
+  const deploy = () => { void run(() => api(`${path}/deploy`, 'POST'), app.extra.length > 0 ? 'The newest commits are built' : 'The newest commit is built').then(reload) }
   const remove = () => setConfirmation({
     title: `Remove the app from ${name}?`, button: 'Remove', isDanger: true, typeName: name,
     text: 'The app goes offline, and its versions, logs and variables are deleted. Databases and the data of the app stay in the project. The repository at GitHub stays as it is.',
@@ -71,7 +83,7 @@ export function AppPage({ project: name }: { project: string }) {
   const actions: Action[] = [
     { name: 'Output of the app', onSelect: () => setOpen('output') },
     { name: 'Change', onSelect: () => setOpen('change') },
-    ...(app.private ? [{ name: 'Deploy key', onSelect: () => setOpen('key') }] : []),
+    ...(allKeys.length > 0 ? [{ name: allKeys.length > 1 ? 'Deploy keys' : 'Deploy key', onSelect: () => setKeys(allKeys) }] : []),
     { name: 'Remove', onSelect: remove },
   ]
   const actionsFor = ({ number, version, state, kept }: AppDeployment): Action[] => [
@@ -102,8 +114,11 @@ export function AppPage({ project: name }: { project: string }) {
         </div>}>
           <Facts facts={[
             ['State', <AppState key="state" app={app} />],
-            ['Address', <Address key="address" project={project} port={app.port} />],
-            ['Repository', <a key="repository" href={`https://github.com/${app.repository}/tree/${app.branch}`} target="_blank" rel="noreferrer" className="underline decoration-line-strong underline-offset-2 hover:decoration-current">{app.repository}, {app.branch}</a>],
+            ['Address', <Address key="address" project={project} port={app.port} onOpen={isOwner && !isOff && app.live > 0 ? () => setOpen('browser') : undefined} />],
+            app.extra.length === 0 ? ['Repository', <RepositoryLink key="repository" repository={app.repository} branch={app.branch} />] : ['Repositories', <ul key="repository">
+              <li><RepositoryLink repository={app.repository} branch={app.branch} /></li>
+              {app.extra.map(one => <li key={one.repository}><RepositoryLink repository={one.repository} branch={one.branch} /> in the folder {one.folder}</li>)}
+            </ul>],
             ['New pushes', app.follow ? 'Deployed by themselves' : 'Wait for Deploy now'],
             ['Variables', [...app.env, ...app.added].join(', ') || 'None'],
           ]} />
@@ -117,7 +132,7 @@ export function AppPage({ project: name }: { project: string }) {
           action: async () => { await api(`${path}/databases/${kind}`, 'DELETE', { confirm: kind }); await reload() },
         })} />
       {isConnected && <Table label="Deployments" items={app.deployments} idOf={({ number }) => number} nameOf={({ number }) => `deployment ${number}`} actionsOf={actionsFor}
-        empty={app.error ? 'The first deployment starts when the VPS can read the repository.' : 'The first deployment starts in a moment.'}
+        empty={app.error ? `The first deployment starts when the VPS can read ${app.extra.length > 0 ? 'all repositories' : 'the repository'}.` : 'The first deployment starts in a moment.'}
         columns={[
           { name: 'Deployment', show: ({ number, version, commit, message }) => <TwoLines main={message || `Commit ${commit.slice(0, 7)}`}
             sub={`${number}, ${version === number ? `commit ${commit.slice(0, 7)}` : `version ${version} again`}`} /> },
@@ -128,7 +143,8 @@ export function AppPage({ project: name }: { project: string }) {
           { name: 'Visitors waited', width: 'w-28', show: waitOf },
         ]} />}
       {open === 'change' && <AppModal project={name} app={app} onSaved={onSaved} onClose={() => setOpen(now => (now === 'change' ? null : now))} />}
-      {open === 'key' && <DeployKeyModal site={{ name, repository: app.repository, key: app.key }} path={`${path}/deploy`} what="app" onReload={reload} onClose={close} />}
+      {firstKey && <DeployKeyModal site={{ name, ...firstKey }} more={moreKeys} path={`${path}/deploy`} what="app" onReload={reload} onClose={() => setKeys([])} />}
+      {open === 'browser' && <OpenPortModal project={name} port={app.port} onClose={close} />}
       {open === 'output' && <LogModal name={`the app of ${name}`} path={`${path}/output`} onClose={close} />}
       {typeof open === 'number' && <LogModal name={`deployment ${open}`} path={`${path}/log?deployment=${open}`} onClose={close} />}
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
@@ -137,10 +153,18 @@ export function AppPage({ project: name }: { project: string }) {
 }
 
 /** The names of the port that the app uses. Other ports of the project may be public for something else. */
-function Address({ project, port }: { project: ProjectList['projects'][number] | undefined; port: number }) {
+function Address({ project, port, onOpen }: { project: ProjectList['projects'][number] | undefined; port: number; onOpen: (() => void) | undefined }) {
   if (!project) return '–'
   const names = project.publicPorts.filter(one => one.port === port).map(({ address }) => address)
-  return names.length > 0 ? <Names names={names} /> : <>Port {port} has no automatic address. Choose <em>Publish</em> in the menu of the project on the page <a href="#projects" className="underline underline-offset-2">Projects</a>.</>
+  if (names.length > 0) return <Names names={names} />
+  return (
+    <>
+      {onOpen && <><button type="button" className="underline underline-offset-2" onClick={onOpen}>Open in browser</button>, only for you. </>}
+      {project.address
+        ? <>To let others see it, choose <em>Publish</em> in the menu of the project on the page <a href="#projects" className="underline underline-offset-2">Projects</a>.</>
+        : 'Others can see it when the VPS has a domain.'}
+    </>
+  )
 }
 
 interface DatabasesProps { list: Database[]; variables: string[]; isOff: boolean; onAdd: (kind: Database['kind']) => void; onDelete: (kind: Database['kind']) => void }

@@ -93,19 +93,19 @@ func (m *Manager) lookLater(ctx context.Context, name string, places chan struct
 	}()
 }
 
-// look asks GitHub for the newest commit of an app.
+// look asks GitHub for the newest commits of an app.
 func (m *Manager) look(ctx context.Context, name string) {
 	a, _ := m.get(name)
-	commit := ""
+	commits := ""
 	err := m.mustRun(ctx, name)
 	isOff := errors.Is(err, errStopped)
 	if err == nil {
-		commit, err = m.head(ctx, name, a.Config)
+		commits, err = m.heads(ctx, name, a.Config)
 	}
 	m.mu.Lock()
 	before := m.checks[name]
 	i := m.index(name)
-	if i < 0 || m.apps[i].Config != a.Config || ctx.Err() != nil { // changed meanwhile, so this answer is about something else
+	if i < 0 || !m.apps[i].Config.equal(a.Config) || ctx.Err() != nil { // changed meanwhile, so this answer is about something else
 		if before.isLooking = false; i >= 0 {
 			m.checks[name] = before
 		} else {
@@ -128,7 +128,7 @@ func (m *Manager) look(ctx context.Context, name string) {
 		m.notice(fmt.Sprintf("Project %s: looking for new commits works again", name), true)
 	}
 	if err == nil {
-		if err := m.queue(name, commit, false); err != nil && !errors.Is(err, errNoApp) {
+		if err := m.queue(name, commits, false); err != nil && !errors.Is(err, errNoApp) {
 			m.notice(fmt.Sprintf(cannotContinue, name, err), false)
 		}
 	}
@@ -266,6 +266,16 @@ func (a *app) prune() (gone []int) {
 	return gone
 }
 
+// builtBefore is the last one before this that got as far as to have the code.
+func (a app) builtBefore(number int) *Deployment {
+	for i, d := range a.Deployments {
+		if d.Number < number && d.Version == d.Number && d.Commits != "" {
+			return &a.Deployments[i]
+		}
+	}
+	return nil
+}
+
 // needed are the versions whose files stay in the project.
 func (a app) needed(now int) (versions []string) {
 	versions = append(versions, strconv.Itoa(now))
@@ -383,18 +393,20 @@ func buildFailed(err error) error {
 
 // fetch brings the code into the project, and finds out how it is built.
 func (m *Manager) fetch(ctx context.Context, s steps, a app, d *Deployment, set func(func(*app, *Deployment)) error) (Kind, error) {
-	fmt.Fprintf(s.log, "Getting branch %s of %s\n", a.Branch, a.Repository)
-	code, err := m.repository(a.Project, a.Config).Code(ctx, m.private(a.Project), a.Branch, ".")
+	code, err := m.code(ctx, a.Project, a.Config, s.log)
 	if err != nil {
 		return "", err
 	}
-	defer code.Tar.Close()
-	fmt.Fprintf(s.log, "Commit %.7s: %s\n", code.Commit, code.Message)
-	err = set(func(a *app, d *Deployment) { d.Commit, d.Message, a.Seen = code.Commit, code.Message, code.Commit })
+	defer code.close()
+	err = set(func(now *app, d *Deployment) {
+		d.Message = code.message(a.sources(), now.builtBefore(d.Number))
+		d.Commit, _, _ = strings.Cut(code.commits, " ")
+		d.Commits, now.Seen = code.commits, code.commits
+	})
 	if err != nil {
 		return "", err
 	}
-	answer, err := s.run(ctx, buildWithin, code.Tar, "code", strconv.Itoa(d.Version), a.Folder, string(a.Kind))
+	answer, err := s.run(ctx, buildWithin, code.tar, "code", strconv.Itoa(d.Version), a.Folder, string(a.Kind))
 	switch kind := Kind(strings.TrimSpace(answer)); {
 	case err != nil:
 		return "", err

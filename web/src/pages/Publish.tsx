@@ -7,7 +7,7 @@ import { Modal } from '../ui/Modal.tsx'
 import { Notice } from '../ui/Notice.tsx'
 import { useToast } from '../ui/toast.tsx'
 import { useAction } from '../ui/useAction.ts'
-import { DomainLink } from './DomainParts.tsx'
+import { DomainLink, HttpsHint } from './DomainParts.tsx'
 
 /** The server gave another name than the usual one, because that is taken or reserved. */
 export interface Given { address: string; wanted: string }
@@ -31,7 +31,8 @@ export function PublishModal({ project: { name, address, isPublic, publicPorts }
   })
   if (!address) return (
     <Modal title={`Publish ${name}`} onClose={onClose} footer={<Button look="primary" onClick={() => { location.hash = 'cloudflare' }}>Open the page Cloudflare</Button>}>
-      <p>The VPS has no main domain yet. Set one up on the page Cloudflare, and each project gets an address of its own under it.</p>
+      <p>To let others open it, the VPS needs a main domain. Set one up on the page Cloudflare, and each project gets an address of its own under it.</p>
+      <p>To see the app only yourself, you need no domain: choose <em>Open in browser</em> in the menu of the project.</p>
     </Modal>
   )
   return (
@@ -48,6 +49,7 @@ export function PublishModal({ project: { name, address, isPublic, publicPorts }
               </li>
             ))}
           </ul>
+          <HttpsHint />
         </>}
       {note && <Notice tone="info">{note}</Notice>}
       <LabelledField label={ports.length > 0 ? 'Another port' : 'Port'} hint={ports.length > 0 ? 'It gets an address of its own, with the port in the name.' : 'Where your app listens in the project.'} placeholder="3000" type="number" required min={1} max={65535} step={1}

@@ -202,7 +202,7 @@ describe('the frame', () => {
   test('says that the connection is lost, and announces what happened since', async () => {
     await open('overview', { ...answers, 'GET /snapshot': snapshot })
     const live = FakeSocket.to('/ws/live')
-    act(() => live.onclose!())
+    act(() => live.onclose!({ code: 1006 }))
     screen.getByText(/^Connection to the dashboard lost/)
     act(() => live.onmessage!({ data: JSON.stringify({ ...snapshot, lastEvent: { ...snapshot.lastEvent, id: 4, message: 'Started blog' } }) }))
     expect(screen.queryByText(/^Connection to the dashboard lost/)).toBeNull()
@@ -216,7 +216,7 @@ describe('the frame', () => {
     act(() => first.onopen!())
     main.getByText('Connected')
     expect(JSON.parse(first.sent[0]!)).toMatchObject({ t: 'size' })
-    act(() => first.onclose!())
+    act(() => first.onclose!({ code: 1000 }))
     main.getByText('Session closed')
     fireEvent.click(main.getByRole('button', { name: 'Reconnect' }))
     main.getByText('Connecting')

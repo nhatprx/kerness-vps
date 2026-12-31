@@ -31,6 +31,10 @@ const (
 	cleanWithin   = 2 * time.Minute
 
 	noFolder = 97 // the exit code for an output folder that is not there
+	// The exit codes of build.sh when it cannot begin.
+	noAddress  = 96
+	noInternet = 95
+	mostDenied = 8 // lines of the kernel that a log gets
 )
 
 // Build is one run of somebody else's code, in a container of its own that is deleted afterwards.
@@ -45,6 +49,9 @@ type Build struct {
 // runBuild gives the network a moment, because a container starts faster than it gets its address.
 const runBuild = `cd /build/code && script=$(cat) && exec </dev/null || exit
 tries=0; until getent hosts registry.npmjs.org >/dev/null || [ $tries = 30 ]; do tries=$((tries + 1)); sleep 1; done
+if [ $tries != 30 ]; then :
+elif [ -n "$(hostname -I | xargs)" ]; then echo "The internet does not answer. The build goes on without it."
+else echo "This container got no network address. The build goes on without internet."; fi
 eval "$script"`
 
 // prepareBuilds makes the machine that every build starts from.
@@ -121,7 +128,7 @@ func (m *Manager) buildTemplate(ctx context.Context, log io.Writer) (string, err
 	}
 	err = m.throwaway(ctx, object{"type": "image", "protocol": "simplestreams", "server": imageServer, "alias": buildImage}, func(name string) error {
 		if err := m.exec(ctx, name, root, strings.NewReader(prepareBuilds), log, "sh", "-s"); err != nil {
-			return err
+			return m.whyNoNetwork(ctx, name, log, err)
 		}
 		if err := m.shutDown(ctx, name); err != nil {
 			return err
@@ -133,6 +140,38 @@ func (m *Manager) buildTemplate(ctx context.Context, log io.Writer) (string, err
 		return "", err
 	}
 	return template, m.discard(ctx, func(name string) bool { return strings.HasPrefix(name, templatePrefix) && name != template })
+}
+
+// whyNoNetwork says more about a container that build.sh found without internet.
+func (m *Manager) whyNoNetwork(ctx context.Context, name string, log io.Writer, err error) error {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return err
+	}
+	switch exit.ExitCode() {
+	case noInternet:
+		return errors.New("The container for builds has an address, but the internet does not answer. Check the connection of the VPS")
+	case noAddress:
+	default:
+		return err
+	}
+	raw, _ := m.kernelLog(ctx)
+	var denied []string
+	for line := range strings.Lines(string(raw)) {
+		if strings.Contains(line, `apparmor="DENIED"`) && strings.Contains(line, name) {
+			denied = append(denied, strings.TrimSpace(line))
+		}
+	}
+	if len(denied) == 0 {
+		return errors.New("The container for builds got no network address. The log shows the state of its network services")
+	}
+	fmt.Fprintf(log, "AppArmor on the VPS refused things to this container, %d in all:\n%s\n", len(denied), strings.Join(denied[:min(len(denied), mostDenied)], "\n"))
+	return errors.New("The network of the container for builds did not start, because AppArmor on the VPS stopped programs in it. The log shows which ones")
+}
+
+// readKernelLog goes back as far as the preparation of a container may take.
+func readKernelLog(ctx context.Context) ([]byte, error) {
+	return exec.CommandContext(ctx, "journalctl", "-q", "-o", "cat", fmt.Sprintf("--since=-%dmin", int(prepareWithin.Minutes())), "_TRANSPORT=kernel", "+", "_TRANSPORT=audit").Output()
 }
 
 // throwaway starts a container, and deletes it after its use.
@@ -152,6 +191,8 @@ func (m *Manager) throwaway(ctx context.Context, source object, use func(name st
 	config := limits.config()
 	config["limits.cpu.priority"] = "1" // projects go first
 	config["limits.processes"] = "2048"
+	// As a project has it. Without it, AppArmor keeps the systemd of Debian 13 from starting the network on newer kernels.
+	config["security.nesting"] = "true"
 	config["security.idmap.isolated"] = "true"
 	config[guestAPIKey] = "false"
 	err = m.incus.call(ctx, http.MethodPost, "/1.0/instances", object{

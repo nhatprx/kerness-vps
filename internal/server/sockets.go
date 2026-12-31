@@ -12,7 +12,6 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"vps-control/internal/store"
-	"vps-control/internal/system"
 )
 
 const (
@@ -25,7 +24,7 @@ const (
 
 var errTooManyTerminals = failure{http.StatusTooManyRequests, fmt.Sprintf("You can have at most %d terminals open. Close one first", maxTerminals)}
 
-// shells counts the open terminals of each person.
+// shells counts the open terminals of each person, and in the same way their uploads.
 type shells struct {
 	mu   sync.Mutex
 	open map[string]int
@@ -115,7 +114,24 @@ func (s *server) projectTerminal(w http.ResponseWriter, r *http.Request) {
 	s.terminal(w, r, " in project "+project, func(ctx context.Context) ([]string, error) { return s.Projects.Shell(ctx, project) })
 }
 
+// firstMessage has the size of the window.
+func (s *server) firstMessage(ctx context.Context, conn *websocket.Conn) (message, bool) {
+	firstCtx, done := context.WithTimeout(ctx, s.firstWithin)
+	defer done()
+	first, err := readMessage(firstCtx, conn)
+	if err != nil || first.Type != "size" {
+		conn.Close(websocket.StatusPolicyViolation, "")
+		return first, false
+	}
+	return first, true
+}
+
+// terminal opens one, or goes on with the one that the page has lost the connection to.
 func (s *server) terminal(w http.ResponseWriter, r *http.Request, where string, shell func(context.Context) (command []string, err error)) {
+	if r.URL.Query().Has("at") {
+		s.comeBack(w, r)
+		return
+	}
 	person := visitor(r).ID
 	if !s.shells.add(person) {
 		fail(w, errTooManyTerminals)
@@ -129,51 +145,35 @@ func (s *server) terminal(w http.ResponseWriter, r *http.Request, where string, 
 	defer cancel()
 	defer conn.CloseNow()
 
-	firstCtx, done := context.WithTimeout(ctx, s.firstWithin)
-	first, err := readMessage(firstCtx, conn)
-	done()
-	if err != nil || first.Type != "size" {
-		conn.Close(websocket.StatusPolicyViolation, "")
+	first, ok := s.firstMessage(ctx, conn)
+	if !ok {
 		return
 	}
 	command, err := shell(ctx)
-	var term *system.Terminal
+	var term console
 	if err == nil {
 		cols, rows := first.size()
-		term, err = s.Machine.OpenTerminal(cols, rows, command...)
+		term, err = s.openConsole(cols, rows, command...)
 	}
 	if err != nil {
 		_ = conn.Write(ctx, websocket.MessageBinary, []byte("\x1b[31m"+err.Error()+"\x1b[0m\r\n"))
 		conn.Close(websocket.StatusInternalError, "")
 		return
 	}
-	defer term.Close()
-	// A program that stops reading its input blocks term.Write below; closing the terminal unblocks it.
-	defer context.AfterFunc(ctx, func() { term.Close() })()
-	s.event(r, store.Action, "Opened terminal"+where, true)
+	t, keep := newScreen(term), time.Duration(0)
 	defer s.event(r, store.Action, "Closed terminal"+where, true)
-
-	go func() { // ends when the shell exits or term.Close runs
-		defer cancel()
-		copyOutput(ctx, conn, term)
-	}()
-	go keepAlive(ctx, cancel, conn)
-
-	for {
-		m, err := readMessage(ctx, conn)
-		if err != nil {
-			return
-		}
-		switch m.Type {
-		case "size":
-			err = term.Resize(m.size())
-		case "data":
-			_, err = term.Write([]byte(m.Data))
-		}
-		if err != nil {
-			return
+	defer term.Close() // unblocks whoever writes to a program that does not read
+	defer t.finish()
+	if key, ok := screenKeyOf(r); ok {
+		if remove, ok := s.screens.add(key, t); ok {
+			defer remove() // first, so that nobody comes back to one that ends
+			keep = s.keepFor
 		}
 	}
+	s.event(r, store.Action, "Opened terminal"+where, true)
+	go t.follow()
+	s.watch(ctx, conn, t, -1, keep)
+	t.waitForEnd(ctx)
 }
 
 func readMessage(ctx context.Context, conn *websocket.Conn) (message, error) {
@@ -185,26 +185,8 @@ func readMessage(ctx context.Context, conn *websocket.Conn) (message, error) {
 	return m, json.Unmarshal(raw, &m)
 }
 
-func copyOutput(ctx context.Context, conn *websocket.Conn, term *system.Terminal) {
-	buf := make([]byte, 32<<10)
-	for {
-		n, err := term.Read(buf)
-		if n > 0 {
-			writeCtx, done := context.WithTimeout(ctx, writeTimeout)
-			writeErr := conn.Write(writeCtx, websocket.MessageBinary, buf[:n])
-			done()
-			if writeErr != nil {
-				return
-			}
-		}
-		if err != nil {
-			conn.Close(websocket.StatusNormalClosure, "")
-			return
-		}
-	}
-}
-
-// keepAlive notices a laptop that went to sleep, so its shell does not stay open forever.
+// keepAlive notices a laptop that went to sleep, so its shell does not stay open forever. A page sees no pings. So it also
+// gets an empty message, and notices when none comes.
 func keepAlive(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn) {
 	defer cancel()
 	tick := time.NewTicker(pingEvery)
@@ -216,7 +198,10 @@ func keepAlive(ctx context.Context, cancel context.CancelFunc, conn *websocket.C
 		case <-tick.C:
 		}
 		pingCtx, done := context.WithTimeout(ctx, writeTimeout)
-		err := conn.Ping(pingCtx)
+		err := conn.Write(pingCtx, websocket.MessageBinary, nil)
+		if err == nil {
+			err = conn.Ping(pingCtx)
+		}
 		done()
 		if err != nil {
 			return

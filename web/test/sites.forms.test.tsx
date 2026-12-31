@@ -249,3 +249,26 @@ test('a preview opens in a tab of its own, with an address that is asked for eac
   expect(tab.opener).toBeNull()
   expect(sent()).toEqual(Array(2).fill({ method: 'POST', path: '/sites/docs/open', body: undefined }))
 })
+
+/** Where the browser is: at a computer with VPS Connect, or at a phone with the WireGuard app. */
+const at = (address: string) => (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM.setURL(address)
+
+test('where a preview cannot open, its action says where it does', async () => {
+  const before = location.href
+  const opened = vi.spyOn(window, 'open')
+  try {
+    at('http://10.213.77.1/')
+    const sent = start(<SitePage name="docs" />, { 'GET /domains': { ...web, domains: [] } })
+    await screen.findByText('Private. Only you can see the site, on a computer with VPS Connect.')
+    click('Open preview')
+    dialog('Open preview of docs').getByText(/^A preview opens only on a computer that is connected with VPS Connect\./)
+    expect(opened).not.toHaveBeenCalled()
+    expect(sent()).toEqual([])
+  } finally { at(before) }
+})
+
+test('a site that is not live yet has no preview', async () => {
+  await open()
+  expect(row('plain').queryByRole('button', { name: 'Open preview' })).toBeNull()
+  row('docs').getByRole('button', { name: 'Open preview' })
+})

@@ -14,6 +14,9 @@ Type=notify
 Restart=always
 RestartSec=5
 MemoryMax=512M
+# Visitors do not feel it when something else on the VPS uses up the memory.
+OOMScoreAdjust=-900
+MemorySwapMax=0
 
 # It reads files and answers on its sockets. There is no network, it may write to nothing else, and it does not see the
 # sockets of the projects.

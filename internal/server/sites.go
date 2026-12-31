@@ -7,12 +7,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"vps-control/internal/domains"
+	"vps-control/internal/project"
 	"vps-control/internal/sites"
 	"vps-control/internal/siteserver"
 	"vps-control/internal/store"
@@ -106,8 +108,9 @@ func (s *server) siteLog(_ http.ResponseWriter, r *http.Request) (any, error) {
 	return logText{text}, err
 }
 
-// previews let the owner see a site without a domain. The scripts of a site are not to be trusted with the dashboard,
-// so each site has an address like http://blog.localhost:8791. To a browser that is another website than localhost:
+// previews let the owner see a site without a domain, or a port of a project. Their scripts are not to be trusted with the
+// dashboard, so each has an address like http://blog.localhost:8791 or http://3000-shop.localhost:8791. The name of a site
+// begins with a letter, so one is never taken for the other. To a browser that is another website than localhost:
 // it does not even send along the cookie of the dashboard, which it would for another port of the same name. A pass
 // takes over: it opens one site, for as long as the session is good that it was made in.
 type previews struct {
@@ -116,7 +119,7 @@ type previews struct {
 }
 
 type pass struct {
-	site    string // "" for the page of Agent Pool
+	site    string // or PORT-PROJECT, or "" for the page of Agent Pool
 	session session
 	isLink  bool // in an address, so it works only once and not for long
 }
@@ -175,11 +178,41 @@ func (s *server) openSite(_ http.ResponseWriter, r *http.Request) (any, error) {
 	return map[string]string{"url": "http://" + previewHost(name) + previewPath + "?pass=" + token}, nil
 }
 
+// openProject gives the address that opens a port of a project in this browser. It works once.
+func (s *server) openProject(_ http.ResponseWriter, r *http.Request) (any, error) {
+	name, port := r.PathValue("project"), r.PathValue("port")
+	number, err := strconv.Atoi(port)
+	switch {
+	case err != nil || strconv.Itoa(number) != port:
+		return nil, badRequest("The port must be from 1 to 65535")
+	case r.Host != tunnel.LocalHost:
+		return nil, badRequest("An app without a domain opens only on a computer with vps-connect, at http://" + tunnel.LocalHost)
+	}
+	if err := s.Projects.OpenView(context.WithoutCancel(r.Context()), name, number); err != nil {
+		return nil, err
+	}
+	target := port + "-" + name
+	token := s.previews.add(pass{target, currentSession(r), true})
+	return map[string]string{"url": "http://" + previewHost(target) + previewPath + "?pass=" + token}, nil
+}
+
+// viewOf reads what openProject has made.
+func viewOf(target string) (port int, name string, ok bool) {
+	first, name, _ := strings.Cut(target, "-")
+	port, err := strconv.Atoi(first)
+	return port, name, err == nil && port > 0 && port <= 65535 && strconv.Itoa(port) == first && siteserver.ValidName.MatchString(name)
+}
+
 func (s *server) preview(w http.ResponseWriter, r *http.Request) {
 	name, _, _ := strings.Cut(r.Host, ".")
-	if r.Host != previewHost(name) || !s.StaticSites.Exists(name) { // blocks DNS rebinding
+	port, shown, isProject := viewOf(name)
+	if r.Host != previewHost(name) || !isProject && !s.StaticSites.Exists(name) { // blocks DNS rebinding
 		fail(w, errBadAddress)
 		return
+	}
+	proxy := previewProxy(name)
+	if isProject {
+		proxy = viewProxy(shown, port)
 	}
 	if r.URL.Path == previewPath {
 		if link, ok := s.previews.find(r.FormValue("pass"), name, true); ok {
@@ -190,7 +223,7 @@ func (s *server) preview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.whileAllowed(s.withPass(name), previewProxy(name)).ServeHTTP(w, r)
+	s.whileAllowed(s.withPass(name), proxy).ServeHTTP(w, r)
 }
 
 // withPass asks for a pass, and for all that the session behind it needs at the dashboard.
@@ -206,7 +239,7 @@ func (s *server) withPass(site string) check {
 			found, ok = s.previews.find(cookie.Value, site, false)
 		}
 		if !ok || !s.stillAllowed(found.session, caller, r, ownerOnly) {
-			return session{}, failure{http.StatusUnauthorized, "Open this site from the dashboard"}
+			return session{}, failure{http.StatusUnauthorized, "Open this from the dashboard"}
 		}
 		return found.session, nil
 	}
@@ -219,21 +252,53 @@ func (s *server) stillAllowed(old session, caller tunnel.Caller, r *http.Request
 
 // previewProxy asks the same web server that visitors get.
 func previewProxy(name string) http.Handler {
+	return proxyTo(siteserver.Socket(name), func(h http.Header) { h.Del("Cookie") }, nil,
+		"The web server for the sites does not answer. See the log of vps-control-sites.service on the Services page")
+}
+
+// viewProxy asks an app in a project. It gets its own cookies, but not the pass. An app that sends people to HTTPS does so
+// because of the header X-Forwarded-Proto, and gets none.
+func viewProxy(name string, port int) http.Handler {
+	return viewOn(project.ViewSocket(name, port), fmt.Sprintf("Nothing answers at port %d of the project %s. Is the app running, and is this its port?", port, name))
+}
+
+func viewOn(socket, otherwise string) http.Handler {
+	return proxyTo(socket, func(h http.Header) {
+		r := http.Request{Header: h}
+		cookies := r.Cookies()
+		h.Del("Cookie")
+		for _, cookie := range cookies {
+			if cookie.Name != previewCookie {
+				r.AddCookie(cookie)
+			}
+		}
+	}, func(answer *http.Response) error {
+		answer.Header["Set-Cookie"] = slices.DeleteFunc(answer.Header["Set-Cookie"], func(line string) bool {
+			name, _, _ := strings.Cut(line, "=")
+			return strings.TrimSpace(name) == previewCookie
+		})
+		return nil
+	}, otherwise)
+}
+
+func proxyTo(socket string, clean func(http.Header), change func(*http.Response) error, otherwise string) http.Handler {
 	return &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.Out.URL.Scheme, r.Out.URL.Host = "http", "site"
-			r.Out.Header.Del("Cookie")
+			clean(r.Out.Header)
 		},
+		ModifyResponse: change,
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				var d net.Dialer
-				return d.DialContext(ctx, "unix", siteserver.Socket(name))
+				return d.DialContext(ctx, "unix", socket)
 			},
 			DisableKeepAlives:  true, // the transport is used once
 			DisableCompression: true,
 		},
+		FlushInterval: -1, // an app may send its answer little by little
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			fail(w, failure{http.StatusBadGateway, "The web server for the sites does not answer. See the log of vps-control-sites.service on the Services page"})
+			fail(w, failure{http.StatusBadGateway, otherwise})
 		},
 	}
 }

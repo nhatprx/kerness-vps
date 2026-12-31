@@ -12,8 +12,10 @@ import { useAction } from '../ui/useAction.ts'
 import { Names } from './DomainParts.tsx'
 import { ProjectKeyModal } from './PoolShare.tsx'
 import { DomainsModal } from './ProjectDomains.tsx'
-import { isEnough, leftOf, LimitsModal, NewProjectModal, roomFor, sumOf } from './ProjectForms.tsx'
+import { canGrow, isEnough, leftOf, LimitsModal, NewProjectModal, roomFor, sumOf } from './ProjectForms.tsx'
+import { OpenPortModal } from './OpenPort.tsx'
 import { PublishModal } from './Publish.tsx'
+import { UploadModal } from './Upload.tsx'
 
 const STATES = {
   running: { tone: 'success', text: 'Running' },
@@ -30,6 +32,8 @@ export function ProjectsPage({ me: { name: myName, isOwner, rights, limits: allo
   const [changing, setChanging] = useState<Project | null>(null)
   const [naming, setNaming] = useState<string | null>(null)
   const [publishing, setPublishing] = useState<string | null>(null)
+  const [uploading, setUploading] = useState<string | null>(null)
+  const [opening, setOpening] = useState<string | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   /** Of a project that just got Agent Pool. The server shows it only once. */
   const [poolKey, setPoolKey] = useState<{ project: string; value: string } | null>(null)
@@ -75,14 +79,14 @@ export function ProjectsPage({ me: { name: myName, isOwner, rights, limits: allo
     const publish = project.canPublish && (isOwner || project.address) ? [{ name: 'Publish', onSelect: () => setPublishing(name) }] : []
     const app = { name: 'App and databases', onSelect: () => { location.hash = `projects/${name}` } }
     const isOwn = isOwner || isMine(project)
-    const settings = [...publish, ...(isOwn ? [limits] : []), ...(isOwner ? [domains, ...(project.pool || hasPool ? [changePool] : [])] : [])]
+    const settings = [...(isOwner && state === 'running' ? [{ name: 'Open in browser', onSelect: () => setOpening(name) }] : []), ...publish, ...(isOwn ? [limits] : []), ...(isOwner ? [domains, ...(project.pool || hasPool ? [changePool] : [])] : [])]
     const remove = { name: 'Delete', onSelect: () => ask({
       title: `Delete project ${name}?`, button: 'Delete', isDanger: true, typeName: name,
       text: 'This Linux machine and all data in it are deleted for good. This cannot be undone.',
     }, () => start(`/projects/${name}`, 'DELETE', { confirm: name })) }
     if (state === 'stopped') return [app, ...settings, { name: 'Start', onSelect: () => setState(name, 'start') }, ...(isOwn ? [remove] : [])]
     return [
-      ...(state === 'running' ? [{ name: 'Terminal', onSelect: () => { location.hash = `terminal/${name}` } }] : []),
+      ...(state === 'running' ? [{ name: 'Terminal', onSelect: () => { location.hash = `terminal/${name}` } }, { name: 'Upload files', onSelect: () => setUploading(name) }] : []),
       app,
       ...settings,
       { name: 'Restart', onSelect: () => ask({ title: `Restart ${name}?`, text: 'All apps in this project are interrupted for a moment.', button: 'Restart' }, () => setState(name, 'restart')) },
@@ -122,7 +126,7 @@ export function ProjectsPage({ me: { name: myName, isOwner, rights, limits: allo
           { name: 'Project', show: ({ name, image, pool }) => <TwoLines main={name} sub={`${data.images.find(({ id }) => id === image)?.label ?? image}${pool ? ', uses Agent Pool' : ''}`} /> },
           ...(isShared ? [{ name: 'Person', width: 'w-20', show: ({ owner }: Project) => (owner === 'owner' ? 'You' : owner || '–') }] : []),
           { name: 'State', width: 'w-28', show: ({ state, busy, ip }) => (
-            <div><Status tone={busy ? 'info' : STATES[state].tone}>{busy ? `${busy}…` : STATES[state].text}</Status>{ip && <span title="IP address" className="block text-micro text-text-muted">{ip}</span>}</div>
+            <div><Status tone={busy ? 'info' : STATES[state].tone}>{busy ? `${busy}…` : STATES[state].text}</Status>{ip && <span title="IP address, only inside this project" className="block text-micro text-text-muted">{ip}</span>}</div>
           ) },
           // Without the domains nobody knows whether it is private.
           { name: 'Address', width: 'w-48', show: ({ name, isPublic, publicPorts }) => web
@@ -132,9 +136,11 @@ export function ProjectsPage({ me: { name: myName, isOwner, rights, limits: allo
           { name: 'Disk', width: 'w-30', show: ({ limits, usage }) => <Size label="Disk" used={usage?.disk} limitGB={limits.diskGB} /> },
         ]} />
       {isCreating && <NewProjectModal list={data} capacity={left ?? data.capacity} onClose={() => setIsCreating(false)} onCreate={project => { setIsCreating(false); start('/projects', 'POST', project) }} />}
-      {changing && <LimitsModal project={changing} capacity={left ? roomFor(changing, left) : data.capacity} onClose={() => setChanging(null)} onSaved={reload} />}
+      {changing && <LimitsModal project={changing} capacity={left ? roomFor(changing, left) : data.capacity} vps={data.capacity} onClose={() => setChanging(null)} onSaved={reload} />}
       {naming && web && <DomainsModal target={{ project: naming }} state={web} onChanged={reloadWeb} onClose={() => setNaming(null)} />}
       {shown && <PublishModal project={shown} onChanged={async () => { await Promise.all([reload(), reloadWeb()]) }} onClose={() => setPublishing(null)} />}
+      {opening && <OpenPortModal project={opening} onClose={() => setOpening(null)} />}
+      {uploading && <UploadModal project={uploading} onClose={() => setUploading(null)} />}
       {/* The question before is still open when the key comes. */}
       {poolKey && !confirmation && <ProjectKeyModal {...poolKey} onClose={() => setPoolKey(null)} />}
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
@@ -184,7 +190,7 @@ function Promised({ data: { projects, capacity } }: { data: ProjectList }) {
     <>
       <Figures label="Resources given to projects" figures={[
         figure('CPU given out', 'cpu', 'CPU', `To ${projects.length} project${projects.length === 1 ? '' : 's'}`),
-        figure('RAM given out', 'memoryGB', 'GB', 'A project only takes what it really uses'),
+        figure('RAM given out', 'memoryGB', 'GB', canGrow(capacity) ? `The VPS has ${num(capacity.memoryNowGB, 1)} GB now, and gets more when it needs it` : 'A project only takes what it really uses'),
         figure('Disk given out', 'diskGB', 'GB', `${num(capacity.diskFreeGB)} GB really free`),
       ]} />
       {notes.length > 0 && <Notice tone={isOver('diskGB') ? 'warning' : 'info'}>{notes.join(' ')}</Notice>}

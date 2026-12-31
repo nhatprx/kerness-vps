@@ -24,6 +24,8 @@ type Projects interface {
 	SetStorage(ctx context.Context, name string, on bool) error
 	SetPool(ctx context.Context, name string, on bool) error
 	Shell(ctx context.Context, name string) (command []string, err error)
+	Put(ctx context.Context, name string, part project.Part) error
+	OpenView(ctx context.Context, name string, port int) error
 }
 
 func (s *server) listProjects(_ http.ResponseWriter, r *http.Request) (any, error) {

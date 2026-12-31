@@ -98,12 +98,16 @@ func (s *server) atDoor(door string, private http.Handler) http.Handler {
 		}
 		protect(h, fmt.Sprintf("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' wss://%s; frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'", r.Host))
 		h.Set("Strict-Transport-Security", "max-age=31536000")
+		// Browsers only believe the line above when they come with HTTPS, which Cloudflare does not ask for by itself.
+		if r.Header.Get("X-Forwarded-Proto") == "http" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusTemporaryRedirect)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/assets/") { // their names change with their content
 			h.Set("Cache-Control", "private, max-age=31536000, immutable")
 		}
 		r = r.WithContext(context.WithValue(r.Context(), visitKey{}, v))
-		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, limitBody(w, r))
 	})
 }
 

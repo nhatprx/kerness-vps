@@ -5,14 +5,16 @@ import type { Action } from '../ui/ActionMenu.tsx'
 import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
 import { Status } from '../ui/Status.tsx'
 import { useToast } from '../ui/toast.tsx'
+import { Modal } from '../ui/Modal.tsx'
 import { useAction } from '../ui/useAction.ts'
+import { LOCAL } from './AddressParts.tsx'
 import { useOpenTab } from './openTab.ts'
 import { DomainsModal } from './ProjectDomains.tsx'
 import { otherName, type Given } from './Publish.tsx'
 import { DeployKeyModal, SiteModal } from './SiteForms.tsx'
 
 /** Without a domain, a site opens at an address of vps-connect. The WireGuard apps do not have that. */
-export const canPreview = location.hostname === 'localhost'
+export const canPreview = () => location.hostname === 'localhost'
 export const previewOf = (name: string) => `/sites/${name}/open`
 
 export function SiteState({ site: { live, error, deployments: [last] } }: { site: Site }) {
@@ -24,7 +26,7 @@ export function SiteState({ site: { live, error, deployments: [last] } }: { site
   return <Status tone="success">Live</Status>
 }
 
-type Open = { kind: 'change' | 'domains' | 'key'; site: Site }
+type Open = { kind: 'change' | 'domains' | 'key' | 'preview'; site: Site }
 interface Props { sites: Site[] | null; web: DomainState | null; reload: () => Promise<void>; reloadWeb: () => Promise<void>; onDeleted?: () => void }
 
 /** What can be done with a site, the same in the list and on its own page. */
@@ -53,7 +55,8 @@ export function useSiteActions({ sites, web, reload, reloadWeb, onDeleted }: Pro
       action: async () => { await api(path, 'DELETE'); await Promise.all([reload(), reloadWeb()]) },
     }) }
     return [
-      ...(canPreview && site.live ? [{ name: 'Open preview', onSelect: () => openTab(previewOf(name)) }] : []),
+      // Also where it cannot work, or nobody would find out where it does.
+      ...(site.live ? [{ name: 'Open preview', onSelect: () => { if (canPreview()) openTab(previewOf(name)); else setOpen({ kind: 'preview', site }) } }] : []),
       { name: 'Deploy again', onSelect: () => { void run(() => api(`/sites/${name}/deploy`, 'POST'), `${name} is built from its newest commit`).then(reload) } },
       ...(address ? [isPublic ? unpublish : publish] : []),
       { name: 'Domains', onSelect: () => setOpen({ kind: 'domains', site }) },
@@ -70,6 +73,7 @@ export function useSiteActions({ sites, web, reload, reloadWeb, onDeleted }: Pro
     <>
       {open?.kind === 'change' && <SiteModal site={open.site} onClose={close} onSaved={name => onSaved(name, open.site.key)} />}
       {open?.kind === 'domains' && web && <DomainsModal target={{ site: open.site.name }} state={web} onChanged={reloadWeb} onClose={close} />}
+      {open?.kind === 'preview' && <PreviewModal name={open.site.name} onClose={close} />}
       {open?.kind === 'key' && <DeployKeyModal site={open.site} onReload={reload} onClose={close} />}
       {needsKey && <DeployKeyModal site={needsKey} onReload={reload} onClose={() => setSaved(null)} />}
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
@@ -77,3 +81,10 @@ export function useSiteActions({ sites, web, reload, reloadWeb, onDeleted }: Pro
   )
   return { actionsOf, onSaved, modals }
 }
+
+const PreviewModal = ({ name, onClose }: { name: string; onClose: () => void }) => (
+  <Modal title={`Open preview of ${name}`} onClose={onClose}>
+    <p>A preview opens only on a computer that is connected with VPS Connect. Open the dashboard there at <span className="text-text">{LOCAL}</span>, and choose Open preview again.</p>
+    <p>It does not work with the WireGuard app, such as on a phone, or at an address of the dashboard on the internet.</p>
+  </Modal>
+)

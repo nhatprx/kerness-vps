@@ -20,7 +20,7 @@ function start() {
 // A new password closes the connection just before the browser has the cookie of the new session.
 test('a closed connection does not lead to the sign-in page at once', async () => {
   const { requests, send, isOnline } = start()
-  act(() => FakeSocket.all[0]!.onclose!())
+  act(() => FakeSocket.all[0]!.onclose!({ code: 1006 }))
   expect(isOnline()).toBe(false)
   await pass(2900)
   expect(requests).toEqual([])

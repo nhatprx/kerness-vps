@@ -213,6 +213,7 @@ func serve(ctx context.Context, dir string) error {
 	}
 	machine := system.New(windows.MemoryCeiling)
 	projects := project.New(project.Socket, machine.MemoryTotal)
+	projects.MemoryNow = machine.MemoryNow
 	webs, err := domains.New(st, cloud, projects, domains.Cloudflared{Path: filepath.Join(dir, domains.TokenFile), Program: domains.Program, Act: machine.ServiceAction, HasDoors: domains.RunsWithDoors}, notice)
 	if err != nil {
 		return err

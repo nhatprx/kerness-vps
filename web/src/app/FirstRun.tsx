@@ -41,13 +41,13 @@ export function FirstRun({ onClose }: { onClose: () => void }) {
   useEffect(() => { if (step !== null) heading.current?.focus() }, [step])
 
   const done = isKnown ? doneOf(own, cloudflare) : []
-  /** What needs a step that was left for later is left out with it. */
-  const goOn = (from: number, isSkipped = false) => {
-    const next = from === CLOUDFLARE && isSkipped ? APP! : from + 1
-    const open = [CLOUDFLARE, DOMAIN, APP, NETWORK].find(one => one! >= next && !done[one!] && !(one === NETWORK && own!.here === ''))
+  /** The end of whoever has no domain, or does not want to connect it now. */
+  const isWithout = step === DONE && !done[CLOUDFLARE!]
+  const goOn = (from: number) => {
+    const open = [CLOUDFLARE, DOMAIN, APP, NETWORK].find(one => one! > from && !done[one!] && !(one === NETWORK && own!.here === ''))
     setStep(open ?? DONE!)
   }
-  const later = <T,>(from: T) => () => goOn(from as number, true)
+  const later = <T,>(from: T) => () => goOn(from as number)
   return (
     <div className="flex min-h-dvh flex-col bg-page">
       <header className="flex h-16 shrink-0 items-center justify-between gap-6 px-4 sm:px-6">
@@ -57,19 +57,21 @@ export function FirstRun({ onClose }: { onClose: () => void }) {
       <main className="mx-auto flex w-full max-w-180 flex-col gap-5 px-4 pt-4 pb-16 sm:pt-10">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1 basis-72">
-            <h1 ref={heading} tabIndex={-1} className="text-display outline-none">Give your VPS an address</h1>
-            <p className="mt-1 text-mini text-text-secondary">Then you open this dashboard in any browser, without a key file, and your projects get addresses too. It takes about 5 minutes.</p>
+            <h1 ref={heading} tabIndex={-1} className="text-display outline-none">{isWithout ? 'Your VPS is ready' : 'Give your VPS an address'}</h1>
+            <p className="mt-1 text-mini text-text-secondary">{isWithout ? 'It works without a domain.'
+              : 'Then you open this dashboard in any browser, without a key file, and your projects get addresses too. This needs a domain of your own at Cloudflare, and then takes about 5 minutes. Without one, everything works on your connected devices.'}</p>
           </div>
           {step !== DONE && !isKept && <Button onClick={onClose}>Do this later</Button>}
         </div>
-        <Progress step={step} done={done} />
+        {!isWithout && <Progress step={step} done={done} />}
         {failure && <Notice tone="danger">{failure}</Notice>}
         {isFinishing ? <p role="status" className="text-mini text-text-muted">Connecting with Cloudflare…</p>
           : !isKnown || step === null ? <Loading error={error ?? cloudflareError} />
-          : step === CLOUDFLARE ? <ConnectPanel state={cloudflare} onCancel={later(CLOUDFLARE)} cancelName="Later" onChanged={reloadCloudflare} onConnected={async () => { setFailure(''); await reloadAll(); setStep(DOMAIN!) }} />
+          : step === CLOUDFLARE ? <ConnectPanel state={cloudflare} onCancel={() => setStep(DONE!)} cancelName="Later" onChanged={reloadCloudflare} onConnected={async () => { setFailure(''); await reloadAll(); setStep(DOMAIN!) }} />
           : step === DOMAIN ? <Domain own={own} onLater={later(DOMAIN)} onReload={reloadAll} onDone={async () => { await reload(); goOn(DOMAIN!) }} />
           : step === APP ? <App onLater={later(APP)} onCodes={() => setIsKept(true)} onDone={async () => { setIsKept(false); await reload(); goOn(APP!) }} />
           : step === NETWORK ? <Network own={own} onLater={later(NETWORK)} onDone={async () => { await reload(); goOn(NETWORK!) }} />
+          : isWithout ? <Without onClose={onClose} />
           : <Done own={own} done={done} onClose={onClose} />}
       </main>
     </div>
@@ -147,6 +149,15 @@ function Network({ own, onLater, onDone }: StepProps & { own: Addresses }) {
     </Form>
   )
 }
+
+/** Nothing is left to do here: the other steps are only for an address on the internet. */
+const Without = ({ onClose }: { onClose: () => void }) => (
+  <Panel title="Without a domain" bodyClass="flex flex-col gap-4 p-4 text-mini text-text-secondary" footer={<Button look="primary" onClick={onClose}>Open the dashboard</Button>}>
+    <p>You open the dashboard at {LOCAL} on your connected devices. On the page Devices, you add more of them.</p>
+    <p>Your projects and sites run as they would with a domain. Only you can open them, on a computer with VPS Connect.</p>
+    <p>To let others open them, connect a domain on the page Cloudflare. You can do that at any time, and what you have made until then stays as it is.</p>
+  </Panel>
+)
 
 const LEFT = ['Connect Cloudflare', 'Choose your domain', 'Set up the authenticator app', 'Allow a network']
 

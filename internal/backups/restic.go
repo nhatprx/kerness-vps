@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"vps-control/internal/system"
 )
 
 // Program comes from deploy/install.sh. Restic encrypts everything before it leaves the VPS.
@@ -57,6 +60,10 @@ func (r restic) run(ctx context.Context, isUrgent bool, line func([]byte), args 
 	if !isUrgent {
 		all = append([]string{"nice", "-n", "19"}, all...)
 	}
+	if _, err := os.Stat(r.program); err != nil {
+		return errors.New("Restic is not installed on the VPS. Run deploy/deploy.sh again")
+	}
+	all = system.Ordinary(all)
 	ctx, giveUp := context.WithCancelCause(ctx)
 	defer giveUp(nil)
 	cmd := exec.CommandContext(ctx, all[0], all[1:]...)
@@ -84,9 +91,6 @@ func (r restic) run(ctx context.Context, isUrgent bool, line func([]byte), args 
 		return err
 	}
 	if err := cmd.Start(); err != nil {
-		if errors.Is(err, exec.ErrNotFound) || strings.Contains(err.Error(), "no such file") {
-			return errors.New("Restic is not installed on the VPS. Run deploy/deploy.sh again")
-		}
 		return err
 	}
 	lines := bufio.NewReader(stdout)

@@ -50,8 +50,8 @@ function HostFigures({ status: { cpu, maxGB, memoryAssigned, hostCPU, fixedMemor
 /** As typed. The server takes whole numbers only. */
 type Draft = Record<keyof HostConfig, string>
 const draftOf = ({ cpu, minGB, maxGB, dynamicMemory, fixedMemory }: HostStatus): Draft => ({
-  // Hyper-V has no minimum while the memory is not dynamic. A low one is suggested, or saving would give nothing back.
-  cpu: String(cpu), minGB: String(dynamicMemory || fixedMemory ? Math.ceil(minGB) : Math.min(2, maxGB)), maxGB: String(Math.ceil(maxGB)),
+  // Hyper-V has no minimum while the memory is not dynamic. One below the maximum is suggested, or saving would give nothing back.
+  cpu: String(cpu), minGB: String(dynamicMemory || fixedMemory ? Math.ceil(minGB) : Math.min(4, maxGB)), maxGB: String(Math.ceil(maxGB)),
 })
 
 function ResourceForm({ status, isConnected, onSaved }: { status: HostStatus; isConnected: boolean; onSaved: () => Promise<void> }) {

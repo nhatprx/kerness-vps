@@ -92,6 +92,18 @@ if [ "$step" = all ]; then
   }
   rm -rf /var/lib/vps-control-update/previous # of an update that was cut off, and must not be put back over this
 fi
+# A VPS from a cloud image has no swap, and then one heavy build can take the dashboard and the websites with it. Swap of the
+# owner is enough, also when it is off now. Other file systems than these two need more than a file.
+swap=/var/lib/vps-control-swap
+if [ ! -e $swap/file ] && [ -z "$(swapon --show=NAME --noheadings)" ] && ! grep -qsE '^[^#]+[[:space:]]swap[[:space:]]' /etc/fstab &&
+  df --output=fstype /var/lib | grep -qxE 'ext4|xfs' && [ "$(df --output=avail -BG /var/lib | tail -1 | tr -dc 0-9)" -ge 24 ]; then
+  echo "Making a swap file…"
+  # The VPS works without it, as it did before.
+  { install -d -m 700 $swap && rm -f $swap/file.new && (umask 077 && fallocate -l 4GiB $swap/file.new) && mkswap $swap/file.new >/dev/null &&
+    sync $swap/file.new && mv $swap/file.new $swap/file; } || { rm -f $swap/file.new; echo "Could not make a swap file" >&2; }
+fi
+unit vps-control-swap.service || true
+
 copy_unit vps-control-update@.service
 copy_unit vps-control-recover.service
 systemctl daemon-reload
@@ -166,13 +178,15 @@ resolv=/usr/local/lib/vps-control/web-resolv.conf
 printf 'nameserver 1.1.1.1\nnameserver 1.0.0.1\n' >$resolv.new
 cmp -s $resolv.new $resolv || stop vps-control-web.service
 place 644 $resolv
-# Version 1.1.0 gave cloudflared one more group, which only the names of the dashboard need. Visitors of websites shall not
-# feel that, so one that runs goes on, and the dashboard restarts it when the owner turns such a name on.
-web=vps-control-web.service
-if systemctl is-active -q $web && [ "$(grep -v '^SupplementaryGroups=' "$here/$web")" = "$(grep -v '^SupplementaryGroups=' /etc/systemd/system/$web)" ] &&
+# Version 1.1.0 gave cloudflared one more group, which only the names of the dashboard need, and a later one protected it
+# when the memory runs out. Visitors of websites shall not feel that, so one that runs goes on. The dashboard restarts it
+# when the owner turns such a name on, and the protection can be given to a program that runs.
+web=vps-control-web.service quiet='^(SupplementaryGroups|OOMScoreAdjust|MemorySwapMax)='
+if systemctl is-active -q $web && [ "$(grep -vE "$quiet" "$here/$web")" = "$(grep -vE "$quiet" /etc/systemd/system/$web)" ] &&
   ! cmp -s "$here/$web" /etc/systemd/system/$web; then
   copy_unit $web
   systemctl daemon-reload || exit 1
+  choom -n -900 -p "$(systemctl show -P MainPID $web)" >/dev/null 2>&1 || true
 fi
 unit $web || true
 

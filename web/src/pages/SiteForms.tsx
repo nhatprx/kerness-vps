@@ -95,21 +95,45 @@ export function SiteModal({ site, onSaved, onClose }: Props) {
 const configOf = ({ name, repository, branch, private: isPrivate, command, output, singlePage }: Site): SiteConfig =>
   ({ name, repository, branch, private: isPrivate, command, output, singlePage })
 
-/** Shows the owner how to let the VPS read a private repository. */
-export function DeployKeyModal({ site: { name, repository, key }, path = `/sites/${name}/deploy`, what = 'site', onReload, onClose }: { site: Pick<Site, 'name' | 'repository' | 'key'>; path?: string; what?: string; onReload: () => Promise<void>; onClose: () => void }) {
+export type RepositoryKey = Pick<Site, 'repository' | 'key'>
+interface DeployKeyProps { site: RepositoryKey & { name: string }; more?: RepositoryKey[]; path?: string; what?: string; onReload: () => Promise<void>; onClose: () => void }
+
+/** Shows the owner how to let the VPS read a private repository. With `more`, each has a key of its own, as GitHub wants it. */
+export function DeployKeyModal({ site: { name, repository, key }, more = [], path = `/sites/${name}/deploy`, what = 'site', onReload, onClose }: DeployKeyProps) {
   const { isPending, run } = useAction()
   const close = useWhileShown(onClose)
   const copy = useCopy()
   const check = async () => {
-    const isDone = await run(() => api(path, 'POST'), `GitHub accepts the key. The ${what} is being built.`)
+    const isDone = await run(() => api(path, 'POST'), `GitHub accepts the key${more.length > 0 ? 's' : ''}. The ${what} is being built.`)
     await onReload()
     if (isDone) close()
   }
+  const addAt = (one: string, text: string) =>
+    <a href={`https://github.com/${one}/settings/keys/new`} target="_blank" rel="noreferrer" className="text-text underline underline-offset-2">{text}</a>
+  if (more.length > 0) return (
+    <Modal title={`Deploy keys of ${name}`} size="medium" submitLabel="Check and deploy" isPending={isPending} onSubmit={check} onClose={onClose}>
+      <p>With these keys the VPS can read these repositories, and nothing else at GitHub. Each key is for one of them. The secret halves stay on the VPS.</p>
+      <ol className="list-decimal space-y-1 pl-5">
+        <li>For each repository, open <em>Add deploy key</em> at GitHub, paste its key into <em>Key</em>, and type any title.</li>
+        <li>Leave <em>Allow write access</em> off, and press <em>Add key</em>.</li>
+        <li>When all are added, come back here and press <em>Check and deploy</em>.</li>
+      </ol>
+      {[{ repository, key }, ...more].map(one => (
+        <div key={one.repository} className="flex flex-col gap-2">
+          <LabelledField label={`Key for ${one.repository}`} rows={3} readOnly value={one.key} onFocus={e => e.target.select()} className="font-mono" />
+          <div className="flex items-center gap-3 text-mini">
+            <Button aria-label={`Copy key for ${one.repository}`} onClick={() => copy(one.key)}>Copy key</Button>
+            {addAt(one.repository, `Add deploy key to ${one.repository}`)}
+          </div>
+        </div>
+      ))}
+    </Modal>
+  )
   return (
     <Modal title={`Deploy key of ${name}`} size="medium" submitLabel="Check and deploy" isPending={isPending} onSubmit={check} onClose={onClose}>
       <p>With this key the VPS can read {repository}, and nothing else at GitHub. The secret half stays on the VPS.</p>
       <ol className="list-decimal space-y-1 pl-5">
-        <li>Open <a href={`https://github.com/${repository}/settings/keys/new`} target="_blank" rel="noreferrer" className="text-text underline underline-offset-2">Add deploy key</a> at GitHub.</li>
+        <li>Open {addAt(repository, 'Add deploy key')} at GitHub.</li>
         <li>Paste the key below into <em>Key</em>, and type any title.</li>
         <li>Leave <em>Allow write access</em> off, and press <em>Add key</em>.</li>
         <li>Come back here and press <em>Check and deploy</em>.</li>

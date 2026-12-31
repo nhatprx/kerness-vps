@@ -39,7 +39,7 @@ function statusOf(snap: Snapshot | null, isOnline: boolean): { tone: Tone; text:
 function pageOf({ page, project, site, app }: Route, snap: Snapshot, me: Me, hasPool: boolean): ReactNode {
   switch (page.id) {
     case 'overview': return <OverviewPage snap={snap} />
-    case 'projects': return app ? <AppPage key={app} project={app} /> : <ProjectsPage me={me} hasPool={hasPool} />
+    case 'projects': return app ? <AppPage key={app} project={app} isOwner /> : <ProjectsPage me={me} hasPool={hasPool} />
     case 'sites': return site ? <SitePage key={site} name={site} /> : <SitesPage />
     case 'storage': return <StoragePage />
     case 'backups': return <BackupsPage />

@@ -25,6 +25,10 @@ Here you change how much CPU and memory the VPS has. The upper limits are set on
 - **On Windows** you set a minimum and a maximum. The VPS gives memory back when it needs little. A lower minimum or a higher maximum works at once. Everything else needs a restart of the VPS.
 - **On Linux** there is one number for the memory, and the VPS always has all of it. Every change needs a restart.
 
+On Windows, the VPS gets more memory only while it is already short of it. A large build can need it faster than that. If builds end without a reason, raise the minimum. A new VPS on a PC with 16 GB or more starts with a minimum of 4 GB. One that you have already keeps its own.
+
+When the memory runs out anyway, the dashboard and the way in for visitors are the last to end. The VPS also gets a swap file of 4 GB, if it has no swap and at least 24 GB of free disk.
+
 The dashboard asks before it restarts the VPS.
 
 The program `vps-agent` on that computer makes the changes. If its key file is lost, *Create new key file* makes another one, and says what to do with it.
@@ -77,14 +81,26 @@ If you go back to version 1.0.x, the two names stay at Cloudflare and lead to an
 ![The page Projects, with made-up data](images/projects.png)
 
 - CPU, memory and disk can change while a project runs. The disk cannot get smaller than what is in use.
+- A project can be given more memory than the VPS has at this moment. The page says how much that is.
 - A project reaches the internet, but not other projects, the VPS or your home network.
 - Deleting a project deletes its data and its snapshots. Copies outside the VPS stay.
+
+**Terminal:** when the connection is lost, the terminal goes on for 10 minutes, and the page comes back to it by itself. Leaving the page, loading it again or signing out ends it. For work that takes long, use a program such as `tmux`.
+
+**Upload files:** choose it in the menu of a project that runs. A folder that is not there is made. Files that are there stay, unless you choose to replace them. A link is replaced itself, and not the file that it leads to. When the connection is lost for a moment, the upload goes on by itself. To upload a folder, pack it into a ZIP file first.
+
+**Open in browser** shows you an app without a domain. Enter the port of the app. It opens at an address such as `http://3000-shop.localhost:8791`, only on your own computer and only while you are signed in.
+
+- It needs a computer that is connected with `vps connect`, and the dashboard at `http://localhost:8787`. It does not work with the WireGuard app on a phone.
+- Only the owner has it. Members need a domain to see their apps.
+- Each port has an address of its own. If a page on port 3000 asks an API on port 8080 from the browser, that does not work here. Let the server on port 3000 pass such requests on.
 
 **Domain names:** in the menu of a project, choose *Domains*. Enter a name and the port of your app, for example `shop.example.com` and `3000`. Visitors use HTTPS, and your router needs no open port.
 
 - The main domain has to be at Cloudflare. Free HTTPS covers `example.com` and one level below it, such as `shop.example.com`.
 - A name that is in use for something else is refused. A name of another VPS with Kerness is only taken over after a question.
 - The app finds the address of the visitor in the header `CF-Connecting-IP`.
+- Who types `http://` stays without HTTPS, unless the app sends them on. To do that for all names, turn on *Always Use HTTPS* at Cloudflare, under *SSL/TLS*, *Edge Certificates*. Static sites and the names of the dashboard do it by themselves.
 
 **Automatic addresses:** when the VPS has a main domain, such as `example.com`, every project has an address under it. The project `shop` has `shop.example.com`.
 
@@ -101,7 +117,14 @@ A project can build and run an app from a repository. In its menu, choose *App a
 1. The repository needs a `Dockerfile` or a `compose.yaml`. With a folder in the form, the VPS looks there.
 2. Enter the port of the app. An app with a Dockerfile also gets it in the variable `PORT`. A Compose file has to publish this port, for example `3000:80`.
 3. For a private repository, the dashboard makes a deploy key that can only read, and shows where to paste it.
-4. Publish the port under *Domains*, as for every project.
+4. Publish the port, or give it a name under *Domains*, as for every project. Without a domain, use *Open in browser*.
+
+**Several repositories:** an app can use up to 6, for example a backend and a frontend. Choose *Add another repository*, and give it a branch and a folder.
+
+- Its files go into this folder of the first repository, so a `compose.yaml` there can say `build: ./web`. The first repository can also have nothing but a `compose.yaml`. Files that it has in that folder are left out, and the log says so.
+- Each private repository needs a deploy key of its own, because GitHub takes a key for one repository only. Add all of them at GitHub, then press *Check and deploy*.
+- A push to any of them deploys all of them together as one version. *Go back to this* goes back with all of them.
+- All their code together can have at most 1 GB.
 
 The project gets Docker the first time, which takes a few minutes. Give it at least 2 GB of memory if it builds something large.
 
@@ -132,7 +155,7 @@ The project gets Docker the first time, which takes a few minutes. Give it at le
 - Other containers in the project reach the databases in the Docker network `vps-app`, as `vps-postgres`, `vps-mysql` and `vps-redis`.
 - *Remove* in the menu of the app leaves volumes and databases. Deleting a database deletes its data. A snapshot of the project has both.
 
-**Whoever can push to the repository can run programs in this project,** as somebody with *Manage* can. So connect only repositories that you trust.
+**Whoever can push to one of the repositories can run programs in this project,** as somebody with *Manage* can. So connect only repositories that you trust.
 
 ## Sites
 
@@ -215,7 +238,7 @@ Then press *Turn on*, and add your accounts.
 |---|---|
 | *No access* | Nothing. The project is not visible |
 | *View* | State, usage and domains |
-| *Manage* | Also start, stop, restart, a terminal with all rights inside the project, and its app and databases |
+| *Manage* | Also start, stop, restart, a terminal with all rights inside the project, uploading files, and its app and databases |
 
 **Developers** make projects of their own. Give a person limits: how many projects, and how much CPU, memory and disk they can have together.
 

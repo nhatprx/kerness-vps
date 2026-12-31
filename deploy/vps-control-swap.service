@@ -1,0 +1,16 @@
+# The swap file that install.sh makes on a VPS without swap. With it, a build that needs too much memory gets slow, instead
+# of ending programs of the VPS.
+[Unit]
+Description=Swap file of VPS Control
+ConditionPathExists=/var/lib/vps-control-swap/file
+# When the VPS shuts down, it goes after the programs that have something in it.
+Before=incus.service docker.service vps-control.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/swapon /var/lib/vps-control-swap/file
+ExecStop=-/usr/sbin/swapoff /var/lib/vps-control-swap/file
+
+[Install]
+WantedBy=multi-user.target

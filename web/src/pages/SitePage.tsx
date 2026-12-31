@@ -53,13 +53,13 @@ export function SitePage({ name }: { name: string }) {
         <button type="button" className="underline underline-offset-2" onClick={() => setLogOf(last.number)}>Open its log</button>
       </Notice>}
       <Panel title={name} className="shrink-0" actions={<div className="flex items-center gap-2">
-        {canPreview && site.live > 0 && <Button disabled={isOpening} onClick={() => openTab(previewOf(name))}>Open preview</Button>}
+        {canPreview() && site.live > 0 && <Button disabled={isOpening} onClick={() => openTab(previewOf(name))}>Open preview</Button>}
         <ActionMenu label={`Actions for ${name}`} actions={actionsOf(site)} />
       </div>}>
         <Facts facts={[
           ['State', <SiteState key="state" site={site} />],
           ['Address', domains.length > 0 ? domains.map(domain => <DomainLink key={domain.name} domain={domain} />)
-            : !site.live ? 'None yet' : `Private. ${canPreview ? 'Only you can see the site, with Open preview.' : 'You can see it on a computer with vps-connect.'}`],
+            : !site.live ? 'None yet' : `Private. ${canPreview() ? 'Only you can see the site, with Open preview.' : 'Only you can see the site, on a computer with VPS Connect.'}`],
           ['Repository', <a key="repository" href={`https://github.com/${site.repository}/tree/${site.branch}`} target="_blank" rel="noreferrer" className="underline decoration-line-strong underline-offset-2 hover:decoration-current">{site.repository}, {site.branch}</a>],
           ['Build command', site.command || 'None. The files are published as they are.'],
           ['Output folder', site.output === '.' ? 'The whole repository' : site.output],

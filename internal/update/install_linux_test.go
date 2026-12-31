@@ -45,6 +45,9 @@ case $name in
     while [ "$1" != -o ]; do shift; done
     echo downloaded >"$2" ;;
   bunzip2) cat "$2" ;;
+  swapon) printf '%s' "${SWAP:-}" ;;
+  df) case $1 in *fstype) echo "${DISK:-ext4}" ;; *) echo "${SPACE:-100}G" ;; esac ;;
+  fallocate) echo swap >"$last" ;;
   sha256sum)
     read -r sum file
     [ "$(cat "$file")" = downloaded ] ;;
@@ -77,7 +80,7 @@ func newInstaller(t *testing.T) installer {
 		}
 	}
 	for _, name := range strings.Fields(`cp mv chmod rm sed install sync id curl tar bunzip2 sha256sum systemctl systemd-run flock apt-get
-		incus zpool git ssh modprobe getent groupadd useradd usermod runuser visudo ufw`) {
+		incus zpool git ssh modprobe getent groupadd useradd usermod runuser visudo ufw swapon df fallocate mkswap choom`) {
 		in.write("bin/"+name, standIn)
 	}
 	here := in.top + "/"
@@ -190,7 +193,7 @@ func TestInstallTwice(t *testing.T) {
 			t.Errorf("an update cannot put %s back", name)
 		}
 	}
-	for _, unit := range []string{"firewall", "web", "storage", "sites", "pool"} {
+	for _, unit := range []string{"firewall", "web", "storage", "sites", "pool", "swap"} {
 		if first["/running/vps-control-"+unit+".service"] == "" {
 			t.Errorf("%s does not run", unit)
 		}
@@ -268,7 +271,39 @@ func TestInstallCutOffAnywhere(t *testing.T) {
 	}
 }
 
-// An update from before version 1.1.0 does not cut off the visitors of websites.
+// A swap file is only for a VPS that has nothing of the kind, and room for it.
+func TestSwap(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env, fstab string
+		isMade     bool
+	}{
+		"none":                  {"", "", true},
+		"one of the owner":      {"SWAP=/swap.img", "", false},
+		"one that is off":       {"", "/swap.img none swap sw 0 0\n", false},
+		"one that was":          {"", "# /swap.img none swap sw 0 0\n/dev/sda1 / ext4 defaults 0 1\n", true},
+		"little space":          {"SPACE=23", "", false},
+		"another file system":   {"DISK=btrfs", "", false},
+		"a disk that is full":   {"FAIL=fallocate", "", false},
+		"a file without a sign": {"FAIL=mkswap", "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := newInstaller(t)
+			in.write("etc/fstab", tc.fstab)
+			for range 2 {
+				if _, err := in.run("all", tc.env); err != nil {
+					t.Fatal(err)
+				}
+				found, _ := filepath.Glob(filepath.Join(in.top, "var/lib/vps-control-swap/*"))
+				if isMade := len(found) == 1 && filepath.Base(found[0]) == "file"; isMade != tc.isMade || !isMade && len(found) != 0 {
+					t.Errorf("%q", found)
+				}
+			}
+		})
+	}
+}
+
+// An update from before version 1.1.0, or from before the protection, does not cut off the visitors of websites.
 func TestInstallLeavesTheTunnelAlone(t *testing.T) {
 	const name = "/etc/systemd/system/vps-control-web.service"
 	in := newInstaller(t)
@@ -276,7 +311,7 @@ func TestInstallLeavesTheTunnelAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := in.state()
-	old := strings.Replace(after[name], "SupplementaryGroups=vps-control-door\n", "", 1)
+	old := regexp.MustCompile(`(?m)^(SupplementaryGroups|OOMScoreAdjust|MemorySwapMax)=.*\n`).ReplaceAllString(after[name], "")
 	for change, isFelt := range map[string]bool{"": false, "# something else\n": true} {
 		in.goBackTo(after)
 		in.write(name, change+old)

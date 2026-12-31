@@ -18,11 +18,18 @@ type Terminal struct {
 	close sync.Once
 }
 
+// Ordinary returns command without the protection that the dashboard has when the memory of the VPS runs out. Otherwise a
+// program that takes all of it would be the last one to end. Systems other than Linux have no such file.
+func Ordinary(command []string) []string {
+	return append([]string{"sh", "-c", `{ echo 0 >/proc/self/oom_score_adj; } 2>/dev/null; exec "$@"`, "sh"}, command...)
+}
+
 // OpenTerminal runs command, or without one a login shell of the dashboard's own user.
 func (*Machine) OpenTerminal(cols, rows uint16, command ...string) (*Terminal, error) {
 	if len(command) == 0 {
 		command = []string{cmp.Or(os.Getenv("SHELL"), "/bin/bash"), "-l"}
 	}
+	command = Ordinary(command)
 	cmd := exec.Command(command[0], command[1:]...)
 	cmd.Dir, _ = os.UserHomeDir()
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color")

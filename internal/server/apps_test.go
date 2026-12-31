@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -26,9 +27,13 @@ func (f fakeApps) Save(_ context.Context, name string, c apps.Config, env map[st
 	case "secret":
 		return errors.New("Could not reach Incus: /var/lib/incus")
 	case "denied":
-		return deploykey.ErrDenied
+		return fmt.Errorf("someone/web: %w", deploykey.ErrDenied)
 	}
-	return f.record("save app", name, c.Repository, len(env))
+	did := []any{name, c.Repository, len(env)}
+	for _, s := range c.Extra {
+		did = append(did, s.Repository, s.Branch, s.Private, s.Folder)
+	}
+	return f.record(append([]any{"save app"}, did...)...)
 }
 func (f fakeApps) Deploy(_ context.Context, name string) error { return f.record("deploy app", name) }
 func (f fakeApps) GoTo(_ context.Context, name string, version int) error {
@@ -128,10 +133,22 @@ func TestErrorsOfAppsTellMembersNothingAboutTheVPS(t *testing.T) {
 	if got := lan.expect(502, "PUT", "/api/projects/shop/app", `{"branch":"secret"}`); strings.Contains(got, "incus") || !strings.Contains(got, "Tell the owner") {
 		t.Error(got)
 	}
-	lan.says(502, "PUT", "/api/projects/shop/app", `{"branch":"denied"}`, "deploy key")
+	lan.says(502, "PUT", "/api/projects/shop/app", `{"branch":"denied"}`, "someone/web: GitHub does not let the VPS read this repository yet")
 	events := f.expect(200, "GET", "/api/events", "")
 	if !strings.Contains(events, "/var/lib/incus") {
 		t.Error("the owner does not see why")
+	}
+}
+
+// Pages from before there could be several repositories do not send any others.
+func TestAppWithSeveralRepositories(t *testing.T) {
+	f := newLoggedInServer(t)
+	f.expect(200, "PUT", "/api/projects/shop/app", `{"repository":"a/b","extra":[{"repository":"a/web","branch":"dev","private":true,"folder":"web"}]}`)
+	f.expect(200, "PUT", "/api/projects/shop/app", `{"repository":"a/b","extra":null}`)
+	f.expect(200, "PUT", "/api/projects/shop/app", `{"repository":"a/b"}`)
+	f.expect(400, "PUT", "/api/projects/shop/app", `{"repository":"a/b","extra":[{"repository":"a/web","key":"x"}]}`)
+	if got := ofApp(f.machine.recorded()); !slices.Equal(got, []string{"save app shop a/b 0 a/web dev true web", "save app shop a/b 0", "save app shop a/b 0"}) {
+		t.Errorf("did %q", got)
 	}
 }
 

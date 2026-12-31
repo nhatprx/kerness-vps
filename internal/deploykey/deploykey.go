@@ -153,7 +153,8 @@ func (r Repository) Git(ctx context.Context, args ...string) (string, error) {
 			" -o IdentitiesOnly=yes -o IdentityAgent=none -i "+quote(r.KeyFile))
 	}
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, "sh", append([]string{"-c", fmt.Sprintf(`ulimit -f %d && exec git "$@"`, maxFile), "git",
+	// The first part is as in system.Ordinary: a large repository must end before the dashboard when there is no memory left.
+	cmd := exec.CommandContext(ctx, "sh", append([]string{"-c", fmt.Sprintf(`{ echo 0 >/proc/self/oom_score_adj; } 2>/dev/null; ulimit -f %d && exec git "$@"`, maxFile), "git",
 		"-c", "core.hooksPath=/dev/null", "-c", "core.bigFileThreshold=16m", "-c", "fetch.fsckObjects=true", "-c", "gc.auto=0",
 		"-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"}, args...)...)
 	cmd.Env, cmd.Stdout, cmd.Stderr = env, &stdout, &stderr

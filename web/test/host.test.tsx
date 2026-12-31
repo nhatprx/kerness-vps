@@ -86,9 +86,9 @@ test('the VPS is shut down only after that is confirmed', async () => {
 
 test('with fixed memory, saving as it is gives memory back', async () => {
   const sent = await host({ 'GET /host': { ...sample, status: { ...sample.status!, dynamicMemory: false, minGB: 8 } }, 'PUT /host': { ok: true } })
-  expect(field('Minimum RAM').value).toBe('2')
+  expect(field('Minimum RAM').value).toBe('4')
   click('Save')
-  await waitFor(() => expect(sent().map(({ body }) => body)).toEqual([{ cpu: 4, minGB: 2, maxGB: 8, restart: false }]))
+  await waitFor(() => expect(sent().map(({ body }) => body)).toEqual([{ cpu: 4, minGB: 4, maxGB: 8, restart: false }]))
 })
 
 test('where the VPS always has all of its memory, there is one field for it', async () => {

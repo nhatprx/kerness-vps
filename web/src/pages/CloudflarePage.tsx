@@ -68,6 +68,7 @@ export function CloudflarePage({ isAtDoor = false }: { isAtDoor?: boolean }) {
       {address?.error && <Notice tone="warning">Auto-update IP: {address.error}</Notice>}
       {!isConnected && domains.length > 0 && <Notice tone="info">The domains below need Cloudflare. They come back by themselves after you connect.</Notice>}
 
+      {!isConnected && web && address && names.length === 0 && <p className="max-w-180 shrink-0 text-mini text-text-secondary">This is optional. Without Cloudflare and a domain, everything works on your connected devices, but nobody else can open your projects and sites.</p>}
       {!isConnected || isChanging
         ? <ConnectPanel key={data.kind} state={data} onConnected={onConnected} onChanged={reload} {...(isConnected && { onCancel: () => setIsChanging(false) })} />
         : <Panel title="Connection" className="shrink-0" actions={<Status tone={data.error ? 'warning' : 'success'}>{data.error ? 'Needs attention' : 'Connected'}</Status>}

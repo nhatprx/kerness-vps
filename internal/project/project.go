@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/http"
 	"regexp"
 	"runtime"
@@ -72,10 +73,11 @@ type Project struct {
 }
 
 type Capacity struct {
-	CPU        int `json:"cpu"`
-	MemoryGB   int `json:"memoryGB"`
-	DiskGB     int `json:"diskGB"`
-	DiskFreeGB int `json:"diskFreeGB"`
+	CPU         int     `json:"cpu"`
+	MemoryGB    int     `json:"memoryGB"`    // the most that the VPS can have
+	MemoryNowGB float64 `json:"memoryNowGB"` // what it has at this moment, or 0 when that is not known
+	DiskGB      int     `json:"diskGB"`
+	DiskFreeGB  int     `json:"diskFreeGB"`
 }
 
 type List struct {
@@ -112,8 +114,11 @@ type Manager struct {
 	program string // the command line of Incus
 	// memoryBytes is the most memory that the VPS can have.
 	memoryBytes func() uint64
-	webGroup    func() (id string, err error)
-	zfs         func(ctx context.Context, args ...string) ([]byte, error)
+	// MemoryNow is the memory that the VPS has at this moment. It may be missing, and is set before the first use.
+	MemoryNow func() uint64
+	webGroup  func() (id string, err error)
+	zfs       func(ctx context.Context, args ...string) ([]byte, error)
+	kernelLog func(ctx context.Context) ([]byte, error)
 
 	mu      sync.Mutex
 	jobs    map[string]job
@@ -135,7 +140,7 @@ type sample struct {
 }
 
 func New(socket string, memoryBytes func() uint64) *Manager {
-	return &Manager{incus: newIncus(socket), program: "incus", memoryBytes: memoryBytes, webGroup: webGroup, zfs: runZFS, jobs: map[string]job{}, readers: map[string]reader{}, samples: map[string]sample{}}
+	return &Manager{incus: newIncus(socket), program: "incus", memoryBytes: memoryBytes, webGroup: webGroup, zfs: runZFS, kernelLog: readKernelLog, jobs: map[string]job{}, readers: map[string]reader{}, samples: map[string]sample{}}
 }
 
 // begin reserves a project for one action. The returned function ends it.
@@ -296,13 +301,17 @@ func (m *Manager) capacity(ctx context.Context) (Capacity, error) {
 	if err != nil {
 		return Capacity{}, err
 	}
-	return Capacity{
+	c := Capacity{
 		CPU: runtime.NumCPU(),
 		// Rounded, because Linux reports slightly less than the machine has.
 		MemoryGB:   int((m.memoryBytes() + gib/2) / gib),
 		DiskGB:     int(total / gib),
 		DiskFreeGB: int(free / gib),
-	}, nil
+	}
+	if m.MemoryNow != nil {
+		c.MemoryNowGB = math.Round(float64(m.MemoryNow())/gib*10) / 10
+	}
+	return c, nil
 }
 
 func (m *Manager) check(ctx context.Context, l Limits) error {

@@ -165,7 +165,7 @@ func (f *fixture) open(dir string) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	m.repository = func(string, Config) deploykey.Repository { return deploykey.Repository{Address: "file://" + f.repo} }
+	m.repository = func(Source, string) repository { return deploykey.Repository{Address: "file://" + f.repo} }
 	f.Manager = m
 }
 

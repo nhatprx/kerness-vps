@@ -349,6 +349,18 @@ func (f fakeProjects) Shell(_ context.Context, name string) ([]string, error) {
 	return []string{"sh", "-c", "echo shell of " + name + "; cat"}, nil
 }
 
+func (f fakeProjects) Put(_ context.Context, name string, p project.Part) error {
+	if p.Path == "/root/there" && !p.IsReplace {
+		return project.ErrFileThere
+	}
+	size, err := io.Copy(io.Discard, p.Content)
+	return errors.Join(err, f.record("put", name, p.Path, p.ID, p.Offset, p.Size, size, p.IsLast))
+}
+
+func (f fakeProjects) OpenView(_ context.Context, name string, port int) error {
+	return f.record("view", name, port)
+}
+
 // fakeWindows needs a restart for every change.
 type fakeWindows struct{ *fakeMachine }
 

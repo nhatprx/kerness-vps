@@ -19,7 +19,7 @@ export function serve(answers: Answers) {
     // `reloadIfChanged` looks at the page itself.
     if (url === '/') return new Response('')
     const path = url.replace(/^\/api/, '')
-    const request = { method, path, body: typeof body === 'string' ? JSON.parse(body) : undefined }
+    const request = { method, path, body: typeof body === 'string' ? JSON.parse(body) : body instanceof Blob ? body : undefined }
     requests.push(request)
     const answer = answers[`${method} ${path}`]
     if (answer === undefined) unexpected.push(`${method} ${path}`)
@@ -38,12 +38,13 @@ export class FakeSocket {
   isClosed = false
   onopen: (() => void) | null = null
   onmessage: ((event: { data: unknown }) => void) | null = null
-  onclose: (() => void) | null = null
+  onclose: ((event: { code: number }) => void) | null = null
   url: string
   protocols: string[]
   constructor(url: string, protocols: string[]) { this.url = url; this.protocols = protocols; FakeSocket.all.push(this) }
   send(data: string) { this.sent.push(data) }
-  close() { this.isClosed = true; this.readyState = 3 }
+  closedWith: number | undefined
+  close(code?: number) { this.isClosed = true; this.readyState = 3; this.closedWith = code }
   static to(path: string) {
     const socket = FakeSocket.all.findLast(({ url, isClosed }) => !isClosed && new URL(url).pathname === path)
     if (!socket) throw new Error(`No connection to ${path}`)

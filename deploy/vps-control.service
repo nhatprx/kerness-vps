@@ -25,6 +25,9 @@ Restart=always
 RestartSec=5
 # A terminal or a backup that uses up the memory must not take the dashboard with it.
 OOMPolicy=continue
+# When the whole VPS has no memory left, something else has to end first: this is the way in. What it starts for others, such
+# as a terminal, goes back to the usual value, see system.Ordinary.
+OOMScoreAdjust=-900
 # One that hangs must not hold up the way back from an update.
 TimeoutStopSec=20
 

@@ -66,8 +66,9 @@ async function ask<T>(path: string, method: string, data: unknown, key: string |
   try {
     // A change has no limit: the server would go on with it, and it would only look as if it had failed.
     const limit = method === 'GET' && { signal: AbortSignal.timeout(GET_TIMEOUT) }
-    const headers = { ...(key !== null && { 'x-vps-key': key }), ...(data !== undefined && { 'content-type': 'application/json' }) }
-    res = await fetch(`/api${path}`, { method, headers, ...limit, ...(data !== undefined && { body: JSON.stringify(data) }) })
+    const isFile = data instanceof Blob
+    const headers = { ...(key !== null && { 'x-vps-key': key }), ...(data !== undefined && { 'content-type': isFile ? 'application/octet-stream' : 'application/json' }) }
+    res = await fetch(`/api${path}`, { method, headers, ...limit, ...(data !== undefined && { body: isFile ? data : JSON.stringify(data) }) })
   } catch { throw lost() }
   // Something in between can answer with a page instead of JSON. Any other error means that only a part has arrived.
   const json = await res.json().catch((e: Error) => { if (e.name === 'SyntaxError') return {}; throw lost() })

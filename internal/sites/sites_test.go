@@ -710,6 +710,12 @@ func TestServing(t *testing.T) {
 	if w := get("/data.weird", "Range", "bytes=0-3"); w.Code != 206 || w.Body.String() != "data" {
 		t.Errorf("range = %d %.10q", w.Code, w.Body)
 	}
+	if w := get("/a?b=c", "X-Forwarded-Proto", "http"); w.Code != 301 || w.Header().Get("Location") != "https://example.com/a?b=c" {
+		t.Errorf("without HTTPS = %d %v", w.Code, w.Header())
+	}
+	if w := get("/", "X-Forwarded-Proto", "https"); w.Code != 200 {
+		t.Errorf("with HTTPS = %d", w.Code)
+	}
 	if w := httptest.NewRecorder(); true {
 		siteserver.Handler(folder).ServeHTTP(w, httptest.NewRequest("POST", "/", nil))
 		if w.Code != 405 {

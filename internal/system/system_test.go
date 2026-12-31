@@ -3,6 +3,7 @@ package system
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"reflect"
 	"strings"
 	"syscall"
@@ -171,5 +172,14 @@ func TestDangerousNamesAreRejected(t *testing.T) {
 	}
 	if err := m.ServiceAction(ctx, "ssh.service", "mask"); !errors.Is(err, ErrBadName) {
 		t.Errorf("service verb mask: err = %v, want ErrBadName", err)
+	}
+}
+
+func TestOrdinaryKeepsACommandAsItIs(t *testing.T) {
+	command := Ordinary([]string{"sh", "-c", `printf '%s|' "$0" "$@"; exit 5`, "a b", "", "$(c)"})
+	out, err := exec.Command(command[0], command[1:]...).CombinedOutput()
+	var exit *exec.ExitError
+	if got := string(out); got != "a b||$(c)|" || !errors.As(err, &exit) || exit.ExitCode() != 5 {
+		t.Errorf("%q, %v", got, err)
 	}
 }

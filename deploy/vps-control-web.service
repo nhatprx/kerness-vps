@@ -14,6 +14,8 @@ LoadCredential=token:/var/lib/vps-control/cloudflared.token
 ExecStart=/usr/local/lib/vps-control/cloudflared tunnel --no-autoupdate --grace-period 5s run --token-file %d/token
 Restart=always
 RestartSec=5
+OOMScoreAdjust=-900
+MemorySwapMax=0
 
 # Where visitors are sent is a setting at Cloudflare. Whoever gets hold of that account must not reach the VPS or the
 # home network through it, so only Cloudflare's tunnel servers and public DNS are open. Projects are reached by socket

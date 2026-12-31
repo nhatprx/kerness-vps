@@ -166,7 +166,8 @@ func (in installer) machine(p plan, f facts, d drive, disk string) request {
 	cpu, maxGB := agent.Share(f.Threads, memory)
 	r := request{
 		Action: "create", Name: p.Name, Folder: in.folder(p), Image: disk, CD: in.cd(p), Pipe: pipeOf(p), MAC: usualMAC, AutoStart: staysOff,
-		CPU: cpu, MinGB: 2, StartupGB: min(4, memory/2), MaxGB: maxGB,
+		// Windows gives more only after the VPS has used up what it has, and that can be too late for a build that begins.
+		CPU: cpu, MinGB: min(4, max(2, memory/4)), StartupGB: min(4, memory/2), MaxGB: maxGB,
 		DiskGB: p.mostDisk(d.Free),
 	}
 	if !p.isMain() { // without a MAC address, setup.ps1 makes a new one

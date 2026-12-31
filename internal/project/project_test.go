@@ -2,6 +2,7 @@ package project
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,8 +10,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -123,6 +126,7 @@ func newManager(t *testing.T) (*Manager, *fakeIncus) {
 
 func TestList(t *testing.T) {
 	m, _ := newManager(t)
+	m.MemoryNow = func() uint64 { return 3<<30 - 100<<20 }
 	list, err := m.List(t.Context())
 	if err != nil || len(list.Projects) != 1 {
 		t.Fatalf("%+v, %v; want only our own project", list, err)
@@ -131,7 +135,7 @@ func TestList(t *testing.T) {
 	if p.Name != "shop" || p.Limits != (Limits{2, 3, 20}) || p.Image != "Debian 13" || p.IP == nil || *p.IP != "10.1.2.3" || p.Usage == nil {
 		t.Errorf("project %+v", p)
 	}
-	if list.Capacity.MemoryGB != 16 || list.Capacity.DiskGB != 100 || list.Capacity.DiskFreeGB != 90 {
+	if list.Capacity.MemoryGB != 16 || list.Capacity.MemoryNowGB != 2.9 || list.Capacity.DiskGB != 100 || list.Capacity.DiskFreeGB != 90 {
 		t.Errorf("capacity %+v", list.Capacity)
 	}
 }
@@ -264,12 +268,49 @@ func TestBuildIsContained(t *testing.T) {
 		t.Errorf("cleaned %q, %v", fake.requests, err)
 	}
 
-	fake.requests, fake.fail = nil, "POST /1.0/instances" // so that body is the one of the container
+	fake.requests, fake.bodies, fake.fail = nil, nil, "POST /1.0/instances"
 	if err := m.throwaway(t.Context(), object{"type": "copy"}, nil); err == nil || !strings.Contains(err.Error(), "no such image") {
 		t.Errorf("err = %v", err)
 	}
 	if last := fake.requests[len(fake.requests)-1]; !strings.HasPrefix(last, "DELETE ") {
 		t.Errorf("a failed build is not deleted: %q", fake.requests)
+	}
+	var sent struct{ Config map[string]string }
+	if err := json.Unmarshal(fake.bodies[0], &sent); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"security.nesting": "true", "security.idmap.isolated": "true", guestAPIKey: "false", "limits.processes": "2048"} {
+		if sent.Config[key] != want {
+			t.Errorf("%s is %q, want %q", key, sent.Config[key], want)
+		}
+	}
+	if sent.Config["security.privileged"] != "" || sent.Config["limits.memory"] == "" {
+		t.Errorf("config %v", sent.Config)
+	}
+}
+
+func TestWhyABuildHasNoNetwork(t *testing.T) {
+	const name, other = buildPrefix + "00000000", buildPrefix + "11111111"
+	line := func(container, program string) string {
+		return fmt.Sprintf("audit: type=1400 audit(1.2:3): apparmor=\"DENIED\" operation=\"mount\" profile=\"incus-%s_</var/lib/incus>\" comm=%q\n", container, program)
+	}
+	m := &Manager{}
+	for _, tc := range []struct {
+		code                     int
+		kernel, err, log, hidden string
+	}{
+		{noInternet, "", "has an address", "", "AppArmor"},
+		{noAddress, "", "got no network address", "", "AppArmor"},
+		{noAddress, line(other, "elsewhere"), "got no network address", "", "elsewhere"},
+		{noAddress, line(other, "elsewhere") + line(name, "(networkd)"), "AppArmor", "(networkd)", "elsewhere"},
+		{1, line(name, "(networkd)"), "exit status 1", "", "networkd"},
+	} {
+		m.kernelLog = func(context.Context) ([]byte, error) { return []byte(tc.kernel), nil }
+		var log strings.Builder
+		err := m.whyNoNetwork(t.Context(), name, &log, exec.Command("sh", "-c", fmt.Sprint("exit ", tc.code)).Run())
+		if err == nil || !strings.Contains(err.Error(), tc.err) || !strings.Contains(log.String(), tc.log) || strings.Contains(log.String(), tc.hidden) {
+			t.Errorf("%d: %v\n%s", tc.code, err, log.String())
+		}
 	}
 }
 
@@ -302,6 +343,55 @@ func TestSetPorts(t *testing.T) {
 	}
 	// Linux allows 107 characters for the path of a socket.
 	if path := WebSocket(strings.Repeat("a", 30), 65535); len(path) > 107 {
+		t.Errorf("%s is too long", path)
+	}
+}
+
+func TestOpenView(t *testing.T) {
+	m, fake := newManager(t)
+	shop := fake.instances["shop"]
+	devices := func() map[string]map[string]string {
+		var sent struct{ Devices map[string]map[string]string }
+		if err := json.Unmarshal(fake.body, &sent); err != nil {
+			t.Fatal(err)
+		}
+		shop["devices"] = sent.Devices
+		return sent.Devices
+	}
+	if err := m.OpenView(t.Context(), "shop", 3000); err != nil {
+		t.Fatal(err)
+	}
+	// cloudflared is in the group of the folder, and must not open it.
+	got := devices()
+	if d := got["view-3000"]; len(got) != 2 || d["listen"] != "unix:/var/lib/vps-control-web/shop.3000.view.sock" || d["connect"] != "tcp:127.0.0.1:3000" || d["mode"] != "0600" || d["gid"] != "0" || d["uid"] != strconv.Itoa(os.Getuid()) {
+		t.Errorf("devices %v", got)
+	}
+	fake.requests = nil
+	if err := m.OpenView(t.Context(), "shop", 3000); err != nil || slices.ContainsFunc(fake.requests, func(r string) bool { return !strings.HasPrefix(r, "GET ") }) {
+		t.Errorf("no change, but did %q, %v", fake.requests, err)
+	}
+	// Domains and views leave each other alone.
+	if err := m.SetPorts(t.Context(), "shop", []int{3000}); err != nil || len(devices()) != 3 {
+		t.Errorf("%v, %s", err, fake.body)
+	}
+	if err := m.SetPorts(t.Context(), "shop", nil); err != nil || devices()["view-3000"] == nil {
+		t.Errorf("%v, %s", err, fake.body)
+	}
+	for port := range maxViews + 5 {
+		if err := m.OpenView(t.Context(), "shop", 4000+port); err != nil || len(devices()) > maxViews+1 {
+			t.Fatalf("%v, %s", err, fake.body)
+		}
+	}
+	for name, port := range map[string]int{"someone-elses": 3000, "shop": 0} {
+		if m.OpenView(t.Context(), name, port) == nil {
+			t.Errorf("opened %d of %s", port, name)
+		}
+	}
+	shop["status"] = "Stopped"
+	if err := m.OpenView(t.Context(), "shop", 3000); !errors.Is(err, ErrStopped) {
+		t.Errorf("a stopped one: %v", err)
+	}
+	if path := ViewSocket(strings.Repeat("a", 30), 65535); len(path) > 107 {
 		t.Errorf("%s is too long", path)
 	}
 }

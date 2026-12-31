@@ -11,6 +11,7 @@ Everything about installing and operating VPS Control. [The dashboard](dashboard
 - [Temperature of the CPU](#temperature-of-the-cpu)
 - [Connect a device](#connect-a-device)
 - [First steps in the dashboard](#first-steps-in-the-dashboard)
+- [Without a domain](#without-a-domain)
 - [Updates](#updates)
 - [Operate the VPS](#operate-the-vps)
 - [Forgot the password of the dashboard?](#forgot-the-password-of-the-dashboard)
@@ -171,7 +172,7 @@ On Linux it runs while you are signed in. To keep it running on a server, use `l
 
 1. Your internet provider has to give you a public IP address. If your router shows one between `100.64.x.x` and `100.127.x.x`, ask them to change it.
 2. In the router, forward **UDP port 51820** (or the one that you chose with `--port`), and always give the target the same address. With Windows, the target is the VPS, which has an address of its own in your network. With Linux, it is the computer. Setup shows the address at the end.
-3. Connect [Cloudflare](dashboard.md#cloudflare), and turn on *Auto-update IP* on the page *Devices*. Or enter your public IP address there under *VPS address*.
+3. Connect [Cloudflare](dashboard.md#cloudflare), and turn on *Auto-update IP* on the page *Devices*. Or enter your public IP address there under *VPS address*, or a name of another DDNS service.
 
 Computers learn a new address by themselves. In the WireGuard app you change the line `Endpoint` by hand.
 
@@ -179,12 +180,36 @@ Computers learn a new address by themselves. In the WireGuard app you change the
 
 ## First steps in the dashboard
 
-[The dashboard](dashboard.md) explains the pages. A new VPS first offers to [give itself an address](dashboard.md#the-dashboard-on-the-internet), such as `vps.example.com`. That can wait. Do these two things soon:
+[The dashboard](dashboard.md) explains the pages. A new VPS first offers to [give itself an address](dashboard.md#the-dashboard-on-the-internet), such as `vps.example.com`. That can wait, and it is optional: see [Without a domain](#without-a-domain). Do these two things soon:
 
 - **Copies outside the VPS** (*Backups*, *Outside the VPS*). Snapshots are on the same disk as the VPS, so they do not help when that disk dies. Keep the password of the copies somewhere else.
 - **Alerts** (*Settings*). Enter a Telegram bot, and the VPS writes to you when something is wrong. Nobody tells you when the VPS itself is off.
 
 **Agent Pool is for one person:** for your own accounts and devices. The terms of [Anthropic](https://code.claude.com/docs/en/legal-and-compliance) and [OpenAI](https://openai.com/policies/row-terms-of-use/) apply to every account in it, and sharing an account breaks them. A provider can end an account because of Agent Pool. [Read this](dashboard.md#agent-pool) before you turn it on.
+
+## Without a domain
+
+Cloudflare and a domain are optional. Without them, the VPS works on your connected devices: projects, apps from GitHub, databases, Storage for your projects, sites, backups, alerts and Agent Pool. Only what others should open on the internet needs a domain.
+
+**To see your apps and sites,** use a computer that is connected with `connect`, and open the dashboard at http://localhost:8787:
+
+- *Open in browser*, in the menu of a running project and on the page of its app, opens a port of the project.
+- *Open preview*, in the menu of a site, opens the site.
+
+Both are only for the owner. They do not work on a phone or tablet with the WireGuard app.
+
+**What does not work without a domain:**
+
+| What | Instead |
+|---|---|
+| Others open your apps and sites. *Publish* and *Domains* need Cloudflare | Nothing. Only you see them, as above |
+| `dev.example.com`, where members sign in without a key file | Give each of their devices a [key file](#connect-a-device). They can manage their projects with it, but not open the apps in a browser |
+| The dashboard in any browser, at `vps.example.com` | A connected device |
+| *Auto-update IP*, which writes a new IP address of your home to Cloudflare | Under *Devices*, *VPS address*, type your public IP address, or a name of another DDNS service that your router keeps up to date. You need this only away from home |
+| Signed links of Storage, with which a browser uploads or downloads | Let your app send and receive the files itself |
+| Programs that use Agent Pool on a device without `connect` | Run them on a connected computer, in the terminal of the VPS or in a project |
+
+**A domain can come later.** [Connect Cloudflare](dashboard.md#cloudflare) and choose the main domain. Projects, sites, devices and people stay as they are. What you have made before stays private until you press *Publish*. Only new sites are public at once.
 
 ## Updates
 

@@ -24,6 +24,14 @@ export const DomainLink = ({ domain: { name } }: { domain: Pick<Domain, 'name'> 
   <a href={`https://${name}`} target="_blank" rel="noreferrer" className="block truncate text-text underline decoration-line-strong underline-offset-2 hover:decoration-current">{name}</a>
 )
 
+/** For what the VPS cannot do in a project: the app itself answers there. A static site leads visitors to HTTPS by itself. */
+export const HttpsHint = () => (
+  <p>
+    Who types http:// stays without HTTPS, unless your app sends them on. To do that for all your addresses, turn on <span className="text-text">Always Use HTTPS</span> once{' '}
+    <a href="https://dash.cloudflare.com/?to=/:account/:zone/ssl-tls/edge-certificates" target="_blank" rel="noreferrer" className="text-text underline decoration-line-strong underline-offset-2 hover:decoration-current">at Cloudflare</a>.
+  </p>
+)
+
 interface Cloudflare { isMissing: boolean; error: string | null; zones: string[] }
 
 /** Whether names can be set up at all. Nothing is missing as long as that is not known: the server refuses by itself. */

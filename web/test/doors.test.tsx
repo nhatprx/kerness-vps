@@ -73,11 +73,28 @@ test('the first run leads from nothing to both addresses', async () => {
   ])
 })
 
-test('every step of the first run can wait, and the end says what is left', async () => {
+test('without Cloudflare the first run is at its end, with nothing left to do', async () => {
   const sent = newVps()
-  for (const step of ['Connect Cloudflare', 'Authenticator app', 'Allow your network']) { await region(step); click('Later') }
+  await region('Connect Cloudflare')
+  screen.getByText(/needs a domain of your own at Cloudflare.*Without one, everything works on your connected devices\.$/)
+  click('Later')
+  const end = await region('Without a domain')
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Your VPS is ready' }))
+  within(end).getByText(/http:\/\/localhost:8787/)
+  expect(screen.queryByRole('list', { name: 'Steps' })).toBeNull()
+  expect(screen.queryByText(/later/i)).toBeNull()
+  expect(sent()).toEqual([])
+  click('Open the dashboard')
+  await waitFor(() => expect(requestsOf(sent)).toEqual([['POST /addresses/seen']]))
+  act(() => FakeSocket.to('/ws/live').onmessage!({ data: JSON.stringify(snapshot) }))
+  await screen.findByRole('heading', { name: 'Overview' })
+})
+
+test('with Cloudflare every other step of the first run can wait, and the end says what is left', async () => {
+  const sent = newVps({ 'GET /cloudflare': cloudflare })
+  for (const step of ['Your domain', 'Authenticator app', 'Allow your network']) { await region(step); click('Later') }
   const end = await region('Almost there')
-  expect(within(end).getAllByRole('listitem').map(one => one.textContent)).toEqual(['Later Connect Cloudflare', 'Later Choose your domain', 'Later Set up the authenticator app', 'Later Allow a network'])
+  expect(within(end).getAllByRole('listitem').map(one => one.textContent)).toEqual(['Later Choose your domain', 'Later Set up the authenticator app', 'Later Allow a network'])
   expect(within(end).queryByRole('link')).toBeNull()
   expect(sent()).toEqual([])
 })

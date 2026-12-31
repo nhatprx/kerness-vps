@@ -163,6 +163,57 @@ test('what is typed while the resources are saved stays', async () => {
   expect(field('vCPU').value).toBe('7')
 })
 
+test('a terminal goes on after its connection was lost, until the server has ended it', async () => {
+  serveSockets()
+  await open(<TerminalPage project={null} />)
+  const socket = () => FakeSocket.all.at(-1)!
+  const connect = () => act(() => { socket().readyState = FakeSocket.OPEN; socket().onopen!() })
+  const query = () => new URL(socket().url).searchParams
+  connect()
+  const id = query().get('id')
+  expect([id!.length, query().has('at')]).toEqual([32, false])
+  act(() => socket().onmessage!({ data: new Uint8Array(7).buffer }))
+  act(() => socket().onclose!({ code: 1006 }))
+  screen.getByText('Connection lost. Trying again')
+  await pass(2000)
+  expect([FakeSocket.all.length, query().get('id'), query().get('at')]).toEqual([2, id, '7'])
+  // Refused, as while the tunnel is still gone.
+  act(() => socket().onclose!({ code: 1006 }))
+  await pass(2000)
+  connect()
+  screen.getByText('Connected')
+  expect(JSON.parse(socket().sent[0]!)).toMatchObject({ t: 'size' })
+  // The server has forgotten the beginning.
+  act(() => { socket().onmessage!({ data: '{"at":100}' }); socket().onmessage!({ data: new Uint8Array(5).buffer }) })
+
+  // Nothing at all comes, also not the empty message every 30 seconds.
+  const silent = socket()
+  await pass(50_000)
+  screen.getByText('Connection lost. Trying again')
+  expect(silent.closedWith).toBe(4000)
+  await pass(2000)
+  expect(query().get('at')).toBe('105')
+  connect()
+  act(() => socket().onclose!({ code: 4404 }))
+  screen.getByText('Session closed')
+  const count = FakeSocket.all.length
+  await pass(60_000)
+  expect(FakeSocket.all.length).toBe(count)
+})
+
+test('a terminal whose connection does not come back is given up', async () => {
+  serveSockets()
+  await open(<TerminalPage project="shop" />)
+  const first = FakeSocket.all.at(-1)!
+  act(() => { first.readyState = FakeSocket.OPEN; first.onopen!() })
+  act(() => first.onclose!({ code: 1006 }))
+  for (let i = 0; i < 301; i++) {
+    await pass(2000)
+    act(() => FakeSocket.all.at(-1)!.onclose!({ code: 1006 }))
+  }
+  screen.getByText('Session closed')
+})
+
 test('a long paste reaches the terminal in parts that the server takes', async () => {
   serveSockets()
   await open(<TerminalPage project={null} />)

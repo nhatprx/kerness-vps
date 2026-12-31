@@ -7,6 +7,7 @@
 package imagecache
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -25,7 +26,6 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -40,13 +40,20 @@ const (
 	mostPart     = 10 // the cache has a tenth of the disk at most
 	freePart     = 4  // and nothing while less than a quarter of the disk is free. The disk of the projects still grows
 	unusedFor    = 60 * 24 * time.Hour
-	mostManifest = 4 << 20
+	mostManifest = 1 << 20 // those of large images have some 10 KB. Each request has one in memory
 	mostToken    = 64 << 10
 
 	perProject = 16 // requests at a time
 	perVPS     = 64
-	within     = time.Hour // for one download
+	// Of connections, which cost memory also without a request.
+	connectionsPerProject = 32
+	connectionsPerVPS     = 256
+	within                = time.Hour // for one download
 )
+
+// mostFiles is for small ones: with those, somebody could use up what the disk has for files, and the memory here. Tests
+// make it smaller.
+var mostFiles = 20_000
 
 // hub is a registry with public images, and where it gives a token to everybody.
 type hub struct{ api, token string }
@@ -71,6 +78,7 @@ type Cache struct {
 
 	mu     sync.Mutex
 	used   uint64 // bytes, with those that are still coming
+	count  int    // files
 	busy   map[string]int
 	all    int
 	tokens map[string]token
@@ -103,6 +111,7 @@ func Open(dir string) (*Cache, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.count = len(files)
 	for _, f := range files {
 		if c.used += uint64(f.Size()); time.Since(f.ModTime()) > unusedFor {
 			c.drop(f)
@@ -140,8 +149,7 @@ func (c *Cache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/v2/" || r.URL.Path == "/v2" {
 		return
 	}
-	project, _, _ := net.SplitHostPort(r.RemoteAddr)
-	done, ok := c.enter(project)
+	done, ok := c.enter(projectOf(r.RemoteAddr))
 	if !ok {
 		refuse(w, http.StatusTooManyRequests)
 		return
@@ -174,6 +182,68 @@ func (c *Cache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // refuse says nothing more, because Docker then asks the registry itself, and shows its answer.
 func refuse(w http.ResponseWriter, status int) { http.Error(w, http.StatusText(status), status) }
+
+// projectOf is the network of an address. Each project has one of its own, in which it can take as many addresses as it likes.
+func projectOf(address string) string {
+	from, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return ""
+	}
+	network, _ := from.Addr().Unmap().Prefix(24)
+	return network.String()
+}
+
+// Limit lets nobody keep more than some connections to listener open. Docker goes to the registry when it finds none.
+func Limit(listener net.Listener) net.Listener {
+	return &limited{Listener: listener, open: map[string]int{}}
+}
+
+type limited struct {
+	net.Listener
+	mu   sync.Mutex
+	open map[string]int
+	all  int
+}
+
+func (l *limited) Accept() (net.Conn, error) {
+	for {
+		conn, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		project := projectOf(conn.RemoteAddr().String())
+		l.mu.Lock()
+		isFull := l.open[project] >= connectionsPerProject || l.all >= connectionsPerVPS
+		if !isFull {
+			l.open[project]++
+			l.all++
+		}
+		l.mu.Unlock()
+		if !isFull {
+			return &connection{Conn: conn, end: sync.OnceFunc(func() { l.leave(project) })}, nil
+		}
+		conn.Close()
+	}
+}
+
+func (l *limited) leave(project string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.all--
+	if l.open[project]--; l.open[project] == 0 {
+		delete(l.open, project)
+	}
+}
+
+type connection struct {
+	net.Conn
+	end func()
+}
+
+func (c *connection) Close() error {
+	defer c.end()
+	return c.Conn.Close()
+}
 
 func (c *Cache) enter(project string) (done func(), ok bool) {
 	c.mu.Lock()
@@ -343,19 +413,43 @@ func (c *Cache) manifest(w http.ResponseWriter, r *http.Request, from source, re
 			refuse(w, http.StatusBadGateway)
 			return
 		}
-		raw = append([]byte(res.Header.Get("Content-Type")+"\n"), content...)
-		keep := c.receive(uint64(len(raw)))
-		defer keep.end()
-		_, _ = keep.Write(raw)
-		keep.finish("manifests", sum)
+		kind := res.Header.Get("Content-Type")
+		raw = append([]byte(kind+"\n"), content...)
+		// The checksum says nothing about the kind. With a wrong one from the repository of somebody else, nobody could use this
+		// image any more.
+		if kind == kindOf(content) {
+			keep := c.receive(uint64(len(raw)))
+			defer keep.end()
+			_, _ = keep.Write(raw)
+			keep.finish("manifests", sum)
+		}
 	}
-	kind, content, _ := strings.Cut(string(raw), "\n")
-	w.Header().Set("Content-Type", kind)
+	kind, content, _ := bytes.Cut(raw, []byte("\n"))
+	w.Header().Set("Content-Type", string(kind))
 	w.Header().Set("Content-Length", strconv.Itoa(len(content)))
 	w.Header().Set("Docker-Content-Digest", reference)
 	if r.Method != http.MethodHead {
-		_, _ = io.WriteString(w, content)
+		_, _ = w.Write(content)
 	}
+}
+
+// kindOf is what a manifest says about itself, or "" for one that is not worth storing. OCI lets it leave that out.
+func kindOf(content []byte) string {
+	var m struct {
+		MediaType         string `json:"mediaType"`
+		Manifests, Layers json.RawMessage
+	}
+	switch err := json.Unmarshal(content, &m); {
+	case err != nil:
+		return ""
+	case m.MediaType != "":
+		return m.MediaType
+	case m.Manifests != nil && m.Layers == nil:
+		return "application/vnd.oci.image.index.v1+json"
+	case m.Layers != nil && m.Manifests == nil:
+		return "application/vnd.oci.image.manifest.v1+json"
+	}
+	return ""
 }
 
 func checksum(content []byte) string {
@@ -396,6 +490,7 @@ func (c *Cache) files() (all []stored, err error) {
 func (c *Cache) drop(f stored) {
 	if os.Remove(f.path) == nil {
 		c.used -= min(c.used, uint64(f.Size()))
+		c.count--
 	}
 }
 
@@ -416,15 +511,19 @@ func (c *Cache) shrink(more uint64) bool {
 	if !fits {
 		more = 0
 	}
-	if c.used+more <= most {
+	files := mostFiles - 1
+	if c.used+more <= most && c.count <= files {
 		return fits
 	}
-	files, err := c.files()
+	if c.count > files {
+		files -= mostFiles / 10 // or the next ones would each look through all of them
+	}
+	all, err := c.files()
 	if err != nil {
 		return false
 	}
-	for _, f := range files {
-		if c.used+more <= most {
+	for _, f := range all {
+		if c.used+more <= most && c.count <= files {
 			break
 		}
 		c.drop(f)
@@ -484,7 +583,9 @@ func (k *coming) finish(kind, sum string) {
 	if _, err := os.Stat(to); err == nil {
 		return // another project was faster
 	}
-	k.isKept = os.Rename(k.file.Name(), to) == nil
+	if k.isKept = os.Rename(k.file.Name(), to) == nil; k.isKept {
+		k.cache.count++
+	}
 }
 
 func (k *coming) end() {

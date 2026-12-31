@@ -3,6 +3,8 @@
 [Unit]
 Description=Images of Docker for all projects of VPS Control
 Requires=vps-control-images.socket
+# Whoever makes it fail again and again must not take it away from the others for good.
+StartLimitIntervalSec=0
 
 [Service]
 DynamicUser=yes

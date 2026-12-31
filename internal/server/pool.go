@@ -82,7 +82,7 @@ func (s *server) erasePool(_ http.ResponseWriter, r *http.Request) (any, error) 
 	})
 }
 
-var errReserved = badRequest("Names that start with \"project\" and a space are for the projects. Choose another name")
+var errReserved = badRequest("Names that start with \"project\" and a space are for the instances. Choose another name")
 
 func (s *server) addPoolKey(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {

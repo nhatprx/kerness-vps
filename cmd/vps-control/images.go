@@ -29,7 +29,7 @@ func serveImages(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	return untilIdle(ctx, listener, cache, imagesIdle)
+	return untilIdle(ctx, imagecache.Limit(listener), cache, imagesIdle)
 }
 
 // untilIdle answers until nobody has asked for some time.

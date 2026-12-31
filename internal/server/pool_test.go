@@ -384,7 +384,7 @@ func TestThePoolPageMakesNoKeyForAProject(t *testing.T) {
 		return w
 	}
 	for _, body := range []string{`{"name":"project shop","weeklyUsd":""}`, `{"name":" Project shop"}`} {
-		if w := send("/api/remote/device-add", body); w.Code != 400 || !strings.Contains(w.Body.String(), "are for the projects") {
+		if w := send("/api/remote/device-add", body); w.Code != 400 || !strings.Contains(w.Body.String(), "are for the instances") {
 			t.Errorf("%s = %d %s", body, w.Code, w.Body)
 		}
 	}
@@ -435,7 +435,7 @@ func TestPoolKeyIsNotLogged(t *testing.T) {
 	}
 	f.expect(400, "POST", "/api/pool/keys", `{"name":""}`)
 	for _, name := range []string{"project shop", "  Project shop", "\ufeffproject shop"} { // see PoolAccess
-		if got := f.expect(400, "POST", "/api/pool/keys", fmt.Sprintf(`{"name":%q}`, name)); !strings.Contains(got, "are for the projects") {
+		if got := f.expect(400, "POST", "/api/pool/keys", fmt.Sprintf(`{"name":%q}`, name)); !strings.Contains(got, "are for the instances") {
 			t.Errorf("%q: %s", name, got)
 		}
 	}

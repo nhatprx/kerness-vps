@@ -43,6 +43,9 @@ var (
 // Tests make it smaller.
 var maxFile = 1 << 30 / 512
 
+// maxAnswer is what git may say. It is a line or two, but the first line of a commit can be as long as its author likes.
+const maxAnswer = 1 << 20
+
 // The name of an account that a company manages has an underscore.
 var validName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
 
@@ -169,7 +172,7 @@ func (r Repository) Git(ctx context.Context, args ...string) (string, error) {
 	if r.MaxMB > 0 {
 		most = min(most, r.MaxMB<<20/512)
 	}
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr answer
 	// The first part is as in system.Ordinary: a large repository must end before the dashboard when there is no memory left.
 	cmd := exec.CommandContext(ctx, "sh", append([]string{"-c", fmt.Sprintf(`{ echo 0 >/proc/self/oom_score_adj; } 2>/dev/null; ulimit -f %d && exec git "$@"`, most), "git",
 		"-c", "core.hooksPath=/dev/null", "-c", "core.bigFileThreshold=16m", "-c", "fetch.fsckObjects=true", "-c", "gc.auto=0",
@@ -181,6 +184,16 @@ func (r Repository) Git(ctx context.Context, args ...string) (string, error) {
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }
+
+// answer forgets what is too much.
+type answer struct{ text bytes.Buffer }
+
+func (a *answer) Write(p []byte) (int, error) {
+	a.text.Write(p[:min(len(p), maxAnswer-a.text.Len())])
+	return len(p), nil
+}
+
+func (a *answer) String() string { return a.text.String() }
 
 // withToken hands git the token as a setting in its environment. In an address or an argument it would get into the list
 // of processes, into errors and into the files of git. It is for this server only, and git follows it nowhere else.

@@ -93,7 +93,7 @@ export const test = base.extend<Fixtures, { vps: Vps; ownVps: string }>({
 
 /** The id of each page and its name, as in the sidebar. Agent Pool is not on this VPS, so it is not in there: see pool.spec.ts. */
 export const PAGES = {
-  overview: 'Overview', projects: 'Projects', sites: 'Sites', storage: 'Storage', backups: 'Backups', host: 'Host',
+  overview: 'Overview', stats: 'Statistics', instances: 'Instances', storage: 'Storage', backups: 'Backups', host: 'Host',
   terminal: 'Terminal', docker: 'Docker', services: 'Services',
   people: 'People', devices: 'Devices', keys: 'Keys for agents', events: 'Events', cloudflare: 'Cloudflare', settings: 'Settings',
 }

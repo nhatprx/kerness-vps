@@ -51,11 +51,11 @@ export function MyCloudflarePage() {
           <Facts facts={[
             ['Account', [...new Set(zones.map(({ account }) => account))].join(', ') || 'Known after you add a domain there'],
             ['Connected', dateTime(data.since)],
-            ['Domains', 'Give them to a project under Projects, in its menu, with Domains'],
+            ['Domains', 'Give them to an instance under Instances, in its menu, with Domains'],
           ]} />
         </Panel>}
       {isConnected && zones.length === 0 && <Notice tone="info">Your token cannot see any domain. Add one at Cloudflare, or use a token for the right one.</Notice>}
-      {domains.length > 0 && <Table label="Names of your projects" items={domains} idOf={({ name }) => name} isPaged={domains.length > 25} empty={null}
+      {domains.length > 0 && <Table label="Names of your instances" items={domains} idOf={({ name }) => name} isPaged={domains.length > 25} empty={null}
         columns={[
           { name: 'Name', show: domain => <DomainLink domain={domain} /> },
           { name: 'Leads to', width: 'w-2/5', show: ({ project, port, error }) => <>{project}, port {port}{error && <span className="block text-micro text-warning wrap-anywhere">{error}</span>}</> },
@@ -76,8 +76,8 @@ export function MyCloudflarePage() {
 /** What each right is for. The same ones as for the account of the owner, see CloudflareConnect.tsx. */
 const RIGHTS: [string, string][] = [
   ['Zone: Read', 'Find your domains'],
-  ['DNS: Edit', 'Make names lead to your projects, and remove them again'],
-  ['Cloudflare Tunnel: Edit', 'Bring visitors to your projects. Each project gets a tunnel of its own'],
+  ['DNS: Edit', 'Make names lead to your instances, and remove them again'],
+  ['Cloudflare Tunnel: Edit', 'Bring visitors to your instances. Each instance gets a tunnel of its own'],
 ]
 
 interface ConnectProps { state: MyCloudflare; onConnected: (state: MyCloudflare) => Promise<void>; onCancel?: () => void }
@@ -90,7 +90,7 @@ function ConnectPanel({ state: { tokenPage, userTokenPage }, onConnected, onCanc
     <form className="max-w-180 shrink-0" onSubmit={e => { e.preventDefault(); void save() }}>
       <Panel title="Connect your Cloudflare account" bodyClass="flex flex-col gap-5 p-4 text-mini text-text-secondary"
         footer={<>{onCancel && <Button disabled={isPending} onClick={onCancel}>Cancel</Button>}<Button type="submit" look="primary" disabled={isPending} className="min-w-20">Connect</Button></>}>
-        <p>This is optional. With your own account, you give your projects any names in your own domains, without asking the owner of the VPS.</p>
+        <p>This is optional. With your own account, you give your instances any names in your own domains, without asking the owner of the VPS.</p>
         <Facts facts={RIGHTS} />
         <Notice tone="info">The token stays on this VPS, and the dashboard shows it to nobody. But whoever owns the VPS could read it from the disk. So make a token only for this, for a single domain, and delete it at Cloudflare when you leave.</Notice>
         <ol className="flex flex-col gap-5">

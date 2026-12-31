@@ -24,6 +24,13 @@ func (f fakeStats) VPSReport(string) (stats.VPSReport, error) {
 	return stats.VPSReport{Instances: []stats.Summary{{Key: stats.Key{Kind: "project", Name: "app"}}, {Key: stats.Key{Kind: "site", Name: "app"}}}}, nil
 }
 
+func (f fakeStats) Instances() (list []stats.Summary) {
+	for _, key := range []stats.Key{{Kind: "project", Name: "app"}, {Kind: "project", Name: "blog"}, {Kind: "project", Name: "shop"}, {Kind: "site", Name: "app"}, {Kind: "site", Name: "blog"}} {
+		list = append(list, stats.Summary{Key: key, Health: stats.Health{State: stats.Good, Reasons: []string{}}, Forecast: []stats.Forecast{}, Requests: 7})
+	}
+	return list
+}
+
 func (f fakeStats) Containers(_ context.Context, name string) ([]project.Inner, error) {
 	return []project.Inner{{Name: name + "-web-1"}}, nil
 }

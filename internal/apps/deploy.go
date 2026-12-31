@@ -13,6 +13,7 @@ import (
 
 	"vps-control/internal/buildlog"
 	"vps-control/internal/deploykey"
+	"vps-control/internal/project"
 )
 
 const (
@@ -28,7 +29,7 @@ const (
 
 // Run looks for new commits, and works for each project on one thing at a time, until ctx ends.
 func (m *Manager) Run(ctx context.Context) {
-	looks, fetches := make(chan struct{}, maxLooks), make(chan struct{}, maxFetches)
+	looks, fetches := make(chan struct{}, maxLooks), project.NewTurns(maxFetches)
 	for _, left := range m.leftovers() {
 		_ = os.RemoveAll(left)
 	}
@@ -78,7 +79,7 @@ func (m *Manager) lookLater(ctx context.Context, name string, places chan struct
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	c, i := m.checks[name], m.index(name)
-	if i < 0 || m.apps[i].Repository == "" || !m.apps[i].Follow && !m.apps[i].Ask || c.isLooking || time.Now().Before(c.next) {
+	if i < 0 || !m.apps[i].wantsCommits() || c.isLooking || time.Now().Before(c.next) {
 		return
 	}
 	select {
@@ -124,9 +125,9 @@ func (m *Manager) look(ctx context.Context, name string) {
 	m.mu.Unlock()
 	switch {
 	case after.failures == toleratedFailures:
-		m.notice(fmt.Sprintf("Project %s: could not look for new commits: %v", name, err), false)
+		m.notice(fmt.Sprintf("Instance %s: could not look for new commits: %v", name, err), false)
 	case err == nil && before.failures >= toleratedFailures:
-		m.notice(fmt.Sprintf("Project %s: looking for new commits works again", name), true)
+		m.notice(fmt.Sprintf("Instance %s: looking for new commits works again", name), true)
 	}
 	if err == nil {
 		if err := m.queue(name, commits, false); err != nil && !errors.Is(err, errNoApp) {
@@ -137,7 +138,7 @@ func (m *Manager) look(ctx context.Context, name string) {
 
 // work begins what waits for a project, unless something goes on with it already. Databases come first, because the app
 // may need them.
-func (m *Manager) work(ctx context.Context, name string, fetches chan struct{}) {
+func (m *Manager) work(ctx context.Context, name string, fetches *project.Turns) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	i := m.index(name)
@@ -194,7 +195,7 @@ func (m *Manager) pause(ctx context.Context, name string, err error) {
 	}
 }
 
-func (m *Manager) deploy(ctx context.Context, a app, d Deployment, fetches chan struct{}) {
+func (m *Manager) deploy(ctx context.Context, a app, d Deployment, fetches *project.Turns) {
 	set := func(edit func(*app, *Deployment)) error {
 		return m.change(a.Project, func(a *app) error {
 			if now := a.deployment(d.Number); now != nil {
@@ -240,9 +241,9 @@ func (m *Manager) deploy(ctx context.Context, a app, d Deployment, fetches chan 
 	case saved != nil:
 		m.pause(ctx, a.Project, saved)
 	case err != nil:
-		m.notice(fmt.Sprintf("Project %s: deployment %d failed: %v", a.Project, d.Number, err), false)
+		m.notice(fmt.Sprintf("Instance %s: deployment %d failed: %v", a.Project, d.Number, err), false)
 	default:
-		m.notice(fmt.Sprintf("Project %s: deployment %d is live", a.Project, d.Number), true)
+		m.notice(fmt.Sprintf("Instance %s: deployment %d is live", a.Project, d.Number), true)
 	}
 }
 
@@ -289,7 +290,7 @@ func (a app) needed(now int) (versions []string) {
 }
 
 // bring does the work of a deployment, and returns how long visitors got no answer.
-func (m *Manager) bring(ctx context.Context, a app, d *Deployment, set func(func(*app, *Deployment)) error, fetches chan struct{}) (waited *int64, err error) {
+func (m *Manager) bring(ctx context.Context, a app, d *Deployment, set func(func(*app, *Deployment)) error, fetches *project.Turns) (waited *int64, err error) {
 	if err := os.MkdirAll(m.private(a.Project), 0o700); err != nil {
 		return nil, err
 	}

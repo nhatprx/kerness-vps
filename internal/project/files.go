@@ -91,7 +91,7 @@ func (p Part) explain(err error, said string) error {
 			return InputError("The connection was lost during the upload. Try again")
 		}
 	}
-	return InputError("The project did not take the file: " + cmp.Or(lastLine(said), err.Error()))
+	return InputError("The instance did not take the file: " + cmp.Or(lastLine(said), err.Error()))
 }
 
 func lastLine(text string) string {

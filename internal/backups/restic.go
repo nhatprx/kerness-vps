@@ -227,7 +227,7 @@ func used(ctx context.Context, snapshot string) (uint64, error) {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "zfs", "get", "-Hp", "-o", "value", "referenced", snapshot).Output()
 	if err != nil {
-		return 0, fmt.Errorf("Could not read the size of the project: %w", err)
+		return 0, fmt.Errorf("Could not read the size of the instance: %w", err)
 	}
 	return strconv.ParseUint(strings.TrimSpace(string(out)), 10, 64)
 }

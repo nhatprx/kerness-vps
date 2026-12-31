@@ -2,7 +2,7 @@ import { act, expect, open, PAGES, shot, sticksOut, test } from './fixtures.ts'
 
 // What is not on this machine has to be named. The other pages work without it.
 const MISSING: Record<string, RegExp> = {
-  projects: /Incus is not installed/, storage: /Storage is not installed/, backups: /Incus is not installed/,
+  instances: /Incus is not installed/, storage: /Storage is not installed/, backups: /Incus is not installed/,
   docker: /docker is not installed/, services: /systemctl is not installed/,
 }
 
@@ -53,17 +53,28 @@ test('the forms fit on a phone', async ({ owner, vps }) => {
     await form.getByRole('button', { name: 'Close' }).click()
     await expect(form).toBeHidden()
   }
-  const forms = [['projects', 'Create project'], ['sites', 'Add site'], ['people', 'Add person'],
+  const forms = [['people', 'Add person'],
     ['devices', 'Add device'], ['devices', 'VPS address'], ['devices', 'Auto-update IP'], ['cloudflare', 'Use your own OAuth client']] as const
   for (const [id, button] of forms) {
     await open(owner, id)
     await owner.getByRole('main').getByRole('button', { name: button }).first().click()
     await check(button)
   }
-  await open(owner, 'projects')
-  for (const action of ['Change resources', 'Domains', 'Delete']) {
+  await open(owner, 'instances')
+  for (const action of ['Publish', 'Change resources', 'Delete']) {
     await act(owner, 'shop', action)
     await check(action)
+  }
+  await owner.getByRole('main').getByRole('button', { name: 'New instance' }).click()
+  for (const kind of ['Empty machine', 'App from GitHub', 'Static site']) {
+    await owner.getByRole('radio', { name: kind }).check()
+    await shot(owner, `new-${kind.toLowerCase().replaceAll(' ', '-')}-phone`)
+    expect.soft(await sticksOut(owner), kind).toEqual([])
+  }
+  for (const tab of ['', 'databases', 'domains', 'stats', 'snapshots', 'settings']) {
+    await open(owner, `projects/shop/${tab}`)
+    await shot(owner, `instance-${tab || 'overview'}-phone`)
+    expect.soft(await sticksOut(owner), tab).toEqual([])
   }
   await vps.incus.stop()
 })

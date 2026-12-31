@@ -1,7 +1,7 @@
-The dashboard has the new name of this project, Kerness. The commands, the programs and their folders keep their names.
-To install it on another computer, the command is now: npx kerness
-
-Websites are built again on VPSs with a new kernel, where "No internet in the container" ended every build.
-An app can use several repositories. You can upload files to a project, open an app without a domain, and a terminal goes on when the connection is lost.
-The VPS gets 4 GB of swap if it has none, and the dashboard and the way in for visitors are the last to end when the memory runs out.
-Websites stay online during this update.
+Projects and static sites are now one list, Instances. What you have stays, with its address, and is only shown in the new place.
+New instance: choose a repository, and the VPS finds out how to build it (Node.js, Python, PHP, Java, .NET and more), without a Dockerfile. Builds run in a machine that is thrown away.
+Something new is private until you press Publish, and gets exactly the address of its name.
+Statistics for each instance and the VPS: visitors, requests, CPU, RAM, disk, network, health, and when something will run out.
+Developers can have static sites too, use domains of their own Cloudflare account, connect GitHub, and give an AI agent a key that can deploy but not publish or delete.
+Limits are the most that an instance can use. What it leaves unused goes back to the VPS, and new instances have Docker from the start.
+The first new instances take longer, until the VPS has prepared its templates.

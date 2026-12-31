@@ -42,12 +42,12 @@ export function GitHubPage({ isOwner = false }: { isOwner?: boolean }) {
   const { account, app } = state
   const disconnect = () => setConfirmation({
     title: 'Disconnect GitHub?', button: 'Disconnect', isDanger: true,
-    text: 'Your projects and sites that read a repository with this account keep running, but get no new commits until you connect again.\nThe App stays installed at GitHub. You can remove it there.',
+    text: 'Your instances that read a repository with this account keep running, but get no new commits until you connect again.\nThe App stays installed at GitHub. You can remove it there.',
     action: async () => { await api('/github', 'DELETE'); await reload() },
   })
   const remove = () => setConfirmation({
     title: 'Remove the GitHub App?', button: 'Remove', isDanger: true,
-    text: 'All people have to connect GitHub again after you make another App. Projects and sites that use it keep running, but get no new commits until then.',
+    text: 'All people have to connect GitHub again after you make another App. Instances that use it keep running, but get no new commits until then.',
     action: async () => { setLeft((await api<{ page: string }>('/github/app', 'DELETE')).page); await reload() },
   })
   return (
@@ -65,7 +65,7 @@ export function GitHubPage({ isOwner = false }: { isOwner?: boolean }) {
           actions={account && <Status tone={account.ended ? 'warning' : 'success'}>{account.ended ? 'Connection ended' : 'Connected'}</Status>}
           footer={account && <Button onClick={disconnect}>Disconnect</Button>}>
           {account && <Facts facts={[['Account', account.login], ['Connected', dateTime(account.since)]]} />}
-          <p>With it you choose the repositories of your projects from a list. The VPS can only read the code of those that you choose at GitHub, and nobody else on this VPS sees them.</p>
+          <p>With it you choose the repositories of your instances from a list. The VPS can only read the code of those that you choose at GitHub, and nobody else on this VPS sees them.</p>
           {account && !account.ended ? <p><InstallLink state={state}>Choose what the App may read</InstallLink></p> : <ConnectGitHub state={state} onChanged={reload} />}
         </Panel>
       )}

@@ -1,35 +1,35 @@
 import { useState } from 'react'
+import { goTo, placeOf } from '../app/routes.ts'
 import { api } from '../lib.ts'
 import type { DomainState, Me, Site } from '../types.ts'
 import type { Action } from '../ui/ActionMenu.tsx'
 import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
-import { Status } from '../ui/Status.tsx'
+import type { Tone } from '../ui/Status.tsx'
 import { useToast } from '../ui/toast.tsx'
 import { Modal } from '../ui/Modal.tsx'
 import { useAction } from '../ui/useAction.ts'
 import { LOCAL } from './AddressParts.tsx'
 import { useOpenTab } from './openTab.ts'
-import { DomainsModal } from './ProjectDomains.tsx'
 import { DeployKeyModal, SiteModal } from './SiteForms.tsx'
 
 /** Without a domain, a site opens for the owner of the VPS at an address of vps-connect. The WireGuard apps do not have that. */
 export const canPreview = () => location.hostname === 'localhost'
 export const previewOf = (name: string) => `/sites/${name}/open`
 
-export function SiteState({ site: { live, error, deployments: [last] } }: { site: Site }) {
-  if (last?.state === 'waiting') return <Status tone="info">Waiting to build</Status>
-  if (last?.state === 'building') return <Status tone="info">Building…</Status>
-  if (error) return <Status tone="warning">{live ? 'Live, no access' : 'No access'}</Status>
-  if (!last) return <Status tone="info">Checking…</Status>
-  if (last.state === 'failed') return <Status tone={live ? 'warning' : 'danger'}>{live ? 'Live, last one failed' : 'Failed'}</Status>
-  return <Status tone="success">Live</Status>
+export function siteStateOf({ live, error, deployments: [last] }: Site): { tone: Tone; text: string } {
+  if (last?.state === 'waiting') return { tone: 'info', text: 'Waiting to build' }
+  if (last?.state === 'building') return { tone: 'info', text: live ? 'Building a new version…' : 'Building…' }
+  if (error) return { tone: 'warning', text: live ? 'Live, no access' : 'No access to the code' }
+  if (!last) return { tone: 'info', text: 'Checking…' }
+  if (last.state === 'failed') return live ? { tone: 'warning', text: 'Last deployment failed' } : { tone: 'danger', text: 'Deployment failed' }
+  return { tone: 'success', text: 'Live' }
 }
 
-type Open = { kind: 'change' | 'domains' | 'key' | 'preview'; site: Site }
+type Open = { kind: 'change' | 'key' | 'preview'; site: Site }
 interface Props { me: Me; sites: Site[] | null; web: DomainState | null; reload: () => Promise<void>; reloadWeb: () => Promise<void>; onDeleted?: () => void }
 
 /** What can be done with a site, the same in the list and on its own page. */
-export function useSiteActions({ me: { isOwner, name: myName }, sites, web, reload, reloadWeb, onDeleted }: Props) {
+export function useSiteActions({ me: { isOwner, name: myName }, sites, reload, reloadWeb, onDeleted }: Props) {
   const { run } = useAction()
   const toast = useToast()
   const { openTab } = useOpenTab()
@@ -41,46 +41,54 @@ export function useSiteActions({ me: { isOwner, name: myName }, sites, web, relo
   const close = () => setOpen(null)
   const onSaved = async (name: string, key = '') => { await reload(); setSaved({ name, key }) }
 
-  const actionsOf = (site: Site): Action[] => {
-    const { name, address, isPublic, owner, canManage, canPublish } = site
-    if (!canManage) return []
-    const isOwn = isOwner || owner === myName
-    const path = `/sites/${name}/public`
-    const publish = { name: 'Publish', onSelect: () => { void run(async () => {
-      await api(path, 'PUT')
-      toast(`Creating ${address}`)
-      await Promise.all([reload(), reloadWeb()])
-    }) } }
-    const unpublish = { name: 'Unpublish', onSelect: () => setConfirmation({
-      title: `Unpublish ${name}?`, button: 'Unpublish', text: `${address} stops working right away. Domains that you added yourself stay. You can publish the site again at any time.`,
-      action: async () => { await api(path, 'DELETE'); await Promise.all([reload(), reloadWeb()]) },
-    }) }
+  const isOwn = ({ owner }: Site) => isOwner || owner === myName
+  const mayPublish = ({ address, canPublish }: Site) => address !== '' && canPublish
+  const publish = ({ name, address }: Site) => { void run(async () => {
+    await api(`/sites/${name}/public`, 'PUT')
+    toast(`Creating ${address}`)
+    await Promise.all([reload(), reloadWeb()])
+  }) }
+  const unpublish = ({ name, address }: Site) => setConfirmation({
+    title: `Unpublish ${name}?`, button: 'Unpublish', text: `${address} stops working right away. Domains that you added yourself stay. You can publish the site again at any time.`,
+    action: async () => { await api(`/sites/${name}/public`, 'DELETE'); await Promise.all([reload(), reloadWeb()]) },
+  })
+  const deploy = ({ name }: Site) => { void run(() => api(`/sites/${name}/deploy`, 'POST'), `${name} is built from its newest commit`).then(reload) }
+  // Also where it cannot work, or nobody would find out where it does.
+  const preview = (site: Site) => { if (canPreview()) openTab(previewOf(site.name)); else setOpen({ kind: 'preview', site }) }
+  const change = (site: Site) => setOpen({ kind: 'change', site })
+  const showKey = (site: Site) => setOpen({ kind: 'key', site })
+  const remove = ({ name }: Site) => setConfirmation({
+    title: `Delete instance ${name}?`, button: 'Delete', isDanger: true, typeName: name,
+    text: 'The site goes offline, and its deployments and domains are removed from the VPS. The repository at GitHub stays as it is.',
+    action: async () => { await api(`/sites/${name}`, 'DELETE', { confirm: name }); await reload(); onDeleted?.() },
+  })
+
+  /** `isPage` leaves out what the tabs of its page have already. */
+  const actionsOf = (site: Site, isPage = false): Action[] => {
+    const tab = (id: string, text: string) => (isPage ? [] : [{ name: text, onSelect: () => goTo(placeOf({ kind: 'site', name: site.name }, id)) }])
+    if (!site.canManage) return tab('stats', 'Statistics')
     return [
-      // Also where it cannot work, or nobody would find out where it does.
-      ...(isOwner && site.live ? [{ name: 'Open preview', onSelect: () => { if (canPreview()) openTab(previewOf(name)); else setOpen({ kind: 'preview', site }) } }] : []),
-      { name: 'Deploy again', onSelect: () => { void run(() => api(`/sites/${name}/deploy`, 'POST'), `${name} is built from its newest commit`).then(reload) } },
-      ...(address && canPublish ? [isPublic ? unpublish : publish] : []),
-      ...(isOwner ? [{ name: 'Domains', onSelect: () => setOpen({ kind: 'domains', site }) }] : []),
-      { name: 'Change', onSelect: () => setOpen({ kind: 'change', site }) },
-      ...(site.private ? [{ name: 'Deploy key', onSelect: () => setOpen({ kind: 'key', site }) }] : []),
-      ...(isOwn ? [{ name: 'Delete', onSelect: () => setConfirmation({
-        title: `Delete site ${name}?`, button: 'Delete', isDanger: true, typeName: name,
-        text: 'The site goes offline, and its deployments and domains are removed from the VPS. The repository at GitHub stays as it is.',
-        action: async () => { await api(`/sites/${name}`, 'DELETE', { confirm: name }); await reload(); onDeleted?.() },
-      }) }] : []),
+      ...(isOwner && site.live ? [{ name: 'Open preview', onSelect: () => preview(site) }] : []),
+      { name: 'Deploy again', onSelect: () => deploy(site) },
+      ...(mayPublish(site) ? [site.isPublic ? { name: 'Unpublish', onSelect: () => unpublish(site) } : { name: 'Publish', onSelect: () => publish(site) }] : []),
+      ...tab('stats', 'Statistics'),
+      ...(isOwner ? tab('domains', 'Domains') : []),
+      { name: 'Change', onSelect: () => change(site) },
+      ...(site.private && site.key ? [{ name: 'Deploy key', onSelect: () => showKey(site) }] : []),
+      ...(isOwn(site) ? [{ name: 'Delete', onSelect: () => remove(site) }] : []),
     ]
   }
   const modals = (
     <>
       {open?.kind === 'change' && <SiteModal site={open.site} onClose={close} onSaved={name => onSaved(name, open.site.key)} />}
-      {open?.kind === 'domains' && web && <DomainsModal target={{ site: open.site.name }} state={web} onChanged={reloadWeb} onClose={close} />}
+
       {open?.kind === 'preview' && <PreviewModal name={open.site.name} onClose={close} />}
       {open?.kind === 'key' && <DeployKeyModal site={open.site} onReload={reload} onClose={close} />}
       {needsKey && <DeployKeyModal site={needsKey} onReload={reload} onClose={() => setSaved(null)} />}
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
     </>
   )
-  return { actionsOf, onSaved, modals }
+  return { actionsOf, isOwn, mayPublish, publish, unpublish, deploy, preview, change, showKey, remove, modals }
 }
 
 const PreviewModal = ({ name, onClose }: { name: string; onClose: () => void }) => (

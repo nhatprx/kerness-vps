@@ -77,7 +77,7 @@ test('a new password is only sent when it was typed the same twice', async () =>
 test('from the sign-in to the dashboard and back', async () => {
   document.body.innerHTML = '<div id="root"></div>'
   const server: Answers = {
-    'GET /domains': answers['GET /domains']!, 'GET /sites': [], 'GET /own-domains': [], 'GET /second-step': answers['GET /second-step']!, 'GET /projects': { ...projects, capacity: { cpu: 0, memoryGB: 0, memoryNowGB: 0, diskGB: 0, diskFreeGB: 0 } },
+    'GET /domains': answers['GET /domains']!, 'GET /sites': [], 'GET /own-domains': [], 'GET /health': [], 'GET /second-step': answers['GET /second-step']!, 'GET /projects': { ...projects, capacity: { cpu: 0, memoryGB: 0, memoryNowGB: 0, diskGB: 0, diskFreeGB: 0 } },
     'GET /me': refuse(401, 'Sign in first'), 'GET /login': { asksName: true }, 'POST /login': { key: 'KEY1' }, 'PUT /me/password': { key: 'KEY2' },
   }
   serve(server)
@@ -93,7 +93,7 @@ test('from the sign-in to the dashboard and back', async () => {
   server['GET /me'] = (_: unknown, key: string | null) => (key === 'KEY2' ? member : refuse(401, 'Sign in first')())
   fireEvent.click(button('Save'))
 
-  await screen.findByRole('table', { name: 'Project' })
+  await screen.findByRole('table', { name: 'Instances' })
   expect(screen.getByRole('button', { name: 'Sign out lan' })).toBeTruthy()
 
   server['PUT /me/password'] = refuse(401, 'Sign in first')
@@ -108,5 +108,5 @@ test('from the sign-in to the dashboard and back', async () => {
   // Somebody signs in in another tab. The browser tells this one.
   remember('vps-key', 'KEY2')
   act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'vps-key', newValue: 'KEY2' })) })
-  await screen.findByRole('table', { name: 'Project' })
+  await screen.findByRole('table', { name: 'Instances' })
 })

@@ -5,11 +5,10 @@ import { BackupsPage } from '../src/pages/BackupsPage.tsx'
 import { DevicesPage } from '../src/pages/DevicesPage.tsx'
 import { DockerPage } from '../src/pages/DockerPage.tsx'
 import { HostPage } from '../src/pages/HostPage.tsx'
+import { InstancesPage } from '../src/pages/InstancesPage.tsx'
 import { PoolPage } from '../src/pages/PoolPage.tsx'
-import { ProjectsPage } from '../src/pages/ProjectsPage.tsx'
 import { ServicesPage } from '../src/pages/ServicesPage.tsx'
 import { SettingsPage } from '../src/pages/SettingsPage.tsx'
-import { SitesPage } from '../src/pages/SitesPage.tsx'
 import { TerminalPage } from '../src/pages/TerminalPage.tsx'
 import type { BackupState, BackupVersions, Host, Site } from '../src/types.ts'
 import { ToastProvider } from '../src/ui/toast.tsx'
@@ -58,7 +57,7 @@ test('Agent Pool that starts again gets a new address, and keeps the one it has 
 
 test('the key of a project is shown once, also when the question was closed before it came', async () => {
   const answer = Promise.withResolvers<object>()
-  const { sent } = await open(<ProjectsPage me={owner} hasPool />, { 'PUT /projects/blog/pool': () => answer.promise })
+  const { sent } = await open(<InstancesPage me={owner} hasPool />, { 'PUT /projects/blog/pool': () => answer.promise })
   expect(actions('shop')).toContain('Stop using Agent Pool')
   await click('Use Agent Pool', row('blog'))
   const question = screen.getByRole('dialog', { name: 'Use Agent Pool in blog?' })
@@ -76,7 +75,7 @@ test('the key of a project is shown once, also when the question was closed befo
 
 test('a project stops using Agent Pool after a question, and a refusal is shown', async () => {
   let isRefused = true
-  const { sent } = await open(<ProjectsPage me={owner} hasPool />, { 'PUT /projects/shop/pool': () => (isRefused ? refuse(502, 'The key could not be ended')() : { ok: true }) })
+  const { sent } = await open(<InstancesPage me={owner} hasPool />, { 'PUT /projects/shop/pool': () => (isRefused ? refuse(502, 'The key could not be ended')() : { ok: true }) })
   await click('Stop using Agent Pool', row('shop'))
   await click('Stop using it')
   expect(screen.getByRole('alert').textContent).toBe('The key could not be ended')
@@ -87,14 +86,14 @@ test('a project stops using Agent Pool after a question, and a refusal is shown'
 })
 
 test('projects do not offer Agent Pool when the VPS has none', async () => {
-  await open(<ProjectsPage me={owner} />)
+  await open(<InstancesPage me={owner} />)
   // What uses it already can always stop.
   expect(screen.queryAllByRole('button', { name: /Agent Pool$/ }).map(({ textContent }) => textContent)).toEqual(['Stop using Agent Pool'])
 })
 
 test('a site that gets a new deploy key by a change shows it', async () => {
   const [docs, plain] = answers['GET /sites'] as [Site, Site]
-  const { server } = await open(<SitesPage me={owner} />, { 'PUT /sites/plain': { ok: true }, 'PUT /sites/docs': { ok: true } })
+  const { server } = await open(<InstancesPage me={owner} />, { 'PUT /sites/plain': { ok: true }, 'PUT /sites/docs': { ok: true } })
   await click('Change', row('plain'))
   type('Who can see the repository', 'private')
   server['GET /sites'] = [docs, { ...plain, private: true, key: 'ssh-ed25519 AAAA new' }]

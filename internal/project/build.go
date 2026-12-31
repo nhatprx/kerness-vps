@@ -40,6 +40,7 @@ const (
 
 // Build is one run of somebody else's code, in a container of its own that is deleted afterwards.
 type Build struct {
+	Person  string    // for whom it is, see Turns
 	Source  io.Reader // a tar file with the code
 	Script  string    // for sh. It may contain secrets
 	Output  string    // the folder with the result, inside the code
@@ -70,11 +71,12 @@ type purpose struct {
 	prefix, template string // of the names of its containers
 	recipe           string
 	processes        string // the most at a time, also threads
+	diskGB           int
 }
 
 var (
-	websites  = purpose{buildPrefix, templatePrefix, begin + prepareBuilds, "2048"}
-	appBuilds = purpose{appBuildPrefix, appTemplatePrefix, begin + prepareAppBuilds, "4096"}
+	websites  = purpose{buildPrefix, templatePrefix, begin + prepareBuilds, "2048", buildDiskGB}
+	appBuilds = purpose{appBuildPrefix, appTemplatePrefix, begin + prepareAppBuilds, "4096", buildDiskGB}
 )
 
 // isBuild says whether an instance is one of those that nobody sees.
@@ -86,7 +88,7 @@ func isBuild(name string) bool {
 
 // Build runs b with the network rules of a project. The code sees neither the VPS nor any project.
 func (m *Manager) Build(ctx context.Context, b Build) error {
-	done, err := m.Turn(ctx, func() { fmt.Fprintln(b.Log, "Another build is running on the VPS. This one waits for its turn") })
+	done, err := m.Turn(ctx, b.Person, func() { fmt.Fprintln(b.Log, "Another build is running on the VPS. This one waits for its turn") })
 	if err != nil {
 		return err
 	}
@@ -97,7 +99,15 @@ func (m *Manager) Build(ctx context.Context, b Build) error {
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, buildWithin, fmt.Errorf("The build took longer than %.0f minutes", buildWithin.Minutes()))
 	defer cancel()
-	return m.throwaway(ctx, websites, object{"type": "copy", "source": template, "instance_only": true}, nil, func(name string) error {
+	free, _, err := m.Space(ctx)
+	if err != nil {
+		return fmt.Errorf("Could not find out how much disk is free: %w", err)
+	}
+	kind := websites
+	if kind.diskGB, _, err = buildDisks(free); err != nil {
+		return err
+	}
+	return m.throwaway(ctx, kind, object{"type": "copy", "source": template, "instance_only": true}, nil, func(name string) error {
 		if err := m.exec(ctx, name, builder, b.Source, b.Log, "tar", "-x", "-f", "-", "-C", "/build/code"); err != nil {
 			return fmt.Errorf("Could not copy the code into the build: %w", err)
 		}
@@ -217,7 +227,7 @@ func (m *Manager) throwaway(ctx context.Context, of purpose, source object, cach
 		}
 		err = cmp.Or(err, m.remove(clean, name))
 	}()
-	limits := Limits{CPU: max(1, runtime.NumCPU()/2), MemoryGB: min(4, max(1, int(m.memoryBytes()/gib/2))), DiskGB: buildDiskGB}
+	limits := Limits{CPU: max(1, runtime.NumCPU()/2), MemoryGB: min(4, max(1, int(m.memoryBytes()/gib/2))), DiskGB: of.diskGB}
 	config := limits.config()
 	config["limits.cpu.priority"] = "1" // projects go first
 	config["limits.processes"] = of.processes

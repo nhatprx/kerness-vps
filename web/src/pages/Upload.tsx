@@ -15,7 +15,7 @@ const WAIT = 3000
 
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), one => one.toString(16).padStart(2, '0')).join('')
 /** Whether the VPS has not answered. VPS Connect and Cloudflare say so with a page of their own, which has no reason of ours. */
-const isLost = (e: unknown) => e instanceof ApiError && (e.status === 0 || (e.status >= 500 && e.body.error === undefined))
+export const isLost = (e: unknown) => e instanceof ApiError && (e.status === 0 || (e.status >= 500 && e.body.error === undefined))
 
 interface Where { project: string; folder: string; isReplace: boolean; isStopped: () => boolean }
 
@@ -76,7 +76,7 @@ export function UploadModal({ project, onClose }: { project: string; onClose: ()
     <Modal title={`Upload files to ${project}`} size="medium" submitLabel="Upload" isPending={isPending || files.length === 0} onSubmit={submit} onClose={onClose}>
       <LabelledField label="Files" hint="One or more. Pack a folder into a ZIP file first." type="file" multiple disabled={isPending} className="[&_input]:h-auto [&_input]:py-1.5"
         onChange={e => { setFiles([...e.target.files ?? []]); setSent({}) }} />
-      <LabelledField label="Folder in the project" hint="It is made if it is not there. The terminal starts in /root." required autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={isPending}
+      <LabelledField label="Folder in the instance" hint="It is made if it is not there. The terminal starts in /root." required autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={isPending}
         value={folder} onChange={e => { setFolder(e.target.value); setSent({}) }} />
       <Checkbox isChecked={isReplace} onChange={setIsReplace}>Replace files that are there already</Checkbox>
       {files.length > 0 && <ul aria-label="Chosen files" className="divide-y divide-line rounded-frame border border-line">

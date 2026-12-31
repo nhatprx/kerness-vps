@@ -4,20 +4,24 @@ import { act, expect, open, shot, signInAgain, test } from './fixtures.ts'
 // Opened again without the dashboard, a site refuses. That is what this is about.
 test.use({ expected: /^GET \S+: 401$/ })
 
-test('a site without a domain opens in a tab of its own, with a pass that counts once', async ({ owner, vps }) => {
+test('a static site without a domain opens in a tab of its own, with a pass that counts once', async ({ owner, vps }) => {
   mkdirSync('/srv/repository', { recursive: true })
   writeFileSync('/srv/repository/index.html', '<title>Docs</title><h1>A small website</h1><script src="/app.js"></script>')
   writeFileSync('/srv/repository/app.js', 'document.title = document.cookie || "no cookie"; document.body.append(typeof localStorage.getItem("vps-key"))')
   const web = await vps.startSites()
-  await open(owner, 'sites')
-  await owner.getByRole('button', { name: 'Add site' }).first().click()
-  const form = owner.getByRole('dialog', { name: 'Add site' })
-  await form.getByLabel('GitHub repository').fill('someone/docs')
-  await form.getByLabel('Name', { exact: true }).fill('docs')
-  await form.getByLabel('Made with').selectOption('Plain HTML, no build')
-  await shot(owner, 'site-add')
-  await form.getByRole('button', { name: 'Add', exact: true }).click()
-  await expect(owner.getByRole('row', { name: 'docs' })).toContainText('Live', { timeout: 30_000 })
+  await open(owner, 'instances')
+  await owner.getByRole('button', { name: 'New instance' }).first().click()
+  await owner.getByRole('radio', { name: 'Static site' }).check()
+  await owner.getByLabel('GitHub repository').fill('someone/docs')
+  await owner.getByRole('button', { name: 'Continue' }).click()
+  // The VPS has looked at the code, and suggests a name.
+  await expect(owner.getByLabel('Made with')).toHaveValue('html')
+  await expect(owner.getByLabel('Name', { exact: true })).toHaveValue('docs')
+  await shot(owner, 'site-new')
+  await owner.getByRole('button', { name: 'Deploy', exact: true }).click()
+  await expect(owner.getByRole('table', { name: 'Deployments' })).toContainText('Live', { timeout: 30_000 })
+  await open(owner, 'instances')
+  await expect(owner.getByRole('row', { name: 'docs' })).toContainText('Live')
 
   // The web server looks for new sites every second.
   await owner.waitForTimeout(1500)
@@ -50,7 +54,7 @@ test('a site without a domain opens in a tab of its own, with a pass that counts
   expect((await first.reload())!.status(), 'a preview ends with the session').toBe(401)
   await first.close()
   await signInAgain(owner)
-  await open(owner, 'sites')
+  await open(owner, 'instances')
   await act(owner, 'docs', 'Delete')
   await owner.getByLabel('Type "docs" to confirm').fill('docs')
   await owner.getByRole('dialog').getByRole('button', { name: 'Delete' }).click()

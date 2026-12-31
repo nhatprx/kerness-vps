@@ -80,14 +80,14 @@ func (s *server) setDomain(_ http.ResponseWriter, r *http.Request) (any, error) 
 		return nil, err
 	}
 	d := domains.Domain{Name: r.PathValue("domain"), Project: r.PathValue("project"), Port: in.Port}
-	return nil, s.logged(r, fmt.Sprintf("Connect %s to port %d of project %s", d.Name, d.Port, d.Project), func(ctx context.Context) error {
+	return nil, s.logged(r, fmt.Sprintf("Connect %s to port %d of instance %s", d.Name, d.Port, d.Project), func(ctx context.Context) error {
 		return s.Domains.Set(ctx, d, in.TakeOver)
 	})
 }
 
 func (s *server) removeDomain(_ http.ResponseWriter, r *http.Request) (any, error) {
 	project, name := r.PathValue("project"), r.PathValue("domain")
-	return nil, s.logged(r, "Remove domain "+name+" of project "+project, func(ctx context.Context) error {
+	return nil, s.logged(r, "Remove domain "+name+" of instance "+project, func(ctx context.Context) error {
 		return s.Domains.Remove(ctx, domains.Domain{Name: name, Project: project})
 	})
 }
@@ -101,14 +101,14 @@ func (s *server) setSiteDomain(_ http.ResponseWriter, r *http.Request) (any, err
 	if !s.StaticSites.Exists(d.Site) {
 		return nil, sites.ErrMissing
 	}
-	return nil, s.logged(r, fmt.Sprintf("Connect %s to site %s", d.Name, d.Site), func(ctx context.Context) error {
+	return nil, s.logged(r, fmt.Sprintf("Connect %s to static site %s", d.Name, d.Site), func(ctx context.Context) error {
 		return s.Domains.Set(ctx, d, in.TakeOver)
 	})
 }
 
 func (s *server) removeSiteDomain(_ http.ResponseWriter, r *http.Request) (any, error) {
 	site, name := r.PathValue("name"), r.PathValue("domain")
-	return nil, s.logged(r, "Remove domain "+name+" of site "+site, func(ctx context.Context) error {
+	return nil, s.logged(r, "Remove domain "+name+" of static site "+site, func(ctx context.Context) error {
 		return s.Domains.Remove(ctx, domains.Domain{Name: name, Site: site})
 	})
 }

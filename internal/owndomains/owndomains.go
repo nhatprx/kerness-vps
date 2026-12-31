@@ -248,7 +248,7 @@ func (m *Manager) change(edit func(*settings) error) error {
 	return nil
 }
 
-var errGone = errors.New("The domains of this project were removed meanwhile")
+var errGone = errors.New("The domains of this instance were removed meanwhile")
 
 // changeTunnel fails when the tunnel does not belong to a project any more.
 func (m *Manager) changeTunnel(called string, edit func(*tunnel)) error {
@@ -504,13 +504,13 @@ func (m *Manager) reserve(id, project, domain string, port int, zone cloudflare.
 		}
 		t := &s.Tunnels[at]
 		if t.Account != account {
-			return refuse("%s is in another Cloudflare account than %s. A project can only use one account", domain, t.Names[0].Name)
+			return refuse("%s is in another Cloudflare account than %s. An instance can only use one account", domain, t.Names[0].Name)
 		}
 		called = t.Name
 		if i := t.index(domain); i >= 0 {
 			t.Names[i].Port, t.Names[i].Done = port, false // not done, so adding it again also repairs it
 		} else if len(t.Names) >= mostNames {
-			return refuse("A project can have %d domains of your own", mostNames)
+			return refuse("An instance can have %d domains of your own", mostNames)
 		} else {
 			t.Names = append(t.Names, name{Name: domain, Port: port, Since: time.Now().UnixMilli(), Zone: zone.Name})
 		}
@@ -569,7 +569,7 @@ func (m *Manager) Remove(ctx context.Context, project, domain string) error {
 	s := m.current()
 	at := s.at(project)
 	if at < 0 || s.Tunnels[at].index(domain) < 0 {
-		return refuse("%s does not lead to this project", domain)
+		return refuse("%s does not lead to this instance", domain)
 	}
 	called := s.Tunnels[at].Name
 	id, err := m.takeAway(project, domain)

@@ -90,10 +90,8 @@ func (d Domain) kind() string {
 		return "Agent Pool"
 	case d.Door != "":
 		return "the dashboard"
-	case d.Site != "":
-		return "this site"
 	}
-	return "this project"
+	return "this instance"
 }
 
 // socket is where cloudflared finds what the name leads to. With isCounted, visitors of a project come through the proxy that
@@ -418,7 +416,7 @@ func (m *Manager) set(ctx context.Context, d Domain, takeOver bool) error {
 	if at >= 0 && next.Domains[at].target() != d.target() {
 		if next.Domains[at].Project != "" && d.Project != "" {
 			// Does not say which one: whoever asks may not know about that project.
-			return refuse("%s already leads to another project. Remove it there first", d.Name)
+			return refuse("%s already leads to another instance. Remove it there first", d.Name)
 		}
 		return refuse("%s is already used here for something else. Remove it there first", d.Name)
 	}
@@ -828,7 +826,7 @@ func (m *Manager) repair(ctx context.Context) error {
 		opened = append(opened, d.Project)
 		err := step(func(ctx context.Context) error { return m.setPorts(ctx, s, d) })
 		if errors.Is(err, project.ErrMissing) { // perhaps it comes back from the backup in a moment
-			tell = append(tell, func() { m.notice("A domain leads to the project "+d.Project+", which is not here", true) })
+			tell = append(tell, func() { m.notice("A domain leads to the instance "+d.Project+", which is not here", true) })
 			continue
 		}
 		keep(err)

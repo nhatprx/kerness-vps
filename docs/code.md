@@ -64,6 +64,8 @@ A PC with Ubuntu can also be both: `vps-setup` then runs `deploy/install.sh` on 
 
 On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/lib/vps-control-storage` and `/var/lib/vps-control-pool`.
 
+What people see as an instance has two names in the code, the API, Incus and the stored data, which older versions and scripts know: a `project` is a machine, with or without an app, and a static site is a `site`. In what people read, both are instances. The dashboard joins the two lists in `web/src/pages/InstanceParts.tsx`.
+
 ## Exit codes
 
 `0` done, `1` failed, `2` wrong use, `130` Ctrl+C. `10` means that everything is removed: the npm launcher then deletes its downloads, and ends with 0. `uninstall --check` ends with `0` when nothing is there, `3` when something is, and `1` when it could not look. `uninstall --yes` asks nothing. It leaves Cloudflare as it is, and on Windows also Hyper-V and the settings for sleep. On Linux it removes the packages of QEMU if setup installed them and nothing else needs them.
@@ -157,6 +159,8 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - A key for an agent (`internal/agentkeys`) is refused by every route that is not in `agentRoutes` in `internal/server/agents.go`. A new line there needs one in `openToKeys` in the test, and an example in `internal/server/guide/agents.md`, which the test sends. Name the subject of such a route `{project}` or `{name}`: `subjectOf` reads it. A handler that is open to keys leaves out what `agentOf(r)` may not see, and asks `mayStill` before it changes something.
 - `visitor(r)` is the person also when a key asks. What only a person may do needs no check in the handler, because the route is closed.
 - `internal/apps` runs nothing from a repository on the VPS. Git reads it there, `internal/detect` looks at some of its files as data, and all else is a step of `image.sh` in the machine of a build or of `app.sh` in the project. What a step answers is not to be trusted, a Compose file is only read by Docker in one of the two, and an image passes the VPS as a stream that nothing reads. Secrets go through its input, never as an argument.
+- `Draft` of an app (`internal/apps`) is a setup that a person has not finished in the dashboard. Nothing is looked for or built until it is saved without it, and an app that was deployed once can never be a draft again. So whatever fails while an instance is made, what is there can be continued or deleted.
+- `GET /api/health` answers for all instances at once, and only for those that the person may see. It is not open to keys for agents.
 - What builds keep (`vps-control-app-cache-NAME` in Incus) belongs to one project. A build can put anything into it, so another project would run what the first one wants.
 - All people share one GitHub App. So `internal/github` asks GitHub with the account of a person before it reads a repository for them, and again for each new token. The ID of an installation is never taken from a request, and neither is a `Grant`. Who changes an app or a site comes with the context, see `github.ForPerson`.
 - `github.json` holds the key of the App, and is not in the backups. A `Grant` in the database names only a person and a repository, so it works again after a restore as soon as that person has connected.

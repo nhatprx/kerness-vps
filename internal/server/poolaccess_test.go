@@ -84,7 +84,7 @@ func TestAProjectUsesThePool(t *testing.T) {
 	f.expect(200, "PUT", "/api/projects/shop/pool", on)
 	f.expect(200, "DELETE", "/api/projects/shop", `{"confirm":"shop"}`)
 	f.isLive()
-	if got := f.expect(200, "GET", "/api/events", ""); !strings.Contains(got, "Turn on Agent Pool in project shop") || strings.Contains(got, " of project shop") {
+	if got := f.expect(200, "GET", "/api/events", ""); !strings.Contains(got, "Turn on Agent Pool in instance shop") || strings.Contains(got, " of project shop") {
 		t.Errorf("events: %s", got)
 	}
 }
@@ -153,7 +153,7 @@ func TestFailuresOfTheKeyOfAProject(t *testing.T) {
 	f.expect(200, "PUT", "/api/projects/blog/pool", on)
 	f.machine.isPoolOn = false
 	f.expect(200, "DELETE", "/api/projects/blog", `{"confirm":"blog"}`)
-	f.saysOnce("The Agent Pool key of the project blog ends as soon as Agent Pool runs again")
+	f.saysOnce("The Agent Pool key of the instance blog ends as soon as Agent Pool runs again")
 	f.refuses("Turn that on for a moment", "PUT", rights, `{"blog":"view"}`) // another project of that name
 	f.expect(200, "POST", "/api/pool/erase", `{"confirm":"delete"}`)         // the other way out
 	f.expect(200, "PUT", rights, `{"blog":"view"}`)
@@ -281,7 +281,7 @@ func TestCheckRepairsWhatOthersChanged(t *testing.T) {
 	if f.machine.usesPool["bank"] {
 		t.Error("a member can open a project that uses Agent Pool")
 	}
-	f.saysOnce("Turned off Agent Pool in the project bank, because lan can open the project")
+	f.saysOnce("Turned off Agent Pool in the instance bank, because lan can open the instance")
 
 	f.machine.gone = nil
 	use("shop")
@@ -339,7 +339,7 @@ func TestARestoredPoolBringsNoOldKeys(t *testing.T) {
 	if f.machine.usesPool["shop"] {
 		t.Error("the switch of shop is on, without a key")
 	}
-	f.saysOnce("Turned off Agent Pool in the project shop, because its key has ended")
+	f.saysOnce("Turned off Agent Pool in the instance shop, because its key has ended")
 }
 
 // Agent Pool has accounts, so nothing was replaced and shop goes on. Only what was asked for in the meantime is done.

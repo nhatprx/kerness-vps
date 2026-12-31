@@ -140,7 +140,7 @@ func (l linux) checkWhole(ctx context.Context) error {
 	}
 	inside, _ := l.run(ctx, "systemd-detect-virt", "--container") // it fails when there is none
 	if inside = strings.TrimSpace(inside); inside != "" && inside != "none" || exists(l.path("/run/systemd/container")) || exists(l.path("/.dockerenv")) {
-		return errors.New("This Ubuntu runs inside of a container, which cannot run projects. Start this on the computer itself.")
+		return errors.New("This Ubuntu runs inside of a container, which cannot run instances. Start this on the computer itself.")
 	}
 	return nil
 }
@@ -251,7 +251,7 @@ func (w whole) lookPackages(ctx context.Context) (missing []string, err error) {
 		return nil, errors.New("This Ubuntu has no apt-get, and setup does not know how to install programs without it")
 	}
 	if _, err := w.pc.run(ctx, "modinfo", "zfs"); err != nil && !exists(w.pc.path("/sys/module/zfs")) {
-		return nil, errors.New("The kernel of this Ubuntu has no ZFS, which gives each project its disk. Start the usual kernel of Ubuntu (linux-image-generic), then try again")
+		return nil, errors.New("The kernel of this Ubuntu has no ZFS, which gives each instance its disk. Start the usual kernel of Ubuntu (linux-image-generic), then try again")
 	}
 	if !w.isWhole() {
 		if socket := w.pc.path(project.Socket); project.IsThere(socket) {

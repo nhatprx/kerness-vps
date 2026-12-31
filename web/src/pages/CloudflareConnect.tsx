@@ -125,7 +125,7 @@ const RIGHTS: [string, string][] = [
 
 const About = () => (
   <>
-    <p>The VPS uses your Cloudflare account for the domains of projects, sites and Storage, and for Auto-update IP. You connect it once for all of them.</p>
+    <p>The VPS uses your Cloudflare account for the domains of instances and Storage, and for Auto-update IP. You connect it once for all of them.</p>
     <Facts facts={RIGHTS} />
     <p>Kerness asks for exactly these rights. It cannot pay, change members, or delete your domains. You can take the rights away here or at Cloudflare at any time.</p>
   </>

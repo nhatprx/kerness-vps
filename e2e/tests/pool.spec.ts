@@ -229,13 +229,13 @@ test.describe('the page of Agent Pool', () => {
   })
 })
 
-test('a project gets a key of its own for Agent Pool', async ({ owner, vps }) => {
+test('an instance gets a key of its own for Agent Pool', async ({ owner, vps }) => {
   await vps.incus.start('garden')
   await start(owner, vps)
   await owner.getByRole('button', { name: 'Turn on' }).click()
   await addAccount(owner)
   const check = await lookLike(owner, 'phone', 'pool')
-  await open(owner, 'projects')
+  await open(owner, 'instances')
   await act(owner, 'garden', 'Use Agent Pool')
   await check('project')
   await owner.getByRole('dialog').getByRole('button', { name: 'Use it' }).click()

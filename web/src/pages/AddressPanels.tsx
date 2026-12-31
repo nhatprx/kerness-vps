@@ -58,7 +58,7 @@ function Doors({ state, isAtDoor, onChanged }: Props) {
   }
   const remove = () => setConfirmation({
     title: `Remove the main domain ${base}?`, button: 'Remove', isDanger: true, typeName: base,
-    text: `${doors.map(({ name }) => name).join(' and ')} stop working, and their records at Cloudflare are deleted. Projects and sites with a name under ${base} that the VPS gave them are private again. After you choose another main domain, publish each of them again. Domains that you typed yourself stay. ${WAY_BACK}`,
+    text: `${doors.map(({ name }) => name).join(' and ')} stop working, and their records at Cloudflare are deleted. Instances with a name under ${base} that the VPS gave them are private again. After you choose another main domain, publish each of them again. Domains that you typed yourself stay. ${WAY_BACK}`,
     action: async () => { await api('/addresses/base', 'DELETE'); await onChanged() },
   })
   return (

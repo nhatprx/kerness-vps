@@ -70,18 +70,18 @@ For a PC that is only a server. Install [Ubuntu](https://ubuntu.com/download) 24
 |---|---|
 | Ubuntu, your files, your programs | Stay, and you can go on using them |
 | New programs | Incus and ZFS, if they are not there. Setup does not install Docker and does not turn on a firewall. If `ufw` is on, it gets a rule for UDP port 51820 |
-| `vps stop` | Stops the dashboard, the projects, the websites and the storage. The PC stays on. `vps start` brings back what ran |
+| `vps stop` | Stops the dashboard, the instances, the websites and the storage. The PC stays on. `vps start` brings back what ran |
 | A restart of the PC | The VPS comes back if it ran before. So there is nothing to choose with `vps autostart` |
 | Sleep | The PC does not go to sleep while the VPS runs |
 | The page *Host* | Shows this PC. There is no CPU or memory to change |
 | `vps delete`, `vps console` | Are only for a virtual machine. Use `vps uninstall`, and the terminal of the PC |
-| `vps uninstall` | Removes what VPS Control made, **with all projects**, after you type `delete`. Ubuntu and your files stay, and so do other machines in Incus and other ZFS pools |
+| `vps uninstall` | Removes what VPS Control made, **with all instances**, after you type `delete`. Ubuntu and your files stay, and so do other machines in Incus and other ZFS pools |
 
 - Type `vps stop` and `vps uninstall` on the PC itself or over SSH, not in *Terminal* of the dashboard: that would end in the middle.
 - Setup only removes programs that it installed and that nothing else needs. When you use Incus or ZFS yourself, or another program needs a part of them, they stay, and `uninstall` names them.
 - A PC is the VPS itself, or it has [VPSs in virtual machines](#more-than-one-vps), never both. So `vps add NAME` says no here. To change from one to the other, copy your data out, run `vps uninstall`, and start again.
 - Setup says no when Incus or ZFS already has a storage called `projects`, or when another program, such as WireGuard, uses UDP port 51820.
-- When MySQL from Ubuntu is installed on this PC, its AppArmor profile also counts in the projects, and a MySQL there may not start. PostgreSQL works.
+- When MySQL from Ubuntu is installed on this PC, its AppArmor profile also counts in the instances, and a MySQL there may not start. PostgreSQL works.
 - **The dashboard has all rights on this PC.** Read [Security](#security) before you put it on a PC with other things on it.
 
 ## Commands
@@ -189,12 +189,12 @@ Computers learn a new address by themselves. In the WireGuard app you change the
 
 ## Without a domain
 
-Cloudflare and a domain are optional. Without them, the VPS works on your connected devices: projects, apps from GitHub, databases, Storage for your projects, sites, backups, alerts and Agent Pool. Only what others should open on the internet needs a domain.
+Cloudflare and a domain are optional. Without them, the VPS works on your connected devices: instances, apps from GitHub, databases, static sites, Storage, backups, alerts and Agent Pool. Only what others should open on the internet needs a domain.
 
-**To see your apps and sites,** use a computer that is connected with `connect`, and open the dashboard at http://localhost:8787:
+**To see your apps and static sites,** use a computer that is connected with `connect`, and open the dashboard at http://localhost:8787:
 
-- *Open in browser*, in the menu of a running project and on the page of its app, opens a port of the project.
-- *Open preview*, in the menu of a site, opens the site.
+- *Open in browser*, in the menu of a running instance and on its page, opens a port of the instance.
+- *Open preview*, in the menu of a static site, opens it.
 
 Both are only for the owner. They do not work on a phone or tablet with the WireGuard app.
 
@@ -202,20 +202,20 @@ Both are only for the owner. They do not work on a phone or tablet with the Wire
 
 | What | Instead |
 |---|---|
-| Others open your apps and sites. *Publish* and *Domains* need Cloudflare | Nothing. Only you see them, as above |
-| `dev.example.com`, where developers sign in without a key file | Give each of their devices a [key file](#connect-a-device). They can manage their projects and sites with it, but not open the apps in a browser |
+| Others open your instances. *Publish* and *Domains* need Cloudflare | Nothing. Only you see them, as above |
+| `dev.example.com`, where developers sign in without a key file | Give each of their devices a [key file](#connect-a-device). They can manage their instances with it, but not open the apps in a browser |
 | The dashboard in any browser, at `vps.example.com` | A connected device |
 | *Auto-update IP*, which writes a new IP address of your home to Cloudflare | Under *Devices*, *VPS address*, type your public IP address, or a name of another DDNS service that your router keeps up to date. You need this only away from home |
 | Signed links of Storage, with which a browser uploads or downloads | Let your app send and receive the files itself |
-| Programs that use Agent Pool on a device without `connect` | Run them on a connected computer, in the terminal of the VPS or in a project |
+| Programs that use Agent Pool on a device without `connect` | Run them on a connected computer, in the terminal of the VPS or in an instance |
 
-**A domain can come later.** [Connect Cloudflare](dashboard.md#cloudflare) and choose the main domain. Projects, sites, devices and people stay as they are. What you have made stays private until you press *Publish*.
+**A domain can come later.** [Connect Cloudflare](dashboard.md#cloudflare) and choose the main domain. Instances, devices and people stay as they are. What you have made stays private until you press *Publish*.
 
 ## Updates
 
 The VPS looks for a new version every 6 hours, and never installs one by itself. When you press *Update* under *Settings*:
 
-- The dashboard is away for a moment, and you sign in again. Projects keep running.
+- The dashboard is away for a moment, and you sign in again. Instances keep running.
 - If the new version does not work, or the power goes out, the old one comes back with its data.
 - Afterwards the VPS asks the computer that it runs on to update its programs too. They also go back when that fails.
 
@@ -268,7 +268,7 @@ sudo systemctl start vps-control
 - **Two locks:** the key file of a device, and the password of its person. The owner of the dashboard can do everything on the VPS, so use a strong password. *Sign out* ends every session on that device.
 - **One open port,** UDP 51820, which does not answer without a valid key.
 - **Phones use plain HTTP inside the tunnel.** Never sign in while WireGuard is off: whoever controls the Wi-Fi could show you a false page and get your password. Turn on *On-Demand Activation* (iPhone, iPad) or *Always-on VPN* (Android, with *Block connections without VPN* off).
-- **Projects are separated, but not as strongly as real virtual machines.** Do not let strangers run code in one.
+- **Instances are separated, but not as strongly as real virtual machines.** Do not let strangers run code in one.
 - **Only the owner of this repository can release a version,** and every program checks the owner's signature before an update. So whoever takes over the owner's GitHub account can release one too.
 
 [SECURITY.md](../SECURITY.md) has the details, the known limits, and how to **report a security problem in private**.

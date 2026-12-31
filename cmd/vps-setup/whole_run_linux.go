@@ -144,7 +144,7 @@ func (w whole) start(ctx context.Context, _ vps) error {
 	}
 	if s := w.readStopped(); len(s.Projects) > 0 {
 		if err := w.projects().StartAll(ctx, s.Projects); err != nil {
-			return fmt.Errorf("The VPS runs, but not all of its projects: %w", err)
+			return fmt.Errorf("The VPS runs, but not all of its instances: %w", err)
 		}
 	}
 	// The folder with the keys is still there when the end of the installation was cut off.
@@ -173,12 +173,12 @@ func (w whole) reach(ctx context.Context, _ vps, atStop func(putBack func())) (c
 // --- The removal
 
 func (w whole) warning() string {
-	return "This cannot be undone. All projects go with ALL data in them, and so do the settings, the files in the dashboard and the backups that are on this PC. Ubuntu, your own files and your programs stay.\n" + allKeysGo
+	return "This cannot be undone. All instances go with ALL data in them, and so do the settings, the files in the dashboard and the backups that are on this PC. Ubuntu, your own files and your programs stay.\n" + allKeysGo
 }
 
 func (w whole) obstacles(ctx context.Context, folder string) error {
 	if folder != "" {
-		return errors.New("This PC is the VPS itself, so it cannot be deleted. The command uninstall takes VPS Control and its projects away, and leaves Ubuntu as it is")
+		return errors.New("This PC is the VPS itself, so it cannot be deleted. The command uninstall takes VPS Control and its instances away, and leaves Ubuntu as it is")
 	}
 	if !w.isRoot || !exists(w.settings) {
 		return nil
@@ -212,13 +212,13 @@ func (w whole) projectsTrace() trace {
 				return nil, err
 			}
 			for _, name := range all.Projects {
-				list = append(list, finding{text: "the project " + name + ", with all of its data"})
+				list = append(list, finding{text: "the instance " + name + ", with all of its data"})
 			}
 			if n := len(all.Others) + len(all.Networks); n > 0 || all.HasACL {
 				list = append(list, finding{text: "networks and machines for building sites"})
 			}
 			if all.HasPool {
-				f := finding{text: "the disk of the projects"}
+				f := finding{text: "the disk of the instances"}
 				if len(all.PoolUsers) > 0 && len(all.Projects)+len(all.Others) == 0 {
 					f.stays = "It has something that VPS Control did not make: " + strings.Join(all.PoolUsers, ", ")
 				}
@@ -360,7 +360,7 @@ func (w whole) questions(ctx context.Context, isQuiet bool) ([]trace, []terminal
 		purge := work[i].remove
 		work[i].remove = func(ctx context.Context, step *terminal.Step) error {
 			if left, err := w.projectsTrace().found(ctx); err != nil || len(left) > 0 { // without Incus, nobody could delete them any more
-				return errors.Join(errors.New("The projects have to go first"), err)
+				return errors.Join(errors.New("The instances have to go first"), err)
 			}
 			if err := purge(ctx, step); err != nil {
 				return err

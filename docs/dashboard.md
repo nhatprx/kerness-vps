@@ -6,9 +6,9 @@
 - [Cloudflare](#cloudflare)
 - [GitHub](#github)
 - [The dashboard on the internet](#the-dashboard-on-the-internet)
-- [Projects](#projects)
+- [Instances](#instances)
 - [Apps from GitHub](#apps-from-github)
-- [Sites](#sites)
+- [Static sites](#static-sites)
 - [Storage](#storage)
 - [Backups](#backups)
 - [Agent Pool](#agent-pool)
@@ -24,17 +24,17 @@ The dashboard does not turn the VPS off or restart it. On the computer that runs
 
 ## Statistics
 
-*Statistics* shows what the VPS and all instances use, for the last hour, 24 hours, 7 or 30 days. The table below has every project and site: whose it is, how it is, what it uses, and when it may run out. You can sort it. *Statistics* in the menu of a project, or on the page of a site, shows one of them. Everybody who may see a project or site can open that one. Only the owner sees the VPS and all of them.
+*Statistics* shows what the VPS and all instances use, for the last hour, 24 hours, 7 or 30 days. The table below has every instance: whose it is, how it is, what it uses, and when it may run out. You can sort it. The tab *Statistics* of an instance shows it alone. Everybody who may see an instance can open that one. Only the owner sees the VPS and all of them.
 
 **What is counted:**
 
-- CPU, RAM, disk and network of each project, once a minute. The limits are the most that a project can take, and nothing is kept aside for it. So all together can be more than there is, and the alerts of the VPS look at what is really used.
-- Requests to published ports and sites: how many, how many failed (answers 5xx), how long the first byte took, and how much data. *90% are faster than* is an estimate from ranges.
+- CPU, RAM, disk and network of each instance, once a minute. The limits are the most that an instance can take, and nothing is kept aside for it. So all together can be more than there is, and the alerts of the VPS look at what is really used.
+- Requests to published ports and static sites: how many, how many failed (answers 5xx), how long the first byte took, and how much data. *90% are faster than* is an estimate from ranges.
 - Visitors are estimated, within a few percent. Everybody counts once a day (UTC), so somebody who comes on two days counts as two. People behind one internet connection count as one.
 - Only what reaches the VPS counts. Cloudflare answers some requests from its cache, and those are not in here.
-- Docker containers in a project are asked for when you look. The project itself says what it runs, so do not take these numbers as proof of anything.
+- Docker containers in an instance are asked for when you look. The instance itself says what it runs, so do not take these numbers as proof of anything.
 
-No addresses of visitors are stored, see [Security](../SECURITY.md#what-protects-the-vps). Details are kept for 7 days and hourly values for 30 days, or less when there is very much. They are in no backup, and go together with the project or site.
+No addresses of visitors are stored, see [Security](../SECURITY.md#what-protects-the-vps). Details are kept for 7 days and hourly values for 30 days, or less when there is very much. They are in no backup, and go together with the instance.
 
 **Health:** *Healthy* means that it runs, answers, has few failed requests, and is not close to its limits. *Trouble* says why: at least 5% of the requests of the last 15 minutes failed, RAM or disk is 90% full, or a program was ended in the last hour because RAM ran out. *No answer* means that nothing answered twice in a row at a port that is published. No request is sent for that.
 
@@ -42,7 +42,7 @@ No addresses of visitors are stored, see [Security](../SECURITY.md#what-protects
 
 **When the counter stops,** websites go on. After about a minute, visitors are led around it, and the owner gets an alert. They come through it again once it has worked for a while.
 
-**One project can serve 1000 connections at the same time,** and 750 of them can be WebSockets or events. With more, its visitors get the answer 503, "Too many visitors at once". It is the same for more than 2000 requests in a second, or 500 headers in one. Open connections are never cut for this, and other projects go on as before. When several projects are that full at once, each gets less.
+**One instance can serve 1000 connections at the same time,** and 750 of them can be WebSockets or events. With more, its visitors get the answer 503, "Too many visitors at once". It is the same for more than 2000 requests in a second, or 500 headers in one. Open connections are never cut for this, and other instances go on as before. When several instances are that full at once, each gets less.
 
 ## Host
 
@@ -94,9 +94,9 @@ At any other address, the page stays an empty *403*. When your provider changes 
 
 - `http://localhost:8787` and WireGuard work as before, and are your way back in after every lockout.
 - After 10 wrong codes, somebody has to wait an hour at that name. Wrong passwords make them wait a minute.
-- Agent Pool and previews of sites open only on connected devices.
+- Agent Pool and previews of static sites open only on connected devices.
 - Do not make a rule at Cloudflare that caches everything for these names. The dashboard forbids it, but such a rule is stronger.
-- *Disconnect* and removing the main domain take both names off the internet at once, and also the automatic addresses of projects and sites. After you have chosen another main domain, publish those again.
+- *Disconnect* and removing the main domain take both names off the internet at once, and also the automatic addresses of instances. After you have chosen another main domain, publish those again.
 - After `vps reset-password`, and after a restore on a new VPS, set up the app of the owner again. A new VPS also has an empty list of addresses.
 - **Cloudflare can read what goes through these names,** also passwords. See [SECURITY.md](../SECURITY.md#known-limits).
 
@@ -108,31 +108,70 @@ With a GitHub App, people choose their repositories from a list, also private on
 
 **The owner, once:** on the page *GitHub*, press *Make the GitHub App*. All is filled in, you only confirm at GitHub. The App can read code and nothing else, and it belongs to you or to an organization of yours. If the addresses of the dashboard change later, the page says which one to add at GitHub.
 
-**Everybody, once:** press *Connect GitHub*, on the page *GitHub* or in the form of an app or a site. Then choose at GitHub which repositories the App may read, all or only some.
+**Everybody, once:** press *Connect GitHub*, on the page *GitHub* or while you make a new instance. Then choose at GitHub which repositories the App may read, all or only some.
 
-- You see only the repositories that your own account can see and that you have chosen at GitHub. Other people on the VPS do not see them, and the owner's do not appear in the lists of developers. When you share a project, its other people can use the code that is in it.
+- You see only the repositories that your own account can see and that you have chosen at GitHub. Other people on the VPS do not see them, and the owner's do not appear in the lists of developers. When you share an instance, its other people can use the code that is in it.
 - The VPS still looks for new commits every minute by itself. GitHub sends it nothing.
-- When you take a repository away from the App, lose access to it, disconnect, or are removed from the VPS, what runs goes on running. New commits do not come, and the page of the app or site says why. If the VPS reads the repository at that moment, it can take up to an hour until it stops.
+- When you take a repository away from the App, lose access to it, disconnect, or are removed from the VPS, what runs goes on running. New commits do not come, and the page of the instance says why. If the VPS reads the repository at that moment, it can take up to an hour until it stops.
 - To repair that, connect again, or have somebody else who can see the repository choose it again. The VPS tries again after at most 32 minutes, and *Deploy* tries at once.
 - On an address that GitHub does not know, such as that of a phone in WireGuard, you copy the address of the last page at the end.
 - *Disconnect* and *Remove* are on the page *GitHub*. The App itself, and what it may read, you delete at GitHub.
 
-## Projects
+## Instances
 
-![The page Projects, with made-up data](images/projects.png)
+Everything that runs on the VPS is an instance, and the page *Instances* lists all of them: what each one is, how it is, its address, and how much of its memory and disk it uses. You can search it and filter it. There are three kinds:
 
-- CPU, memory and disk can change while a project runs. The disk cannot get smaller than what is in use.
-- The limits are the most that a project can use. Nothing is kept aside: CPU, memory and disk that a project leaves unused are free for the others.
-- So all limits together may be more than the VPS has. One project cannot get more than the VPS has. The page shows what is really in use, and says when more is promised than there is. If all projects need it at the same time, they get slower, run short of memory, or cannot write any more data. Watch *Disk in use*.
-- A project can be given more memory than the VPS has at this moment. The page says how much that is.
-- A new project has Docker already, and is ready in seconds. Docker starts with the first command that needs it, so it takes no memory before. The VPS prepares this in the background, for the first time a few minutes after it starts, and again each month. It needs about 1 GB of disk. While it is not ready, or with less than 20 GB of free disk, a project starts without Docker and gets it with its first app.
-- A project reaches the internet, but not other projects, the VPS or your home network. The one exception is a store of public images for Docker, see below.
-- Deleting a project deletes its data and its snapshots. Copies outside the VPS stay.
+| Kind | What it is |
+|---|---|
+| Empty machine | A small Linux machine with a CPU, memory, disk and network of its own. Docker works in it |
+| App from GitHub | The same, with an app in it that is built and started after each push, see [Apps from GitHub](#apps-from-github) |
+| Static site | Only files, for a website without a server. It needs no machine, so it has no terminal, databases or limits, see [Static sites](#static-sites) |
 
-**What a project does not use goes back:**
+**The page of an instance** has a tab for each part of it. Those that do not fit its kind, or that you may not use, are not there.
 
-- **Memory:** Linux remembers files that a program has read, in case that somebody needs them again. Every ten minutes, the VPS takes a part of that back from projects that do nothing. It leaves the memory of programs alone, takes only what was not used lately, and leaves a project alone for an hour or longer when it reads the same files again.
-- **Disk:** once a week, on Sunday morning, the VPS frees what projects have deleted, and shortens its own old logs. What the computer that runs the VPS gets back depends on its system:
+| Tab | Content |
+|---|---|
+| *Overview* | Its state, address, repository, and what it uses now |
+| *Deployments* | All versions with their logs. The log of one that is being built grows on the page |
+| *Variables* | What the app or the build gets. Values are never shown again |
+| *Databases* | PostgreSQL, MySQL and Redis inside a machine |
+| *Domains* | The names that lead to it |
+| *Statistics* | See [Statistics](#statistics) |
+| *Terminal* | With all rights inside the machine, while it runs |
+| *Snapshots* | Only for the owner. See [Backups](#backups) |
+| *Settings* | Limits, the repository and the build, a text for an AI coding agent, Agent Pool, and deleting it |
+
+Addresses from before, such as `#projects/shop` and `#sites/docs`, go on working.
+
+### A new instance
+
+*Instances*, *New instance*. An empty machine only needs a name. For an app or a static site:
+
+1. Choose the repository from the list, see [GitHub](#github), or paste its address. Then choose the branch, and the folder if the repository has more than one thing in it.
+2. The VPS looks at the code and says what it has found, for example Next.js. You can change the commands, the version and the port. What you leave as it is follows the code when that changes. If the VPS finds a website without a server, it offers to make a static site of it.
+3. Fill in the variables. The names from an example file such as `.env.example` are there already, and you can paste a whole `.env` file. The values go to the VPS only when you deploy, and the browser does not keep them.
+4. Choose databases. The limits are under *Advanced*, together with more repositories.
+5. *Deploy*. Then you see the log.
+6. When it runs, press *Publish*. Until then, nobody can open it from the internet.
+
+- **A private repository without the GitHub App** needs a deploy key before the VPS can look into it, and the key belongs to a machine. So the machine is made first, and then the page shows the key and where to add it.
+- **When a step fails,** the page says which one, and what is there already. Then *Try again*, change something, or delete the machine. If you leave, the list shows it with *Setup not finished*, and *Finish the setup* on its page goes on with what you have typed.
+- **A machine that is there already** gets an app with *Connect a repository* on its page.
+
+### Machines
+
+- CPU, memory and disk can change while an instance runs. The disk cannot get smaller than what is in use.
+- The limits are the most that an instance can use. Nothing is kept aside: CPU, memory and disk that an instance leaves unused are free for the others.
+- So all limits together may be more than the VPS has. One instance cannot get more than the VPS has. The page shows what is really in use, and says when more is promised than there is. If all instances need it at the same time, they get slower, run short of memory, or cannot write any more data. Watch *Disk in use*.
+- An instance can be given more memory than the VPS has at this moment. The page says how much that is.
+- A new instance has Docker already, and is ready in seconds. Docker starts with the first command that needs it, so it takes no memory before. The VPS prepares this in the background, for the first time a few minutes after it starts, and again each month. It needs about 1 GB of disk. While it is not ready, or with less than 20 GB of free disk, an instance starts without Docker and gets it with its first app.
+- An instance reaches the internet, but not other instances, the VPS or your home network. The one exception is a store of public images for Docker, see below.
+- Deleting an instance deletes its data and its snapshots. Copies outside the VPS stay.
+
+**What an instance does not use goes back:**
+
+- **Memory:** Linux remembers files that a program has read, in case that somebody needs them again. Every ten minutes, the VPS takes a part of that back from instances that do nothing. It leaves the memory of programs alone, takes only what was not used lately, and leaves an instance alone for an hour or longer when it reads the same files again.
+- **Disk:** once a week, on Sunday morning, the VPS frees what instances have deleted, and shortens its own old logs. What the computer that runs the VPS gets back depends on its system:
 
 | The VPS runs on | Memory | Disk |
 |---|---|---|
@@ -140,13 +179,13 @@ With a GitHub App, people choose their repositories from a list, also private on
 | Linux | Goes back | The file `disk.raw` takes less space |
 | macOS | Stays with the VPS | Stays with the VPS, which uses it again |
 
-- **Logs:** Docker keeps at most 30 MB of the output of each container. A project from before this has it for new containers, after its next deployment and restart. To choose something else, change `/etc/docker/daemon.json` in the project. Images and volumes that you have made are never deleted.
+- **Logs:** Docker keeps at most 30 MB of the output of each container. An instance from before this has it for new containers, after its next deployment and restart. To choose something else, change `/etc/docker/daemon.json` in the instance. Images and volumes that you have made are never deleted.
 
-**Images for Docker** come from the internet only once for all projects. The VPS keeps up to 10 GB of public images from Docker Hub, but never more than a tenth of its disk, and deletes what was not used for the longest time. Private images are never in there: Docker gets them directly, with the account that you have entered in the project. When the store does not answer, Docker gets everything directly.
+**Images for Docker** come from the internet only once for all instances. The VPS keeps up to 10 GB of public images from Docker Hub, but never more than a tenth of its disk, and deletes what was not used for the longest time. Private images are never in there: Docker gets them directly, with the account that you have entered in the instance. When the store does not answer, Docker gets everything directly.
 
 **Terminal:** when the connection is lost, the terminal goes on for 10 minutes, and the page comes back to it by itself. Leaving the page, loading it again or signing out ends it. For work that takes long, use a program such as `tmux`.
 
-**Upload files:** choose it in the menu of a project that runs. A folder that is not there is made. Files that are there stay, unless you choose to replace them. A link is replaced itself, and not the file that it leads to. When the connection is lost for a moment, the upload goes on by itself. To upload a folder, pack it into a ZIP file first.
+**Upload files:** choose it in the menu of an instance that runs. A folder that is not there is made. Files that are there stay, unless you choose to replace them. A link is replaced itself, and not the file that it leads to. When the connection is lost for a moment, the upload goes on by itself. To upload a folder, pack it into a ZIP file first.
 
 **Open in browser** shows you an app without a domain. Enter the port of the app. It opens at an address such as `http://3000-shop.localhost:8791`, only on your own computer and only while you are signed in.
 
@@ -154,34 +193,34 @@ With a GitHub App, people choose their repositories from a list, also private on
 - Only the owner has it. Developers need a domain to see their apps.
 - Each port has an address of its own. If a page on port 3000 asks an API on port 8080 from the browser, that does not work here. Let the server on port 3000 pass such requests on.
 
-**Domain names:** in the menu of a project, choose *Domains*. Enter a name and the port of your app, for example `shop.example.com` and `3000`. Visitors use HTTPS, and your router needs no open port.
+**Domain names:** open the tab *Domains* of an instance. Enter a name and the port of your app, for example `shop.example.com` and `3000`. Visitors use HTTPS, and your router needs no open port.
 
 - The main domain has to be at Cloudflare. Free HTTPS covers `example.com` and one level below it, such as `shop.example.com`.
 - A name that is in use for something else is refused. A name of another VPS with Kerness is only taken over after a question.
 - The app finds the address of the visitor in the header `CF-Connecting-IP`.
 - Who types `http://` stays without HTTPS, unless the app sends them on. To do that for all names, turn on *Always Use HTTPS* at Cloudflare, under *SSL/TLS*, *Edge Certificates*. Static sites and the names of the dashboard do it by themselves.
 
-**Domains of a developer:** a developer can connect a Cloudflare account of their own, on their page *Cloudflare*. Then they give their projects any names in it, without the owner: in the menu of the project, *Domains*.
+**Domains of a developer:** a developer can connect a Cloudflare account of their own, on their page *Cloudflare*. Then they give their instances any names in it, without the owner: in its tab *Domains*.
 
 - They need an API token with the same three rights as the owner. It can be limited to one domain, but the right for tunnels is always for the whole account. The dashboard shows the token to nobody. The owner of the VPS could still read it from the disk, so make one only for this, and delete it at Cloudflare when you leave.
-- Only the person who owns the project can add names, at most 20 for each project. The names can be the domain itself and one level below it. A record that is there already is never changed, and domains of the owner stay with the owner.
-- Each of these projects has a tunnel of its own, and `cloudflared` runs inside the project. So the project needs systemd, as the normal images have, and the names work only while it runs.
+- Only the person who owns the instance can add names, at most 20 for each instance. The names can be the domain itself and one level below it. A record that is there already is never changed, and domains of the owner stay with the owner.
+- Each of these instances has a tunnel of its own, and `cloudflared` runs inside the instance. So the instance needs systemd, as the normal images have, and the names work only while it runs.
 - The owner sees these names, and can remove them. The token and the errors of Cloudflare are for the developer only.
 - When Cloudflare ends the token, the websites go on. The page says so, and new names wait for another token.
-- Deleting the project, disconnecting or removing the person takes the names away. If Cloudflare is silent, the VPS keeps trying. When the token goes, the page names what is left at Cloudflare.
-- A copy of a project does not get the names. The tokens are in no backup: after *Restore everything*, the names wait until the developer connects again.
+- Deleting the instance, disconnecting or removing the person takes the names away. If Cloudflare is silent, the VPS keeps trying. When the token goes, the page names what is left at Cloudflare.
+- A copy of an instance does not get the names. The tokens are in no backup: after *Restore everything*, the names wait until the developer connects again.
 - Static sites cannot have such names yet.
 
-**Automatic addresses:** when the VPS has a main domain, such as `example.com`, every project and every site can have an address under it. It is always exactly its name: the project `shop` has `shop.example.com`.
+**Automatic addresses:** when the VPS has a main domain, such as `example.com`, every instance can have an address under it. It is always exactly its name: `shop` has `shop.example.com`.
 
-- A project is private until you press *Publish* and enter the port of the app. A second port gets `shop-8080.example.com`. A project can have 10 public ports.
-- A new site is private too, until you press *Publish*. Sites that are public already stay so.
-- So a name can be used only once. You cannot create a project or a site when its name is taken by another one, by a name under *Domains*, or by a record at Cloudflare. A record that is there already is never changed. Some names are never given, such as `www`, `mail` or `login`.
-- Whoever has a name first keeps it. If there is a project `shop-8080`, port 8080 of `shop` cannot be published at an automatic address, and the other way around. Give it a name under *Domains* instead.
-- A project and a site that had the same name before this version stay as they are.
-- Without a main domain, or while Cloudflare does not answer, you can still create projects and sites. Then *Publish* tells you if the address is taken.
+- A machine or an app is private until you press *Publish* and enter the port of the app. A second port gets `shop-8080.example.com`. It can have 10 public ports.
+- A static site is private too, until you press *Publish*. Those that are public already stay so.
+- So a name can be used only once. You cannot create an instance when its name is taken by another one, by a name under *Domains*, or by a record at Cloudflare. A record that is there already is never changed. Some names are never given, such as `www`, `mail` or `login`.
+- Whoever has a name first keeps it. If there is an instance `shop-8080`, port 8080 of `shop` cannot be published at an automatic address, and the other way around. Give it a name under *Domains* instead.
+- A machine and a static site that had the same name before version 1.4.0 stay as they are.
+- Without a main domain, or while Cloudflare does not answer, you can still create instances. Then *Publish* tells you if the address is taken.
 - An address with a number from an earlier version, such as `shop-2.example.com`, stays as it is.
-- *Unpublish*, or deleting the project, removes the address. If Cloudflare cannot be reached at that moment, the VPS goes on trying.
+- *Unpublish*, or deleting the instance, removes the address. If Cloudflare cannot be reached at that moment, the VPS goes on trying.
 
 **Creating the address:** a new address or domain needs a moment, because the DNS servers of Cloudflare, its certificate and the tunnel have to know it. The VPS opens it from outside every few seconds, and the page shows the link when it works.
 
@@ -192,28 +231,27 @@ With a GitHub App, people choose their repositories from a list, also private on
 
 ## Apps from GitHub
 
-A project can build and run an app from a repository. In its menu, choose *App and databases*, then *Connect a repository*. The VPS looks at the branch every minute, builds each new commit in a machine of its own, and starts it inside the project.
+An app is a machine that builds and runs what is in a repository, see [A new instance](#a-new-instance). The VPS looks at the branch every minute, builds each new commit in a machine of its own, and starts it in the machine.
 
 1. A `compose.yaml` or a `Dockerfile` in the repository is used when there is one. Without them, [Railpack](https://railpack.com) finds out how to build the app: Node.js, Bun, Python, PHP, Java, .NET, Go, Ruby, Rust and others. With a folder in the form, the VPS looks there.
 2. Enter the port of the app. An app without a Compose file also gets it in the variable `PORT`. A Compose file has to publish this port, for example `3000:80`.
-3. Choose the repository from the list, see [GitHub](#github). Or type its name: for a private one, the dashboard then makes a deploy key that can only read, and shows where to paste it.
-4. Publish the port, or give it a name under *Domains*, as for every project. Without a domain, use *Open in browser*.
+3. When it runs, publish it, or give it a name under *Domains*. Without a domain, use *Open in browser*.
 
-**Several repositories:** an app can use up to 6, for example a backend and a frontend. Choose *Add another repository*, and give it a branch and a folder.
+**Several repositories:** an app can use up to 6, for example a backend and a frontend. Choose *Add another repository* under *Advanced* or in its settings, and give it a branch and a folder.
 
 - Its files go into this folder of the first repository, so a `compose.yaml` there can say `build: ./web`. The first repository can also have nothing but a `compose.yaml`. Files that it has in that folder are left out, and the log says so.
 - Without the GitHub App, each private repository needs a deploy key of its own, because GitHub takes a key for one repository only. Add all of them at GitHub, then press *Check and deploy*.
 - A push to any of them deploys all of them together as one version. *Go back to this* goes back with all of them.
 - All their code together can have at most 1 GB.
 
-A project from before version 1.4.0 gets Docker the first time, which takes a few minutes.
+An instance from before version 1.4.0 gets Docker the first time, which takes a few minutes.
 
 **Builds:**
 
-- Each build runs in a new machine that is deleted afterwards. It uses no memory of the project, and cannot reach its files, its databases or other projects. So an app that changes its database does that when it starts, not while it is built.
-- One build runs at a time on the whole VPS, also of [Sites](#sites). The others wait, and their log says so.
-- A build can use up to 4 GB of memory, but not more than half of the VPS, and has 30 minutes. Running projects come first when the processor is busy.
-- What a build has downloaded is kept for the next one of the same project, and never given to another project. When the disk has less than 40 GB left, builds delete what is kept for other projects.
+- Each build runs in a new machine that is deleted afterwards. It uses no memory of the instance, and cannot reach its files, its databases or other instances. So an app that changes its database does that when it starts, not while it is built.
+- One build runs at a time on the whole VPS, also of [static sites](#static-sites). The others wait, and their log says so. When several wait, the next one is that of the person whose last build is longest ago.
+- A build can use up to 4 GB of memory, but not more than half of the VPS, and has 30 minutes. Running instances come first when the processor is busy.
+- What a build has downloaded is kept for the next one of the same instance, and never given to another instance. When the disk has less than 40 GB left, builds delete what is kept for other instances.
 - The variables of the app are there during the build. Everybody can read those that begin with `NEXT_PUBLIC_` or `VITE_`, because they end up in the pages. A `Dockerfile` only gets those that it asks for with `ARG`, and they stay readable in its image. So never ask for a password that way.
 - A Compose file gets the variables where it names them, as `${NAME}`.
 - Railpack takes the version of a language from the usual files, such as `.nvmrc` or `engines` in `package.json`.
@@ -233,7 +271,7 @@ A project from before version 1.4.0 gets Docker the first time, which takes a fe
 - The ports 3466, 3900, 61001 and 61002 are taken.
 - Limits: no submodules, no Git LFS.
 
-**Databases:** *Add PostgreSQL*, *Add MySQL* or *Add Redis* starts one in the project, with a password of its own. Only this project can reach it. The app gets its address in a variable, and starts again for that:
+**Databases:** *Add PostgreSQL*, *Add MySQL* or *Add Redis* starts one in the instance, with a password of its own. Only this instance can reach it. The app gets its address in a variable, and starts again for that:
 
 | Database | Variables |
 |---|---|
@@ -242,24 +280,24 @@ A project from before version 1.4.0 gets Docker the first time, which takes a fe
 | Redis | `REDIS_URL` |
 
 - A variable of the same name that you have set yourself wins.
-- Other containers in the project reach the databases in the Docker network `vps-app`, as `vps-postgres`, `vps-mysql` and `vps-redis`.
-- *Remove* in the menu of the app leaves volumes and databases. Deleting a database deletes its data. A snapshot of the project has both.
+- Other containers in the instance reach the databases in the Docker network `vps-app`, as `vps-postgres`, `vps-mysql` and `vps-redis`.
+- *Remove the app*, in its settings, leaves the machine with its volumes and databases. Deleting a database deletes its data. A snapshot of the instance has both.
 
-**Whoever can push to one of the repositories can run programs in this project,** as somebody with *Manage* can. So connect only repositories that you trust.
+**Whoever can push to one of the repositories can run programs in this instance,** as somebody with *Manage* can. So connect only repositories that you trust.
 
-## Sites
+## Static sites
 
-Static websites from GitHub: *Sites*, *Add site*. The VPS looks at the repository every minute, and builds each new commit. Visitors see it after you press *Publish*, or give the site a domain.
+A website from GitHub that is only files, see [A new instance](#a-new-instance). The VPS looks at the repository every minute, and builds each new commit. Visitors see it after you press *Publish*, or give it a domain.
 
 - Choose the repository from the list, see [GitHub](#github). Or type its name: for a private one, the dashboard then makes a deploy key that can only read, and shows where to paste it.
 - When a build fails, visitors keep seeing the last version. The five newest ones are kept, and you can go back to one of them.
-- *Open preview* shows a site without a domain, on a computer that is connected with `connect`.
-- An app with a server, such as an API, belongs in a project, see [Apps from GitHub](#apps-from-github).
+- *Open preview* shows it without a domain, on a computer that is connected with `connect`.
+- An app with a server, such as an API, needs a machine, see [Apps from GitHub](#apps-from-github).
 - Everybody can read variables that begin with `VITE_`, because they end up in the website.
-- [Developers](#people) can have sites of their own. Only the owner can open a preview or add other domain names. Everybody with *Manage* can change a site, deploy it and read its logs. Only the person whose site it is, or the owner of the VPS, can delete it.
-- One build runs at a time on the whole VPS, also of apps. When several sites wait, the next one is that of the person whose last build is longest ago.
-- One site can serve 500 connections at the same time. With more, or with more than 2000 requests in a second, its visitors get the answer 503. Downloads that have begun go on, and so do other sites.
-- Limits: Node.js 24, 15 minutes per build, 500 MB and 20,000 files per site, no submodules, no Git LFS.
+- [Developers](#people) can have static sites of their own. Only the owner can open a preview or add other domain names. Everybody with *Manage* can change one, deploy it and read its logs. Only the person who made it, or the owner of the VPS, can delete it.
+- One build runs at a time on the whole VPS, also of apps. When several wait, the next one is that of the person whose last build is longest ago.
+- One static site can serve 500 connections at the same time. With more, or with more than 2000 requests in a second, its visitors get the answer 503. Downloads that have begun go on, and so do other sites.
+- Limits: Node.js 24, 15 minutes per build, 500 MB and 20,000 files for each, no submodules, no Git LFS.
 
 ## Storage
 
@@ -267,7 +305,7 @@ A store for the files of your apps that understands S3.
 
 1. *Buckets*, *Create bucket*, with a size limit.
 2. *Keys*, *Create key*, with read or write access per bucket. The secret is shown once, with the settings for your app.
-3. *Projects*: connect the project of the app. The app then uses `http://127.0.0.1:3900`, or `http://172.17.0.1:3900` from a Docker container.
+3. *Instances*: connect the instance of the app. The app then uses `http://127.0.0.1:3900`, or `http://172.17.0.1:3900` from a Docker container.
 
 - To let browsers upload or download directly, add an address on the tab *Public*, and use signed links. Nothing opens without a key or a signed link.
 - When the disk is nearly full, apps can only read, and you get an alert.
@@ -290,12 +328,12 @@ Snapshots need no setup: every night at 03:00, kept for 7 days. *Schedule* chang
 
 Somebody who takes over the VPS could also delete the copies. The page shows the settings at R2 and B2 that prevent this.
 
-**After you have lost the computer:** install a new VPS. Set up the same bucket and folder with the password that you kept, and choose *Restore everything*. Projects, files, settings, people, sites and Agent Pool come back. You then make new key files for your devices, connect Cloudflare again, make a new GitHub App if you had one, and turn Agent Pool on. Do this only when the old VPS is gone for good.
+**After you have lost the computer:** install a new VPS. Set up the same bucket and folder with the password that you kept, and choose *Restore everything*. Instances, files, settings, people, static sites and Agent Pool come back. You then make new key files for your devices, connect Cloudflare again, make a new GitHub App if you had one, and turn Agent Pool on. Do this only when the old VPS is gone for good.
 
 - A running database is saved as if the power had gone out. PostgreSQL, MySQL and SQLite recover from that.
-- The settings and variables of an app from GitHub come back with the settings of the dashboard. Its versions and databases come back with the project.
+- The settings and variables of an app from GitHub come back with the settings of the dashboard. Its versions and databases come back with the instance.
 - Restoring the settings of the dashboard also takes domain names off the internet that the backup does not have.
-- Not in the backups: the connections to Cloudflare, the keys for agents, the GitHub App and the accounts connected with it, built files of sites, Docker containers that run directly on the VPS, and the history of the charts.
+- Not in the backups: the connections to Cloudflare, the keys for agents, the GitHub App and the accounts connected with it, built files of static sites, Docker containers that run directly on the VPS, and the history of the charts.
 
 ## Agent Pool
 
@@ -313,11 +351,11 @@ Then press *Turn on*, and add your accounts.
 |---|---|
 | A computer connected with `connect` | `http://localhost:8789` |
 | The terminal of the VPS | `http://127.0.0.1:3466` |
-| A project, after *Use Agent Pool* in its menu | `http://localhost:3466` |
+| An instance, after *Use Agent Pool* in its menu | `http://localhost:3466` |
 | Any other device, after you set a domain under *Share* | `https://` and the domain |
 
 - *Share*, *Add device* makes a key for one device, with a limit per week if you want. The key is shown once, with the text for Claude Code, VS Code and Codex, and is only for requests to a model. You take it back in Agent Pool, under *Settings*, *Connect*.
-- A project gets a key of its own. Everybody who can open the project can read it, so this does not work for a project that others can use too, and you cannot share the project while it is on. The key ends when you turn it off or delete the project.
+- An instance gets a key of its own. Everybody who can open the instance can read it, so this does not work for an instance that others can use too, and you cannot share the instance while it is on. The key ends when you turn it off or delete the instance.
 - With a domain, Agent Pool can be reached from the internet, but only with a key. Do not turn on Cloudflare Access for it: the programs cannot pass its sign-in page.
 - On a phone, Agent Pool opens in a tab of its own.
 - *Turn off* keeps the accounts. *Delete everything* deletes accounts and keys from the VPS, but copies outside the VPS keep them. If the VPS or a device is in wrong hands, also end the sign-ins at Anthropic and OpenAI.
@@ -325,36 +363,36 @@ Then press *Turn on*, and add your accounts.
 
 ## People
 
-*People*, *Add person*. Everybody whom you add is a developer: they make projects and sites of their own within limits, and use those that you share with them.
+*People*, *Add person*. Everybody whom you add is a developer: they make instances of their own within limits, and use those that you share with them.
 
-Choose the access to each project and site of yours:
+Choose the access to each instance of yours:
 
 | Access | Allows |
 |---|---|
 | *No access* | Nothing. It is not visible |
 | *View* | State, usage and domains |
-| *Manage* | Also start, stop, restart, a terminal with all rights inside the project, uploading files, and its app and databases. For a site: change and deploy it, and read its logs |
+| *Manage* | Also start, stop, restart, a terminal with all rights inside the instance, uploading files, and its app and databases. For a static site: change and deploy it, and read its logs |
 
-**Limits** say how many projects and sites a person can make, and how much CPU, memory and disk these can use together. A new person starts with 2 projects, 2 CPU, 4 GB of memory and 40 GB of disk. Change that when you add them, or later with *Limits* in their menu. With 0 projects they only use what you share with them.
+**Limits** say how many instances a person can make, and how much CPU, memory and disk these can use together. A new person starts with 2 instances, 2 CPU, 4 GB of memory and 40 GB of disk. Change that when you add them, or later with *Limits* in their menu. With 0 instances they only use what you share with them.
 
-- What counts is the most that a project may use, not what it does use, and a project that is off counts too. Nothing is kept aside for a person, so you can promise more than the VPS has. The form says when you do.
-- A site counts as one project, and with the disk that its kept versions take, in whole GB and at least 1. When there is no room for a new version, the oldest ones go first. If that is not enough, the deployment fails, and visitors keep seeing the last version.
-- Developers can change, start, stop, publish and delete their own projects and sites, and open a terminal in their projects. They do not see those of others, or anything about the VPS.
-- They can publish at automatic addresses, and projects also at names in a [Cloudflare account of their own](#projects). The domains of the owner, Storage, Agent Pool, snapshots and backups stay with the owner. They can also publish a project or site of yours, if they have *Manage* on it and may make projects themselves.
-- With lower limits, the projects that are there stay as they are, and only cannot grow.
-- When you remove the person, their projects and sites stay and belong to you. They keep running and stay public until you change that.
-- All projects share the Linux kernel of the VPS. So only add somebody whom you trust.
+- What counts is the most that an instance may use, not what it does use, and an instance that is off counts too. Nothing is kept aside for a person, so you can promise more than the VPS has. The form says when you do.
+- A static site counts as one instance, and with the disk that its kept versions take, in whole GB and at least 1. When there is no room for a new version, the oldest ones go first. If that is not enough, the deployment fails, and visitors keep seeing the last version.
+- Developers can change, start, stop, publish and delete their own instances, and open a terminal in their instances. They do not see those of others, or anything about the VPS.
+- They can publish at automatic addresses, and machines and apps also at names in a [Cloudflare account of their own](#instances). The domains of the owner, Storage, Agent Pool, snapshots and backups stay with the owner. They can also publish an instance of yours, if they have *Manage* on it and may make instances themselves.
+- With lower limits, the instances that are there stay as they are, and only cannot grow.
+- When you remove the person, their instances stay and belong to you. They keep running and stay public until you change that.
+- All instances share the Linux kernel of the VPS. So only add somebody whom you trust.
 - Somebody from before an update keeps exactly the access and the limits that they had.
 
 Everything else is for the owner only. Give the person the temporary password and the key file in two different ways. The password works for 3 days, and they choose their own at the first sign-in.
 
-Taking access away works at once. What the person left inside a project stays, such as a program or an SSH key, so look at the project afterwards.
+Taking access away works at once. What the person left inside an instance stays, such as a program or an SSH key, so look at the instance afterwards.
 
 ## Keys for agents
 
 An AI coding agent such as Claude Code or Cursor can deploy your repositories itself. Everybody has keys of their own, on the page *Keys for agents*.
 
-1. *Add key*. Choose how long it works (7, 30 or 90 days), for which instances and sites, and whether it can make new ones. You need your password for this. The key is shown once.
+1. *Add key*. Choose how long it works (7, 30 or 90 days), for which instances, and whether it can make new ones. You need your password for this. The key is shown once.
 2. In the terminal where you start the agent, enter `read -rs KERNESS_KEY; export KERNESS_KEY` and paste the key. Never put it into a repository or a chat.
 3. Press *Copy for your agent*, and give this text to the agent. It has the address of the VPS and the way to the guide for agents, but not the key.
 
@@ -362,7 +400,7 @@ The guide is at `/agents.md` of the dashboard, and only opens with a key or for 
 
 | A key can | A key cannot |
 |---|---|
-| Find out how a repository would be built, make instances and static sites within the limits of its person | Publish, or take off the internet. You press *Publish* |
+| Find out how a repository would be built, make instances within the limits of its person | Publish, or take off the internet. You press *Publish* |
 | Connect or change a repository, deploy | Delete anything, or stop an instance |
 | Read the log of a deployment, the output of the app and the statistics of an instance | Open a terminal, or upload files |
 | Set variables, add a database | Read the values of variables |

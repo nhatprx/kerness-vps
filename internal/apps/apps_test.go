@@ -118,7 +118,7 @@ type fakeBuilder struct {
 	forgotten []string // the caches
 }
 
-func (b *fakeBuilder) Turn(ctx context.Context, waits func()) (func(), error) {
+func (b *fakeBuilder) Turn(ctx context.Context, _ string, waits func()) (func(), error) {
 	done := func() { <-b.turn }
 	select {
 	case b.turn <- struct{}{}:
@@ -232,7 +232,7 @@ func (f *fixture) open(dir string) {
 // settle does everything that waits, as Run would.
 func (f *fixture) settle() {
 	f.t.Helper()
-	fetches := make(chan struct{}, 1)
+	fetches := project.NewTurns(1)
 	for range 20 {
 		f.work(f.t.Context(), "shop", fetches)
 		f.Manager.mu.Lock()
@@ -249,7 +249,7 @@ func (f *fixture) settle() {
 func (f *fixture) step() {
 	f.t.Helper()
 	f.checkSoon("shop")
-	if a, _ := f.get("shop"); a.Follow || a.Ask {
+	if a, _ := f.get("shop"); a.wantsCommits() {
 		f.look(f.t.Context(), "shop")
 	}
 	f.settle()
@@ -601,7 +601,7 @@ func TestForget(t *testing.T) {
 	f.must(f.Save(t.Context(), "shop", shop, map[string]*string{"API_KEY": &value}))
 	f.look(t.Context(), "shop")
 	f.builds.block = "docker"
-	f.work(t.Context(), "shop", make(chan struct{}, 1))
+	f.work(t.Context(), "shop", project.NewTurns(1))
 	<-f.builds.blocked
 	f.must(f.Forget("shop"))
 	if _, err := os.Stat(f.private("shop")); !errors.Is(err, os.ErrNotExist) {
@@ -747,6 +747,30 @@ func TestOneOutputAtATimeForEachReader(t *testing.T) {
 	f.outputs["shop"] = maxOutputs
 	if _, err := f.Output(t.Context(), "shop"); !errors.Is(err, errNoOutput) {
 		t.Errorf("%v", err)
+	}
+}
+
+func TestDraftWaitsForItsPerson(t *testing.T) {
+	f := setup(t)
+	draft := shop
+	draft.Draft = true
+	value := "secret"
+	f.must(f.Save(t.Context(), "shop", draft, map[string]*string{"KEY": &value}))
+	f.step()
+	if v := f.Get("shop"); !v.Draft || len(v.Deployments) != 0 || !slices.Equal(v.Env, []string{"KEY"}) {
+		t.Fatalf("%+v", v)
+	}
+	if err := f.Deploy(t.Context(), "shop"); err != errDraft {
+		t.Error(err)
+	}
+	f.must(f.AddDatabase(t.Context(), "shop", "redis"))
+	f.must(f.Save(t.Context(), "shop", shop, map[string]*string{"KEY": nil}))
+	f.step()
+	f.last(Ready, 1, 1)
+	// An app that ran does not become a draft again.
+	f.must(f.Save(t.Context(), "shop", draft, map[string]*string{"KEY": nil}))
+	if f.Get("shop").Draft {
+		t.Error("the app is a draft again")
 	}
 }
 

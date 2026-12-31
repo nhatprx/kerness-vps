@@ -96,11 +96,11 @@ type InputError string
 func (e InputError) Error() string { return string(e) }
 
 const (
-	ErrBadName = InputError("A project name has lowercase letters, digits and hyphens, starts with a letter, and has at most 30 characters")
-	errTaken   = InputError("A project with this name already exists")
-	ErrMissing = InputError("This project does not exist")
-	ErrBusy    = InputError("The project is busy. Wait until it is done, then try again")
-	ErrStopped = InputError("The project is stopped")
+	ErrBadName = InputError("An instance name has lowercase letters, digits and hyphens, starts with a letter, and has at most 30 characters")
+	errTaken   = InputError("An instance with this name already exists")
+	ErrMissing = InputError("This instance does not exist")
+	ErrBusy    = InputError("The instance is busy. Wait until it is done, then try again")
+	ErrStopped = InputError("The instance is stopped")
 )
 
 // MaxName is how long a name can be, see validName.
@@ -124,7 +124,7 @@ type Manager struct {
 	kernelLog func(ctx context.Context) ([]byte, error)
 	ready     sync.RWMutex // is locked while machines that projects are copied from are deleted
 
-	turn chan struct{} // see Turn
+	turns *Turns // see Turn
 
 	mu      sync.Mutex
 	jobs    map[string]job
@@ -146,7 +146,7 @@ type sample struct {
 }
 
 func New(socket string, memoryBytes func() uint64) *Manager {
-	return &Manager{incus: newIncus(socket), program: "incus", memoryBytes: memoryBytes, webGroup: webGroup, zfs: runZFS, kernelLog: readKernelLog, turn: make(chan struct{}, 1), jobs: map[string]job{}, readers: map[string]reader{}, samples: map[string]sample{}}
+	return &Manager{incus: newIncus(socket), program: "incus", memoryBytes: memoryBytes, webGroup: webGroup, zfs: runZFS, kernelLog: readKernelLog, turns: NewTurns(1), jobs: map[string]job{}, readers: map[string]reader{}, samples: map[string]sample{}}
 }
 
 // begin reserves a project for one action. The returned function ends it.
@@ -492,7 +492,7 @@ func (m *Manager) Configure(ctx context.Context, name string, limits Limits) err
 	}
 	if i.State != nil {
 		if used := i.State.Disk["root"].Usage; used > uint64(limits.DiskGB)*gib {
-			return InputError(fmt.Sprintf("The project uses %.1f GB of its disk, so it cannot shrink to %d GB", float64(used)/gib, limits.DiskGB))
+			return InputError(fmt.Sprintf("The instance uses %.1f GB of its disk, so it cannot shrink to %d GB", float64(used)/gib, limits.DiskGB))
 		}
 	}
 	end, err := m.begin(name, job{label: "Changing resources"})

@@ -277,7 +277,7 @@ func TestRefusals(t *testing.T) {
 		{Domain{Name: "www.example.com", Project: "shop", Port: 80}, "already used"},
 		{Domain{Name: "vps.example.com", Project: "shop", Port: 80}, "already used"},
 		{Domain{Name: "theirs.example.com", Project: "shop", Port: 80}, "already used"},
-		{Domain{Name: "shop.example.com", Project: "blog", Port: 80}, "another project"},
+		{Domain{Name: "shop.example.com", Project: "blog", Port: 80}, "another instance"},
 		{Domain{Name: "a.b.example.com", Project: "shop", Port: 80}, "Free HTTPS"},
 		{Domain{Name: "a.example.org", Project: "shop", Port: 80}, "another Cloudflare account"},
 		{Domain{Name: "a.waiting.com", Project: "shop", Port: 80}, "not active"},

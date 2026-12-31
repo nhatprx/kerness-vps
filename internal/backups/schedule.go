@@ -25,7 +25,7 @@ const (
 	lowSpace = 10
 )
 
-var errLowSpace = fmt.Errorf("Less than %d%% of the disk for projects is free, so no snapshot was taken", lowSpace)
+var errLowSpace = fmt.Errorf("Less than %d%% of the disk for instances is free, so no snapshot was taken", lowSpace)
 
 // Run makes backups at their time until ctx ends. What was missed while the VPS was off is done soon after a start.
 func (m *Manager) Run(ctx context.Context) {
@@ -38,10 +38,10 @@ func (m *Manager) Run(ctx context.Context) {
 	pause(ctx, m.wait)
 	names, err := m.Projects.RemoveUnfinished(ctx)
 	for _, name := range names {
-		m.Event("Restoring "+name+" was interrupted, and the incomplete project was removed. Start the restore again", false)
+		m.Event("Restoring "+name+" was interrupted, and the incomplete instance was removed. Start the restore again", false)
 	}
 	if err != nil && ctx.Err() == nil {
-		m.Event("Could not remove an incomplete project: "+err.Error(), false)
+		m.Event("Could not remove an incomplete instance: "+err.Error(), false)
 	}
 	done := make(chan struct{})
 	go func() {
@@ -197,14 +197,14 @@ func (m *Manager) snapshotRound(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	message := "Backups cannot reach the projects"
+	message := "Backups cannot reach the instances"
 	if err != nil {
 		message += ": " + err.Error()
 	}
 	m.Alert("backup:projects", err != nil, message)
 	isLow := err == nil && total > 0 && free < total/100*lowSpace
 	if err == nil {
-		m.Alert("backup:space", isLow, fmt.Sprintf("Less than %d%% of the disk for projects is free. When it is full, all projects stop working. The oldest automatic snapshots are deleted first", lowSpace))
+		m.Alert("backup:space", isLow, fmt.Sprintf("Less than %d%% of the disk for instances is free. When it is full, all instances stop working. The oldest automatic snapshots are deleted first", lowSpace))
 	}
 	days := m.current().SnapshotDays
 	for _, p := range projects {
@@ -276,7 +276,7 @@ func (m *Manager) makeSpace(ctx context.Context, projects []project.Snapshots) {
 		}
 	}
 	if name != "" && m.Projects.DeleteSnapshot(ctx, name, oldest.Name) == nil {
-		m.Event("Deleted the oldest automatic snapshot of "+name+", because the disk for projects is almost full", true)
+		m.Event("Deleted the oldest automatic snapshot of "+name+", because the disk for instances is almost full", true)
 	}
 }
 

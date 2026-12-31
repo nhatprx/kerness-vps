@@ -114,9 +114,9 @@ type View struct {
 }
 
 const (
-	errTaken   = project.InputError("A site with this name already exists")
-	ErrMissing = project.InputError("This site does not exist")
-	ErrBadName = project.InputError("A site name has lowercase letters, digits and hyphens, starts with a letter, and has at most 30 characters")
+	errTaken   = project.InputError("A static site with this name already exists")
+	ErrMissing = project.InputError("This instance does not exist")
+	ErrBadName = project.InputError("An instance name has lowercase letters, digits and hyphens, starts with a letter, and has at most 30 characters")
 )
 
 type Manager struct {
@@ -311,7 +311,7 @@ func (m *Manager) Create(ctx context.Context, c Config, env map[string]*string) 
 		return errTaken
 	}
 	if len(m.List()) >= maxSites {
-		return project.InputError(fmt.Sprintf("There can be at most %d sites on this VPS", maxSites))
+		return project.InputError(fmt.Sprintf("There can be at most %d static sites on this VPS", maxSites))
 	}
 	c.Private = c.Private && c.Via == ""
 	s := site{Config: c}

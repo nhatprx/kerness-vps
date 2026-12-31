@@ -15,7 +15,7 @@ const (
 	readyTail  = 2000 // bytes of the log that say why it failed
 )
 
-// keepReady has the machines made that new projects are copied from. Without them projects only take longer, so a failure
+// keepReady has the machines made that new instances are copied from. Without them projects only take longer, so a failure
 // draws no attention.
 func keepReady(ctx context.Context, projects *project.Manager) {
 	for pause := readyAfter; ; pause = readyEvery {
@@ -26,7 +26,7 @@ func keepReady(ctx context.Context, projects *project.Manager) {
 		}
 		var said bytes.Buffer
 		if err := projects.KeepReady(ctx, &said); err != nil && ctx.Err() == nil {
-			log.Printf("The machine that new projects are copied from is not ready: %v\n%s", err, said.Bytes()[max(0, said.Len()-readyTail):])
+			log.Printf("The machine that new instances are copied from is not ready: %v\n%s", err, said.Bytes()[max(0, said.Len()-readyTail):])
 		}
 	}
 }

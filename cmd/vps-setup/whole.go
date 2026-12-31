@@ -73,7 +73,7 @@ func (a *app) part(step string) string {
 	if !a.isWhole() {
 		return step
 	}
-	return map[string]string{stepMachine: "VPS Control", stepUbuntu: "Projects and VPS Control"}[step]
+	return map[string]string{stepMachine: "VPS Control", stepUbuntu: "Instances and VPS Control"}[step]
 }
 
 // opensHere is false for a PC without a screen: nobody can open the dashboard there, so nobody waits for it.

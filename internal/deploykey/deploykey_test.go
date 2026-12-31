@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -183,5 +184,17 @@ func TestARepositoryThatIsTooLarge(t *testing.T) {
 		if err != ErrTooLarge {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestAnswerHasAnEnd(t *testing.T) {
+	var a answer
+	for range 5 {
+		if n, err := io.Copy(&a, strings.NewReader(strings.Repeat("x", maxAnswer/2))); n != maxAnswer/2 || err != nil {
+			t.Fatal(n, err)
+		}
+	}
+	if len(a.String()) != maxAnswer {
+		t.Errorf("it keeps %d bytes", len(a.String()))
 	}
 }

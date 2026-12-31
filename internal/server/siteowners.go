@@ -20,7 +20,7 @@ import (
 
 // Static sites belong to people as projects do. A site counts as one of their projects, and with its disk.
 
-var errSiteWorking = failure{http.StatusConflict, "The site is busy. Wait until it is done, then try again"}
+var errSiteWorking = failure{http.StatusConflict, "The instance is busy. Wait until it is done, then try again"}
 
 func ownSite(p accounts.Person, r *http.Request) bool { return p.OwnsSite(r.PathValue("name")) }
 
@@ -79,8 +79,8 @@ func (s *server) makeSite(ctx context.Context, r *http.Request, in siteInput, is
 		return nil
 	}
 	if err := s.Accounts.GiveSite(p.ID, in.Name); err != nil {
-		s.event(r, store.Alert, "The new site "+in.Name+" belongs to you, because it could not be given to its developer: "+err.Error(), false)
-		return failure{http.StatusBadGateway, "The site was made, but it could not be given to you. Tell the owner of the VPS"}
+		s.event(r, store.Alert, "The new static site "+in.Name+" belongs to you, because it could not be given to its developer: "+err.Error(), false)
+		return failure{http.StatusBadGateway, "The instance was made, but it could not be given to you. Tell the owner of the VPS"}
 	}
 	s.requests.checkAgain()
 	return nil
@@ -117,7 +117,7 @@ func (s *server) reserveSite(r *http.Request, name string, isRefused bool) (rele
 func (s *server) hasRoom(p accounts.Person, list project.List, size project.Limits) error {
 	sum := s.used(p, list, thing{})
 	if sum.Projects >= p.Limits.Projects {
-		return badRequest(fmt.Sprintf("You can have %d projects and sites together, and you have %d", p.Limits.Projects, sum.Projects))
+		return badRequest(fmt.Sprintf("You can have %d instances together, and you have %d", p.Limits.Projects, sum.Projects))
 	}
 	return fits(p.Limits, sum, project.Limits{}, size)
 }
@@ -218,7 +218,7 @@ func (s *server) setSiteRights(_ http.ResponseWriter, r *http.Request) (any, err
 	var given []string
 	for name, right := range in {
 		if _, had := p.SiteRights[name]; !had && !s.StaticSites.Exists(name) { // or a later one of that name would be shared by surprise
-			return nil, badRequest("There is no site named " + name)
+			return nil, badRequest("There is no static site named " + name)
 		}
 		given = append(given, fmt.Sprintf("%s (%s)", name, right))
 	}
@@ -231,7 +231,7 @@ func (s *server) setSiteRights(_ http.ResponseWriter, r *http.Request) (any, err
 	if text == "" {
 		text = "none"
 	}
-	s.event(r, store.Auth, "Set the permissions of "+p.Name+" on sites: "+text, true)
+	s.event(r, store.Auth, "Set the permissions of "+p.Name+" on static sites: "+text, true)
 	return nil, nil
 }
 

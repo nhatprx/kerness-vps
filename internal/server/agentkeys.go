@@ -109,7 +109,7 @@ func (s *server) setVariables(_ http.ResponseWriter, r *http.Request) (any, erro
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	return s.changeApp(r, "Set variables of the app of project %s", func(ctx context.Context, name string) error {
+	return s.changeApp(r, "Set variables of the app of instance %s", func(ctx context.Context, name string) error {
 		return s.Apps.SetEnv(ctx, name, in.Env)
 	})
 }

@@ -68,7 +68,7 @@ export function CloudflarePage({ isAtDoor = false }: { isAtDoor?: boolean }) {
       {address?.error && <Notice tone="warning">Auto-update IP: {address.error}</Notice>}
       {!isConnected && domains.length > 0 && <Notice tone="info">The domains below need Cloudflare. They come back by themselves after you connect.</Notice>}
 
-      {!isConnected && web && address && names.length === 0 && <p className="max-w-180 shrink-0 text-mini text-text-secondary">This is optional. Without Cloudflare and a domain, everything works on your connected devices, but nobody else can open your projects and sites.</p>}
+      {!isConnected && web && address && names.length === 0 && <p className="max-w-180 shrink-0 text-mini text-text-secondary">This is optional. Without Cloudflare and a domain, everything works on your connected devices, but nobody else can open your instances.</p>}
       {!isConnected || isChanging
         ? <ConnectPanel key={data.kind} state={data} onConnected={onConnected} onChanged={reload} {...(isConnected && { onCancel: () => setIsChanging(false) })} />
         : <Panel title="Connection" className="shrink-0" actions={<Status tone={data.error ? 'warning' : 'success'}>{data.error ? 'Needs attention' : 'Connected'}</Status>}
@@ -91,7 +91,7 @@ export function CloudflarePage({ isAtDoor = false }: { isAtDoor?: boolean }) {
       {own && (own.base ? <AddressPanels state={own} isAtDoor={isAtDoor} onChanged={reloadAll} /> : isConnected && !isChanging && data.zones.length > 0 && <AddressPanels state={own} isAtDoor={isAtDoor} onChanged={reloadAll} />)}
 
       {(isConnected || names.length > 0) && <Table label="Names in use" items={names} idOf={({ name }) => name} isPaged={names.length > 25}
-        empty="No name leads to this VPS yet. You add names at Projects, Sites, Storage and Devices."
+        empty="No name leads to this VPS yet. You add names at Instances, Storage and Devices."
         columns={[
           { name: 'Name in use', show: ({ show }) => show },
           { name: 'Leads to', width: 'w-2/5', show: ({ leadsTo }) => leadsTo },
@@ -112,7 +112,7 @@ export function CloudflarePage({ isAtDoor = false }: { isAtDoor?: boolean }) {
 interface Name { name: string; show: ReactNode; leadsTo: string; state: ReactNode }
 
 const targetOf = ({ project, port, site, storage, pool, door }: Domain) =>
-  door ? `The dashboard, for ${door === 'owner' ? 'you' : 'developers'}` : site ? `Site ${site}` : storage ? 'Storage' : pool ? 'Agent Pool' : `Project ${project}, port ${port}`
+  door ? `The dashboard, for ${door === 'owner' ? 'you' : 'developers'}` : site ? `Static site ${site}` : storage ? 'Storage' : pool ? 'Agent Pool' : `Instance ${project}, port ${port}`
 
 /** Makes links of the addresses at Cloudflare in a text of the server. */
 const WithLinks = ({ text }: { text: string }) => text.split(/(https:\/\/dash\.cloudflare\.com\/(?:[^\s,]*[^\s,.])?)/).map((part, i) =>

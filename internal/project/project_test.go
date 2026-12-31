@@ -65,11 +65,11 @@ func (f *fakeIncus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}))
 		return
-	case strings.HasPrefix(r.URL.Path, volumes+"/") && !slices.Contains(f.volumes, strings.TrimPrefix(r.URL.Path, volumes+"/")):
+	case strings.HasPrefix(r.URL.Path, volumes+"/") && !slices.Contains(f.volumes, strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, volumes+"/"), "/state")):
 		notFound()
 		return
 	case strings.HasPrefix(r.URL.Path, "/1.0/storage-pools/") && r.Method == "GET":
-		reply("sync", map[string]any{"driver": "zfs", "space": map[string]any{"used": 10 << 30, "total": 100 << 30}})
+		reply("sync", map[string]any{"driver": "zfs", "config": map[string]string{"size": "20GiB"}, "usage": map[string]any{"used": 2 << 30}, "space": map[string]any{"used": 10 << 30, "total": 100 << 30}})
 		return
 	case request == "GET /1.0/instances":
 		reply("sync", slices.Collect(func(yield func(map[string]any) bool) {

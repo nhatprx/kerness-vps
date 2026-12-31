@@ -161,7 +161,7 @@ func fits(most, others accounts.Limits, now, next project.Limits) error {
 		{"GB of disk", most.DiskGB, others.DiskGB, now.DiskGB, next.DiskGB},
 	} {
 		if one.next > one.now && one.next > one.most-one.others { // a difference, because a request can name any number
-			return badRequest(fmt.Sprintf("Your projects and sites can have %d %s together, and %d are free for this one", one.most, one.what, max(0, one.most-one.others)))
+			return badRequest(fmt.Sprintf("Your instances can have %d %s together, and %d are free for this one", one.most, one.what, max(0, one.most-one.others)))
 		}
 	}
 	return nil
@@ -189,8 +189,8 @@ func (s *server) createOwn(r *http.Request, name, image string, limits project.L
 	}
 	// Only now, so that nobody gets a right on a project that they did not make.
 	if err := s.PoolAccess.Share(ctx, []string{name}, func() error { return s.Accounts.Give(person, name) }); err != nil {
-		s.event(r, store.Alert, "The new project "+name+" belongs to you, because it could not be given to its developer: "+err.Error(), false)
-		return "", fmt.Errorf("The project was made, but it could not be given to you. Tell the owner of the VPS: %w", err)
+		s.event(r, store.Alert, "The new instance "+name+" belongs to you, because it could not be given to its developer: "+err.Error(), false)
+		return "", fmt.Errorf("The instance was made, but it could not be given to you. Tell the owner of the VPS: %w", err)
 	}
 	return note, nil
 }
@@ -298,6 +298,6 @@ func (s *server) setLimits(_ http.ResponseWriter, r *http.Request) (any, error) 
 		return nil, err
 	}
 	s.requests.checkAgain()
-	s.event(r, store.Auth, fmt.Sprintf("Set the limits of %s: %d projects and sites, %d CPU cores, %d GB of RAM, %d GB of disk", p.Name, in.Projects, in.CPU, in.MemoryGB, in.DiskGB), true)
+	s.event(r, store.Auth, fmt.Sprintf("Set the limits of %s: %d instances, %d CPU cores, %d GB of RAM, %d GB of disk", p.Name, in.Projects, in.CPU, in.MemoryGB, in.DiskGB), true)
 	return nil, nil
 }

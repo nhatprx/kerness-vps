@@ -29,7 +29,7 @@ const (
 	noSystemd        = 95 // the exit code of owntunnel.sh
 )
 
-const errNoSystemd = InputError("Own domains need systemd in the project, and it does not run there")
+const errNoSystemd = InputError("Own domains need systemd in the instance, and it does not run there")
 
 //go:embed owntunnel.sh
 var tunnelScript string
@@ -158,7 +158,7 @@ func (m *Manager) tunnelStep(ctx context.Context, name, step string, args ...str
 		if exit.ExitCode() == noSystemd {
 			return errNoSystemd
 		}
-		return fmt.Errorf("The tunnel program could not be started in the project (step %s, exit code %d)", step, exit.ExitCode())
+		return fmt.Errorf("The tunnel program could not be started in the instance (step %s, exit code %d)", step, exit.ExitCode())
 	}
 	return err
 }

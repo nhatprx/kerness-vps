@@ -1,8 +1,8 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, test, vi } from 'vitest'
 import { placeBefore } from '../src/app/routes.ts'
+import { InstancesPage } from '../src/pages/InstancesPage.tsx'
 import { SitePage } from '../src/pages/SitePage.tsx'
-import { SitesPage } from '../src/pages/SitesPage.tsx'
 import type { DomainState, Site } from '../src/types.ts'
 import { answers, noCloudflare, owner } from './samples.ts'
 import { refuse, type Answers } from './server.ts'
@@ -12,115 +12,45 @@ const [docs, plain] = answers['GET /sites'] as [Site, Site]
 const web = answers['GET /domains'] as DomainState
 
 async function open(more: Answers = {}) {
-  const sent = start(<SitesPage me={owner} />, more)
-  await screen.findByRole('table', { name: 'Sites' })
+  const sent = start(<InstancesPage me={owner} />, more)
+  await screen.findByRole('table', { name: 'Instances' })
   // Domains come with a request of their own.
   await screen.findByRole('link', { name: 'docs.example.com' })
   return sent
 }
+/** The page of the site docs, with one of its tabs. */
+async function openPage(tab: string, more: Answers = {}) {
+  const sent = start(<SitePage name="docs" tab={tab} me={owner} />, more)
+  await screen.findByRole('navigation', { name: 'Parts of docs' })
+  return sent
+}
 const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
-test('a site is added with what people paste made clean', async () => {
-  const wait = held()
-  const sent = await open({ 'POST /sites': wait.answer })
-  click('Add site')
-  type('Name', 'blog')
-  type('GitHub repository', ' https://github.com/someone/blog.git ')
-  type('Branch', ' live ')
-  type('Made with', 'eleventy')
-  type('Output folder', './public/')
-  click('Add variable')
-  type('Name of the variable', ' VITE_A ')
-  type('Value of VITE_A', 'one')
-  click('Add', dialog())
-  expect(button('Add', dialog()).disabled).toBe(true)
-  click('Add', dialog())
-  wait.release()
+test('a change sends no value of a variable, and all of them stay', async () => {
+  const sent = await open({ 'PUT /sites/docs': { ok: true } })
+  click('Change', row('docs'))
+  expect(screen.queryByLabelText('Value of VITE_API')).toBeNull()
+  click('Save')
   await closed()
-  expect(sent()).toEqual([{ method: 'POST', path: '/sites', body: {
-    name: 'blog', repository: 'someone/blog', branch: 'live', private: false, command: 'npx @11ty/eleventy', output: 'public', singlePage: false, env: { VITE_A: 'one' },
+  expect(sent()).toEqual([{ method: 'PUT', path: '/sites/docs', body: {
+    name: 'docs', repository: 'someone/docs', branch: 'main', private: true, command: 'npm run build', output: 'dist', singlePage: false, env: { VITE_API: null },
   } }])
 })
 
-test('a bad name and two variables of one name do not leave the browser', async () => {
-  const sent = await open()
-  click('Add site')
-  type('Name', 'My blog')
-  type('GitHub repository', 'someone/blog')
-  click('Add', dialog())
-  expect(await alertText()).toMatch(/^The name must start/)
-  type('Name', 'blog')
-  click('Add variable')
-  click('Add variable')
-  const names = dialog().getAllByLabelText('Name of the variable')
-  for (const name of names) fireEvent.change(name, { target: { value: 'A' } })
-  click('Add', dialog())
-  await screen.findByText('Two variables have the same name.')
-  expect(sent()).toEqual([])
-})
-
-test('a site that the server refuses stays in the form', async () => {
-  const sent = await open({ 'POST /sites': refuse(409, 'A site named blog already exists') })
-  click('Add site')
-  type('Name', 'blog')
-  type('GitHub repository', 'git@github.com:someone/blog.git')
-  click('Add', dialog())
-  expect(await alertText()).toBe('A site named blog already exists')
-  expect(dialog('Add site').getByLabelText<HTMLInputElement>('Name').value).toBe('blog')
-  expect(button('Add', dialog()).disabled).toBe(false)
-  expect(sent()).toMatchObject([{ body: { repository: 'someone/blog', command: 'npm run build', output: 'dist', singlePage: true } }])
-})
-
-test('a private site leads on to its deploy key, and the check deploys', async () => {
-  const made: Site = { ...docs, name: 'secret', deployments: [], live: 0 }
-  const list: Site[] = [docs, plain]
-  let isAccepted = false
-  const wait = held()
-  const sent = await open({
-    'GET /sites': () => list,
-    'POST /sites': () => { list.push(made); return { ok: true } },
-    'POST /sites/secret/deploy': () => isAccepted ? wait.answer() : refuse(400, 'GitHub refuses the key')(),
-  })
-  click('Add site')
-  type('Name', 'secret')
-  type('GitHub repository', 'someone/secret')
-  type('Who can see the repository', 'private')
-  click('Add', dialog())
-  await screen.findByRole('dialog', { name: 'Deploy key of secret' })
-  click('Check and deploy')
-  expect(await alertText()).toBe('GitHub refuses the key')
-  dialog('Deploy key of secret')
-  isAccepted = true
-  click('Check and deploy')
-  expect(button('Check and deploy').disabled).toBe(true)
-  wait.release()
-  await closed()
-  expect(sent().map(({ method, path }) => `${method} ${path}`)).toEqual(['POST /sites', 'POST /sites/secret/deploy', 'POST /sites/secret/deploy'])
-  expect(sent()[0]!.body).toMatchObject({ private: true })
-})
-
-test('a stored variable stays unless it is replaced or removed', async () => {
-  const sent = await open({ 'PUT /sites/docs': { ok: true } })
-  click('Change', row('docs'))
-  click('Save')
-  await closed()
-  click('Change', row('docs'))
+test('a stored variable is replaced or removed in a tab of its own', async () => {
+  const sent = await openPage('variables', { 'PUT /sites/docs': { ok: true } })
   type('Value of VITE_API', 'new')
   type('Value of VITE_API', '')
-  click('Save')
-  await closed()
-  click('Change', row('docs'))
+  // That is as it was.
+  expect(button('Save').disabled).toBe(true)
   type('Value of VITE_API', 'new')
   click('Save')
-  await closed()
-  click('Change', row('docs'))
+  await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('Value of VITE_API').value).toBe(''))
   click('Remove VITE_API')
   click('Save')
-  await closed()
-  expect(sent().map(({ body }) => (body as { env: object }).env)).toEqual([{ VITE_API: null }, { VITE_API: null }, { VITE_API: 'new' }, {}])
-  expect(sent()[0]).toEqual({ method: 'PUT', path: '/sites/docs', body: {
-    name: 'docs', repository: 'someone/docs', branch: 'main', private: true, command: 'npm run build', output: 'dist', singlePage: false, env: { VITE_API: null },
-  } })
+  await waitFor(() => expect(sent()).toHaveLength(2))
+  expect(sent().map(({ body }) => (body as { env: object }).env)).toEqual([{ VITE_API: 'new' }, {}])
+  expect(sent()[0]).toMatchObject({ method: 'PUT', path: '/sites/docs', body: { name: 'docs', repository: 'someone/docs', command: 'npm run build', output: 'dist', private: true } })
 })
 
 test('a refused change stays open', async () => {
@@ -135,7 +65,7 @@ test('a refused change stays open', async () => {
 test('a site is deleted only after its name is typed', async () => {
   const sent = await open({ 'DELETE /sites/docs': refuse(409, 'It is building') })
   click('Delete', row('docs'))
-  const question = dialog('Delete site docs?')
+  const question = dialog('Delete instance docs?')
   click('Delete', question)
   type('Type "docs" to confirm', 'doc')
   click('Delete', question)
@@ -143,7 +73,7 @@ test('a site is deleted only after its name is typed', async () => {
   type('Type "docs" to confirm', 'docs')
   click('Delete', question)
   expect(await alertText()).toBe('It is building')
-  dialog('Delete site docs?')
+  dialog('Delete instance docs?')
   expect(sent()).toEqual([{ method: 'DELETE', path: '/sites/docs', body: { confirm: 'docs' } }])
 })
 
@@ -156,50 +86,46 @@ test('Deploy again asks once, and says what went wrong', async () => {
 
 test('a domain of a site is added without a port, and is blocked while busy', async () => {
   const wait = held()
-  const sent = await open({ 'PUT /sites/docs/domains/www.example.com': wait.answer })
-  click('Domains', row('docs'))
+  const sent = await openPage('domains', { 'PUT /sites/docs/domains/www.example.com': wait.answer })
   type('Domain', 'http://WWW.example.com/')
-  click('Save')
-  expect(button('Save').disabled).toBe(true)
-  expect(button('Remove', dialog()).disabled).toBe(true)
+  click('Add domain')
+  expect(button('Add domain').disabled).toBe(true)
+  expect(button('Remove').disabled).toBe(true)
   wait.release()
   await screen.findByText('Creating www.example.com')
-  // The window stays for the next one.
-  expect(dialog('Domains of docs').getByLabelText<HTMLInputElement>('Domain').value).toBe('')
+  // The form is there for the next one.
+  expect(screen.getByLabelText<HTMLInputElement>('Domain').value).toBe('')
   expect(sent()).toEqual([{ method: 'PUT', path: '/sites/docs/domains/www.example.com', body: { takeOver: false } }])
 })
 
 test('a refused domain stays typed, and a domain is removed from its own site', async () => {
-  const sent = await open({
+  const sent = await openPage('domains', {
     'PUT /sites/docs/domains/taken.example.com': refuse(409, 'That domain is in use'),
     'DELETE /sites/docs/domains/docs.example.com': { ok: true },
   })
-  click('Domains', row('docs'))
   type('Domain', 'taken.example.com')
-  click('Save')
+  click('Add domain')
   expect(await alertText()).toBe('That domain is in use')
-  expect(dialog().getByLabelText<HTMLInputElement>('Domain').value).toBe('taken.example.com')
-  click('Remove', dialog())
+  expect(screen.getByLabelText<HTMLInputElement>('Domain').value).toBe('taken.example.com')
+  click('Remove')
   await screen.findByText('docs.example.com is removed')
   expect(sent().at(-1)).toEqual({ method: 'DELETE', path: '/sites/docs/domains/docs.example.com', body: undefined })
 })
 
 test('the first domain needs Cloudflare, and the way there is offered instead of the form', async () => {
-  start(<SitesPage me={owner} />, { 'GET /domains': { ...web, domains: [] }, 'GET /cloudflare': noCloudflare })
-  await screen.findByRole('table', { name: 'Sites' })
-  await waitFor(() => { click('Domains', row('docs')); dialog() })
+  await openPage('domains', { 'GET /domains': { ...web, domains: [] }, 'GET /cloudflare': noCloudflare })
   await screen.findByText(/^Connect the VPS with your Cloudflare account first/)
   expect(screen.queryByLabelText('Domain')).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
-  location.hash = 'sites'
-  click('Connect Cloudflare', dialog())
+  expect(screen.queryByRole('button', { name: 'Add domain' })).toBeNull()
+  location.hash = 'sites/docs/domains'
+  click('Connect Cloudflare')
   expect(location.hash).toBe('#cloudflare')
-  expect(placeBefore()).toBe('#sites')
+  expect(placeBefore()).toBe('#sites/docs/domains')
 })
 
 test('a domain that leads to a deleted site can be removed', async () => {
   const sent = await open({ 'DELETE /sites/gone/domains/lost.example.com': refuse(502, 'Cloudflare did not answer') })
-  click('Remove this domain')
+  fireEvent.click(within(screen.getByText(/^lost\.example\.com leads to/)).getByRole('button', { name: 'Remove this domain' }))
   expect(await alertText()).toBe('Cloudflare did not answer')
   expect(sent()).toEqual([{ method: 'DELETE', path: '/sites/gone/domains/lost.example.com', body: undefined }])
 })
@@ -208,7 +134,7 @@ test('an older deployment goes live only after a confirmation', async () => {
   let isRefused = true
   const wait = held()
   location.hash = 'sites/docs'
-  const sent = start(<SitePage name="docs" me={owner} />, { 'POST /sites/docs/live': () => isRefused ? refuse(409, 'A build is running')() : wait.answer() })
+  const sent = await openPage('deployments', { 'POST /sites/docs/live': () => isRefused ? refuse(409, 'A build is running')() : wait.answer() })
   await screen.findByRole('table', { name: 'Deployments' })
   click('Make live')
   expect(sent()).toEqual([])
@@ -225,12 +151,11 @@ test('an older deployment goes live only after a confirmation', async () => {
 
 test('deleting a site from its own page leads back to the list', async () => {
   location.hash = 'sites/docs'
-  const sent = start(<SitePage name="docs" me={owner} />, { 'DELETE /sites/docs': { ok: true } })
-  await screen.findByRole('table', { name: 'Deployments' })
-  click('Delete')
+  const sent = await openPage('settings', { 'DELETE /sites/docs': { ok: true } })
+  click('Delete instance')
   type('Type "docs" to confirm', 'docs')
   click('Delete', dialog())
-  await waitFor(() => expect(location.hash).toBe('#sites'))
+  await waitFor(() => expect(location.hash).toBe('#instances'))
   expect(sent()).toEqual([{ method: 'DELETE', path: '/sites/docs', body: { confirm: 'docs' } }])
 })
 
@@ -238,8 +163,7 @@ test('a preview opens in a tab of its own, with an address that is asked for eac
   const tab = { opener: window as unknown, close: vi.fn(), location: { replace: vi.fn() } }
   const opened = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window)
   let passes = 0
-  const sent = start(<SitePage name="docs" me={owner} />, { 'POST /sites/docs/open': () => ({ url: `http://docs.vps.localhost:8790/open?pass=${++passes}` }) })
-  await screen.findByRole('table', { name: 'Deployments' })
+  const sent = await openPage('overview', { 'POST /sites/docs/open': () => ({ url: `http://docs.vps.localhost:8790/open?pass=${++passes}` }) })
   for (const press of screen.getAllByRole('button', { name: 'Open preview' })) {
     press.click()
     await waitFor(() => expect(tab.location.replace).toHaveBeenCalledTimes(passes))
@@ -258,8 +182,9 @@ test('where a preview cannot open, its action says where it does', async () => {
   const opened = vi.spyOn(window, 'open')
   try {
     at('http://10.213.77.1/')
-    const sent = start(<SitePage name="docs" me={owner} />, { 'GET /domains': { ...web, domains: [] } })
+    const sent = await openPage('overview', { 'GET /domains': { ...web, domains: [] }, 'GET /sites': [{ ...docs, isPublic: false }, plain] })
     await screen.findByText('Private. Only you can see the site, on a computer with VPS Connect.')
+    // Only the menu has it here, or nobody would find out where it works.
     click('Open preview')
     dialog('Open preview of docs').getByText(/^A preview opens only on a computer that is connected with VPS Connect\./)
     expect(opened).not.toHaveBeenCalled()

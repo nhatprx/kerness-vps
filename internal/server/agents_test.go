@@ -194,7 +194,7 @@ func TestAKeyReachesItsProjectsOnly(t *testing.T) {
 	all.expect(403, "POST", "/api/projects", newProject("more", 1, 1, 5))
 	one.expect(200, "POST", "/api/projects", newProject("made", 1, 1, 5))
 	one.expect(200, "GET", fmt.Sprintf(path, "made"), "") // it gets what it makes
-	one.says(400, "POST", "/api/projects", newProject("four", 1, 1, 5), "You can have 3 projects")
+	one.says(400, "POST", "/api/projects", newProject("four", 1, 1, 5), "You can have 3 instances")
 	lan.expect(200, "DELETE", "/api/projects/made", `{"confirm":"made"}`)
 	lan.expect(200, "POST", "/api/projects", newProject("made", 1, 1, 5))
 	one.expect(403, "GET", fmt.Sprintf(path, "made"), "") // another one of the same name
@@ -332,7 +332,7 @@ func TestWhatAKeyDoes(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.expect(200, "GET", "/api/events?person=owner", "")), &events); err != nil {
 		t.Fatal(err)
 	}
-	for _, message := range []string{"Key claude: Change the app of project shop", "Key claude: Set variables of the app of project shop", "Key claude: Add a database to project shop", "Key claude: Restart project shop"} {
+	for _, message := range []string{"Key claude: Change the app of instance shop", "Key claude: Set variables of the app of instance shop", "Key claude: Add a database to instance shop", "Key claude: Restart instance shop"} {
 		if !slices.ContainsFunc(events, func(e struct{ Message, Person string }) bool { return e.Message == message }) {
 			t.Errorf("no event %q in %v", message, events)
 		}
@@ -616,7 +616,7 @@ func TestTheGuideIsRight(t *testing.T) {
 	}
 	lan, _ := f.newDeveloper("lan", 2)
 	lans, _ := lan.agent("new", `"mayCreate":true`, memberPassword)
-	if got := lans.expect(200, "GET", "/agents.md", ""); !strings.Contains(got, "Instances and sites: none yet") || !strings.Contains(got, "2 instances and sites, 4 CPU cores") {
+	if got := lans.expect(200, "GET", "/agents.md", ""); !strings.Contains(got, "Instances: none yet") || !strings.Contains(got, "2 instances, 4 CPU cores") {
 		t.Errorf("a developer reads %s", got)
 	}
 }

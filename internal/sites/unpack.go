@@ -88,7 +88,7 @@ func unpack(r io.Reader, target string, room int64, log io.Writer) (size int64, 
 			size += smaller
 		}
 		if room >= 0 && size > room {
-			return 0, fmt.Errorf("The site needs more than the %d GB of disk that are left for it. Make something else smaller or delete it, or ask the owner of the VPS for more", room/gib)
+			return 0, fmt.Errorf("The instance needs more than the %d GB of disk that are left for it. Make something else smaller or delete it, or ask the owner of the VPS for more", room/gib)
 		}
 	}
 	fmt.Fprintf(log, "\nFiles: %d, together %.1f MB\n", count, float64(maxSize-left)/(1<<20))

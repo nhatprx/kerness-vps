@@ -185,7 +185,7 @@ func TestUpdateByTheHost(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 	f.machine.isBusy = true
-	if err := admin.order(host.OrderUpdate, "1.2.0"); err == nil || !strings.Contains(err.Error(), "working on a project") {
+	if err := admin.order(host.OrderUpdate, "1.2.0"); err == nil || !strings.Contains(err.Error(), "working on an instance") {
 		t.Errorf("%v", err)
 	}
 	f.machine.isBusy = false

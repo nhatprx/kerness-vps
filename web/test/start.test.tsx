@@ -17,7 +17,7 @@ test('a lost connection is not taken for the end of a session', async () => {
   expect(screen.queryByRole('heading', { name: 'Sign in' })).toBeNull()
   server['GET /me'] = member
   await pass(3000)
-  screen.getByRole('table', { name: 'Project' })
+  screen.getByRole('table', { name: 'Instances' })
   expect(requests.some(({ path }) => path === '/login')).toBe(false)
 
   remember('vps-key', 'KEY1')
@@ -26,7 +26,7 @@ test('a lost connection is not taken for the end of a session', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Sign out lan' }))
   await pass(0)
   expect(screen.getByRole('alert').textContent).toBe('Could not sign out. Not there')
-  screen.getByRole('table', { name: 'Project' })
+  screen.getByRole('table', { name: 'Instances' })
   expect(recall('vps-key')).toBe('KEY1')
   server['POST /logout'] = { ok: true }
   fireEvent.click(screen.getByRole('button', { name: 'Sign out lan' }))

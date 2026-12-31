@@ -84,7 +84,7 @@ export function AppSettingsModal({ created, region, addresses, onClose }: { crea
       {created && <p className="text-text">The secret is shown only once. Copy it now.</p>}
       <pre tabIndex={0} aria-label="Settings to copy" className="overflow-auto rounded-control border border-line bg-page p-3 font-mono text-micro">{text}</pre>
       <p>Put these in the settings (.env) of your app. S3 libraries of Amazon read the names that start with AWS by themselves. Turn on path style in the library, often called forcePathStyle.</p>
-      <p>The project of the app must be connected on the Projects tab. An app in a Docker container uses http://172.17.0.1:3900 instead of {INSIDE}.</p>
+      <p>The instance of the app must be connected on the Instances tab. An app in a Docker container uses http://172.17.0.1:3900 instead of {INSIDE}.</p>
       {addresses[0] && <p>To make signed links for browsers, use a second S3 client with the endpoint {addresses[0]}.</p>}
     </Modal>
   )

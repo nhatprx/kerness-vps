@@ -1,3 +1,4 @@
+#!/bin/sh
 # Runs as root in a new container, and makes it what new projects are copied from: the operating system with Docker. So a
 # project is ready at once, and the first app in it does not wait for the installation either. internal/apps/app.sh does
 # the same in a project that comes without.

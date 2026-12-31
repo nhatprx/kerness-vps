@@ -7,7 +7,7 @@ import { Entrance } from './Entrance.tsx'
 
 interface Props { step: NextStep; onDone: () => void; onBack: (error: string) => void }
 
-/** After the password, at the addresses on the internet: a code, or the setup of the app for a member who has none yet. */
+/** After the password, at the addresses on the internet: a code, or the setup of the app for a developer who has none yet. */
 export function SecondStep({ step: { next, ticket }, onDone, onBack }: Props) {
   const isSetup = next === 'setup'
   const [secret, setSecret] = useState<AppSecret | null>(null)

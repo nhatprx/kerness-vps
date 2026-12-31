@@ -4,7 +4,7 @@ import { LabelledField } from '../ui/LabelledField.tsx'
 import { Entrance, NoAnswer } from './Entrance.tsx'
 import { SecondStep } from './SecondStep.tsx'
 
-/** Asks for a name only on the devices of members. The VPS knows the devices of the owner. */
+/** Asks for a name only on the devices of other people. The VPS knows the devices of the owner. */
 export function Login({ onDone }: { onDone: () => void }) {
   const [asksName, setAsksName] = useState<boolean | null>(null)
   const [name, setName] = useState('')

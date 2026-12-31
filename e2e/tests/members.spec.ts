@@ -11,7 +11,9 @@ async function addPerson(owner: Page, name: string, rights: Record<string, strin
   await open(owner, 'people')
   await owner.getByRole('button', { name: 'Add person' }).click()
   await owner.getByLabel('Name').fill(name)
-  for (const [project, right] of Object.entries(rights)) await owner.getByLabel(project).selectOption(right)
+  // They only work on what is shared with them.
+  await owner.getByLabel('Projects', { exact: true }).fill('0')
+  for (const [project, right] of Object.entries(rights)) await owner.getByLabel(project, { exact: true }).selectOption(right)
   await shot(owner, `add-person-${name}`)
   await owner.getByRole('button', { name: 'Add', exact: true }).click()
   const handover = owner.getByRole('dialog', { name: `Temporary password of ${name}` })
@@ -37,23 +39,25 @@ async function firstSignIn(page: Page, name: string, temporary: string) {
 
 /** Everything that the pages of the owner ask for, and some of what they do. */
 const OWNERS = [
-  ...['people', 'snapshot', 'history?range=1h', 'events', 'devices', 'endpoint', 'dyndns', 'backups', 'sites', 'storage', 'host', 'pool',
+  ...['people', 'snapshot', 'history?range=1h', 'events', 'devices', 'endpoint', 'dyndns', 'backups', 'storage', 'host', 'pool',
     'containers', 'services', 'processes', 'settings', 'update', 'cloudflare'].map(path => ['GET', path] as const),
   ['POST', 'people'], ['POST', 'devices'], ['DELETE', 'devices/first'], ['PUT', 'endpoint'], ['POST', 'projects'], ['PUT', 'projects/shop'],
   ['DELETE', 'projects/shop'], ['PUT', 'projects/shop/domains/example.com'], ['POST', 'projects/shop/snapshots'], ['PUT', 'settings'], ['POST', 'update'], ['POST', 'update/check'], ['POST', 'update/programs'],
-  ['PUT', 'projects/shop/pool'], ['POST', 'sites/blog/open'],
+  ['PUT', 'projects/shop/pool'], ['POST', 'sites'], ['PUT', 'sites/docs'], ['DELETE', 'sites/docs'], ['POST', 'sites/docs/deploy'], ['POST', 'sites/docs/open'],
   ...['sign-in', 'finish', 'token', 'repair', 'disconnect'].map(path => ['POST', `cloudflare/${path}`] as const), ['PUT', 'cloudflare/client'],
   ...['on', 'off', 'erase', 'keys', 'open'].map(path => ['POST', `pool/${path}`] as const),
   ['PUT', 'pool/domains/pool.example.com'], ['DELETE', 'pool/domains/pool.example.com'], ['DELETE', 'backups/folders/pool/copies'],
 ] as const
 
-/** What the browser of a member gets when it asks for more than the pages offer. */
-async function expectOnlyMembersThings(page: Page) {
-  await expect(page.getByRole('navigation').getByRole('link')).toHaveText(['Projects'])
+/** What somebody who is not the owner gets when their browser asks for more than the pages offer. */
+async function expectOnlySharedThings(page: Page) {
+  await expect(page.getByRole('navigation').getByRole('link')).toHaveText(['Projects', 'Sites'])
   for (const id of [...Object.keys(PAGES), 'pool']) {
     await page.evaluate(id => { location.hash = id }, id)
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Projects')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(id === 'sites' ? 'Sites' : 'Projects')
   }
+  await page.evaluate(() => { location.hash = 'projects' })
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Projects')
   for (const [method, path] of OWNERS) {
     expect(await statusOf(page, method, path), `${method} ${path}`).toBe(403)
   }
@@ -64,7 +68,7 @@ async function expectOnlyMembersThings(page: Page) {
 /** What a browser reports when it asks for a socket that is not for it, and when the person is disabled. */
 const REFUSED = /WebSocket connection to .* failed|^GET \/: 403$/
 
-test('a member with View sees a project and can do nothing to it', async ({ owner, openWith }) => {
+test('somebody with View sees a project and can do nothing to it', async ({ owner, openWith }) => {
   const { password, key } = await addPerson(owner, 'vera', { shop: 'view' })
   const page = await openWith(key, REFUSED)
   // Their device never opens the account of the owner.
@@ -78,25 +82,25 @@ test('a member with View sees a project and can do nothing to it', async ({ owne
   await expect(page.getByRole('button', { name: 'Actions for shop' })).toBeDisabled()
   await expect(page.getByText(/blog|secret/)).toHaveCount(0)
   await shot(page, 'member-view')
-  await expectOnlyMembersThings(page)
+  await expectOnlySharedThings(page)
   expect(await statusOf(page, 'POST', 'projects/shop/state', { verb: 'stop' })).toBe(403)
   expect(await opensSocket(page, 'projects/shop/terminal')).toBe(false)
 
   await expect(owner.getByRole('row', { name: 'vera' })).toContainText('Active')
-  // The owner takes the project away, and it leaves the page of the member by itself.
+  // The owner takes the project away, and it leaves the page of vera by itself.
   await act(owner, 'vera', 'Permissions')
   await owner.getByLabel('shop').selectOption('')
   await owner.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByText('No project is shared with you yet')).toBeVisible()
 })
 
-test('a member with Manage runs their project, until they are disabled', async ({ owner, openWith }) => {
+test('somebody with Manage runs their project, until they are disabled', async ({ owner, openWith }) => {
   const { password, key } = await addPerson(owner, 'mark', { shop: 'manage', blog: 'view' })
   const page = await openWith(key, REFUSED)
   await firstSignIn(page, 'mark', password)
   await expect(page.getByRole('row', { name: 'blog' })).toBeVisible()
   await expect(page.getByText('secret')).toHaveCount(0)
-  await expectOnlyMembersThings(page)
+  await expectOnlySharedThings(page)
 
   await page.getByRole('button', { name: 'Actions for shop' }).click()
   await expect(page.locator('[popover]:popover-open').getByRole('button')).toHaveText(['Terminal', 'Upload files', 'App and databases', 'Restart', 'Stop'])

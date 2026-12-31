@@ -30,7 +30,7 @@ export interface Me {
   rights: Record<string, Right>
   /** The address on the internet that this session belongs to, or '' on a connected device. */
   door: '' | Door['kind']
-  /** Of a member. null for the owner. */
+  /** null for the owner. */
   limits: Allowance | null
   /** null for the owner, and while nobody knows. */
   used: Allowance | null
@@ -47,9 +47,12 @@ export interface Person {
   limits: Allowance | null
   /** Their own projects. */
   own: string[]
+  /** The same for static sites. */
+  siteRights: Record<string, Right>
+  ownSites: string[]
   secondStep: boolean
 }
-/** What a member may give to projects of their own, all together. Without projects they only get what is shared with them. */
+/** The most that the own projects and sites of a person may use, all together. A site counts as a project, and with its disk. Without projects they only get what is shared with them. */
 export interface Allowance { projects: number; cpu: number; memoryGB: number; diskGB: number }
 
 /** The own addresses of the VPS on the internet. `base` is the main domain, or ''. */
@@ -134,8 +137,8 @@ export interface ProjectLimits { cpu: number; memoryGB: number; diskGB: number }
 export interface ProjectUsage { cpu: number; memory: number; disk: number | null }
 export interface ProjectList {
   projects: Project[]
-  /** What one project may be given at most, and the images it can start from. diskFreeGB is what the pool has left. All zero for members. */
-  /** `memoryGB` is the most that the VPS can have, and `memoryNowGB` what it has at this moment, or 0. All are 0 for members. */
+  /** What one project may be given at most, and the images it can start from. diskFreeGB is what the pool has left. All zero for everybody but the owner. */
+  /** `memoryGB` is the most that the VPS can have, and `memoryNowGB` what it has at this moment, or 0. */
   capacity: { cpu: number; memoryGB: number; memoryNowGB: number; diskGB: number; diskFreeGB: number }
   images: { id: string; label: string }[]
 }
@@ -163,7 +166,7 @@ export interface CloudflareState {
 /** A domain at Cloudflare. Its status is 'active' once it can be used. */
 export interface CloudflareZone { name: string; account: string; status: string }
 
-/** What the owner decides about a static site. An empty command publishes the files as they are. */
+/** What people decide about a static site. An empty command publishes the files as they are. */
 export interface SiteConfig {
   name: string
   repository: string
@@ -174,6 +177,13 @@ export interface SiteConfig {
   singlePage: boolean
 }
 export interface Site extends SiteConfig {
+  /** The name of the person whose site it is, as of a project. */
+  owner: string
+  /** Whether the person who asks may change and deploy it. Without that, the config, `key`, `env` and the commits are empty. */
+  canManage: boolean
+  canPublish: boolean
+  /** What it counts for, at least 1. */
+  diskGB: number
   /** The automatic name, as of a project. */
   address: string
   isPublic: boolean
@@ -234,6 +244,8 @@ export interface AppDeployment {
 export interface Database { kind: 'postgres' | 'mysql' | 'redis'; state: 'making' | 'running' | 'failed' | 'deleting'; error: string; createdAt: number }
 export interface Deployment {
   number: number
+  /** What its files take on the disk, in bytes. 0 for one that has none any more, or never had. */
+  size: number
   state: 'waiting' | 'building' | 'ready' | 'failed'
   commit: string
   message: string

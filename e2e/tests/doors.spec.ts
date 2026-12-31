@@ -130,6 +130,7 @@ for (const look of Object.keys(LOOKS)) {
     await answer(owner, {
       'GET /me': () => ({ json: { name: 'dana', isOwner: false, mustChoosePassword: false, rights: { shop: 'manage' }, door: 'dev', secondStep: true, limits: { projects: 3, cpu: 4, memoryGB: 4, diskGB: 60 }, used: null } }),
       'GET /domains': () => ({ json: { domains: [], connected: true, error: null } }),
+      'GET /sites': () => ({ json: [] }),
       'GET /projects': () => ({ json: { capacity: { cpu: 0, memoryGB: 0, memoryNowGB: 0, diskGB: 0, diskFreeGB: 0 }, images: [{ id: 'ubuntu/26.04', label: 'Ubuntu 26.04' }], projects: [
         { ...project, name: 'api', owner: 'dana', limits, address: 'api.example.com', isPublic: ports.length > 0, publicPorts: ports },
         { ...project, name: 'shop', owner: '', limits, address: 'shop.example.com' },
@@ -140,7 +141,7 @@ for (const look of Object.keys(LOOKS)) {
     await expect(owner.getByLabel('What you may use')).toContainText('1 / 3')
     await expect(owner.getByRole('row', { name: 'api' })).toContainText('Private')
     if (look === 'phone') await owner.getByRole('button', { name: 'Open menu' }).click()
-    await expect(owner.getByRole('navigation').getByRole('link')).toHaveText(['Projects'])
+    await expect(owner.getByRole('navigation').getByRole('link')).toHaveText(['Projects', 'Sites'])
     if (look === 'phone') await owner.keyboard.press('Escape')
     await check('projects')
     await owner.getByRole('button', { name: 'Create project' }).click()

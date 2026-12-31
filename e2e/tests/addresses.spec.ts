@@ -117,6 +117,7 @@ test('a new VPS gets its addresses, and they open for the right people only', as
     await expect(dev.getByRole('heading', { name: 'Projects' })).toBeVisible()
     await expect(dev.getByLabel('What you may use')).toContainText('0 / 2')
     await expect(dev.getByRole('row', { name: 'shop' })).toHaveCount(0)
+    expect(await statusOf(dev, 'GET', 'sites')).toBe(200)
     for (const path of ['people', 'addresses', 'cloudflare', 'settings', 'snapshot', 'devices']) expect(await statusOf(dev, 'GET', path), path).toBe(403)
     expect(await statusOf(dev, 'DELETE', 'projects/shop')).toBe(403)
     await shot(dev, 'real-developer')

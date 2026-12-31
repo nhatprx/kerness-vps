@@ -21,6 +21,7 @@ import (
 	"vps-control/internal/github"
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
+	"vps-control/internal/owndomains"
 	"vps-control/internal/pool"
 	"vps-control/internal/project"
 	"vps-control/internal/secondstep"
@@ -77,6 +78,7 @@ type Parts struct {
 	Pool        Pool
 	PoolAccess  *PoolAccess
 	Domains     Domains
+	OwnDomains  *owndomains.Manager
 	StaticSites StaticSites
 	Apps        Apps
 	Storage     Storage
@@ -220,6 +222,12 @@ func (s *server) routes() *router {
 	private.handle("GET /api/domains", anyMember, api(s.domains))
 	private.handle("PUT /api/projects/{project}/domains/{domain}", ownerOnly, api(s.setDomain)) // a name of the owner's in wrong hands could host a fake page
 	private.handle("DELETE /api/projects/{project}/domains/{domain}", ownerOnly, api(s.removeDomain))
+	private.handle("GET /api/own-domains", anyMember, api(s.ownDomains))
+	private.handle("PUT /api/projects/{project}/own-domains/{domain}", ownProject, api(s.setOwnDomain))
+	private.handle("DELETE /api/projects/{project}/own-domains/{domain}", ownProject, api(s.removeOwnDomain))
+	private.handle("GET /api/my/cloudflare", anyMember, api(s.myCloudflare))
+	private.handle("POST /api/my/cloudflare", anyMember, api(s.connectMyCloudflare))
+	private.handle("DELETE /api/my/cloudflare", anyMember, api(s.disconnectMyCloudflare))
 	private.handle("GET /api/cloudflare", ownerOnly, api(s.cloudflareState))
 	private.handle("POST /api/cloudflare/sign-in", ownerOnly, api(s.signInToCloudflare))
 	private.handle("POST /api/cloudflare/finish", ownerOnly, api(s.finishCloudflare))

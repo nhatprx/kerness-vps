@@ -1,5 +1,5 @@
 import type {
-  Addresses, App, BackupState, BackupVersions, Bucket, CloudflareState, Container, Device, DomainState, DynDNS, EventRow, GitHubState, HistoryPoint, Host, Me, Person, PoolState, Process, Project, ProjectList, Service,
+  Addresses, App, BackupState, BackupVersions, Bucket, CloudflareState, Container, Device, DomainState, DynDNS, EventRow, GitHubState, HistoryPoint, Host, Me, MyCloudflare, Person, PoolState, Process, Project, ProjectList, Service,
   SettingsView, Site, Snapshot, StorageState, UpdateState,
 } from '../src/types.ts'
 import type { Answers } from './server.ts'
@@ -84,6 +84,16 @@ export const cloudflare: CloudflareState = {
 }
 /** Before the owner connected it, and while there is no OAuth client. */
 export const noCloudflare: CloudflareState = { ...cloudflare, kind: '', canSignIn: false, since: 0, zones: [] }
+
+/** The account of the developer. */
+export const myCloudflare: MyCloudflare = {
+  isConnected: true, since: NOW, error: '', leaving: [], tokenPage: cloudflare.tokenPage, userTokenPage: cloudflare.userTokenPage,
+  zones: [{ name: 'dana.dev', account: 'Dana', status: 'active' }, { name: 'dana.org', account: 'Dana', status: 'active' }, { name: 'late.dev', account: 'Dana', status: 'pending' }],
+  domains: [
+    { name: 'dana.dev', project: 'api', port: 3000, state: 'connected', error: '' },
+    { name: 'shop.dana.dev', project: 'other', port: 80, state: 'failed', error: 'shop.dana.dev is already used for something else at Cloudflare' },
+  ],
+}
 
 export const addresses: Addresses = {
   base: 'example.com', here: '203.0.113.5', secondStep: true, zones: ['example.com', 'example.org'], isNew: false,
@@ -198,6 +208,7 @@ export const answers: Answers = {
   'GET /me': owner, 'GET /github': noGitHub, 'GET /projects': projects, 'GET /domains': domains, 'GET /sites': sites, 'GET /storage': storage, 'GET /backups': backups, 'GET /host': host, 'GET /pool': pool,
   'GET /people': people, 'GET /devices': devices, 'GET /containers': containers, 'GET /services': services, 'GET /processes': processes, 'GET /events/people': ['admin', 'minh'], 'GET /events': events,
   'GET /settings': settings, 'GET /update': update, 'GET /endpoint': { endpoint: '203.0.113.5' }, 'GET /dyndns': dyndns, 'GET /cloudflare': cloudflare,
+  'GET /my/cloudflare': myCloudflare, 'GET /own-domains': [],
   'GET /addresses': addresses, 'GET /second-step': { isOn: true, left: 9 },
   'GET /history?range=1h': history, 'GET /history?range=24h': history, 'GET /history?range=7d': [],
   'GET /projects/shop/backups': versions, 'GET /backups/folders/dashboard': versions, 'GET /backups/folders/pool': { ...versions, snapshots: [] } satisfies BackupVersions,

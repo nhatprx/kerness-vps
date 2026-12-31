@@ -342,6 +342,7 @@ func (s *server) removePerson(_ http.ResponseWriter, r *http.Request) (any, erro
 	if err := s.SecondSteps.Remove(p.ID); err != nil { // worth nothing any more
 		log.Printf("Could not delete the second step of %s: %v", p.Name, err)
 	}
+	s.forgetOwnCloudflare(r, p)
 	if err := s.GitHub.Disconnect(context.WithoutCancel(r.Context()), p.ID); err != nil {
 		s.event(r, store.Alert, "The GitHub account of "+p.Name+" could not be disconnected. Remove the GitHub App on the page GitHub to be sure: "+err.Error(), false)
 	}

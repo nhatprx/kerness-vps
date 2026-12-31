@@ -7,6 +7,7 @@ import { CloudflarePage } from '../pages/CloudflarePage.tsx'
 import { DevicesPage } from '../pages/DevicesPage.tsx'
 import { DockerPage } from '../pages/DockerPage.tsx'
 import { EventsPage } from '../pages/EventsPage.tsx'
+import { GitHubPage } from '../pages/GitHubPage.tsx'
 import { HostPage } from '../pages/HostPage.tsx'
 import { OverviewPage } from '../pages/OverviewPage.tsx'
 import { PeoplePage } from '../pages/PeoplePage.tsx'
@@ -53,6 +54,7 @@ function pageOf({ page, project, site, app }: Route, snap: Snapshot, me: Me, has
     case 'devices': return <DevicesPage />
     case 'events': return <EventsPage lastEventId={snap.lastEvent?.id} />
     case 'cloudflare': return <CloudflarePage isAtDoor={me.door === 'owner'} />
+    case 'github': return <GitHubPage isOwner />
     case 'settings': return <SettingsPage />
   }
 }
@@ -83,7 +85,7 @@ function MembersShell({ me: before, onSignOut }: ShellProps) {
   const me = data ?? before
   return (
     <Frame me={me} route={route} vpsName="Kerness" status={error ? { tone: 'danger', text: 'Connection lost' } : { tone: 'success', text: 'Connected' }} isOnline={!error} onSignOut={onSignOut}>
-      {route.project ? <TerminalPage key={route.project} project={route.project} /> : route.app ? <AppPage key={route.app} project={route.app} /> : <ProjectsPage me={me} />}
+      {route.project ? <TerminalPage key={route.project} project={route.project} /> : route.app ? <AppPage key={route.app} project={route.app} /> : route.page.id === 'github' ? <GitHubPage /> : <ProjectsPage me={me} />}
     </Frame>
   )
 }

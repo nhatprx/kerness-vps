@@ -32,6 +32,8 @@ func Serve(ctx context.Context, behind, folder string, counter *Counter, ready f
 		seen time.Time
 	}
 	open := map[string]*gate{}
+	always := &gate{Door: handover.New(filepath.Join(folder, readyFile), &http.Server{ReadHeaderTimeout: time.Second, Handler: http.NotFoundHandler()})}
+	open[readyFile] = always
 	defer func() {
 		handover.Close(slices.Collect(func(yield func(*handover.Door) bool) {
 			for g := range maps.Values(open) {
@@ -43,12 +45,13 @@ func Serve(ctx context.Context, behind, folder string, counter *Counter, ready f
 	}()
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
-	for {
+	for tries := 0; ; tries++ {
 		files, err := os.ReadDir(behind)
 		if err != nil {
 			return err
 		}
-		now := time.Now()
+		now, failed := time.Now(), false
+		always.seen = now
 		for _, f := range files {
 			name, port, ok := parse(f.Name())
 			if !ok {
@@ -57,8 +60,7 @@ func Serve(ctx context.Context, behind, folder string, counter *Counter, ready f
 			g := open[f.Name()]
 			if g == nil {
 				proxy := counter.Count(Target{Kind: OfProject, Name: name, Port: port}, false, Proxy(filepath.Join(behind, f.Name())))
-				g = &gate{Door: &handover.Door{Socket: filepath.Join(folder, f.Name())}}
-				g.Server = &http.Server{Handler: leaving(ctx, proxy), ReadHeaderTimeout: time.Minute, IdleTimeout: idleFor}
+				g = &gate{Door: handover.New(filepath.Join(folder, f.Name()), &http.Server{Handler: proxy, ReadHeaderTimeout: time.Minute, IdleTimeout: idleFor})}
 				open[f.Name()] = g
 			}
 			g.seen = now
@@ -71,10 +73,12 @@ func Serve(ctx context.Context, behind, folder string, counter *Counter, ready f
 			}
 			// One that fails must not take the others with it.
 			if err := g.Keep(); err != nil {
+				failed = true
 				log.Printf("%s: %v", name, err)
 			}
 		}
-		if ready != nil {
+		// The one from before ends then, so it waits for one that fails, but not for ever.
+		if ready != nil && (!failed || tries >= 10) {
 			ready()
 			ready = nil
 		}
@@ -84,16 +88,6 @@ func Serve(ctx context.Context, behind, folder string, counter *Counter, ready f
 		case <-tick.C:
 		}
 	}
-}
-
-// leaving asks cloudflared for a new connection when another server takes over, so that it leads there.
-func leaving(ctx context.Context, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ctx.Err() != nil {
-			w.Header().Set("Connection", "close")
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 type buffers struct{ pool sync.Pool }

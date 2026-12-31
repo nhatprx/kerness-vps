@@ -184,8 +184,14 @@ func (c *Counter) saltOf(day int64) []byte {
 	if file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600); err == nil {
 		_, _ = file.Write(salt)
 		file.Close()
-	} else if found, err := os.ReadFile(path); err == nil && len(found) == len(salt) {
-		c.salt = found
+		return salt
+	}
+	for range 20 { // the other server may still be writing it
+		if found, err := os.ReadFile(path); err == nil && len(found) == len(salt) {
+			c.salt = found
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	return c.salt
 }

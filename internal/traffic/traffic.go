@@ -17,6 +17,8 @@ import (
 const (
 	// Folder is made by deploy/vps-control-traffic.service. Only cloudflared and the dashboard can open the sockets in it.
 	Folder = "/run/vps-control-traffic"
+	// Ready is a socket that is there when the proxy works, also without any project.
+	Ready = Folder + "/" + readyFile
 	// Behind are the sockets of the projects, see WebSocket in internal/project.
 	Behind = "/var/lib/vps-control-web"
 	// CountsOfProjects and CountsOfSites hold the files with the counts.
@@ -29,6 +31,8 @@ const (
 	OfProject = "project"
 	OfSite    = "site"
 )
+
+const readyFile = "ready.sock"
 
 // Socket is where the proxy answers for a port of a project.
 func Socket(name string, port int) string { return fmt.Sprintf("%s/%s.%d.sock", Folder, name, port) }

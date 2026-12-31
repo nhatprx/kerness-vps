@@ -12,7 +12,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -20,6 +22,8 @@ import (
 const (
 	// Whoever has just found the old socket is still on the way in.
 	lastVisitorsWithin = 300 * time.Millisecond
+	// Whoever keeps a connection is asked for a new one with the next answer. Closing it from here could meet a request.
+	keptWithin = 3 * time.Second
 	// largeFileWithin is for a download that goes on while another server answers all others. An update waits for it.
 	largeFileWithin = 30 * time.Second
 	// closesWithin is for the end of everything, when nobody answers after this one.
@@ -33,6 +37,30 @@ type Door struct {
 
 	listen net.Listener
 	file   fs.FileInfo // of the socket, to know it from that of another server
+
+	isLeaving atomic.Bool
+	kept      atomic.Int64 // connections
+}
+
+// New makes a door that does not answer yet.
+func New(socket string, server *http.Server) *Door {
+	d := &Door{Server: server, Socket: socket}
+	next := server.Handler
+	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if d.isLeaving.Load() {
+			w.Header().Set("Connection", "close")
+		}
+		next.ServeHTTP(w, r)
+	})
+	server.ConnState = func(_ net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateNew:
+			d.kept.Add(1)
+		case http.StateClosed, http.StateHijacked:
+			d.kept.Add(-1)
+		}
+	}
+	return d
 }
 
 // Keep makes sure that this server answers, or a newer one that has taken over.
@@ -102,15 +130,20 @@ func (d *Door) remove() {
 
 // Close ends all of them. Who is still being answered gets a moment, and more of it when a newer server is there.
 func Close(doors []*Door) {
-	wait := closesWithin
+	wait, isReplaced := closesWithin, false
 	for _, d := range doors {
+		d.isLeaving.Store(true)
 		if !d.isMine() {
-			wait = largeFileWithin
+			wait, isReplaced = largeFileWithin, true
 		}
 		d.remove()
 	}
 	if len(doors) > 0 {
 		time.Sleep(lastVisitorsWithin)
+	}
+	hasVisitors := func(d *Door) bool { return d.kept.Load() > 0 }
+	for end := time.Now().Add(keptWithin); isReplaced && slices.ContainsFunc(doors, hasVisitors) && time.Now().Before(end); {
+		time.Sleep(20 * time.Millisecond)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()

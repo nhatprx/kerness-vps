@@ -438,7 +438,7 @@ func TestTwoProxiesTakeTurns(t *testing.T) {
 		t.Errorf("%d of %d visits were lost", lost.Load(), visits.Load())
 	}
 	if got := v.counted()[shop]; got.Requests != asked.Load() || got.Visitors.Estimate() != 6 {
-		t.Errorf("counted %d of %d requests, and %d visitors", got.Requests, asked.Load(), got.Visitors.Estimate())
+		t.Errorf("counted %d of %d requests, %v, and %d visitors", got.Requests, asked.Load(), got.Status, got.Visitors.Estimate())
 	}
 	if _, err := os.Lstat(filepath.Join(v.folder, "shop.3000.sock")); err == nil {
 		t.Error("the last one leaves its socket behind")

@@ -35,11 +35,11 @@ unit() {
   systemctl start "$1"
 }
 
-# The web server for static sites and the proxy that counts requests change without closing their doors: serve_on NAME
+# The web server for static sites and the proxy that counts requests change without closing their doors: serve_on UNIT
 # PROGRAM. A second one, "next", starts with the new program and takes over the sockets, see internal/handover. Then there
 # is time to exchange the usual one, which takes them back. Both are the same file of a release, each with its own copy.
 serve_on() {
-  unit=vps-control-$1.service next=vps-control-$1-next.service program=/usr/local/lib/vps-control/$2
+  unit=$1 next=${1%.service}-next.service program=/usr/local/lib/vps-control/$2
   if cmp -s "$here/vps-sites" $program && cmp -s "$here/$unit" /etc/systemd/system/$unit; then
     unit $unit
     return
@@ -177,7 +177,7 @@ fi
 # What stands between cloudflared and the projects, and counts the requests. The dashboard leads visitors around it when it
 # does not work, so it ends no installation.
 getent passwd vps-control-traffic >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin vps-control-traffic
-serve_on traffic vps-traffic || true
+serve_on vps-control-traffic.service vps-traffic || true
 resolv=/usr/local/lib/vps-control/web-resolv.conf
 printf 'nameserver 1.1.1.1\nnameserver 1.0.0.1\n' >$resolv.new
 cmp -s $resolv.new $resolv || stop vps-control-web.service
@@ -316,7 +316,7 @@ if ufw status 2>/dev/null | grep -q "^Status: active"; then ufw allow 51820/udp 
 getent passwd vps-control-sites >/dev/null || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin vps-control-sites
 install -d -m 2750 -o "$user" -g vps-control-sites /var/lib/vps-control-sites
 install -d -m 750 -o vps-control-sites -g vps-control-web /var/lib/vps-control-web/sites
-serve_on sites vps-sites
+serve_on vps-control-sites.service vps-sites
 
 # vps-control-web lets the dashboard show a site that has no domain yet, and vps-control-pool the page of Agent Pool.
 for group in docker incus-admin systemd-journal vps-control-storage vps-control-web vps-control-pool; do

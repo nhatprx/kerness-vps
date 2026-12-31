@@ -218,6 +218,7 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	webs.CountRequests()
 	updates, err = update.New(st, machine.Begin, notice)
 	if err != nil {
 		return err

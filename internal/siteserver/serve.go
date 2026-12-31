@@ -40,8 +40,7 @@ func Serve(ctx context.Context, public, sockets string, count Counter, ready fun
 				if count != nil {
 					site = count(name, site)
 				}
-				s = &handover.Door{Socket: filepath.Join(sockets, name+".sock")}
-				s.Server = &http.Server{Handler: site, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+				s = handover.New(filepath.Join(sockets, name+".sock"), &http.Server{Handler: site, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute})
 			}
 			if err := s.Keep(); err != nil {
 				return err

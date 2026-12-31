@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/agentkeys"
 	"vps-control/internal/allowed"
 	"vps-control/internal/apps"
 	"vps-control/internal/backups"
@@ -251,7 +252,8 @@ func serve(ctx context.Context, dir string) error {
 	}
 	steps, err1 := secondstep.New(st)
 	addresses, err2 := allowed.New(st)
-	if err := errors.Join(err1, err2); err != nil {
+	agents, err3 := agentkeys.New(st, people.Stamp)
+	if err := errors.Join(err1, err2, err3); err != nil {
 		return err
 	}
 	// As with apps below, what a developer pushes writes no alerts.
@@ -355,7 +357,7 @@ func serve(ctx context.Context, dir string) error {
 	handlers := server.New(ctx, server.Parts{
 		Network: tun, Machine: machine, Projects: projects, Windows: programs, Cloudflare: cloud, GitHub: hub, DynDNS: names, Domains: webs, OwnDomains: own, StaticSites: static, Apps: running, Storage: files, Backups: saver, Updates: updates,
 		Pool: agentPool, PoolAccess: poolAccess, Store: st, Monitor: mon, Stats: statistics, Accounts: people, HostKey: settings, UI: ui,
-		SecondSteps: steps, Allowed: addresses, PublicAddresses: dyndns.PublicAddresses,
+		SecondSteps: steps, AgentKeys: agents, Allowed: addresses, PublicAddresses: dyndns.PublicAddresses,
 	})
 	monitoring := make(chan struct{})
 	go func() {

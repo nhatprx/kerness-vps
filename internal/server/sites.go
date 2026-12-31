@@ -38,6 +38,9 @@ type StaticSites interface {
 }
 
 func (s *server) listSites(_ http.ResponseWriter, r *http.Request) (any, error) {
+	if key := agentOf(r); key != nil {
+		return s.sitesForAgent(*key, visitor(r)), nil
+	}
 	return s.viewSites(visitor(r)), nil
 }
 
@@ -51,7 +54,13 @@ func (s *server) createSite(_ http.ResponseWriter, r *http.Request) (any, error)
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
+	if err := s.mayStill(r, developer); err != nil {
+		return nil, err
+	}
 	if err := checkName(in.Name, sites.ErrBadName); err != nil {
+		return nil, err
+	}
+	if err := mayRead(r, nil, readByGitHub(in.Config)); err != nil {
 		return nil, err
 	}
 	note := ""
@@ -65,6 +74,9 @@ func (s *server) createSite(_ http.ResponseWriter, r *http.Request) (any, error)
 		defer releaseName()
 		return s.makeSite(ctx, r, in, isTaken)
 	})
+	if key := agentOf(r); err == nil && key != nil {
+		err = s.AgentKeys.Include(key.ID, in.Name)
+	}
 	return created{true, note}, appError(r, err)
 }
 
@@ -72,6 +84,13 @@ func (s *server) updateSite(_ http.ResponseWriter, r *http.Request) (any, error)
 	var in siteInput
 	if err := decode(r, &in); err != nil {
 		return nil, err
+	}
+	if agentOf(r) != nil {
+		now := s.siteNow(r.PathValue("name"))
+		if err := mayRead(r, readByGitHub(now.Config), readByGitHub(in.Config)); err != nil {
+			return nil, err
+		}
+		in.Env = keepVariables(now.Env, in.Env)
 	}
 	return s.changeSite(r, "Change site", func(ctx context.Context, name string) error {
 		in.Name = name
@@ -100,6 +119,9 @@ func (s *server) deleteSite(_ http.ResponseWriter, r *http.Request) (any, error)
 	}
 	if err := s.Accounts.ForgetSite(name); err != nil {
 		s.event(r, store.Alert, "Permissions on site "+name+": "+err.Error(), false)
+	}
+	if err := s.AgentKeys.ForgetProject(name); err != nil {
+		s.event(r, store.Alert, "Keys for agents of site "+name+": "+err.Error(), false)
 	}
 	s.requests.checkAgain()
 	if err := s.Stats.Forget(traffic.OfSite, name); err != nil {

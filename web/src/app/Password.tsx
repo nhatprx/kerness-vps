@@ -52,7 +52,7 @@ export function PasswordModal({ me, onClose }: { me: Me; onClose: () => void }) 
   if (isInSecondStep && secondStep) return <SecondStepModal state={secondStep} isOwner={me.isOwner} onChanged={load} onClose={onClose} />
   return (
     <Modal title="Change password" submitLabel="Save" isPending={isPending} onSubmit={submit} onClose={onClose}>
-      <p>You are signed out on all your other devices.</p>
+      <p>You are signed out on all your other devices, and your keys for agents end.</p>
       {fields('Current password')}
       {secondStep && <div className="flex flex-wrap items-center justify-between gap-3 rounded-frame border border-line px-4 py-3">
         <p className="min-w-0 flex-1 basis-48"><span className="text-text">Second step: {secondStep.isOn ? 'on' : 'off'}</span><br />{secondStep.isOn ? `Signing in over the internet asks for a code from your app. ${recoveryLeft(secondStep.left)}.${me.door ? ' You can change this on a connected device.' : ''}` : 'A code from an app on your phone, for signing in over the internet.'}</p>

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/agentkeys"
 	"vps-control/internal/allowed"
 	"vps-control/internal/cloudflare"
 	"vps-control/internal/domains"
@@ -89,6 +90,7 @@ type Parts struct {
 	Stats       Stats
 	UI          fs.FS
 	SecondSteps *secondstep.Manager
+	AgentKeys   *agentkeys.Manager
 	Allowed     *allowed.List // from where the owner may come through the internet
 	// PublicAddresses are those of the network that the VPS is in, as others see them.
 	PublicAddresses func(context.Context) []netip.Addr
@@ -110,6 +112,7 @@ type server struct {
 	here     here
 	changes  changes
 	naming   naming
+	agents   agentGate
 
 	// The tests replace these.
 	firstWithin time.Duration
@@ -152,6 +155,7 @@ func (s *server) sites() Sites {
 	public.HandleFunc("GET "+github.ReturnPath, gitHubReturn)
 	public.Handle("/api/", private.mux)
 	public.Handle("/ws/", private.mux)
+	s.serveAgents(public)
 	public.Handle("/", http.FileServerFS(s.UI))
 
 	return Sites{
@@ -182,6 +186,10 @@ func (s *server) routes() *router {
 	private.handle("PUT /api/addresses/doors/{door}", ownerOnly, api(s.setDoor))
 	private.handle("POST /api/addresses/allowed", ownerOnly, api(s.allowAddress))
 	private.handle("DELETE /api/addresses/allowed/{id}", ownerOnly, api(s.forbidAddress))
+	private.handle("GET /api/keys", anyMember, api(s.agentKeys))
+	private.handle("POST /api/keys", anyMember, api(s.makeAgentKey))
+	private.handle("DELETE /api/keys/{id}", anyMember, api(s.removeAgentKey))
+	private.handle("GET /api/key", anyMember, api(s.ownKey))
 	private.handle("GET /api/people", ownerOnly, api(s.people))
 	private.handle("POST /api/people", ownerOnly, api(s.addPerson))
 	private.handle("DELETE /api/people/{person}", ownerOnly, api(s.removePerson))
@@ -219,6 +227,7 @@ func (s *server) routes() *router {
 	private.handle("GET /api/projects/{project}/app", manager, api(s.app))
 	private.handle("PUT /api/projects/{project}/app", manager, api(s.saveApp))
 	private.handle("DELETE /api/projects/{project}/app", manager, api(s.disconnectApp))
+	private.handle("PUT /api/projects/{project}/app/variables", manager, api(s.setVariables))
 	private.handle("POST /api/projects/{project}/app/deploy", manager, api(s.deployApp))
 	private.handle("POST /api/projects/{project}/app/version", manager, api(s.goToVersion))
 	private.handle("GET /api/projects/{project}/app/log", manager, api(s.appLog))
@@ -382,6 +391,10 @@ func api(handle func(http.ResponseWriter, *http.Request) (any, error)) http.Hand
 		value, err := handle(w, r)
 		if err != nil {
 			fail(w, err)
+			return
+		}
+		if text, ok := value.(logText); ok && r.Header.Get("Accept") == "text/plain" { // for programs without JSON
+			replyText(w, "text/plain", text.Text)
 			return
 		}
 		if value == nil {

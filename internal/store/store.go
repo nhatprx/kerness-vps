@@ -69,6 +69,7 @@ const (
 	keySecondSteps   = "secondSteps"
 	keyAllowed       = "allowedAddresses"
 	keyFirstRun      = "firstRun"
+	keyAgentKeys     = "agentKeys"
 )
 
 var ranges = map[string]struct{ span, bucket time.Duration }{
@@ -303,6 +304,11 @@ func (s *Store) SetPeople(value any) error { return s.save(keyPeople, value) }
 // SecondSteps holds what belongs to the authenticator apps of the people, with their secrets.
 func (s *Store) SecondSteps(value any) error    { return s.load(keySecondSteps, value) }
 func (s *Store) SetSecondSteps(value any) error { return s.save(keySecondSteps, value) }
+
+// AgentKeys holds what the keys for agents may do, with a hash of each. They are not restored from a backup: one that was
+// taken back since then would work again.
+func (s *Store) AgentKeys(value any) error    { return s.load(keyAgentKeys, value) }
+func (s *Store) SetAgentKeys(value any) error { return s.save(keyAgentKeys, value) }
 
 // AllowedAddresses holds from where the owner may open the dashboard through the internet.
 func (s *Store) AllowedAddresses(value any) error    { return s.load(keyAllowed, value) }

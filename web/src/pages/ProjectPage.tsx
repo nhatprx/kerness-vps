@@ -12,6 +12,7 @@ import { usage } from '../ui/usage.ts'
 import { useAction } from '../ui/useAction.ts'
 import { AppModal, configOf } from './AppForms.tsx'
 import { AppDeployments, Databases, keysOf, RepositoryLink } from './AppParts.tsx'
+import { CopyForAgent } from './CopyForAgent.tsx'
 import { Names, ProgressNotes } from './DomainParts.tsx'
 import { InstanceFrame, NoInstance, PublishHint, Setting, Settings, tabOf, type Tab } from './InstanceFrame.tsx'
 import { namesOfProject, projectStateOf, useHealth } from './InstanceParts.tsx'
@@ -104,7 +105,7 @@ function Managed({ project, me, health, image, names, tab: wanted, hasPool, web,
   return (
     <InstanceFrame instance={{ kind: 'project', name }} type={app.repository ? 'App' : 'Machine'} state={projectStateOf(project)} health={health} tabs={tabs} tab={tab}
       actions={!busy && <>
-        {/* CopyForAgent, for people who let an agent work here, has its place in this row. */}
+
         {isOff && <Button look="primary" onClick={() => actions.start(name)}>Start</Button>}
         {hasApp && !isOff && <Button onClick={deploy}>Deploy now</Button>}
         {hasApp && !isOff && <Button onClick={() => setOpen('output')}>Output of the app</Button>}
@@ -142,6 +143,7 @@ function Managed({ project, me, health, image, names, tab: wanted, hasPool, web,
           {hasApp ? <>{app.repository}, branch {app.branch}{app.folder !== '.' && `, folder ${app.folder}`}. {app.follow ? 'Each push is deployed by itself.' : 'New pushes wait for Deploy now.'}</>
             : app.draft ? `${app.repository} is chosen, but the setup is not finished.` : 'Nothing from GitHub runs here. Each push can be built and started by itself.'}
         </Setting>
+        <Setting title="AI coding agent" action={<CopyForAgent project={name} />}>An agent such as Claude Code can deploy here with a <a href="#keys" className="text-text underline underline-offset-2">key</a> of yours. This text tells it how.</Setting>
         {isOwner && (project.pool || hasPool) && <Setting title="Agent Pool" action={<Button disabled={!!busy} onClick={() => actions.changePool(project)}>{project.pool ? 'Stop using Agent Pool' : 'Use Agent Pool'}</Button>}>
           {project.pool ? 'Programs in this instance can use your Claude and Codex accounts.' : 'Programs in this instance cannot use your Claude and Codex accounts.'}
         </Setting>}

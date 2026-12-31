@@ -291,6 +291,9 @@ func (s *server) setPersonState(_ http.ResponseWriter, r *http.Request) (any, er
 	if err := s.Accounts.SetDisabled(p.ID, *in.Disabled); err != nil {
 		return nil, err
 	}
+	if err := s.AgentKeys.EndOf(p.ID); err != nil { // or they would work again when the person is enabled
+		return nil, err
+	}
 	s.endOldSessions()
 	s.event(r, store.Auth, map[bool]string{true: "Disabled ", false: "Enabled "}[*in.Disabled]+p.Name, true)
 	return nil, nil
@@ -319,8 +322,12 @@ func (s *server) signOutPerson(_ http.ResponseWriter, r *http.Request) (any, err
 	if err := s.Accounts.SignOut(p.ID); err != nil {
 		return nil, err
 	}
-	s.event(r, store.Auth, "Signed out "+p.Name+" everywhere", true)
+	err := s.AgentKeys.EndOf(p.ID)
 	s.endOldSessions()
+	if err != nil {
+		return nil, err
+	}
+	s.event(r, store.Auth, "Signed out "+p.Name+" everywhere", true)
 	return nil, nil
 }
 

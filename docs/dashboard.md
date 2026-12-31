@@ -276,7 +276,7 @@ Somebody who takes over the VPS could also delete the copies. The page shows the
 - A running database is saved as if the power had gone out. PostgreSQL, MySQL and SQLite recover from that.
 - The settings and variables of an app from GitHub come back with the settings of the dashboard. Its versions and databases come back with the project.
 - Restoring the settings of the dashboard also takes domain names off the internet that the backup does not have.
-- Not in the backups: the connections to Cloudflare, the GitHub App and the accounts connected with it, built files of sites, Docker containers that run directly on the VPS, and the history of the charts.
+- Not in the backups: the connections to Cloudflare, the keys for agents, the GitHub App and the accounts connected with it, built files of sites, Docker containers that run directly on the VPS, and the history of the charts.
 
 ## Agent Pool
 
@@ -330,3 +330,27 @@ Choose the access to each project and site of yours:
 Everything else is for the owner only. Give the person the temporary password and the key file in two different ways. The password works for 3 days, and they choose their own at the first sign-in.
 
 Taking access away works at once. What the person left inside a project stays, such as a program or an SSH key, so look at the project afterwards.
+
+## Keys for agents
+
+An AI coding agent such as Claude Code or Cursor can deploy your repositories itself. Everybody has keys of their own, on the page *Keys for agents*.
+
+1. *Add key*. Choose how long it works (7, 30 or 90 days), for which instances and sites, and whether it can make new ones. You need your password for this. The key is shown once.
+2. In the terminal where you start the agent, enter `read -rs KERNESS_KEY; export KERNESS_KEY` and paste the key. Never put it into a repository or a chat.
+3. Press *Copy for your agent*, and give this text to the agent. It has the address of the VPS and the way to the guide for agents, but not the key.
+
+The guide is at `/agents.md` of the dashboard, and only opens with a key or for somebody who is signed in. There is also a script, `/kerness-deploy.sh`, which does everything for the repository of the current folder and shows the log.
+
+| A key can | A key cannot |
+|---|---|
+| Find out how a repository would be built, make instances and static sites within the limits of its person | Publish, or take off the internet. You press *Publish* |
+| Connect or change a repository, deploy | Delete anything, or stop an instance |
+| Read the log of a deployment, the output of the app and the statistics of an instance | Open a terminal, or upload files |
+| Set variables, add a database | Read the values of variables |
+| Start and restart an instance | See people, devices, Storage, backups, Cloudflare, domains or the VPS itself, also when it is a key of the owner |
+
+- **Private repositories:** a key can use a repository that you have connected already, or make a deploy key that you add at GitHub. Only with *It can use every private repository that you have connected on the page GitHub* can it choose others there. A stolen key with that could read all of their code.
+- **Where a key works:** where you can sign in yourself. A developer's key works at `dev.`, from everywhere, as long as they have a second step. The owner's key works at `vps.` only from an allowed address. On a computer with `vps-connect`, a key works at `http://localhost:8787` for the person whose device it is.
+- **A key ends** when its time is over, when you delete it, and when its person gets a new password, is signed out everywhere, disabled or removed. That is immediate.
+- *Events* shows what a key did, with the name of the person and of the key. The page shows when each key was last used.
+- You can have 10 keys. A key can send 180 requests a minute.

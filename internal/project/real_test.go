@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -108,4 +109,56 @@ func TestRealReady(t *testing.T) {
 	if w, err := m.Look(t.Context()); err != nil || len(w.Others) < len(images) {
 		t.Errorf("%+v, %v", w, err)
 	}
+}
+
+// TestRealImages downloads an image in two projects. IMAGES_STOP is the command that ends the cache of the VPS, for the
+// proof that Docker works without it.
+func TestRealImages(t *testing.T) {
+	stop := os.Getenv("IMAGES_STOP")
+	if stop == "" {
+		t.Skip("needs IMAGES_STOP, Incus and vps-control-images.socket, on a computer that is thrown away")
+	}
+	m := New(Socket, func() uint64 { return 8 << 30 })
+	ask := func(name, script string) (string, time.Duration, error) {
+		begin := time.Now()
+		var out strings.Builder
+		err := m.Run(t.Context(), name, nil, &out, &out, "sh", "-c", script)
+		return strings.TrimSpace(out.String()), time.Since(begin), err
+	}
+	names := []string{"images-one", "images-two"}
+	for _, name := range names {
+		if err := m.Create(t.Context(), name, "debian/13", Limits{1, 1, 8}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = m.Delete(context.WithoutCancel(t.Context()), name) })
+		if out, _, err := ask(name, "for i in $(seq 120); do ! docker info >/dev/null 2>&1 || exit 0; sleep 0.5; done; docker info"); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
+	const cache = "curl -s -m 5 -o /dev/null -w '%{http_code}' "
+	for script, want := range map[string]string{
+		cache + "http://192.0.2.1:5000/v2/":                                        "200",
+		cache + "-X PUT http://192.0.2.1:5000/v2/library/x/manifests/latest":       "405",
+		cache + "http://192.0.2.1:22/ || true":                                     "000",
+		cache + "http://$(ip route | awk '/default/ {print $3}'):5000/v2/ || true": "000",
+	} {
+		if out, _, _ := ask(names[0], script); out != want {
+			t.Errorf("%s: %q, want %q", script, out, want)
+		}
+	}
+	for _, name := range names {
+		out, took, err := ask(name, "docker pull -q postgres:18")
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		t.Logf("%s has the image after %.1f s", name, took.Seconds())
+	}
+	if out, err := exec.Command("sh", "-c", stop).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	out, took, err := ask(names[1], "docker pull -q busybox:1.37")
+	if err != nil {
+		t.Errorf("without the cache: %v\n%s", err, out)
+	}
+	t.Logf("without the cache, a small image comes after %.1f s", took.Seconds())
 }

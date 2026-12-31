@@ -22,7 +22,7 @@ export function SitesPage() {
   return (
     <>
       <div className="flex shrink-0 items-center justify-between gap-3">
-        <p className="max-w-180 text-mini text-text-secondary">Static websites from GitHub. The VPS looks for new commits every minute, and builds them by itself. With a main domain, a new site is online at once. Without one, it is private, and only you can open it.</p>
+        <p className="max-w-180 text-mini text-text-secondary">Static websites from GitHub. The VPS looks for new commits every minute, and builds them by itself. A new site is private until you publish it or give it a domain.</p>
         {data.length > 0 && add}
       </div>
       {error && <Notice tone="danger">{error}</Notice>}
@@ -45,8 +45,8 @@ export function SitesPage() {
             <TwoLines main={<a href={`#sites/${name}`} className="hover:underline underline-offset-2">{name}</a>} sub={`${repository}, ${branch}`} />
           ) },
           { name: 'State', width: 'w-44', show: site => <SiteState site={site} /> },
-          { name: 'Address', width: 'w-60', show: ({ name, address, isPublic }) => web
-            ? <Names names={[...web.domains.filter(({ site }) => site === name).map(domain => domain.name), ...(isPublic ? [address] : [])]} /> : '–' },
+          { name: 'Address', width: 'w-60', show: ({ name, address, isPublic, progress }) => web
+            ? <Names names={[...web.domains.filter(({ site }) => site === name), ...(isPublic ? [{ name: address, progress }] : [])]} /> : '–' },
           { name: 'Last deployment', width: 'w-40', show: ({ deployments: [last] }) => last ? dateTime(last.createdAt) : '–' },
         ]} />
       {isCreating && <SiteModal onClose={() => setIsCreating(false)} onSaved={name => onSaved(name)} />}

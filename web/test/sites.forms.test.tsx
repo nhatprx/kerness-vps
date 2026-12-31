@@ -163,7 +163,7 @@ test('a domain of a site is added without a port, and is blocked while busy', as
   expect(button('Save').disabled).toBe(true)
   expect(button('Remove', dialog()).disabled).toBe(true)
   wait.release()
-  await screen.findByText(/^www.example.com is set up/)
+  await screen.findByText('Creating www.example.com')
   // The window stays for the next one.
   expect(dialog('Domains of docs').getByLabelText<HTMLInputElement>('Domain').value).toBe('')
   expect(sent()).toEqual([{ method: 'PUT', path: '/sites/docs/domains/www.example.com', body: { takeOver: false } }])

@@ -133,7 +133,9 @@ test('a new VPS gets its addresses, and they open for the right people only', as
     await act(page, 'shop', 'Publish')
     await page.getByLabel('Port').fill('3000')
     await page.keyboard.press('Enter')
-    await expect(page.getByRole('link', { name: 'shop.example.com' }).first()).toBeVisible()
+    // There are no DNS servers here, so the VPS never finds out that it works.
+    await expect(page.getByText(/^Creating the address\. This usually/)).toBeVisible()
+    await expect(page.getByRole('link', { name: 'shop.example.com' })).toHaveCount(0)
     expect((await vps.cloudflare.state()).records.map(({ name }) => name)).toContain('shop.example.com')
     await page.keyboard.press('Escape')
   })

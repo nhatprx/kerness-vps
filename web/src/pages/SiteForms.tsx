@@ -7,7 +7,6 @@ import { LabelledField, LabelledSelect } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
 import { useToast } from '../ui/toast.tsx'
 import { useAction, useCopy, useWhileShown } from '../ui/useAction.ts'
-import { otherName, type Given } from './Publish.tsx'
 import { useVariables, VariableRows } from './Variables.tsx'
 
 /** Where the tools put their result unless told otherwise. */
@@ -53,10 +52,8 @@ export function SiteModal({ site, onSaved, onClose }: Props) {
     const body = { ...typed, env }
     const isDone = await run(async () => {
       if (site) return api(`/sites/${site.name}`, 'PUT', body)
-      // The site is there also when its address is not.
-      const { address = '', wanted = '', problem } = await api<Partial<Given> & { problem?: string }>('/sites', 'POST', body)
-      if (problem) toast(`${typed.name} is added, but has no address yet: ${problem}`, true)
-      else if (address !== wanted) toast(otherName({ address, wanted }))
+      const { note } = await api<{ note?: string }>('/sites', 'POST', body)
+      if (note) toast(note)
     }, site ? `${site.name} is saved` : undefined)
     if (!isDone) return
     await onSaved(typed.name)
@@ -64,7 +61,7 @@ export function SiteModal({ site, onSaved, onClose }: Props) {
   }
   return (
     <Modal title={site ? `Change ${site.name}` : 'Add site'} size="medium" submitLabel={site ? 'Save' : 'Add'} isPending={isPending} onSubmit={submit} onClose={onClose}>
-      {!site && <LabelledField label="Name" hint="Lowercase letters, digits and hyphens" placeholder="blog" required maxLength={30} autoComplete="off" autoCapitalize="none" spellCheck={false}
+      {!site && <LabelledField label="Name" hint="Lowercase letters, digits and hyphens. It is also the first part of the address." placeholder="blog" required maxLength={30} autoComplete="off" autoCapitalize="none" spellCheck={false}
         value={config.name} onChange={e => set({ name: e.target.value })} />}
       <div className="grid grid-cols-[minmax(0,1fr)_10rem] gap-4 max-sm:grid-cols-1">
         <LabelledField label="GitHub repository" placeholder="owner/blog" required autoComplete="off" autoCapitalize="none" spellCheck={false}

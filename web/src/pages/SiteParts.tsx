@@ -10,7 +10,6 @@ import { useAction } from '../ui/useAction.ts'
 import { LOCAL } from './AddressParts.tsx'
 import { useOpenTab } from './openTab.ts'
 import { DomainsModal } from './ProjectDomains.tsx'
-import { otherName, type Given } from './Publish.tsx'
 import { DeployKeyModal, SiteModal } from './SiteForms.tsx'
 
 /** Without a domain, a site opens at an address of vps-connect. The WireGuard apps do not have that. */
@@ -46,8 +45,8 @@ export function useSiteActions({ sites, web, reload, reloadWeb, onDeleted }: Pro
     const { name, address, isPublic } = site
     const path = `/sites/${name}/public`
     const publish = { name: 'Publish', onSelect: () => { void run(async () => {
-      const given = await api<Given>(path, 'PUT')
-      toast(`${otherName(given) || `${given.address} is set up.`} It can take a minute before it opens.`)
+      await api(path, 'PUT')
+      toast(`Creating ${address}`)
       await Promise.all([reload(), reloadWeb()])
     }) } }
     const unpublish = { name: 'Unpublish', onSelect: () => setConfirmation({

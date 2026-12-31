@@ -7,10 +7,10 @@ import { CloudflarePage } from '../src/pages/CloudflarePage.tsx'
 import { PeoplePage } from '../src/pages/PeoplePage.tsx'
 import { ProjectsPage } from '../src/pages/ProjectsPage.tsx'
 import { SitesPage } from '../src/pages/SitesPage.tsx'
-import type { Addresses } from '../src/types.ts'
+import type { Addresses, Progress } from '../src/types.ts'
 import { ToastProvider } from '../src/ui/toast.tsx'
 import { alerted, button, click, dialog, noDialog, open, row, type } from './owner.tsx'
-import { addresses, answers, cloudflare, developer, newAddresses, noCloudflare, owner, ownProjects, projects, recovery, secret, snapshot } from './samples.ts'
+import { addresses, answers, cloudflare, developer, newAddresses, noCloudflare, owner, ownProjects, projects, recovery, secret, sites, snapshot } from './samples.ts'
 import { FakeSocket, refuse, serve, serveSockets, type Answers } from './server.ts'
 
 // The own addresses of the VPS on the internet: the first run, the page Cloudflare, signing in there, and developers.
@@ -258,29 +258,58 @@ test('a developer sees their projects and nothing of the VPS', async () => {
   expect(within(form).queryByRole('button', { name: 'Change' })).toBeNull()
 })
 
-test('a project is published on a port, and another name than the usual one is said', async () => {
-  let list = projects, isFull = true
+/** The project shop with an address that is this far. */
+const shopWith = (...ports: [port: number, address: string, progress?: Progress][]) => {
   const [shop, ...others] = projects.projects
+  return { ...projects, projects: [{ ...shop!, isPublic: true, publicPorts: ports.map(([port, address, progress]) => ({ port, address, ...(progress && { progress }) })) }, ...others] }
+}
+
+test('a project is published on a port, and its link appears when the address works', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  let list = projects, isTaken = true
   const sent = open(<ProjectsPage me={owner} />, {
     'GET /projects': () => list, 'DELETE /projects/shop/public/3000': { ok: true },
     'PUT /projects/shop/public/3000': () => {
-      if (isFull) return refuse(409, 'A project can publish at most 10 ports')()
-      list = { ...projects, projects: [{ ...shop!, isPublic: true, publicPorts: [{ port: 3000, address: 'shop-2.example.com' }] }, ...others] }
-      return { address: 'shop-2.example.com', wanted: 'shop.example.com' }
-    },
+      if (isTaken) return refuse(409, 'shop.example.com is already used for something else at Cloudflare')()
+      list = shopWith([3000, 'shop.example.com', { state: 'creating' }])
+      return { address: 'shop.example.com' }
+    }, 'GET /domains': { domains: [], connected: true, error: null },
   })
   click('Publish', await row('shop'))
   const form = await dialog('Publish shop')
   within(form).getByText(/^shop is private now/)
   type('Port', '3000')
   click('Publish', form)
-  expect(await alerted()).toBe('A project can publish at most 10 ports')
-  isFull = false
+  expect(await alerted()).toBe('shop.example.com is already used for something else at Cloudflare')
+  isTaken = false
   click('Publish', form)
-  await within(form).findByText('shop.example.com is taken or reserved, so the address is shop-2.example.com.')
-  await within(form).findByRole('link', { name: 'shop-2.example.com' })
+  await within(form).findByText(/^Creating the address\. This usually/)
+  // A browser looks up a link before anyone opens it.
+  expect(screen.queryByRole('link', { name: 'shop.example.com' })).toBeNull()
+  list = shopWith([3000, 'shop.example.com', { state: 'late', problem: 'Cloudflare has no certificate for it yet' }])
+  await within(form).findByText(/^shop\.example\.com takes longer than usual\. Cloudflare has no certificate for it yet\. The VPS goes on trying/, {}, { timeout: 8000 })
+  expect(screen.queryByRole('link', { name: 'shop.example.com' })).toBeNull()
+  list = shopWith([3000, 'shop.example.com'])
+  await within(form).findByRole('link', { name: 'shop.example.com' }, { timeout: 8000 })
   click('Unpublish port 3000', form)
   await waitFor(() => expect(requestsOf(sent)).toEqual([['PUT /projects/shop/public/3000'], ['PUT /projects/shop/public/3000'], ['DELETE /projects/shop/public/3000']]))
+}, 20_000)
+
+test('an address may be opened when only the app is missing, or when the VPS cannot look', async () => {
+  open(<ProjectsPage me={owner} />, { 'GET /projects': shopWith([3000, 'shop.example.com', { state: 'silent' }], [81, 'shop-81.example.com', { state: 'unchecked' }]) })
+  click('Publish', await row('shop'))
+  const form = await dialog('Publish shop')
+  within(form).getByText(/^shop\.example\.com works, but nothing answers behind it/)
+  within(form).getByText(/^The VPS cannot check from its network/)
+  expect(within(form).getAllByRole('link').slice(0, 2).map(link => link.textContent)).toEqual(['shop.example.com', 'shop-81.example.com'])
+})
+
+test('a new domain is no link in any list', async () => {
+  const domains = [{ name: 'new.example.com', project: 'shop', port: 80, progress: { state: 'creating' } }, { name: 'late.example.com', project: 'shop', port: 81, progress: { state: 'late', problem: 'The DNS servers of Cloudflare do not know it yet' } }]
+  open(<CloudflarePage />, { 'GET /domains': { domains, connected: true, error: null } })
+  expect((await row('new.example.com')).textContent).toContain('Creating…')
+  expect((await row('late.example.com')).textContent).toContain('Not working yet')
+  expect(screen.queryByRole('link', { name: /^(new|late)\.example/ })).toBeNull()
 })
 
 test('without a main domain, Publish leads the owner to the page Cloudflare', async () => {
@@ -291,27 +320,28 @@ test('without a main domain, Publish leads the owner to the page Cloudflare', as
 })
 
 test('a site is published and unpublished', async () => {
-  const sent = open(<SitesPage />, { 'PUT /sites/plain/public': { address: 'plain-2.example.com', wanted: 'plain.example.com' }, 'DELETE /sites/docs/public': { ok: true } })
+  let list = sites
+  const sent = open(<SitesPage />, {
+    'GET /sites': () => list, 'DELETE /sites/docs/public': { ok: true },
+    'PUT /sites/plain/public': () => { list = sites.map(one => one.name === 'plain' ? { ...one, isPublic: true, progress: { state: 'creating' } } : one); return { address: 'plain.example.com' } },
+  })
   const plain = await row('plain')
   expect(plain.textContent).toContain('Private')
   click('Publish', plain)
-  await screen.findByText(/^plain\.example\.com is taken or reserved, so the address is plain-2\.example\.com\./)
+  await waitFor(async () => expect((await row('plain')).textContent).toContain('plain.example.comCreating the address…'))
+  expect(screen.queryByRole('link', { name: 'plain.example.com' })).toBeNull()
   click('Unpublish', await row('docs'))
   click('Unpublish', await dialog('Unpublish docs?'))
   await waitFor(() => expect(requestsOf(sent)).toEqual([['PUT /sites/plain/public'], ['DELETE /sites/docs/public']]))
 })
 
-test('a new site says why it has no address, or another one', async () => {
-  let answer: object = { ok: true, address: '', wanted: '', problem: 'Cloudflare did not answer' }
-  open(<SitesPage />, { 'POST /sites': () => answer })
+test('a new site or project says what is not known about its name', async () => {
+  const note = 'Cloudflare could not be asked whether blog.example.com is free. If it is not, Publish will say so'
+  open(<SitesPage />, { 'POST /sites': { ok: true, note } })
   await row('docs')
-  const add = (name: string) => { click('Add site'); type('Name', name); type('GitHub repository', 'someone/blog'); click('Add') }
-  add('blog')
-  expect(await alerted()).toBe('blog is added, but has no address yet: Cloudflare did not answer')
+  click('Add site'); type('Name', 'blog'); type('GitHub repository', 'someone/blog'); click('Add')
+  await screen.findByText(note)
   await waitFor(() => expect(noDialog()).toBeNull())
-  answer = { ok: true, address: 'www-2.example.com', wanted: 'www.example.com', problem: '' }
-  add('www')
-  await screen.findByText('www.example.com is taken or reserved, so the address is www-2.example.com.')
 })
 
 test('the owner sees what a developer has used, and changes what they may', async () => {

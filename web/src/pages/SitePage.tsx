@@ -10,7 +10,7 @@ import { Loading, Notice } from '../ui/Notice.tsx'
 import { Facts, Panel } from '../ui/Panel.tsx'
 import { Status } from '../ui/Status.tsx'
 import { Table, TwoLines } from '../ui/Table.tsx'
-import { DomainLink } from './DomainParts.tsx'
+import { DomainLink, ProgressNotes } from './DomainParts.tsx'
 import { useOpenTab } from './openTab.ts'
 import { canPreview, previewOf, SiteState, useSiteActions } from './SiteParts.tsx'
 
@@ -65,6 +65,7 @@ export function SitePage({ name }: { name: string }) {
           ['Output folder', site.output === '.' ? 'The whole repository' : site.output],
         ]} />
       </Panel>
+      <ProgressNotes names={domains} />
       <Table label="Deployments" items={site.deployments} idOf={({ number }) => number} nameOf={({ number }) => `deployment ${number}`} actionsOf={actionsFor}
         empty={site.error ? 'The first deployment starts when the VPS can read the repository.' : 'The first deployment starts in a moment.'}
         columns={[

@@ -94,7 +94,7 @@ export const secret = { secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', uri: 'otpaut
 export const recovery = Array.from({ length: 10 }, (_, i) => `K7WQ-${2222 + i}-X2MZ-Q5RT`)
 
 const deployment = { commit: '0123456789abcdef', message: 'Change the title', createdAt: NOW, startedAt: NOW, finishedAt: NOW + 65_000, error: '', kept: true }
-const sites: Site[] = [
+export const sites: Site[] = [
   {
     name: 'docs', repository: 'someone/docs', branch: 'main', private: true, command: 'npm run build', output: 'dist', singlePage: false, env: ['VITE_API'], key: 'ssh-ed25519 AAAA docs', live: 2, error: '', address: 'docs.example.com', isPublic: true,
     deployments: [{ ...deployment, number: 3, state: 'failed', error: 'npm ended with 1', kept: false }, { ...deployment, number: 2, state: 'ready' }, { ...deployment, number: 1, state: 'ready', message: '' }],

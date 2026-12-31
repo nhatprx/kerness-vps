@@ -209,7 +209,7 @@ Both are only for the owner. They do not work on a phone or tablet with the Wire
 | Signed links of Storage, with which a browser uploads or downloads | Let your app send and receive the files itself |
 | Programs that use Agent Pool on a device without `connect` | Run them on a connected computer, in the terminal of the VPS or in a project |
 
-**A domain can come later.** [Connect Cloudflare](dashboard.md#cloudflare) and choose the main domain. Projects, sites, devices and people stay as they are. What you have made before stays private until you press *Publish*. Only new sites are public at once.
+**A domain can come later.** [Connect Cloudflare](dashboard.md#cloudflare) and choose the main domain. Projects, sites, devices and people stay as they are. What you have made stays private until you press *Publish*.
 
 ## Updates
 

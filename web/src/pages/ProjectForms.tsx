@@ -73,7 +73,7 @@ export function NewProjectModal({ list: { projects, images, capacity: vps }, cap
   }
   return (
     <Modal title="Create project" size="medium" submitLabel="Create" onSubmit={submit} onClose={onClose}>
-      <LabelledField label="Name" hint="Lowercase letters, digits and hyphens" placeholder="shop" required maxLength={30} autoComplete="off" autoCapitalize="none" spellCheck={false}
+      <LabelledField label="Name" hint="Lowercase letters, digits and hyphens. It is also the first part of the address." placeholder="shop" required maxLength={30} autoComplete="off" autoCapitalize="none" spellCheck={false}
         value={name} onChange={e => setName(e.target.value)} />
       <LabelledSelect label="Operating system" options={images.map(({ id, label }) => ({ value: id, name: label }))} value={image} onChange={setImage} />
       <LimitFields draft={draft} capacity={capacity} vps={vps} onChange={setDraft} />

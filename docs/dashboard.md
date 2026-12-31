@@ -102,13 +102,22 @@ If you go back to version 1.0.x, the two names stay at Cloudflare and lead to an
 - The app finds the address of the visitor in the header `CF-Connecting-IP`.
 - Who types `http://` stays without HTTPS, unless the app sends them on. To do that for all names, turn on *Always Use HTTPS* at Cloudflare, under *SSL/TLS*, *Edge Certificates*. Static sites and the names of the dashboard do it by themselves.
 
-**Automatic addresses:** when the VPS has a main domain, such as `example.com`, every project has an address under it. The project `shop` has `shop.example.com`.
+**Automatic addresses:** when the VPS has a main domain, such as `example.com`, every project and every site can have an address under it. It is always exactly its name: the project `shop` has `shop.example.com`.
 
 - A project is private until you press *Publish* and enter the port of the app. A second port gets `shop-8080.example.com`. A project can have 10 public ports.
-- Some names are never given, such as `www`, `mail` or `login`. If a name is reserved or in use, also at Cloudflare, the project gets `shop-2.example.com`, and the page says so. A record that is there already is never changed.
-- A name stays with whoever has it first. If there is a project `shop-8080`, port 8080 of `shop` gets `shop-8080-2.example.com`.
+- A new site is private too, until you press *Publish*. Sites that are public already stay so.
+- So a name can be used only once. You cannot create a project or a site when its name is taken by another one, by a name under *Domains*, or by a record at Cloudflare. A record that is there already is never changed. Some names are never given, such as `www`, `mail` or `login`.
+- Whoever has a name first keeps it. If there is a project `shop-8080`, port 8080 of `shop` cannot be published at an automatic address, and the other way around. Give it a name under *Domains* instead.
+- Without a main domain, or while Cloudflare does not answer, you can still create projects and sites. Then *Publish* tells you if the address is taken.
+- An address with a number from an earlier version, such as `shop-2.example.com`, stays as it is.
 - *Unpublish*, or deleting the project, removes the address. If Cloudflare cannot be reached at that moment, the VPS goes on trying.
-- A new site is public at its automatic address at once.
+
+**Creating the address:** a new address or domain needs a moment, because the DNS servers of Cloudflare, its certificate and the tunnel have to know it. The VPS opens it from outside every few seconds, and the page shows the link when it works.
+
+- Do not open the address before the link appears. Your network could remember for half an hour that it does not exist. If that has happened, wait, or use another network, such as that of your phone.
+- After 3 minutes, the page says what is missing, and the VPS goes on trying.
+- *The app does not answer* means that the address works, but nothing listens at the port.
+- *Not checked* means that your network does not let the VPS ask the DNS servers of Cloudflare. Then open the address to find out.
 
 ## Apps from GitHub
 
@@ -159,7 +168,7 @@ The project gets Docker the first time, which takes a few minutes. Give it at le
 
 ## Sites
 
-Static websites from GitHub: *Sites*, *Add site*. The VPS looks at the repository every minute, builds each new commit, and puts it online.
+Static websites from GitHub: *Sites*, *Add site*. The VPS looks at the repository every minute, and builds each new commit. Visitors see it after you press *Publish*, or give the site a domain.
 
 - For a private repository, the dashboard makes a deploy key that can only read, and shows where to paste it.
 - When a build fails, visitors keep seeing the last version. The five newest ones are kept, and you can go back to one of them.

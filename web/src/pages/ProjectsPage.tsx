@@ -8,6 +8,7 @@ import { Figures, Meter, toneOf } from '../ui/Figures.tsx'
 import { Loading, Notice } from '../ui/Notice.tsx'
 import { Status } from '../ui/Status.tsx'
 import { Table, TwoLines } from '../ui/Table.tsx'
+import { useToast } from '../ui/toast.tsx'
 import { useAction } from '../ui/useAction.ts'
 import { Names } from './DomainParts.tsx'
 import { ProjectKeyModal } from './PoolShare.tsx'
@@ -28,6 +29,7 @@ export function ProjectsPage({ me: { name: myName, isOwner, rights, limits: allo
   const { data, error, reload } = usePoll<ProjectList>('/projects', 5000)
   const { data: web, error: webError, reload: reloadWeb } = usePoll<DomainState>('/domains', 5000)
   const { run } = useAction()
+  const toast = useToast()
   const [isCreating, setIsCreating] = useState(false)
   const [changing, setChanging] = useState<Project | null>(null)
   const [naming, setNaming] = useState<string | null>(null)
@@ -48,7 +50,10 @@ export function ProjectsPage({ me: { name: myName, isOwner, rights, limits: allo
 
   /** Does not wait: the work can take minutes, and the list shows it as `busy`. */
   const start = (path: string, method: string, body: unknown) => {
-    void run(() => api(path, method, body)).then(reload)
+    void run(async () => {
+      const { note } = await api<{ note?: string }>(path, method, body)
+      if (note) toast(note)
+    }).then(reload)
     // The server has marked the project as busy by then.
     setTimeout(reload, 500)
   }
@@ -130,7 +135,7 @@ export function ProjectsPage({ me: { name: myName, isOwner, rights, limits: allo
           ) },
           // Without the domains nobody knows whether it is private.
           { name: 'Address', width: 'w-48', show: ({ name, isPublic, publicPorts }) => web
-            ? <Names names={[...web.domains.filter(({ project }) => project === name).map(domain => domain.name), ...(isPublic ? publicPorts.map(({ address }) => address) : [])]} /> : '–' },
+            ? <Names names={[...web.domains.filter(({ project }) => project === name), ...(isPublic ? publicPorts.map(({ address, progress }) => ({ name: address, progress })) : [])]} /> : '–' },
           { name: 'CPU', width: 'w-30', show: ({ limits, usage }) => <Share label="CPU" percent={usage?.cpu} text={usage ? `${num(usage.cpu)}% of ${limits.cpu} CPU` : `${limits.cpu} CPU`} /> },
           { name: 'RAM', width: 'w-30', show: ({ limits, usage }) => <Size label="RAM" used={usage?.memory} limitGB={limits.memoryGB} /> },
           { name: 'Disk', width: 'w-30', show: ({ limits, usage }) => <Size label="Disk" used={usage?.disk} limitGB={limits.diskGB} /> },

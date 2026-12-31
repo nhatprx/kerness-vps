@@ -125,7 +125,7 @@ export interface Project {
   address: string
   /** An automatic name leads to it. Domains of its own are in DomainState. */
   isPublic: boolean
-  publicPorts: { port: number; address: string }[]
+  publicPorts: { port: number; address: string; progress?: Progress }[]
   /** Whether the person who asks may publish it. */
   canPublish: boolean
 }
@@ -140,8 +140,10 @@ export interface ProjectList {
   images: { id: string; label: string }[]
 }
 
+/** How far a new address is. There is none once it works. Only 'silent' and 'unchecked' may be opened: the app behind the first does not answer, and the VPS cannot look whether the second works. `problem` is for 'late'. */
+export interface Progress { state: 'creating' | 'late' | 'silent' | 'unchecked'; problem?: string }
 /** A domain name that leads to a port of a project, to a site, to Storage, to Agent Pool, or to the dashboard. `automatic` ones were not typed by anybody. */
-export interface Domain { name: string; project?: string; port?: number; site?: string; storage?: boolean; pool?: boolean; door?: Door['kind']; automatic?: 'main' | 'port' }
+export interface Domain { name: string; project?: string; port?: number; site?: string; storage?: boolean; pool?: boolean; door?: Door['kind']; automatic?: 'main' | 'port'; progress?: Progress }
 export interface DomainState { domains: Domain[]; connected: boolean; error: string | null }
 
 /** How the VPS uses the Cloudflare account of the owner. Asking for it does not ask Cloudflare. */
@@ -177,6 +179,7 @@ export interface Site extends SiteConfig {
   /** The automatic name, as of a project. */
   address: string
   isPublic: boolean
+  progress?: Progress
   /** Only the names. The values never leave the VPS. */
   env: string[]
   /** The public half of the deploy key, for a private repository. */

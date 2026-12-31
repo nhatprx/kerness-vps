@@ -112,10 +112,10 @@ If you go back to version 1.0.x, the two names stay at Cloudflare and lead to an
 
 ## Apps from GitHub
 
-A project can build and run an app from a repository. In its menu, choose *App and databases*, then *Connect a repository*. The VPS looks at the branch every minute, and builds and starts each new commit inside the project.
+A project can build and run an app from a repository. In its menu, choose *App and databases*, then *Connect a repository*. The VPS looks at the branch every minute, builds each new commit in a machine of its own, and starts it inside the project.
 
-1. The repository needs a `Dockerfile` or a `compose.yaml`. With a folder in the form, the VPS looks there.
-2. Enter the port of the app. An app with a Dockerfile also gets it in the variable `PORT`. A Compose file has to publish this port, for example `3000:80`.
+1. A `compose.yaml` or a `Dockerfile` in the repository is used when there is one. Without them, [Railpack](https://railpack.com) finds out how to build the app: Node.js, Bun, Python, PHP, Java, .NET, Go, Ruby, Rust and others. With a folder in the form, the VPS looks there.
+2. Enter the port of the app. An app without a Compose file also gets it in the variable `PORT`. A Compose file has to publish this port, for example `3000:80`.
 3. For a private repository, the dashboard makes a deploy key that can only read, and shows where to paste it.
 4. Publish the port, or give it a name under *Domains*, as for every project. Without a domain, use *Open in browser*.
 
@@ -126,11 +126,21 @@ A project can build and run an app from a repository. In its menu, choose *App a
 - A push to any of them deploys all of them together as one version. *Go back to this* goes back with all of them.
 - All their code together can have at most 1 GB.
 
-The project gets Docker the first time, which takes a few minutes. Give it at least 2 GB of memory if it builds something large.
+The project gets Docker the first time, which takes a few minutes.
+
+**Builds:**
+
+- Each build runs in a new machine that is deleted afterwards. It uses no memory of the project, and cannot reach its files, its databases or other projects. So an app that changes its database does that when it starts, not while it is built.
+- One build runs at a time on the whole VPS, also of [Sites](#sites). The others wait, and their log says so.
+- A build can use up to 4 GB of memory, but not more than half of the VPS, and has 30 minutes. Running projects come first when the processor is busy.
+- What a build has downloaded is kept for the next one of the same project, and never given to another project. When the disk has less than 40 GB left, builds delete what is kept for other projects.
+- The variables of the app are there during the build. Everybody can read those that begin with `NEXT_PUBLIC_` or `VITE_`, because they end up in the pages. A `Dockerfile` only gets those that it asks for with `ARG`, and they stay readable in its image. So never ask for a password that way.
+- A Compose file gets the variables where it names them, as `${NAME}`.
+- Railpack takes the version of a language from the usual files, such as `.nvmrc` or `engines` in `package.json`.
 
 **When a new version comes:**
 
-| | With a Dockerfile | With a Compose file |
+| | With a Dockerfile or Railpack | With a Compose file |
 |---|---|---|
 | Change of version | Old and new one run next to each other. Visitors do not wait | The containers are made again. Visitors wait until the new ones answer |
 | The build fails | The old version goes on | The old version goes on |
@@ -138,7 +148,7 @@ The project gets Docker the first time, which takes a few minutes. Give it at le
 
 - The column *Visitors waited* says how long nobody got an answer. Any answer in HTTP counts, also an error. *Under 1 s* means that the gap was too short to measure well.
 - The last five versions that worked are kept, and *Go back to this* starts one again. That does not change your database back. With *Deploy each push* on, the next push is deployed as usual.
-- Data that has to stay belongs into a volume. An app with a Dockerfile has one at `/data`. While versions change, the old and the new one use it at the same time for some seconds.
+- Data that has to stay belongs into a volume. Every app without a Compose file has one at `/data`. While versions change, the old and the new one use it at the same time for some seconds.
 - Nobody can read the values of variables in the dashboard again, and logs do not show them. A log cannot hide a value that the app has changed first, for example with Base64.
 - The ports 3466, 3900, 61001 and 61002 are taken.
 - Limits: no submodules, no Git LFS.
@@ -166,6 +176,7 @@ Static websites from GitHub: *Sites*, *Add site*. The VPS looks at the repositor
 - *Open preview* shows a site without a domain, on a computer that is connected with `connect`.
 - An app with a server, such as an API, belongs in a project, see [Apps from GitHub](#apps-from-github).
 - Everybody can read variables that begin with `VITE_`, because they end up in the website.
+- One build runs at a time on the whole VPS, also of apps. The others wait.
 - Limits: Node.js 24, 15 minutes per build, 500 MB and 20,000 files per site, no submodules, no Git LFS.
 
 ## Storage

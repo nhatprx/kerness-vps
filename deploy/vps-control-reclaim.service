@@ -3,6 +3,8 @@
 Description=Memory that idle projects of VPS Control do not use
 After=incus.service
 ConditionPathExists=/var/lib/incus/unix.socket
+# The timer can already run while the first installation is on its way.
+ConditionPathExists=/usr/local/bin/vps-control
 
 [Service]
 Type=oneshot

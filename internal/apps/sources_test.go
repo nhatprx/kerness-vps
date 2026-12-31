@@ -484,3 +484,11 @@ func TestCodeOfSeveralRepositoriesFromGit(t *testing.T) {
 		t.Errorf("%q, want %q", got, want)
 	}
 }
+
+func TestNamesHaveAnEnd(t *testing.T) {
+	m := newMerged(io.Discard, nil)
+	_, err := m.add(bytes.NewReader(tarOf(entry{name: strings.Repeat("a", maxName+1) + " -> b"})), Source{Folder: "."})
+	if err == nil || !strings.Contains(err.Error(), "too long") || len(err.Error()) > 300 {
+		t.Errorf("%.400v", err)
+	}
+}

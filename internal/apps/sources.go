@@ -23,6 +23,7 @@ import (
 const (
 	maxExtra = 5
 	maxLinks = 100_000 // in the code of an app. Their names stay in memory while the code is put together
+	maxName  = 4096    // of a file, which is the most that Linux can open
 )
 
 // maxCode is for the code of all repositories of an app together. Tests make it smaller.
@@ -405,6 +406,9 @@ func (m *merged) add(from io.Reader, s Source) (left int, err error) {
 		}
 		if h.Typeflag == tar.TypeXGlobalHeader { // the commit, for git
 			continue
+		}
+		if len(h.Name) > maxName {
+			return left, fmt.Errorf("It has a file with a name that is too long: %s…", deploykey.Printable(fmt.Sprintf("%.100s", h.Name)))
 		}
 		name := strings.TrimSuffix(h.Name, "/")
 		if name != path.Clean(name) || name == "." || name == ".." || strings.HasPrefix(name, "../") || strings.HasPrefix(name, "/") {

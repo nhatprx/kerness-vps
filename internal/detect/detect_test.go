@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"reflect"
@@ -118,5 +119,28 @@ func TestLargeFilesAreNotRead(t *testing.T) {
 	}
 	if _, err := Read(strings.NewReader(strings.Repeat("x", 2048)), "."); err == nil {
 		t.Error("read something that is no tar file")
+	}
+}
+
+// A repository can have one large file under thousands of names, and stays small itself.
+func TestManyLargeFiles(t *testing.T) {
+	files := map[string]string{"package.json": "{}", strings.Repeat("long", 1000): ""}
+	text := strings.Repeat("x", maxFile)
+	for i := range 200 {
+		files[fmt.Sprintf("p%03d.csproj", i)] = text
+	}
+	f, err := Read(pack(t, files), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := 0
+	for name, text := range f.texts {
+		sum += len(name) + len(text)
+	}
+	if sum > maxTexts+10_000 {
+		t.Errorf("%d MB are in memory", sum>>20)
+	}
+	if !f.has("package.json", "p199.csproj") {
+		t.Error("files are missing")
 	}
 }

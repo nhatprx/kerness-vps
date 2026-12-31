@@ -15,6 +15,8 @@ import (
 const (
 	maxFile  = 256 << 10 // of the few files that are read
 	maxNames = 20_000    // that are remembered
+	maxName  = 1000      // bytes of each. Git takes any, so all together could fill the memory
+	maxTexts = 8 << 20   // of all files that are read, because a small repository can have the same one thousands of times
 )
 
 var ErrNoFolder = errors.New("The repository has no such folder")
@@ -34,7 +36,7 @@ const examples = `\.env\.(example|sample|template|dist)|\.env\.local\.example|\.
 // Read looks through the code, which is a tar file. folder is the one of the app, "." for the whole repository.
 func Read(code io.Reader, folder string) (Files, error) {
 	f := Files{map[string]string{}}
-	isThere := folder == "."
+	isThere, left := folder == ".", int64(maxTexts)
 	in := tar.NewReader(code)
 	for {
 		h, err := in.Next()
@@ -59,15 +61,17 @@ func Read(code io.Reader, folder string) (Files, error) {
 			}
 			name = inside
 		}
-		if h.Typeflag == tar.TypeDir || strings.Count(name, "/") > 1 || len(f.texts) >= maxNames {
+		if h.Typeflag == tar.TypeDir || strings.Count(name, "/") > 1 || len(f.texts) >= maxNames || len(h.Name) > maxName {
 			continue
 		}
+		name = strings.Clone(name) // or it keeps all that the tar file says about it
 		f.texts[name] = ""
-		if h.Typeflag == tar.TypeReg && h.Size <= maxFile && !strings.Contains(name, "/") && read.MatchString(strings.ToLower(name)) {
+		if h.Typeflag == tar.TypeReg && h.Size <= min(maxFile, left) && !strings.Contains(name, "/") && read.MatchString(strings.ToLower(name)) {
 			raw, err := io.ReadAll(io.LimitReader(in, maxFile))
 			if err != nil {
 				return f, err
 			}
+			left -= int64(len(raw))
 			f.texts[name] = string(raw)
 		}
 	}

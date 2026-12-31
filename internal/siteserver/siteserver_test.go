@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"vps-control/internal/handover"
+	"vps-control/internal/traffic"
 	"vps-control/internal/unixtest"
 )
 
@@ -87,7 +88,7 @@ func TestTwoServersTakeTurns(t *testing.T) {
 	start := func() (stop func()) {
 		ctx, cancel := context.WithCancel(context.Background())
 		ready, ended := make(chan struct{}), make(chan error, 1)
-		go func() { ended <- Serve(ctx, public, sockets, nil, func() { close(ready) }) }()
+		go func() { ended <- serve(ctx, public, sockets, nil, traffic.RoomForSites(1e6), func() { close(ready) }) }()
 		select {
 		case <-ready:
 		case err := <-ended:
@@ -142,8 +143,20 @@ func TestTwoServersTakeTurns(t *testing.T) {
 		})
 	}
 	time.AfterFunc(100*time.Millisecond, func() { _, _ = io.WriteString(large, "Host: x\r\nConnection: close\r\n\r\n") })
+	// Enough of them have to come while the servers change, also on a computer that is busy.
+	more := func() {
+		t.Helper()
+		enough := visits.Load() + 30
+		for wait := time.Now().Add(20 * time.Second); visits.Load() < enough; time.Sleep(time.Millisecond) {
+			if time.Now().After(wait) {
+				t.Fatal("the visitors get no answers")
+			}
+		}
+	}
 	for range 3 {
+		more()
 		next := start()
+		more()
 		stop()
 		stop = next
 	}

@@ -41,7 +41,7 @@ func serve(ctx context.Context, behind, folder string, counter *Counter, most li
 		seen    time.Time
 		project string
 	}
-	all, shares := &room{limits: most}, map[string]*share{}
+	all, shares := &Room{limits: most}, map[string]*Share{}
 	open := map[string]*gate{}
 	always := &gate{Door: handover.New(filepath.Join(folder, readyFile), &http.Server{ReadHeaderTimeout: time.Second, Handler: http.NotFoundHandler()})}
 	open[readyFile] = always
@@ -72,17 +72,15 @@ func serve(ctx context.Context, behind, folder string, counter *Counter, most li
 			if g == nil {
 				s := shares[name]
 				if s == nil {
-					s = all.share(behind, name)
+					s = all.Share()
+					s.transport = transportTo(s, behind, name)
 					shares[name] = s
 				}
 				s.ports++
-				// The limit of time for a head is in meter. One here would also end connections that nobody has used yet, while
-				// cloudflared may be about to.
-				server := &http.Server{Handler: counter.Count(Target{Kind: OfProject, Name: name, Port: port}, false, s.guard(s.proxy(port))),
-					ReadHeaderTimeout: idleFor, IdleTimeout: idleFor, MaxHeaderBytes: mostHead}
-				watch(server)
-				g = &gate{Door: handover.New(filepath.Join(folder, f.Name()), server), project: name}
-				g.Wrap = func(l net.Listener) net.Listener { return listener{l, s} }
+				count := func(next http.Handler) http.Handler {
+					return counter.Count(Target{Kind: OfProject, Name: name, Port: port}, false, next)
+				}
+				g = &gate{Door: s.Door(filepath.Join(folder, f.Name()), count, s.proxy(port)), project: name}
 				open[f.Name()] = g
 			}
 			g.seen = now
@@ -129,7 +127,7 @@ func (b *buffers) Put(used []byte) { b.pool.Put(&used) }
 
 var shared buffers
 
-func transportTo(s *share, behind, name string) *http.Transport {
+func transportTo(s *Share, behind, name string) *http.Transport {
 	return &http.Transport{
 		DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
 			port, _, _ := net.SplitHostPort(address)
@@ -159,7 +157,7 @@ type passing struct {
 type passingKey struct{}
 
 // proxy passes everything on as it came. The app must not notice that there is something between.
-func (s *share) proxy(port int) http.Handler {
+func (s *Share) proxy(port int) http.Handler {
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.Out.URL.Scheme, r.Out.URL.Host = "http", strconv.Itoa(port)

@@ -296,6 +296,7 @@ A website from GitHub that is only files, see [A new instance](#a-new-instance).
 - Everybody can read variables that begin with `VITE_`, because they end up in the website.
 - [Developers](#people) can have static sites of their own. Only the owner can open a preview or add other domain names. Everybody with *Manage* can change one, deploy it and read its logs. Only the person who made it, or the owner of the VPS, can delete it.
 - One build runs at a time on the whole VPS, also of apps. When several wait, the next one is that of the person whose last build is longest ago.
+- One static site can serve 500 connections at the same time. With more, or with more than 2000 requests in a second, its visitors get the answer 503. Downloads that have begun go on, and so do other sites.
 - Limits: Node.js 24, 15 minutes per build, 500 MB and 20,000 files for each, no submodules, no Git LFS.
 
 ## Storage

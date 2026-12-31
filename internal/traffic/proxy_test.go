@@ -389,10 +389,22 @@ func TestAnAppThatDoesNotAnswer(t *testing.T) {
 	}
 }
 
+// fixSecret keeps chance out of a test: two visitors sometimes look like one, with six of them in 15 of 1000 runs.
+func fixSecret(t *testing.T, folder string) {
+	t.Helper()
+	if err := os.Mkdir(folder, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, fmt.Sprintf("salt-%d", time.Now().Unix()/86400)), bytes.Repeat([]byte{1}, 32), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // An update starts the new proxy next to the old one. No visitor may notice, and nobody is counted twice or not at all.
 func TestTwoProxiesTakeTurns(t *testing.T) {
 	v := newVPS(t)
 	v.most.perSecond, v.most.burst = 1e6, 1e6
+	fixSecret(t, v.counts)
 	var asked atomic.Int64
 	v.app("shop.3000.sock", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { asked.Add(1); fmt.Fprint(w, "hello") }))
 	stop := v.proxy()
@@ -429,8 +441,20 @@ func TestTwoProxiesTakeTurns(t *testing.T) {
 			}
 		})
 	}
+	// Enough of them have to come while the servers change, also on a computer that is busy.
+	more := func() {
+		t.Helper()
+		enough := visits.Load() + 30
+		for wait := time.Now().Add(20 * time.Second); visits.Load() < enough; time.Sleep(time.Millisecond) {
+			if time.Now().After(wait) {
+				t.Fatal("the visitors get no answers")
+			}
+		}
+	}
 	for range 3 {
+		more()
 		next := v.proxy()
+		more()
 		stop()
 		stop = next
 	}
@@ -443,8 +467,11 @@ func TestTwoProxiesTakeTurns(t *testing.T) {
 	got := v.counted()[shop]
 	if runtime.GOOS == "windows" {
 		// When Go ends its own read there, Windows sometimes reports a broken connection in place of a timeout. net/http then
-		// cancels the next request on it, which the client sends again. The proxy runs only on Linux.
-		got.Requests -= got.Status[0]
+		// cancels the next request on it, which the client sends again. Some of these reach the app and others do not. The proxy
+		// runs only on Linux.
+		if missing := asked.Load() - (got.Requests - got.Status[0]); missing >= 0 && missing <= got.Status[0] {
+			got.Requests = asked.Load()
+		}
 	}
 	if got.Requests != asked.Load() || got.Visitors.Estimate() != 6 {
 		t.Errorf("counted %d of %d requests, %v, and %d visitors", got.Requests, asked.Load(), got.Status, got.Visitors.Estimate())
@@ -456,13 +483,7 @@ func TestTwoProxiesTakeTurns(t *testing.T) {
 
 func TestNothingAboutAVisitorIsWritten(t *testing.T) {
 	c := NewCounter(filepath.Join(t.TempDir(), "counts"))
-	if err := os.Mkdir(c.folder, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	// With a secret by chance, two of three visitors look like one in 3 of 1000 runs.
-	if err := os.WriteFile(filepath.Join(c.folder, fmt.Sprintf("salt-%d", time.Now().Unix()/86400)), bytes.Repeat([]byte{1}, 32), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	fixSecret(t, c.folder)
 	for _, visitor := range []string{"203.0.113.9", "::ffff:203.0.113.9", "2001:db8:1:2::1", "2001:db8:1:2:3:4:5:6", "2001:db8:1:3::1", "no address", ""} {
 		c.answered(shop, visitor, 200, time.Millisecond)
 	}

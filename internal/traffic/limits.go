@@ -8,11 +8,14 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"vps-control/internal/handover"
 )
 
-// All projects share this program, and neither their visitors nor the programs in them can be trusted. So each project
-// gets a part of it, whatever number of ports it has: with that it can only keep out its own visitors. Everything that a
-// connection can take is bounded, so that all of them together fit into MemoryMax of vps-control-traffic.service.
+// All projects share one program, and all static sites another one. Neither visitors nor the programs in projects can be
+// trusted. So each project gets a part, whatever number of ports it has, and each site: with that it can only keep out its
+// own visitors. Everything that a connection can take is bounded, so that all of them together fit into MemoryMax of
+// vps-control-traffic.service and vps-control-sites.service.
 type limits struct {
 	conns, long, heads pot
 	// perSecond is how many requests begin, and burst how many may do so at once.
@@ -32,6 +35,17 @@ func normalLimits() limits {
 		// Few heads are this large, see largeHead.
 		heads:     pot{total: 256, most: 64},
 		perSecond: 2000, burst: 4000,
+		headWithin: 10 * time.Second,
+	}
+}
+
+// limitsOfSites are smaller because this program has half the memory. A connection takes less of it: there is only a file
+// behind it.
+func limitsOfSites(perSecond float64) limits {
+	return limits{
+		conns:     pot{total: 1500, most: 500},
+		heads:     pot{total: 96, most: 24},
+		perSecond: perSecond, burst: 2 * perSecond,
 		headWithin: 10 * time.Second,
 	}
 }
@@ -58,14 +72,18 @@ const fullText = "Too many visitors at once. Try again in a moment"
 
 var errFull = errors.New(fullText)
 
-type room struct {
+// Room is what a program has for everybody.
+type Room struct {
 	mu sync.Mutex
 	limits
 }
 
-// share is what one project has of the room.
-type share struct {
-	room               *room
+// RoomForSites is the one of vps-sites. Each site may get perSecond requests.
+func RoomForSites(perSecond float64) *Room { return &Room{limits: limitsOfSites(perSecond)} }
+
+// Share is what one project or site has of the room.
+type Share struct {
+	room               *Room
 	conns, long, heads int
 	tokens             float64
 	counted            time.Time // when tokens was right
@@ -74,13 +92,26 @@ type share struct {
 	ports              int             // that are open
 }
 
-func (r *room) share(behind, name string) *share {
-	s := &share{room: r, tokens: r.burst, counted: time.Now(), refusals: make(chan struct{}, atRefusal)}
-	s.transport = transportTo(s, behind, name)
-	return s
+func (r *Room) Share() *Share {
+	return &Share{room: r, tokens: r.burst, counted: time.Now(), refusals: make(chan struct{}, atRefusal)}
 }
 
-func (s *share) take(p *pot, mine *int) bool {
+// Door lets visitors in to next as far as the share goes. Count sees also those who are refused, and may be nil.
+func (s *Share) Door(socket string, count func(http.Handler) http.Handler, next http.Handler) *handover.Door {
+	next = s.guard(next)
+	if count != nil {
+		next = count(next)
+	}
+	// The limit of time for a head is in meter. One here would also end connections that nobody has used yet, while
+	// cloudflared may be about to.
+	server := &http.Server{Handler: next, ReadHeaderTimeout: idleFor, IdleTimeout: idleFor, MaxHeaderBytes: mostHead}
+	watch(server)
+	door := handover.New(socket, server)
+	door.Wrap = func(l net.Listener) net.Listener { return listener{l, s} }
+	return door
+}
+
+func (s *Share) take(p *pot, mine *int) bool {
 	s.room.mu.Lock()
 	defer s.room.mu.Unlock()
 	if *mine >= min(p.most, p.total-p.used) {
@@ -91,7 +122,7 @@ func (s *share) take(p *pot, mine *int) bool {
 	return true
 }
 
-func (s *share) giveBack(p *pot, mine *int) {
+func (s *Share) giveBack(p *pot, mine *int) {
 	s.room.mu.Lock()
 	defer s.room.mu.Unlock()
 	*mine--
@@ -99,7 +130,7 @@ func (s *share) giveBack(p *pot, mine *int) {
 }
 
 // mayBegin says whether one more request fits into this second.
-func (s *share) mayBegin(now time.Time) bool {
+func (s *Share) mayBegin(now time.Time) bool {
 	s.room.mu.Lock()
 	defer s.room.mu.Unlock()
 	s.tokens = min(s.room.burst, s.tokens+now.Sub(s.counted).Seconds()*s.room.perSecond)
@@ -114,7 +145,7 @@ func (s *share) mayBegin(now time.Time) bool {
 // listener hands out connections that count for a project.
 type listener struct {
 	net.Listener
-	share *share
+	share *Share
 }
 
 func (l listener) Accept() (net.Conn, error) {
@@ -144,7 +175,7 @@ func (l listener) Accept() (net.Conn, error) {
 // in memory while they come in.
 type meter struct {
 	net.Conn
-	share     *share
+	share     *Share
 	isVisitor bool
 	isRefused bool // only gets to hear that there is no room
 
@@ -233,6 +264,7 @@ func (m *meter) headIn(p []byte) int {
 // refuse answers a visitor before the server knows what the request is.
 func (m *meter) refuse(status, text string) {
 	if m.isVisitor {
+		time.Sleep(refusalTakes)
 		_ = m.Conn.SetWriteDeadline(time.Now().Add(time.Second))
 		_, _ = fmt.Fprintf(m.Conn, "HTTP/1.1 %s\r\nContent-Type: text/plain\r\nRetry-After: 5\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s\n", status, len(text)+1, text)
 	}
@@ -330,17 +362,13 @@ func watch(server *http.Server) {
 }
 
 // guard lets a request through when there is room for it.
-func (s *share) guard(next http.Handler) http.Handler {
+func (s *Share) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m, _ := r.Context().Value(meterKey{}).(*meter)
 		if m != nil {
 			m.hasHead()
 		}
-		if m != nil && m.isRefused {
-			sayFull(w)
-			return
-		}
-		if !s.mayBegin(time.Now()) {
+		if m != nil && m.isRefused || !s.mayBegin(time.Now()) {
 			select {
 			case <-r.Context().Done():
 			case <-time.After(refusalTakes):

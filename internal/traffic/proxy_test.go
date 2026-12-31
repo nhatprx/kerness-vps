@@ -29,6 +29,7 @@ import (
 type vps struct {
 	t                      *testing.T
 	behind, folder, counts string
+	most                   limits
 }
 
 func newVPS(t *testing.T) vps {
@@ -38,7 +39,7 @@ func newVPS(t *testing.T) vps {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(top) })
-	v := vps{t, filepath.Join(top, "a"), filepath.Join(top, "b"), filepath.Join(top, "b", "counts")}
+	v := vps{t, filepath.Join(top, "a"), filepath.Join(top, "b"), filepath.Join(top, "b", "counts"), normalLimits()}
 	if err := os.Mkdir(v.behind, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +72,7 @@ func (v vps) proxy() (stop func()) {
 	go func() { defer close(written); counter.Run(counting) }()
 	ctx, cancel := context.WithCancel(context.Background())
 	ready, ended := make(chan struct{}), make(chan error, 1)
-	go func() { ended <- Serve(ctx, v.behind, v.folder, counter, func() { close(ready) }) }()
+	go func() { ended <- serve(ctx, v.behind, v.folder, counter, v.most, func() { close(ready) }) }()
 	select {
 	case <-ready:
 	case err := <-ended:
@@ -390,6 +391,7 @@ func TestAnAppThatDoesNotAnswer(t *testing.T) {
 // An update starts the new proxy next to the old one. No visitor may notice, and nobody is counted twice or not at all.
 func TestTwoProxiesTakeTurns(t *testing.T) {
 	v := newVPS(t)
+	v.most.perSecond, v.most.burst = 1e6, 1e6
 	var asked atomic.Int64
 	v.app("shop.3000.sock", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { asked.Add(1); fmt.Fprint(w, "hello") }))
 	stop := v.proxy()

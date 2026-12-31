@@ -2,7 +2,10 @@ package project
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"slices"
@@ -177,6 +180,21 @@ func TestRealImages(t *testing.T) {
 	}
 	if out, err := exec.Command("sh", "-c", stop).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
+	}
+	// Another program of the VPS can now use the port on all addresses. Projects must not get to it.
+	other, err := net.Listen("tcp4", ":5000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	go func() {
+		_ = http.Serve(other, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "secret") }))
+	}()
+	if out, err := exec.Command("curl", "-s", "-m", "5", "http://127.0.0.1:5000/").Output(); string(out) != "secret" {
+		t.Fatalf("the other program does not run, so the next check shows nothing: %q, %v", out, err)
+	}
+	if out, took, _ := ask(names[0], cache+"http://192.0.2.1:5000/ || true"); out != "000" || took > 3*time.Second {
+		t.Errorf("another program at the port: %q after %.1f s, want no answer at once", out, took.Seconds())
 	}
 	out, took, err := ask(names[1], "docker pull -q busybox:1.37")
 	if err != nil {

@@ -25,7 +25,7 @@ func TestUpload(t *testing.T) {
 	if got, want := f.machine.recorded(), []string{"put shop /root/a.zip 1 0 3145728 3145728 false\n", "put shop /root/a.zip 1 3145728 3 3 true\n"}; !slices.Equal(got, want) {
 		t.Errorf("did %q, want %q", got, want)
 	}
-	if events := f.expect(200, "GET", "/api/events", ""); strings.Count(events, "Upload /root/a.zip to project shop") != 1 {
+	if events := f.expect(200, "GET", "/api/events", ""); strings.Count(events, "Upload /root/a.zip to instance shop") != 1 {
 		t.Errorf("events: %s", events)
 	}
 }

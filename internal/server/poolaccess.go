@@ -121,7 +121,7 @@ func isReserved(name string) bool {
 
 func (a *PoolAccess) save() error {
 	if err := a.parts.Store.SetPoolAccess(a.keys); err != nil {
-		return fmt.Errorf("Could not save which projects have a key for Agent Pool: %w", err)
+		return fmt.Errorf("Could not save which instances have a key for Agent Pool: %w", err)
 	}
 	return nil
 }
@@ -190,10 +190,10 @@ func (a *PoolAccess) explain(name string, err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, pool.ErrOff):
-		a.parts.Notice("The Agent Pool key of the project "+name+" ends as soon as Agent Pool runs again", true)
+		a.parts.Notice("The Agent Pool key of the instance "+name+" ends as soon as Agent Pool runs again", true)
 		return nil
 	}
-	return fmt.Errorf("The project %s cannot reach Agent Pool any more, but its key could not be ended yet. The VPS goes on trying: %w", name, err)
+	return fmt.Errorf("The instance %s cannot reach Agent Pool any more, but its key could not be ended yet. The VPS goes on trying: %w", name, err)
 }
 
 // membersOf are the people besides the owner with any right on a project. Those who are disabled count too.
@@ -233,7 +233,7 @@ func (a *PoolAccess) Use(ctx context.Context, name string, on bool) (key string,
 		return "", project.ErrMissing
 	}
 	if members := a.membersOf(name); len(members) > 0 {
-		return "", conflict("Agent Pool is for your own accounts, and everybody who can open a project can read its key. First take the permission for %s from %s", name, strings.Join(members, ", "))
+		return "", conflict("Agent Pool is for your own accounts, and everybody who can open an instance can read its key. First take the permission for %s from %s", name, strings.Join(members, ", "))
 	}
 	// This also finds out whether Agent Pool runs, before anything has changed.
 	if a.keys.CameBack {
@@ -278,17 +278,17 @@ func (a *PoolAccess) Share(ctx context.Context, projects []string, give func() e
 	for _, name := range projects {
 		now, ok := find(list, name)
 		if !ok { // or a later project of that name would be shared by surprise
-			return badRequest("There is no project named " + name)
+			return badRequest("There is no instance named " + name)
 		}
 		of := slices.DeleteFunc(slices.Clone(a.keys.In[name]), func(one string) bool { return !a.keys.mayWork(one) })
 		switch {
 		case now.Pool || a.keys.Of[name] == keyWorks:
-			return conflict("The project %s uses Agent Pool, which is for your own accounts. Everybody who can open the project can read its key. Turn Agent Pool off in the project first", name)
+			return conflict("The instance %s uses Agent Pool, which is for your own accounts. Everybody who can open the instance can read its key. Turn Agent Pool off in the instance first", name)
 		case a.keys.Of[name] == keyEnding:
-			return conflict("The project %s may have a key for Agent Pool in its files that still works. The VPS ends it as soon as Agent Pool runs. Turn that on for a moment and try again, or choose Delete everything there", name)
+			return conflict("The instance %s may have a key for Agent Pool in its files that still works. The VPS ends it as soon as Agent Pool runs. Turn that on for a moment and try again, or choose Delete everything there", name)
 		case len(of) > 0:
 			first := strings.Join(of, " and ")
-			return conflict("The project %s was made from a copy of %s, so it may have a key for Agent Pool in its files that still works. Turn Agent Pool off in %s first. After that, you can turn it on there again with a new key", name, first, first)
+			return conflict("The instance %s was made from a copy of %s, so it may have a key for Agent Pool in its files that still works. Turn Agent Pool off in %s first. After that, you can turn it on there again with a new key", name, first, first)
 		}
 	}
 	return give()
@@ -321,7 +321,7 @@ func (a *PoolAccess) suspect(ctx context.Context, name string) {
 		a.keys.Of[name] = keyEnded
 		a.note()
 	} else if err := a.end(ctx, name); err != nil {
-		log.Printf("The Agent Pool key of the project %s has not ended yet: %v", name, err)
+		log.Printf("The Agent Pool key of the instance %s has not ended yet: %v", name, err)
 	}
 }
 
@@ -370,7 +370,7 @@ func (a *PoolAccess) inherit(ctx context.Context, name, as string, isFromOutside
 		return nil, err
 	}
 	if list.Has(as) { // it has nothing to do with this, and the copy may wait for a long time before it is refused
-		return nil, badRequest("A project with this name already exists")
+		return nil, badRequest("An instance with this name already exists")
 	}
 	if isFromOutside {
 		a.suspect(ctx, name)
@@ -536,7 +536,7 @@ func (a *PoolAccess) check(ctx context.Context) (failed error) {
 		}
 		for _, name := range of {
 			if a.keys.Of[name] == keyWorks {
-				a.parts.Notice("Ended the Agent Pool key of the project "+name+": it may be in the files of "+in+", which "+strings.Join(members, ", ")+" can open", false)
+				a.parts.Notice("Ended the Agent Pool key of the instance "+name+": it may be in the files of "+in+", which "+strings.Join(members, ", ")+" can open", false)
 				end(name)
 			}
 		}
@@ -548,7 +548,7 @@ func (a *PoolAccess) check(ctx context.Context) (failed error) {
 			a.isUnsure = true
 			continue
 		case p.Pool && members != "":
-			why = members + " can open the project"
+			why = members + " can open the instance"
 		case p.Pool && a.keys.Of[p.Name] != keyWorks:
 			why = "its key has ended"
 		case p.Pool:
@@ -557,9 +557,9 @@ func (a *PoolAccess) check(ctx context.Context) (failed error) {
 		if why != "" {
 			if err := a.parts.Projects.SetPool(ctx, p.Name, false); err != nil {
 				a.isUnsure = true
-				failed = errors.Join(failed, fmt.Errorf("Could not turn off Agent Pool in the project %s: %w", p.Name, err))
+				failed = errors.Join(failed, fmt.Errorf("Could not turn off Agent Pool in the instance %s: %w", p.Name, err))
 			} else {
-				a.parts.Notice("Turned off Agent Pool in the project "+p.Name+", because "+why+". When you turn it on again, its programs need the new key", false)
+				a.parts.Notice("Turned off Agent Pool in the instance "+p.Name+", because "+why+". When you turn it on again, its programs need the new key", false)
 			}
 		}
 		if a.keys.Of[p.Name] == keyWorks {

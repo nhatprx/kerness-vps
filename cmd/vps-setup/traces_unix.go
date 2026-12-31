@@ -23,7 +23,7 @@ func (h host) warning() string {
 	if !h.hasHost() {
 		return h.guest.warning()
 	}
-	return "This cannot be undone. A VPS goes with ALL data in it: projects, files, settings, and the backups that are on this computer.\n" + allKeysGo
+	return "This cannot be undone. A VPS goes with ALL data in it: instances, files, settings, and the backups that are on this computer.\n" + allKeysGo
 }
 
 func (h host) elsewhere() []terminal.Row {

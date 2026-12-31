@@ -79,7 +79,7 @@ compose_file() {
 # files VERSION: puts the code of a version into the folder where Compose runs. It is the same folder for all versions,
 # and what is not from the repository stays, because an app may keep its data in a folder next to its code.
 files() {
-  [ -f "$dir/versions/$1.tar" ] || fail 92 "The files of version $1 are not in the project"
+  [ -f "$dir/versions/$1.tar" ] || fail 92 "The files of version $1 are not in the instance"
   mkdir -p "$dir/run"
   chmod 755 "$dir" "$dir/run"
   tar -tf "$dir/versions/$1.tar" | sort >"$dir/files.new"
@@ -120,8 +120,8 @@ setup) # reads this script, which also has to run when the project starts
   mv "$dir/app.sh.new" "$dir/app.sh"
   docker_settings
   if ! has_docker; then
-    echo "Installing Docker in the project. This happens once." >&2
-    ! command -v docker >/dev/null || dpkg -s docker.io >/dev/null 2>&1 || fail 93 "There is a Docker in the project that is not from its operating system, and that has no Compose or Buildx"
+    echo "Installing Docker in the instance. This happens once." >&2
+    ! command -v docker >/dev/null || dpkg -s docker.io >/dev/null 2>&1 || fail 93 "There is a Docker in the instance that is not from its operating system, and that has no Compose or Buildx"
     case $(. /etc/os-release && echo "$ID") in
       ubuntu) packages="docker.io docker-compose-v2 docker-buildx" ;;
       debian) packages="docker.io docker-cli docker-compose docker-buildx" ;;
@@ -130,7 +130,7 @@ setup) # reads this script, which also has to run when the project starts
     tries=0
     until getent hosts deb.debian.org >/dev/null; do
       tries=$((tries + 1))
-      [ $tries != 30 ] || fail 93 "The project does not reach the internet"
+      [ $tries != 30 ] || fail 93 "The instance does not reach the internet"
       sleep 1
     done
     export DEBIAN_FRONTEND=noninteractive
@@ -162,7 +162,7 @@ UNIT
   tries=0
   until docker info >/dev/null 2>&1; do
     tries=$((tries + 1))
-    [ $tries != 60 ] || fail 93 "Docker does not start in the project"
+    [ $tries != 60 ] || fail 93 "Docker does not start in the instance"
     sleep 1
   done
   docker network inspect vps-app >/dev/null 2>&1 || docker network create vps-app >/dev/null
@@ -191,9 +191,9 @@ code) # VERSION FOLDER: reads the code of a Compose app as a tar file
   ;;
 
 load) # IMAGE...: reads images that were built outside of the project, which must be these
-  docker load >&2 || fail 88 "The images could not be stored in the project"
+  docker load >&2 || fail 88 "The images could not be stored in the instance"
   for image in "$@"; do
-    docker image inspect "$image" >/dev/null 2>&1 || fail 88 "The image $image did not arrive in the project"
+    docker image inspect "$image" >/dev/null 2>&1 || fail 88 "The image $image did not arrive in the instance"
   done
   ;;
 
@@ -214,7 +214,7 @@ images) # reads a model, and gets the images that are not built, so that the cha
   ;;
 
 free) # PORT: fails when a program answers there that is not from here
-  ! answers "$1" || fail 96 "Another program in the project answers on port $1 already"
+  ! answers "$1" || fail 96 "Another program in the instance answers on port $1 already"
   ;;
 
 start) # SLOT SECONDS: reads the model of a container. It runs next to the one that visitors see

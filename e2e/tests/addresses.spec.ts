@@ -114,7 +114,7 @@ test('a new VPS gets its addresses, and they open for the right people only', as
     await dev.getByLabel('New password', { exact: true }).fill(OWN)
     await dev.getByLabel('New password again').fill(OWN)
     await dev.getByRole('button', { name: 'Save' }).click()
-    await expect(dev.getByRole('heading', { name: 'Projects' })).toBeVisible()
+    await expect(dev.getByRole('heading', { name: 'Instances' })).toBeVisible()
     await expect(dev.getByLabel('What you may use')).toContainText('0 / 2')
     await expect(dev.getByRole('row', { name: 'shop' })).toHaveCount(0)
     expect(await statusOf(dev, 'GET', 'sites')).toBe(200)
@@ -129,8 +129,8 @@ test('a new VPS gets its addresses, and they open for the right people only', as
     await expect(wrong.getByRole('alert')).toBeVisible()
   })
 
-  await test.step('a project becomes public', async () => {
-    await open(page, 'projects')
+  await test.step('an instance becomes public', async () => {
+    await open(page, 'instances')
     await act(page, 'shop', 'Publish')
     await page.getByLabel('Port').fill('3000')
     await page.keyboard.press('Enter')

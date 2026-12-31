@@ -82,7 +82,7 @@ func (s *server) uploadFile(w http.ResponseWriter, r *http.Request) (any, error)
 	if errors.Is(err, project.ErrFileThere) {
 		return nil, errFileThere
 	}
-	switch label := "Upload " + part.Path + " to project " + name; {
+	switch label := "Upload " + part.Path + " to instance " + name; {
 	case r.Context().Err() != nil || body.isLost.Load(): // the page sends it again
 	case err != nil:
 		s.event(r, store.Action, label+": "+err.Error(), false)

@@ -64,7 +64,7 @@ func (s *server) disconnectMyCloudflare(_ http.ResponseWriter, r *http.Request) 
 		for _, d := range state.Domains {
 			names = append(names, d.Name)
 		}
-		return nil, conflict("These names still lead to your projects: %s", strings.Join(names, ", "))
+		return nil, conflict("These names still lead to your instances: %s", strings.Join(names, ", "))
 	}
 	var left string
 	err = s.logged(r, "Disconnect their own Cloudflare account", func(ctx context.Context) (err error) {
@@ -103,7 +103,7 @@ func (s *server) setOwnDomain(_ http.ResponseWriter, r *http.Request) (any, erro
 		return nil, err
 	}
 	defer release()
-	return nil, s.logged(r, fmt.Sprintf("Connect their own domain %s to port %d of project %s", domain, in.Port, project), func(ctx context.Context) error {
+	return nil, s.logged(r, fmt.Sprintf("Connect their own domain %s to port %d of instance %s", domain, in.Port, project), func(ctx context.Context) error {
 		return s.OwnDomains.Set(ctx, p.ID, project, domain, in.Port)
 	})
 }
@@ -119,7 +119,7 @@ func (s *server) removeOwnDomain(_ http.ResponseWriter, r *http.Request) (any, e
 		return nil, err
 	}
 	defer release()
-	return nil, s.logged(r, "Remove own domain "+domain+" of project "+project, func(ctx context.Context) error {
+	return nil, s.logged(r, "Remove own domain "+domain+" of instance "+project, func(ctx context.Context) error {
 		return s.OwnDomains.Remove(ctx, project, domain)
 	})
 }

@@ -37,7 +37,7 @@ const (
 )
 
 func (in installer) warning() string {
-	return "This cannot be undone. A VPS goes with ALL data in it: projects, files, settings, and the backups that are on this PC.\n" + allKeysGo
+	return "This cannot be undone. A VPS goes with ALL data in it: instances, files, settings, and the backups that are on this PC.\n" + allKeysGo
 }
 
 func (in installer) elsewhere() []terminal.Row {

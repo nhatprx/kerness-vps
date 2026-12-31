@@ -64,7 +64,7 @@ func (s *server) createSite(_ http.ResponseWriter, r *http.Request) (any, error)
 		return nil, err
 	}
 	note := ""
-	err := s.logged(r, "Add site "+in.Name, func(ctx context.Context) error {
+	err := s.logged(r, "Add static site "+in.Name, func(ctx context.Context) error {
 		found, releaseName, err := s.newName(r, in.Name)
 		note = found
 		isTaken := errors.Is(err, errNameTaken)
@@ -92,7 +92,7 @@ func (s *server) updateSite(_ http.ResponseWriter, r *http.Request) (any, error)
 		}
 		in.Env = keepVariables(now.Env, in.Env)
 	}
-	return s.changeSite(r, "Change site", func(ctx context.Context, name string) error {
+	return s.changeSite(r, "Change static site", func(ctx context.Context, name string) error {
 		in.Name = name
 		return s.StaticSites.Update(asVisitor(ctx, r), in.Config, in.Env)
 	})
@@ -107,21 +107,21 @@ func (s *server) deleteSite(_ http.ResponseWriter, r *http.Request) (any, error)
 	}
 	name := r.PathValue("name")
 	if in.Confirm != name {
-		return nil, badRequest("The site name you typed does not match")
+		return nil, badRequest("The instance name you typed does not match")
 	}
 	release, err := s.holdSite(r, ownSite)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	if err := s.logged(r, "Delete site "+name, func(ctx context.Context) error { return s.StaticSites.Delete(ctx, name) }); err != nil {
+	if err := s.logged(r, "Delete static site "+name, func(ctx context.Context) error { return s.StaticSites.Delete(ctx, name) }); err != nil {
 		return nil, appError(r, err)
 	}
 	if err := s.Accounts.ForgetSite(name); err != nil {
-		s.event(r, store.Alert, "Permissions on site "+name+": "+err.Error(), false)
+		s.event(r, store.Alert, "Permissions on static site "+name+": "+err.Error(), false)
 	}
 	if err := s.AgentKeys.ForgetProject(name); err != nil {
-		s.event(r, store.Alert, "Keys for agents of site "+name+": "+err.Error(), false)
+		s.event(r, store.Alert, "Keys for agents of static site "+name+": "+err.Error(), false)
 	}
 	s.requests.checkAgain()
 	if err := s.Stats.Forget(traffic.OfSite, name); err != nil {
@@ -135,7 +135,7 @@ func (s *server) deleteSite(_ http.ResponseWriter, r *http.Request) (any, error)
 }
 
 func (s *server) deploySite(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return s.changeSite(r, "Deploy site", s.StaticSites.Deploy)
+	return s.changeSite(r, "Deploy static site", s.StaticSites.Deploy)
 }
 
 func (s *server) goToDeployment(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -145,7 +145,7 @@ func (s *server) goToDeployment(_ http.ResponseWriter, r *http.Request) (any, er
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	return s.changeSite(r, fmt.Sprintf("Switch to deployment %d of site", in.Deployment), func(_ context.Context, name string) error {
+	return s.changeSite(r, fmt.Sprintf("Switch to deployment %d of static site", in.Deployment), func(_ context.Context, name string) error {
 		return s.StaticSites.GoTo(name, in.Deployment)
 	})
 }
@@ -220,7 +220,7 @@ func (s *server) openSite(_ http.ResponseWriter, r *http.Request) (any, error) {
 	case !s.StaticSites.Exists(name):
 		return nil, sites.ErrMissing
 	case r.Host != tunnel.LocalHost:
-		return nil, badRequest("A site without a domain opens only on a computer with vps-connect, at http://" + tunnel.LocalHost)
+		return nil, badRequest("A static site without a domain opens only on a computer with vps-connect, at http://" + tunnel.LocalHost)
 	}
 	token := s.previews.add(pass{name, currentSession(r), true})
 	return map[string]string{"url": "http://" + previewHost(name) + previewPath + "?pass=" + token}, nil
@@ -301,13 +301,13 @@ func (s *server) stillAllowed(old session, caller tunnel.Caller, r *http.Request
 // previewProxy asks the same web server that visitors get.
 func previewProxy(name string) http.Handler {
 	return proxyTo(siteserver.Socket(name), func(h http.Header) { h.Del("Cookie") }, nil,
-		"The web server for the sites does not answer. See the log of vps-control-sites.service on the Services page")
+		"The web server for the static sites does not answer. See the log of vps-control-sites.service on the Services page")
 }
 
 // viewProxy asks an app in a project. It gets its own cookies, but not the pass. An app that sends people to HTTPS does so
 // because of the header X-Forwarded-Proto, and gets none.
 func viewProxy(name string, port int) http.Handler {
-	return viewOn(project.ViewSocket(name, port), fmt.Sprintf("Nothing answers at port %d of the project %s. Is the app running, and is this its port?", port, name))
+	return viewOn(project.ViewSocket(name, port), fmt.Sprintf("Nothing answers at port %d of the instance %s. Is the app running, and is this its port?", port, name))
 }
 
 func viewOn(socket, otherwise string) http.Handler {

@@ -79,7 +79,7 @@ func (m *Manager) lookLater(ctx context.Context, name string, places chan struct
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	c, i := m.checks[name], m.index(name)
-	if i < 0 || m.apps[i].Repository == "" || !m.apps[i].Follow && !m.apps[i].Ask || c.isLooking || time.Now().Before(c.next) {
+	if i < 0 || !m.apps[i].wantsCommits() || c.isLooking || time.Now().Before(c.next) {
 		return
 	}
 	select {
@@ -125,9 +125,9 @@ func (m *Manager) look(ctx context.Context, name string) {
 	m.mu.Unlock()
 	switch {
 	case after.failures == toleratedFailures:
-		m.notice(fmt.Sprintf("Project %s: could not look for new commits: %v", name, err), false)
+		m.notice(fmt.Sprintf("Instance %s: could not look for new commits: %v", name, err), false)
 	case err == nil && before.failures >= toleratedFailures:
-		m.notice(fmt.Sprintf("Project %s: looking for new commits works again", name), true)
+		m.notice(fmt.Sprintf("Instance %s: looking for new commits works again", name), true)
 	}
 	if err == nil {
 		if err := m.queue(name, commits, false); err != nil && !errors.Is(err, errNoApp) {
@@ -241,9 +241,9 @@ func (m *Manager) deploy(ctx context.Context, a app, d Deployment, fetches *proj
 	case saved != nil:
 		m.pause(ctx, a.Project, saved)
 	case err != nil:
-		m.notice(fmt.Sprintf("Project %s: deployment %d failed: %v", a.Project, d.Number, err), false)
+		m.notice(fmt.Sprintf("Instance %s: deployment %d failed: %v", a.Project, d.Number, err), false)
 	default:
-		m.notice(fmt.Sprintf("Project %s: deployment %d is live", a.Project, d.Number), true)
+		m.notice(fmt.Sprintf("Instance %s: deployment %d is live", a.Project, d.Number), true)
 	}
 }
 

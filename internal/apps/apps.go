@@ -68,6 +68,8 @@ type Config struct {
 	BuildCommand string `json:"buildCommand"`
 	StartCommand string `json:"startCommand"`
 	Version      string `json:"version"` // of the language, such as 22 for Node.js
+	// Draft is an app whose setup is not finished: it is stored and has its keys, but nothing of it is built.
+	Draft bool `json:"draft,omitempty"`
 }
 
 type State string
@@ -119,6 +121,9 @@ type app struct {
 	Grants map[string]github.Grant `json:"grants,omitempty"`
 }
 
+// wantsCommits says whether to look for new ones.
+func (a app) wantsCommits() bool { return a.Repository != "" && !a.Draft && (a.Follow || a.Ask) }
+
 func (a app) clone() app {
 	a.Env, a.Deployments, a.Databases = maps.Clone(a.Env), slices.Clone(a.Deployments), slices.Clone(a.Databases)
 	a.Extra, a.ExtraKeys, a.Grants = slices.Clone(a.Extra), slices.Clone(a.ExtraKeys), maps.Clone(a.Grants)
@@ -167,7 +172,8 @@ type View struct {
 }
 
 const (
-	errNoApp       = project.InputError("This project has no app from GitHub")
+	errNoApp       = project.InputError("This instance has no app from GitHub")
+	errDraft       = project.InputError("Finish the setup of this app first")
 	errNoOutput    = project.InputError("The output of this app is being read by others already. Try again in a moment")
 	errOldVersion  = project.InputError("This version is not stored any more")
 	errManyApps    = project.InputError("There are too many apps on the VPS")
@@ -181,7 +187,7 @@ const (
 	errNoVariables = project.InputError("There are no variables in this request")
 	errRestarted   = "The VPS or its dashboard restarted during this deployment. Deploy again"
 	errTooLarge    = project.InputError("The repositories are too large. Together at most 1 GB is possible")
-	cannotContinue = "Project %s: could not save its deployments: %v"
+	cannotContinue = "Instance %s: could not save its deployments: %v"
 )
 
 type Manager struct {
@@ -411,6 +417,7 @@ func (m *Manager) Save(ctx context.Context, name string, c Config, env map[strin
 		return err
 	}
 	c = c.withoutKeys()
+	c.Draft = c.Draft && before.Last == 0 // one that ran is no draft any more
 	grants, err := m.choose(ctx, before, c)
 	if err != nil {
 		return err
@@ -485,6 +492,9 @@ func (m *Manager) Deploy(ctx context.Context, name string) error {
 	a, _ := m.get(name)
 	if a.Repository == "" {
 		return errNoApp
+	}
+	if a.Draft {
+		return errDraft
 	}
 	if err := m.mustRun(ctx, name); err != nil {
 		return err

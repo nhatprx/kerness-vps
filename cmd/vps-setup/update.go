@@ -168,7 +168,7 @@ func (a *app) askForUpdate(n news, top []terminal.Line) error {
 	from := n.has
 	if n.isForVPS {
 		from = n.owner.Version
-		p.Text += "\nYour projects, websites and Agent Pool go on running, unless this version has a new program for one of them. The dashboard and VPS Connect can be away for a few seconds."
+		p.Text += "\nYour instances, websites and Agent Pool go on running, unless this version has a new program for one of them. The dashboard and VPS Connect can be away for a few seconds."
 	} else {
 		p.Text += "\nThis is only for the programs on this computer. The VPS stays as it is."
 		if n.isOff {

@@ -111,7 +111,7 @@ func (s *server) machineTerminal(w http.ResponseWriter, r *http.Request) {
 // projectTerminal is a root shell inside a project.
 func (s *server) projectTerminal(w http.ResponseWriter, r *http.Request) {
 	project := r.PathValue("project")
-	s.terminal(w, r, " in project "+project, func(ctx context.Context) ([]string, error) { return s.Projects.Shell(ctx, project) })
+	s.terminal(w, r, " in instance "+project, func(ctx context.Context) ([]string, error) { return s.Projects.Shell(ctx, project) })
 }
 
 // firstMessage has the size of the window.

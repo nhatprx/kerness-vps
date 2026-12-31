@@ -14,6 +14,7 @@ import (
 type Stats interface {
 	Report(kind, name, rangeName string) (stats.Report, error)
 	VPSReport(rangeName string) (stats.VPSReport, error)
+	Instances() []stats.Summary
 	Containers(ctx context.Context, name string) ([]project.Inner, error)
 	Forget(kind, name string) error
 }

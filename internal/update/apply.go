@@ -523,7 +523,7 @@ func (r root) watch(ctx context.Context, version string) error {
 			return fmt.Errorf("Version %s stops by itself. The log of %s says why", version, dashboardUnit)
 		}
 		if sites["NRestarts"] != "0" || sites["ActiveState"] == "failed" {
-			return fmt.Errorf("The web server for sites of version %s stops by itself. The log of %s says why", version, sitesUnit)
+			return fmt.Errorf("The web server for static sites of version %s stops by itself. The log of %s says why", version, sitesUnit)
 		}
 		err := askHealth(ctx, healthSocket, version)
 		if errors.Is(err, context.DeadlineExceeded) {

@@ -110,9 +110,9 @@ func (m *Manager) setCounted(isCounted bool) error {
 	m.counting.isLost = !isCounted
 	switch {
 	case !isCounted:
-		m.notice("Requests to projects are not counted right now, because vps-control-traffic.service does not answer. The websites go on without it", false)
+		m.notice("Requests to instances are not counted right now, because vps-control-traffic.service does not answer. The websites go on without it", false)
 	case wasLost:
-		m.notice("Requests to projects are counted again", true)
+		m.notice("Requests to instances are counted again", true)
 	}
 	return nil
 }

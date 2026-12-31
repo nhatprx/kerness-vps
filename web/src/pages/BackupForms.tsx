@@ -28,7 +28,7 @@ export function ScheduleModal({ current, onSaved, onClose }: ScheduleProps) {
     <Modal title="Schedule" size="medium" submitLabel="Save" isPending={isPending} onSubmit={save} onClose={onClose}>
       <SettingRow label="Every day at" hint={`In your time zone, ${zone}. Choose a quiet hour in which the host computer is on.`} type="time" required value={time} onChange={setTime} />
       <SettingRow label="Keep snapshots for" hint="More days need more space on the VPS. A snapshot only takes the space of what has changed since." unit="days" type="number" required min={1} max={90} value={snapshotDays} onChange={setSnapshotDays} />
-      <SettingRow label="Keep outside copies for" hint="The last copy of each project and of Agent Pool always stays, also after you delete them." unit="days" type="number" required min={1} max={3650} value={copyDays} onChange={setCopyDays} />
+      <SettingRow label="Keep outside copies for" hint="The last copy of each instance and of Agent Pool always stays, also after you delete them." unit="days" type="number" required min={1} max={3650} value={copyDays} onChange={setCopyDays} />
       <SettingRow label="Limit the upload to" hint="In Mbit/s, so that the internet at home does not get slow. 0 is no limit." type="number" required min={0} max={10000} value={uploadMbit} onChange={setUploadMbit} />
     </Modal>
   )
@@ -158,16 +158,16 @@ export function RestoreModal({ item: { kind, name, label, exists }, onStart, onD
       {error && <Notice tone="danger">{error}</Notice>}
       {data && versions.length === 0 ? <p>There is nothing left to restore.</p> : <LabelledSelect label="Go back to" options={version ? versions : [{ value: '', name: data ? 'Choose a moment' : '' }, ...versions]} value={version} onChange={setChosen} />}
       {isProject && exists && source === 'snapshot' && <LabelledSelect label="How" value={way} onChange={setWay}
-        options={[{ value: 'new', name: 'As a new project, next to this one' }, { value: 'back', name: `Put ${name} back to that moment` }]} />}
+        options={[{ value: 'new', name: 'As a new instance, next to this one' }, { value: 'back', name: `Put ${name} back to that moment` }]} />}
       {isInPlace && <>
-        <p>Everything that changed in {name} since then is lost, and so are the snapshots that are newer. The project is off for a moment. This cannot be undone.</p>
+        <p>Everything that changed in {name} since then is lost, and so are the snapshots that are newer. The instance is off for a moment. This cannot be undone.</p>
         <LabelledField label={`Type "${name}" to confirm`} autoComplete="off" autoCapitalize="none" spellCheck={false} value={typed} onChange={e => setTyped(e.target.value)} />
       </>}
-      {isProject && !isInPlace && <LabelledField label="Name of the project" required maxLength={30} pattern="[a-z]([a-z0-9\-]{0,28}[a-z0-9])?" placeholder={`${name}-old`} autoComplete="off" autoCapitalize="none" spellCheck={false}
+      {isProject && !isInPlace && <LabelledField label="Name of the instance" required maxLength={30} pattern="[a-z]([a-z0-9\-]{0,28}[a-z0-9])?" placeholder={`${name}-old`} autoComplete="off" autoCapitalize="none" spellCheck={false}
         hint={as === name ? 'It starts by itself, and its domains lead to it again.' : 'It stays off until you start it, and has no domains, so it cannot get in the way of the original.'}
         value={as} onChange={e => setAs(e.target.value)} />}
-      {isProject && source === 'copy' && exists && <p>An outside copy comes back as a new project. To replace {name}, delete it first and restore the copy under its name.</p>}
-      {name === 'dashboard' && !isProject && <p>Alerts, the dynamic domain name, domains, missing people and missing sites come back. People and sites that exist stay as they are. Your password and devices do not change.</p>}
+      {isProject && source === 'copy' && exists && <p>An outside copy comes back as a new instance. To replace {name}, delete it first and restore the copy under its name.</p>}
+      {name === 'dashboard' && !isProject && <p>Alerts, the dynamic domain name, domains, missing people and missing static sites come back. People and static sites that exist stay as they are. Your password and devices do not change.</p>}
       {name === 'storage' && !isProject && <p>All buckets, files and keys come back. This only works while Storage has no buckets, so that no files are lost.</p>}
       {name === 'pool' && !isProject && <>
         <p>Settings, device keys, API keys and 1-year tokens come back. This only works while Agent Pool has no accounts, so that none are lost.</p>

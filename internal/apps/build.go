@@ -216,7 +216,7 @@ var errImages = fmt.Errorf("What the build made is too large. At most %d GB is p
 
 // carry brings images from the machine of a build into a project. On the VPS they are only a stream that nothing reads.
 func carry(ctx context.Context, from, to steps, images []string) error {
-	fmt.Fprintln(to.log, "Bringing the result into the project")
+	fmt.Fprintln(to.log, "Bringing the result into the instance")
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	r, w := io.Pipe()

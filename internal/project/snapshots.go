@@ -143,7 +143,7 @@ func (m *Manager) restorable(ctx context.Context, name, snapshot string, diskGB 
 		// Incus gives a snapshot another name instead of deleting it while a copy needs it, also a copy of a copy.
 		isNeeded := !strings.HasPrefix(at, "snapshot-") || strings.Trim(f[2], "-") != ""
 		if found && inPlace && isNeeded {
-			return InputError("Another project was made from newer data of this one and still needs it. Restore the snapshot as a new project instead")
+			return InputError("Another instance was made from newer data of this one and still needs it. Restore the snapshot as a new instance instead")
 		}
 	}
 	if !found {
@@ -162,7 +162,7 @@ func (m *Manager) datasets(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if found.Driver != "zfs" {
-		return "", errors.New("The disk for projects does not use ZFS")
+		return "", errors.New("The disk for instances does not use ZFS")
 	}
 	return cmp.Or(found.Config["zfs.pool_name"], pool) + "/containers", nil
 }
@@ -233,7 +233,7 @@ func (m *Manager) RestoreSnapshot(ctx context.Context, name, snapshot string) er
 		for _, other := range all {
 			from, taken, _ := strings.Cut(other.Config[originKey], " ")
 			if when, _ := strconv.ParseInt(taken, 10, 64); from == name && when > target.CreatedAt.UnixMilli() && when > now.CreatedAt.UnixMilli() {
-				return InputError(fmt.Sprintf("The project %s was made from a newer snapshot and still needs it. Restore this one as a new project instead, or delete %s first", other.Name, other.Name))
+				return InputError(fmt.Sprintf("The instance %s was made from a newer snapshot and still needs it. Restore this one as a new instance instead, or delete %s first", other.Name, other.Name))
 			}
 		}
 		if err := m.restorable(ctx, name, snapshot, now.limits().DiskGB, true); err != nil {
@@ -415,9 +415,9 @@ func (m *Manager) Write(ctx context.Context, name string, saved Saved, start boo
 	case !validName.MatchString(name):
 		return ErrBadName
 	case saved.Image == "" || saved.Limits.DiskGB < minDiskGB || saved.Limits.CPU < 1 || saved.Limits.MemoryGB < 1 || !json.Valid([]byte(cmp.Or(saved.Owners, "[]"))):
-		return errors.New("The description of the project in this copy is damaged")
+		return errors.New("The description of the instance in this copy is damaged")
 	case saved.Architecture != runtime.GOARCH:
-		return InputError(fmt.Sprintf("This project was made on a computer with another kind of processor (%s), so it cannot run here", saved.Architecture))
+		return InputError(fmt.Sprintf("This instance was made on a computer with another kind of processor (%s), so it cannot run here", saved.Architecture))
 	}
 	parent, err := m.datasets(ctx)
 	if err != nil {

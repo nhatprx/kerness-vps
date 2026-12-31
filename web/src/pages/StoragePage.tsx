@@ -14,7 +14,7 @@ import { DomainLink } from './DomainParts.tsx'
 import { AddressModal, AppSettingsModal, BucketModal, KeyModal, type NewKey } from './StorageForms.tsx'
 
 const GB = 1024 ** 3
-const TABS = [{ id: 'buckets', name: 'Buckets' }, { id: 'keys', name: 'Keys' }, { id: 'projects', name: 'Projects' }, { id: 'public', name: 'Public' }] as const
+const TABS = [{ id: 'buckets', name: 'Buckets' }, { id: 'keys', name: 'Keys' }, { id: 'projects', name: 'Instances' }, { id: 'public', name: 'Public' }] as const
 type Tab = (typeof TABS)[number]['id']
 type Open = { bucket: Bucket | null } | { key: StorageKey | null } | { settings: NewKey | null } | 'address'
 
@@ -92,15 +92,15 @@ export function StoragePage() {
           { name: 'Key', show: ({ id, name }) => <TwoLines main={name} sub={id} /> },
           { name: 'Rights', width: 'w-1/2', isWrapped: true, show: ({ rights }) => describe(rights) },
         ]} />}
-      {tab === 'projects' && <Table label="Projects" items={projects?.projects ?? []} idOf={({ name }) => name} actionsOf={projectActions}
-        empty={projects ? 'No projects yet.' : 'Loading…'}
+      {tab === 'projects' && <Table label="Instances" items={projects?.projects ?? []} idOf={({ name }) => name} actionsOf={projectActions}
+        empty={projects ? 'No instances yet.' : 'Loading…'}
         columns={[
-          { name: 'Project', show: ({ name }) => name },
+          { name: 'Instance', show: ({ name }) => name },
           { name: 'Storage', width: 'w-1/2', show: ({ storage, busy }) => busy ? <Status tone="info">{`${busy}…`}</Status>
             : <Status tone={storage ? 'success' : 'neutral'}>{storage ? 'Connected' : 'Not connected'}</Status> },
         ]} />}
       {tab === 'public' && <Table label="Public addresses" items={domains} idOf={({ name }) => name} actionsOf={domainActions}
-        empty={<Empty title="No public address" text="With an address, an app can hand out signed links that open in any browser. Without one, Storage is only for your projects." action={addAddress} />}
+        empty={<Empty title="No public address" text="With an address, an app can hand out signed links that open in any browser. Without one, Storage is only for your instances." action={addAddress} />}
         columns={[
           { name: 'Address', show: domain => <DomainLink domain={domain} /> },
           { name: 'State', width: 'w-1/2', show: () => <Status tone={web?.connected ? 'success' : 'info'}>{web?.connected ? 'Connected' : 'Connecting…'}</Status> },
@@ -139,6 +139,6 @@ function Room({ buckets, roomGB }: { buckets: Bucket[]; roomGB: number }) {
   const limit = buckets.reduce((sum, bucket) => sum + bucket.limitGB, 0)
   return <Figures label="Space for Storage" figures={[
     { name: 'Used', value: bytes(used), percent: limit > 0 ? (used / (limit * GB)) * 100 : 0, detail: limit > 0 ? `Of ${num(limit)} GB given to buckets` : 'Nothing given to buckets yet' },
-    { name: 'Room left', value: `${num(roomGB)} GB`, detail: 'For new buckets or higher limits. Space that projects may still need is not counted.' },
+    { name: 'Room left', value: `${num(roomGB)} GB`, detail: 'For new buckets or higher limits. Space that instances may still need is not counted.' },
   ]} />
 }

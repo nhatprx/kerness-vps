@@ -84,7 +84,7 @@ export function PeoplePage() {
         }) },
       { name: 'Remove', onSelect: () => setConfirmation({
         title: `Remove ${name}?`, button: 'Remove', isDanger: true, typeName: name,
-        text: `They are signed out right away, and their devices and permissions are deleted.${person.own.length + person.ownSites.length > 0 ? ` Their projects and sites (${[...person.own, ...person.ownSites].join(', ')}) keep running and are yours from then on.` : ''} What they made in projects stays, so also check those for programs and passwords that they know.`,
+        text: `They are signed out right away, and their devices and permissions are deleted.${person.own.length + person.ownSites.length > 0 ? ` Their instances (${[...person.own, ...person.ownSites].join(', ')}) keep running and are yours from then on.` : ''} What they made in instances stays, so also check those for programs and passwords that they know.`,
         action: async () => { try { await api(`/people/${id}`, 'DELETE') } finally { await reload() } },
       }) },
     ]
@@ -92,7 +92,7 @@ export function PeoplePage() {
   return (
     <>
       <div className="flex shrink-0 items-center justify-between gap-3">
-        <p className="max-w-180 text-mini text-text-secondary">People create projects and sites of their own, as far as you allow, and see those that you share with them. The VPS itself, its settings and everything else is for you alone.</p>
+        <p className="max-w-180 text-mini text-text-secondary">People create instances of their own, as far as you allow, and see those that you share with them. The VPS itself, its settings and everything else is for you alone.</p>
         <Button look="primary" onClick={() => setIsAdding(true)}>Add person</Button>
       </div>
       {(!data || error) && <Loading error={error} />}
@@ -100,7 +100,7 @@ export function PeoplePage() {
         columns={[
           { name: 'Person', show: person => <TwoLines main={person.name} sub={person.isOwner ? 'You' : 'Developer'} /> },
           { name: 'State', width: 'w-44', show: person => <PersonStatus person={person} /> },
-          { name: 'Own projects and sites', width: 'w-56', show: person => <OwnThings person={person} used={usedBy(person)} /> },
+          { name: 'Own instances', width: 'w-56', show: person => <OwnThings person={person} used={usedBy(person)} /> },
           { name: 'Shared with them', show: ({ isOwner, rights, own, siteRights, ownSites }) => (isOwner ? 'Everything'
             : [...sharedOf(rights, own), ...sharedOf(siteRights, ownSites)].map(([name, right]) => `${name} (${NAMES[right]})`).join(', ') || 'None') },
           { name: 'Devices', show: ({ devices }) => devices.join(', ') || 'None' },
@@ -175,8 +175,8 @@ function AllowanceFields({ draft, others, vps, onChange }: Room & { draft: Draft
   )
   return (
     <fieldset className="min-w-0">
-      <legend className="mb-3">For all their own projects and sites together. With 0 projects, they only use what you share with them:</legend>
-      <div className="grid grid-cols-4 gap-4 max-sm:grid-cols-2">{field('projects', 'Projects', 100)}{field('cpu', 'CPU', 1000)}{field('memoryGB', 'RAM, GB', 10_000)}{field('diskGB', 'Disk, GB', 100_000)}</div>
+      <legend className="mb-3">For all their own instances together. With 0 instances, they only use what you share with them:</legend>
+      <div className="grid grid-cols-4 gap-4 max-sm:grid-cols-2">{field('projects', 'Instances', 100)}{field('cpu', 'CPU', 1000)}{field('memoryGB', 'RAM, GB', 10_000)}{field('diskGB', 'Disk, GB', 100_000)}</div>
       {others && vps && <div className="mt-3 flex flex-col gap-3"><Ceilings what="they" sum={plus(others, allowanceOf(draft))} vps={vps} /></div>}
     </fieldset>
   )
@@ -196,9 +196,9 @@ function LimitsOfPerson({ person, used, others, vps, onSaved, onClose }: LimitsO
   }
   return (
     <Modal title={`Limits of ${name}`} size="medium" submitLabel="Save" isPending={isPending} onSubmit={save} onClose={onClose}>
-      <p>{name} can create projects and static sites within these limits, and publish them under your domain. A site counts as one project, and with its disk.</p>
+      <p>{name} can create instances within these limits, and publish them under your domain. A static site counts as one instance, and with its disk.</p>
       <AllowanceFields draft={draft} others={others} vps={vps} onChange={setDraft} />
-      {used && used.projects > 0 && <p>In use now: <span className="text-text">{textOf(used)}</span>. With less than that, what they have stays as it is, but they cannot create anything else or make a project larger.</p>}
+      {used && used.projects > 0 && <p>In use now: <span className="text-text">{textOf(used)}</span>. With less than that, what they have stays as it is, but they cannot create anything else or make an instance larger.</p>}
       {!isMaker(person) && <div><Button onClick={() => setDraft(draftOf(USUAL))}>Fill in a usual start</Button></div>}
     </Modal>
   )
@@ -245,12 +245,12 @@ function RightFields({ rights, siteRights, own = [], ownSites = [], onChange, on
   const siteNames = namesOf(siteRights, sites ?? undefined, ownSites)
   return (
     <>
-      <p>View shows the state, the usage and the domains. Manage also starts, stops and restarts a project, and opens a terminal inside with full rights in it. For a site, Manage changes and deploys it. Only you can add or remove domains.</p>
+      <p>View shows the state, the usage and the domains. Manage also starts, stops and restarts an instance, and opens a terminal inside with full rights in it. For a static site, Manage changes and deploys it. Only you can add or remove domains.</p>
       {(error ?? sitesError) && <Notice tone="danger">{error ?? sitesError}</Notice>}
       {data && sites && projectNames.length + siteNames.length === 0 && <p>There is nothing to share yet. You can do it later.</p>}
       {projectNames.length + siteNames.length > 0 && <div className="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
         {fields(projectNames, rights, onChange, name => name)}
-        {fields(siteNames, siteRights, onChangeSites, name => `${name} (site)`)}
+        {fields(siteNames, siteRights, onChangeSites, name => `${name} (static site)`)}
       </div>}
     </>
   )

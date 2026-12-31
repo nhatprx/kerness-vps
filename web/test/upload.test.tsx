@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
-import { ProjectsPage } from '../src/pages/ProjectsPage.tsx'
+import { InstancesPage } from '../src/pages/InstancesPage.tsx'
 import { PART } from '../src/pages/Upload.tsx'
 import { owner } from './samples.ts'
 import { refuse, type Request } from './server.ts'
@@ -15,7 +15,7 @@ const partsOf = (requests: Request[]) => requests.map(({ path, body }) => {
 })
 /** Every part has an address of its own, so they are answered here. */
 async function open(answer: (request: Request) => unknown = () => ({ ok: true })) {
-  const sent = start(<ProjectsPage me={owner} />)
+  const sent = start(<InstancesPage me={owner} />)
   const usual = globalThis.fetch
   const parts: Request[] = []
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
@@ -25,7 +25,7 @@ async function open(answer: (request: Request) => unknown = () => ({ ok: true })
     const result = await answer(request)
     return result instanceof Response ? result : Response.json(result)
   })
-  await screen.findByRole('table', { name: 'Project' })
+  await screen.findByRole('table', { name: 'Instances' })
   click('Actions for shop')
   click('Upload files')
   return { sent, parts }
@@ -43,7 +43,7 @@ test('a large file comes in parts, after a question whether it can go there', as
   const { parts } = await open()
   expect(button('Upload', dialog()).disabled).toBe(true)
   choose(large('a b.zip', PART * 2 + 5), large('empty', 0))
-  type('Folder in the project', '/srv//app/')
+  type('Folder in the instance', '/srv//app/')
   click('Upload', dialog())
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(partsOf(parts)).toEqual([

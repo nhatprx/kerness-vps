@@ -2,7 +2,7 @@ import type {
   Addresses, AgentKey, App, BackupState, BackupVersions, Bucket, CloudflareState, Container, Device, DomainState, DynDNS, EventRow, GitHubState, HistoryPoint, Host, Me, MyCloudflare, Person, PoolState, Process, Project, ProjectList, Service,
   SettingsView, Site, Snapshot, StorageState, UpdateState,
 } from '../src/types.ts'
-import type { InnerContainer, InstanceSummary, StatsRange, StatsReport, VpsStatsReport } from '../src/stats.ts'
+import type { InnerContainer, InstanceHealth, InstanceSummary, StatsRange, StatsReport, VpsStatsReport } from '../src/stats.ts'
 import type { Answers } from './server.ts'
 
 const GB = 1024 ** 3
@@ -43,11 +43,11 @@ export const snapshot: Snapshot = {
 const project = (name: string, more: Partial<Project>): Project => ({
   name, state: 'running', busy: null, image: 'ubuntu/26.04', ip: '10.10.0.2', createdAt: NOW, limits: { cpu: 2, memoryGB: 2, diskGB: 20 },
   usage: { cpu: 10, memory: GB, disk: null }, storage: false, pool: false,
-  owner: 'owner', address: `${name}.example.com`, isPublic: false, publicPorts: [], canPublish: true, ...more,
+  owner: 'owner', address: `${name}.example.com`, isPublic: false, publicPorts: [], canPublish: true, app: null, ...more,
 })
 export const projects: ProjectList = {
   projects: [
-    project('shop', { storage: true, pool: true }),
+    project('shop', { storage: true, pool: true, app: { state: 'failed', isLive: true, isDraft: false, port: 3000, error: '' } }),
     project('blog', { state: 'stopped', ip: null, usage: null }),
     project('new', { state: 'other', busy: 'Creating', ip: null, usage: null, image: 'gone/1' }),
   ],
@@ -203,6 +203,8 @@ const summary: InstanceSummary = {
 const siteSummary: InstanceSummary = {
   ...summary, kind: 'site', name: 'docs', startedAt: 0, limits: { cpu: 0, memory: 0, disk: 0 }, now: { cpu: null, memory: null, disk: 3_000_000, rx: null, tx: null }, health: { state: 'good', reasons: [] }, forecast: [], requests: 40, errors: 0,
 }
+export const health: InstanceHealth[] = [summary, siteSummary, { ...summary, name: 'blog', health: { state: 'stopped' as const, reasons: ['It is turned off'] }, forecast: [], requests: 0, errors: 0 }]
+  .map(({ kind, name, health, forecast, requests, errors }) => ({ kind, name, health, forecast, requests, errors }))
 /** With a gap in the middle, and nothing known about the time before. */
 export const statsOf = (range: StatsRange, more: Partial<StatsReport> = {}): StatsReport => ({
   range, start: NOW - 3 * HOUR, step: HOUR, since: NOW - 1.5 * HOUR,
@@ -252,7 +254,7 @@ export const agentKeys: AgentKey[] = [
 
 /** What a VPS in use answers. A page that asks for something new needs an example of it here. */
 export const answers: Answers = {
-  'GET /me': owner, 'GET /github': noGitHub, 'GET /projects': projects, 'GET /domains': domains, 'GET /sites': sites, 'GET /storage': storage, 'GET /backups': backups, 'GET /host': host, 'GET /pool': pool,
+  'GET /me': owner, 'GET /github': noGitHub, 'GET /projects': projects, 'GET /health': health, 'GET /domains': domains, 'GET /sites': sites, 'GET /storage': storage, 'GET /backups': backups, 'GET /host': host, 'GET /pool': pool,
   'GET /people': people, 'GET /devices': devices, 'GET /containers': containers, 'GET /services': services, 'GET /processes': processes, 'GET /events/people': ['admin', 'minh'], 'GET /events': events,
   'GET /settings': settings, 'GET /update': update, 'GET /endpoint': { endpoint: '203.0.113.5' }, 'GET /dyndns': dyndns, 'GET /cloudflare': cloudflare,
   'GET /my/cloudflare': myCloudflare, 'GET /own-domains': [],
@@ -268,7 +270,7 @@ export const answers: Answers = {
 /** The same right after the installation, when there is nothing yet. */
 export const emptyAnswers: Answers = {
   ...answers, ...eachRange('', { ...vpsStats, since: 0, instances: [] }), ...eachRange('/projects/shop', nothingYet), ...eachRange('/sites/docs', nothingYet),
-  'GET /projects': { ...projects, projects: [] }, 'GET /domains': { domains: [], connected: false, error: null } satisfies DomainState,
+  'GET /projects': { ...projects, projects: [] }, 'GET /health': [], 'GET /domains': { domains: [], connected: false, error: null } satisfies DomainState,
   'GET /cloudflare': noCloudflare, 'GET /dyndns': { name: '', ip: '', error: null } satisfies DynDNS,
   'GET /addresses': { ...newAddresses, zones: [], here: '', isNew: false } satisfies Addresses, 'GET /second-step': { isOn: false, left: 0 },
   'GET /sites': [], 'GET /storage': { ...storage, buckets: [], keys: [] }, 'GET /backups': { ...backups, settings: { ...backups.settings, zone: '' }, items: [], place: null, working: null } satisfies BackupState,

@@ -260,10 +260,10 @@ func (m *Manager) checkLimit(ctx context.Context, limitGB, before int, stored in
 	// What the bucket holds is already gone from the disk, so that needs no room again.
 	most := max(before, int((room(free, others)+stored)/gib))
 	if most < 1 {
-		return refuse("The disk has no room for another bucket. What is left is kept free for your projects and the VPS")
+		return refuse("The disk has no room for another bucket. What is left is kept free for your instances and the VPS")
 	}
 	if limitGB > most {
-		return refuse("There is only room for a limit of %d GB. The rest of the disk is kept free for your projects and the VPS", most)
+		return refuse("There is only room for a limit of %d GB. The rest of the disk is kept free for your instances and the VPS", most)
 	}
 	return nil
 }

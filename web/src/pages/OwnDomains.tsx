@@ -4,7 +4,6 @@ import { api, usePoll } from '../lib.ts'
 import type { MyCloudflare, OwnDomain } from '../types.ts'
 import { Button } from '../ui/Button.tsx'
 import { LabelledField, LabelledSelect } from '../ui/LabelledField.tsx'
-import { Modal } from '../ui/Modal.tsx'
 import { Loading, Notice } from '../ui/Notice.tsx'
 import { Status, type Tone } from '../ui/Status.tsx'
 import { useAction } from '../ui/useAction.ts'
@@ -15,7 +14,7 @@ import { DomainLink, HttpsHint, ProgressNotes } from './DomainParts.tsx'
 const STATES: Record<OwnDomain['state'], { tone: Tone; text: string }> = {
   connected: { tone: 'success', text: 'Connected' },
   connecting: { tone: 'info', text: 'Connecting…' },
-  off: { tone: 'neutral', text: 'Project is off' },
+  off: { tone: 'neutral', text: 'Instance is off' },
   unknown: { tone: 'warning', text: 'Not checked' },
   failed: { tone: 'warning', text: 'Not working' },
 }
@@ -23,7 +22,7 @@ export const OwnState = ({ state }: Pick<OwnDomain, 'state'>) => <Status tone={S
 
 const path = (project: string, name: string) => `/projects/${project}/own-domains/${encodeURIComponent(name)}`
 
-/** The names that a developer gives to their own project. It is no form of its own, so it can stand in one. */
+/** The names that a developer gives to their own instance. */
 export function OwnDomains({ project }: { project: string }) {
   const { data, error, reload } = usePoll<MyCloudflare>('/my/cloudflare', 5000)
   const [chosen, setChosen] = useState('')
@@ -46,7 +45,7 @@ export function OwnDomains({ project }: { project: string }) {
   return (
     <section aria-label="Your own domains" className="flex flex-col gap-4" onKeyDown={e => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) { e.preventDefault(); void add() } }}>
       <p>With a domain in your own Cloudflare account, anyone on the internet can open the web app at a name that you choose, with HTTPS.</p>
-      {mine.length > 0 && <ul aria-label="Names of this project" className="divide-y divide-line rounded-frame border border-line">
+      {mine.length > 0 && <ul aria-label="Names of this instance" className="divide-y divide-line rounded-frame border border-line">
         {mine.map(domain => (
           <li key={domain.name} className="flex items-center justify-between gap-3 px-3 py-2">
             <span className="min-w-0">
@@ -76,17 +75,13 @@ export function OwnDomains({ project }: { project: string }) {
               <LabelledField label="Port" placeholder="3000" type="number" min={1} max={65535} step={1} value={port} onChange={e => setPort(e.target.value)} />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="min-w-0 flex-1 basis-48 text-micro text-text-muted">The port is where your app listens in the project. A name that is in use at Cloudflare is never changed.</p>
+              <p className="min-w-0 flex-1 basis-48 text-micro text-text-muted">The port is where your app listens in the instance. A name that is in use at Cloudflare is never changed.</p>
               <Button look="primary" disabled={isPending || !isReady} onClick={add}>Add {name}</Button>
             </div>
           </>}
     </section>
   )
 }
-
-export const OwnDomainsModal = ({ project, onClose }: { project: string; onClose: () => void }) => (
-  <Modal title={`Domains of ${project}`} size="medium" onClose={onClose}><OwnDomains project={project} /></Modal>
-)
 
 /** What the owner of the VPS sees of the names that a developer has given to a project. Nothing without any. */
 export function DevelopersDomains({ project }: { project: string }) {
@@ -96,7 +91,7 @@ export function DevelopersDomains({ project }: { project: string }) {
   if (names.length === 0) return null
   return (
     <section aria-label="Domains of the developer" className="flex flex-col gap-2">
-      <p>These names are in the Cloudflare account of the developer of this project. Only they can add some.</p>
+      <p>These names are in the Cloudflare account of the developer of this instance. Only they can add some.</p>
       <ul className="divide-y divide-line rounded-frame border border-line">
         {names.map(domain => {
           const { name, port, state } = domain

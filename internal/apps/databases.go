@@ -122,7 +122,7 @@ func (m *Manager) AddDatabase(ctx context.Context, name, kind string) error {
 		if i := a.database(kind); i < 0 {
 			a.Databases = append(a.Databases, database{Database{Kind: kind, State: Making, CreatedAt: time.Now().UnixMilli()}, rand.Text()})
 		} else if a.Databases[i].State != Broken {
-			return project.InputError("The project has this database already")
+			return project.InputError("The instance has this database already")
 		} else {
 			a.Databases[i].State, a.Databases[i].Error = Making, ""
 		}
@@ -138,7 +138,7 @@ func (m *Manager) DropDatabase(ctx context.Context, name, kind string) error {
 	return m.change(name, func(a *app) error {
 		i := a.database(kind)
 		if i < 0 {
-			return project.InputError("The project has no such database")
+			return project.InputError("The instance has no such database")
 		}
 		a.Databases[i].State, a.Databases[i].Error = Deleting, ""
 		return nil
@@ -209,10 +209,10 @@ func (m *Manager) workOn(ctx context.Context, a app, d database) {
 	case saved != nil:
 		m.pause(ctx, a.Project, saved)
 	case err != nil:
-		m.notice(fmt.Sprintf("Project %s: %s failed: %v", a.Project, label, err), false)
+		m.notice(fmt.Sprintf("Instance %s: %s failed: %v", a.Project, label, err), false)
 	case d.State == Making:
-		m.notice(fmt.Sprintf("Project %s: %s runs", a.Project, label), true)
+		m.notice(fmt.Sprintf("Instance %s: %s runs", a.Project, label), true)
 	default:
-		m.notice(fmt.Sprintf("Project %s: %s and its data are deleted", a.Project, label), true)
+		m.notice(fmt.Sprintf("Instance %s: %s and its data are deleted", a.Project, label), true)
 	}
 }

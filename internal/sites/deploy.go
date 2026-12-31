@@ -85,13 +85,13 @@ func (m *Manager) look(ctx context.Context, name string) {
 	m.mu.Unlock()
 	switch {
 	case after.failures == toleratedFailures:
-		m.notice(name, fmt.Sprintf("Site %s: could not look for new commits: %v", name, err), false)
+		m.notice(name, fmt.Sprintf("Static site %s: could not look for new commits: %v", name, err), false)
 	case err == nil && before.failures >= toleratedFailures:
-		m.notice(name, fmt.Sprintf("Site %s: looking for new commits works again", name), true)
+		m.notice(name, fmt.Sprintf("Static site %s: looking for new commits works again", name), true)
 	}
 	if err == nil {
 		if err := m.queue(name, commit, false); err != nil && !errors.Is(err, ErrMissing) {
-			m.notice(name, fmt.Sprintf("Site %s: could not start a deployment: %v", name, err), false)
+			m.notice(name, fmt.Sprintf("Static site %s: could not start a deployment: %v", name, err), false)
 		}
 	}
 }
@@ -124,7 +124,7 @@ func (m *Manager) settle() {
 			err = errors.Join(err, m.measure(s))
 		}
 		if err != nil {
-			m.notice(v.Name, fmt.Sprintf("Site %s: could not clean up after a restart: %v", v.Name, err), false)
+			m.notice(v.Name, fmt.Sprintf("Static site %s: could not clean up after a restart: %v", v.Name, err), false)
 		}
 	}
 }
@@ -188,7 +188,7 @@ func (m *Manager) buildNext(ctx context.Context) bool {
 	})
 	if err != nil {
 		if !errors.Is(err, ErrMissing) {
-			m.notice(s.Name, fmt.Sprintf("Site %s: could not start a deployment: %v", s.Name, err), false)
+			m.notice(s.Name, fmt.Sprintf("Static site %s: could not start a deployment: %v", s.Name, err), false)
 			select { // the database does not work, so do not try this in a tight loop
 			case <-ctx.Done():
 			case <-time.After(checkEvery):
@@ -222,7 +222,7 @@ func (m *Manager) deploy(ctx context.Context, s site, number int) (made result, 
 	}
 	receive := func(tar io.Reader) (err error) {
 		if made.room, err = m.room(ctx, s.Name); err != nil { // as late as this, because a build takes long
-			return fmt.Errorf("Could not find out how much disk is left for this site: %w", err)
+			return fmt.Errorf("Could not find out how much disk is left for this instance: %w", err)
 		}
 		if isFull(m.public) {
 			return errors.New("The disk of the VPS is nearly full, so nothing new is published")
@@ -323,10 +323,10 @@ func (m *Manager) finish(name string, number int, made result, failed error) {
 		}
 	}
 	if failed != nil {
-		m.notice(name, fmt.Sprintf("Site %s: deployment %d failed: %v", name, number, failed), false)
+		m.notice(name, fmt.Sprintf("Static site %s: deployment %d failed: %v", name, number, failed), false)
 		return
 	}
-	m.notice(name, fmt.Sprintf("Site %s: deployment %d is live", name, number), true)
+	m.notice(name, fmt.Sprintf("Static site %s: deployment %d is live", name, number), true)
 }
 
 // giveUp is for a deployment whose end could not be saved. It must not look as if it still went on.

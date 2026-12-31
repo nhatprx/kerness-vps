@@ -73,7 +73,7 @@ func TestADeveloperAndTheirSite(t *testing.T) {
 	}
 	f.expect(200, "PUT", "/api/people/"+viewerID+"/site-rights", `{"app":"view"}`)
 	f.expect(200, "PUT", "/api/people/"+helperID+"/site-rights", `{"app":"manage"}`)
-	f.says(400, "PUT", "/api/people/"+helperID+"/site-rights", `{"later":"manage"}`, "no site named later")
+	f.says(400, "PUT", "/api/people/"+helperID+"/site-rights", `{"later":"manage"}`, "no static site named later")
 
 	// The routes of a site, and who else than the owner of the VPS may use them.
 	own := map[string]string{
@@ -155,7 +155,7 @@ func TestSitesWithinTheLimits(t *testing.T) {
 	lan.says(403, "PUT", "/api/sites/old", newSite("old"), "permission")
 	lan.expect(200, "POST", "/api/projects", newProject("app", 1, 1, 8))
 	lan.expect(200, "POST", "/api/sites", newSite("web")) // needs no CPU and RAM
-	lan.says(400, "POST", "/api/sites", newSite("third"), "2 projects and sites together, and you have 2")
+	lan.says(400, "POST", "/api/sites", newSite("third"), "2 instances together, and you have 2")
 	lan.says(400, "POST", "/api/projects", newProject("third", 1, 1, 5), "you have 2")
 
 	// The site gets what the project leaves, and always what it has already.

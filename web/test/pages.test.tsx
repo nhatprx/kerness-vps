@@ -10,9 +10,12 @@ import { FakeSocket, refuse, serve, serveSockets, type Answers } from './server.
 // `setup.ts` makes a test fail when a page writes to the console, or asks for something that `samples.ts` does not have.
 
 const PAGES = groupsFor(true).flatMap(({ pages }) => pages)
-const HASHES = [...PAGES.map(({ id }) => id as string), 'sites/docs', 'sites/plain', 'terminal/shop', 'projects/shop/stats', 'sites/docs/stats']
+const HASHES = [...PAGES.map(({ id }) => id as string), 
+  ...['', '/deployments', '/variables', '/databases', '/domains', '/stats', '/terminal', '/snapshots', '/settings'].map(tab => `projects/shop${tab}`),
+  ...['', '/deployments', '/variables', '/domains', '/stats', '/settings'].map(tab => `sites/docs${tab}`),
+  'sites/plain', 'terminal/shop', 'instances/new']
 /** A terminal has a connection of its own instead. */
-const WITHOUT_REQUESTS = ['terminal', 'terminal/shop']
+const WITHOUT_REQUESTS = ['terminal']
 
 beforeEach(serveSockets)
 
@@ -31,8 +34,8 @@ describe('every page', () => {
   test.for(HASHES)('%s, on a VPS in use', async hash => {
     const main = await open(hash)
     const [id, part] = hash.split('/')
-    const { name } = PAGES.find(page => page.id === id)!
-    expect(document.title).toBe(`${part ? `${part}: ` : ''}${name} | Kerness`)
+    const { name } = PAGES.find(page => page.id === (part ? 'instances' : id))!
+    expect(document.title).toBe(`${part === 'new' ? 'New instance: ' : part ? `${part}: ` : ''}${name} | Kerness`)
     expect(menu().getByRole('link', { current: 'page' }).textContent).toBe(name)
     // Every tab of the page.
     for (const tab of main.queryAllByRole('button').filter(button => button.hasAttribute('aria-pressed'))) {
@@ -104,10 +107,10 @@ describe('a new version', () => {
     expect(menu().queryByRole('img')).toBeNull()
   })
   test('is nothing for a member', async () => {
-    location.hash = 'projects'
+    location.hash = 'instances'
     serve({ ...answers, 'GET /me': member })
     render(<ToastProvider><Shell me={member} onSignOut={() => {}} /></ToastProvider>)
-    await screen.findByRole('table', { name: 'Project' })
+    await screen.findByRole('table', { name: 'Instances' })
     expect(menu().queryByRole('img')).toBeNull()
     expect(screen.queryByRole('button', { name: /Agent Pool$/ })).toBeNull()
   })
@@ -115,17 +118,20 @@ describe('a new version', () => {
 
 /** The page, the button, the row that the button is in or null, and the title of what it opens. */
 const DIALOGS: [hash: string, button: string, row: string | null, title: string][] = [
-  ['projects', 'Create project', null, 'Create project'],
-  ['projects', 'Change resources', 'shop', 'Resources of shop'],
-  ['projects', 'Domains', 'shop', 'Domains of shop'],
-  ['projects', 'Stop', 'shop', 'Stop shop?'],
-  ['sites', 'Add site', null, 'Add site'],
-  ['sites', 'Change', 'docs', 'Change docs'],
-  ['sites', 'Domains', 'docs', 'Domains of docs'],
-  ['sites', 'Deploy key', 'docs', 'Deploy key of docs'],
-  ['sites', 'Delete', 'docs', 'Delete site docs?'],
+  ['instances', 'Change resources', 'shop', 'Resources of shop'],
+  ['instances', 'Publish', 'shop', 'Publish shop'],
+  ['instances', 'Stop', 'shop', 'Stop shop?'],
+  ['instances', 'Delete', 'shop', 'Delete instance shop?'],
+  ['instances', 'Change', 'docs', 'Change docs'],
+  ['instances', 'Deploy key', 'docs', 'Deploy key of docs'],
+  ['instances', 'Delete', 'docs', 'Delete instance docs?'],
+  ['projects/shop/settings', 'Change the app', null, 'Change the app of shop'],
+  ['projects/shop/settings', 'Remove the app', null, 'Remove the app from shop?'],
+  ['projects/shop/deployments', 'Go back to this', 'Show the price2', 'Go back to version 2?'],
+  ['sites/docs/settings', 'Change the site', null, 'Change docs'],
+  ['sites/docs/settings', 'Delete instance', null, 'Delete instance docs?'],
   ['sites/docs', 'Open its log', null, 'Log of deployment 3'],
-  ['sites/docs', 'Make live', 'Commit', 'Go to deployment 1?'],
+  ['sites/docs/deployments', 'Make live', 'Commit', 'Go to deployment 1?'],
   ['storage', 'App settings', null, 'App settings'],
   ['storage', 'Create bucket', null, 'Create bucket'],
   ['storage', 'Change', 'photos', 'Change photos'],
@@ -138,8 +144,8 @@ const DIALOGS: [hash: string, button: string, row: string | null, title: string]
   ['docker', 'View log', 'cache', 'Log of cache'],
   ['services', 'View log', 'broken', 'Log of broken.service'],
   ['services', 'Stop', 'docker', 'Stop docker.service?'],
-  ['projects', 'Use Agent Pool', 'blog', 'Use Agent Pool in blog?'],
-  ['projects', 'Stop using Agent Pool', 'shop', 'Stop using Agent Pool in shop?'],
+  ['instances', 'Use Agent Pool', 'blog', 'Use Agent Pool in blog?'],
+  ['instances', 'Stop using Agent Pool', 'shop', 'Stop using Agent Pool in shop?'],
   ['backups', 'Restore', 'Agent Pool', 'Restore Agent Pool'],
   ['pool', 'Share', null, 'Share Agent Pool with your devices'],
   ['pool', 'View log', null, 'Log of Agent Pool'],
@@ -190,12 +196,12 @@ describe('every dialog opens and closes', () => {
 })
 
 describe('the frame', () => {
-  test('somebody who is not the owner sees projects, sites and their own accounts only, whatever the address says', async () => {
+  test('somebody who is not the owner sees instances and their own accounts only, whatever the address says', async () => {
     location.hash = 'settings'
     serve({ ...answers, 'GET /me': member })
     render(<ToastProvider><Shell me={member} onSignOut={() => {}} /></ToastProvider>)
-    await screen.findByRole('table', { name: 'Project' })
-    expect(menu().getAllByRole('link').map(link => link.textContent)).toEqual(['Projects', 'Sites', 'Keys for agents', 'Cloudflare', 'GitHub'])
+    await screen.findByRole('table', { name: 'Instances' })
+    expect(menu().getAllByRole('link').map(link => link.textContent)).toEqual(['Instances', 'Keys for agents', 'Cloudflare', 'GitHub'])
     expect(FakeSocket.all).toEqual([])
   })
 

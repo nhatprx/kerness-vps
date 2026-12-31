@@ -23,8 +23,8 @@ const mostOfAnything = 1_000_000
 
 var (
 	ErrBadLimits  = errors.New("These limits are not valid")
-	ErrOwnProject = errors.New("Somebody always has full access to a project of their own")
-	ErrOwnSite    = errors.New("Somebody always has full access to a site of their own")
+	ErrOwnProject = errors.New("Somebody always has full access to an instance of their own")
+	ErrOwnSite    = errors.New("Somebody always has full access to a static site of their own")
 )
 
 func (l Limits) isValid() bool {

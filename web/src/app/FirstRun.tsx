@@ -59,7 +59,7 @@ export function FirstRun({ onClose }: { onClose: () => void }) {
           <div className="min-w-0 flex-1 basis-72">
             <h1 ref={heading} tabIndex={-1} className="text-display outline-none">{isWithout ? 'Your VPS is ready' : 'Give your VPS an address'}</h1>
             <p className="mt-1 text-mini text-text-secondary">{isWithout ? 'It works without a domain.'
-              : 'Then you open this dashboard in any browser, without a key file, and your projects get addresses too. This needs a domain of your own at Cloudflare, and then takes about 5 minutes. Without one, everything works on your connected devices.'}</p>
+              : 'Then you open this dashboard in any browser, without a key file, and your instances get addresses too. This needs a domain of your own at Cloudflare, and then takes about 5 minutes. Without one, everything works on your connected devices.'}</p>
           </div>
           {step !== DONE && !isKept && <Button onClick={onClose}>Do this later</Button>}
         </div>
@@ -154,7 +154,7 @@ function Network({ own, onLater, onDone }: StepProps & { own: Addresses }) {
 const Without = ({ onClose }: { onClose: () => void }) => (
   <Panel title="Without a domain" bodyClass="flex flex-col gap-4 p-4 text-mini text-text-secondary" footer={<Button look="primary" onClick={onClose}>Open the dashboard</Button>}>
     <p>You open the dashboard at {LOCAL} on your connected devices. On the page Devices, you add more of them.</p>
-    <p>Your projects and sites run as they would with a domain. Only you can open them, on a computer with VPS Connect.</p>
+    <p>Your instances run as they would with a domain. Only you can open them, on a computer with VPS Connect.</p>
     <p>To let others open them, connect a domain on the page Cloudflare. You can do that at any time, and what you have made until then stays as it is.</p>
   </Panel>
 )

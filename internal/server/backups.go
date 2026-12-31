@@ -59,12 +59,12 @@ func (s *server) folderVersions(_ http.ResponseWriter, r *http.Request) (any, er
 
 func (s *server) takeSnapshot(_ http.ResponseWriter, r *http.Request) (any, error) {
 	name := r.PathValue("project")
-	return nil, s.logged(r, "Take a snapshot of project "+name, func(ctx context.Context) error { return s.Backups.TakeSnapshot(ctx, name) })
+	return nil, s.logged(r, "Take a snapshot of instance "+name, func(ctx context.Context) error { return s.Backups.TakeSnapshot(ctx, name) })
 }
 
 func (s *server) deleteSnapshot(_ http.ResponseWriter, r *http.Request) (any, error) {
 	name, snapshot := r.PathValue("project"), r.PathValue("snapshot")
-	return nil, s.logged(r, "Delete snapshot "+snapshot+" of project "+name, func(ctx context.Context) error {
+	return nil, s.logged(r, "Delete snapshot "+snapshot+" of instance "+name, func(ctx context.Context) error {
 		return s.Backups.DeleteSnapshot(ctx, name, snapshot)
 	})
 }
@@ -96,9 +96,9 @@ func (s *server) restoreProject(_ http.ResponseWriter, r *http.Request) (any, er
 	}
 	name := r.PathValue("project")
 	if in.Snapshot != "" && in.As == name && in.Confirm != name {
-		return nil, badRequest("The project name you typed does not match")
+		return nil, badRequest("The instance name you typed does not match")
 	}
-	label := "Restore project " + name
+	label := "Restore instance " + name
 	if in.As != name {
 		label += " as " + in.As
 	}
@@ -163,7 +163,7 @@ func (s *server) deleteCopies(_ http.ResponseWriter, r *http.Request) (any, erro
 	}
 	name := r.PathValue("project")
 	if in.Confirm != name {
-		return nil, badRequest("The project name you typed does not match")
+		return nil, badRequest("The instance name you typed does not match")
 	}
 	return nil, s.logged(r, "Delete all outside copies of "+name, func(ctx context.Context) error { return s.Backups.DeleteCopies(ctx, name) })
 }

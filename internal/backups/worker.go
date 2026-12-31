@@ -174,7 +174,7 @@ func (j job) work(ctx context.Context, progress func(done, total uint64)) error 
 		}
 		// Only this unit sees the mount, so it is gone with the unit whatever happens.
 		if out, err := exec.CommandContext(ctx, "mount", "-t", "zfs", "-o", options, j.Dataset, disk).CombinedOutput(); err != nil {
-			return fmt.Errorf("Could not open the disk of the project: %s", strings.TrimSpace(string(out)))
+			return fmt.Errorf("Could not open the disk of the instance: %s", strings.TrimSpace(string(out)))
 		}
 		defer func() { _ = exec.Command("umount", disk).Run() }()
 		if j.Restore != "" {

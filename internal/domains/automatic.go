@@ -29,7 +29,7 @@ const mostNames = 10 // of one project, because each is a record at Cloudflare
 const (
 	ErrNoBase       = project.InputError("The VPS has no main domain yet. The owner sets it on the page Cloudflare")
 	ErrBadPort      = project.InputError("The port must be from 1 to 65535")
-	ErrManyNames    = project.InputError("A project can have at most 10 public ports")
+	ErrManyNames    = project.InputError("An instance can have at most 10 public ports")
 	ErrNotPublished = project.InputError("This port is not public")
 )
 

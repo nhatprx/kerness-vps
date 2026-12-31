@@ -33,6 +33,10 @@ func TestReadings(t *testing.T) {
 		"network": map[string]any{"eth0": map[string]any{"counters": map[string]any{"bytes_received": 11, "bytes_sent": 12}}}}
 	fake.instances["off"] = map[string]any{"name": "off", "status": "Stopped", "config": map[string]string{imageKey: "debian/13"}, "last_used_at": "2026-12-31T14:12:32Z",
 		"state": map[string]any{"disk": map[string]any{"root": map[string]any{"usage": 9}}}}
+	// What a build uses is that of the VPS, and of no project.
+	for _, name := range []string{appBuildPrefix + "1a2b3c4d", appTemplatePrefix + "1a2b3c4d"} {
+		fake.instances[name] = map[string]any{"name": name, "status": "Running", "config": map[string]string{"security.nesting": "true"}}
+	}
 	list, err := m.Readings(t.Context())
 	if err != nil || len(list) != 2 {
 		t.Fatalf("%+v %v", list, err)

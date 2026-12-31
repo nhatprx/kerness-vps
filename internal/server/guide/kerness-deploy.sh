@@ -16,8 +16,8 @@ Environment:
 Options:
   --port PORT        where the app answers (3000)
   --branch BRANCH    (the current one)
-  --folder FOLDER    with the Dockerfile or compose.yaml (.)
-  --kind KIND        auto, docker or compose (auto)
+  --folder FOLDER    with the code of the app (.)
+  --kind KIND        auto, railpack, docker or compose (auto)
   --private          the repository is private, and the VPS gets a deploy key for it
   --via-github       it is private, and its person has connected GitHub in the dashboard
   --no-follow        do not deploy each push by itself
@@ -182,7 +182,7 @@ if [ -z "$repository" ]; then
   must "Could not connect the repository. If it is private, use --via-github or --private"
   app || fail "Could not read the app: $(reason)"
   [ -z "$key" ] || askForKey
-elif [ "$(printf %s "$repository" | tr A-Z a-z)" = "$(printf %s "$source" | tr A-Z a-z)" ]; then
+elif [ "$(printf %s "$repository" | tr '[:upper:]' '[:lower:]')" = "$(printf %s "$source" | tr '[:upper:]' '[:lower:]')" ]; then
   say "Deploying the newest commit of $source. The branch and the port stay as they are in the dashboard."
   call POST "/api/projects/$name/app/deploy"
   if ! isOK; then

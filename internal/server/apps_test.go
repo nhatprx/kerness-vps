@@ -12,6 +12,7 @@ import (
 
 	"vps-control/internal/apps"
 	"vps-control/internal/deploykey"
+	"vps-control/internal/detect"
 	"vps-control/internal/domains"
 	"vps-control/internal/project"
 )
@@ -56,6 +57,13 @@ func (f fakeApps) AddDatabase(_ context.Context, name, kind string) error {
 }
 func (f fakeApps) DropDatabase(_ context.Context, name, kind string) error {
 	return f.record("drop", name, kind)
+}
+
+func (f fakeApps) Detect(_ context.Context, person, name string, s apps.Source) (detect.Answer, error) {
+	if s.Branch == "secret" {
+		return detect.Answer{}, errors.New("no room in /var/lib/vps-control")
+	}
+	return detect.Answer{Kind: "railpack", Technology: name + s.Folder, Variables: []string{}}, f.record("detect", s.Repository, s.Private)
 }
 
 // appRequests are all routes about the app of a project, with something that each accepts.
@@ -139,6 +147,28 @@ func TestErrorsOfAppsTellMembersNothingAboutTheVPS(t *testing.T) {
 	lan.says(502, "PUT", "/api/projects/shop/app", `{"branch":"denied"}`, "someone/web: GitHub does not let the VPS read this repository yet")
 	events := f.expect(200, "GET", "/api/events", "")
 	if !strings.Contains(events, "/var/lib/incus") {
+		t.Error("the owner does not see why")
+	}
+}
+
+func TestDetect(t *testing.T) {
+	f := newLoggedInServer(t)
+	lan, _ := f.newMember("lan", `{"shop":"manage"}`)
+	minh, _ := f.newDeveloper("minh", 1)
+	f.machine.actions = nil
+	lan.expect(403, "POST", "/api/detect", `{"repository":"a/b","branch":"main"}`) // makes no projects
+	minh.expect(403, "POST", "/api/detect", `{"repository":"a/b","branch":"main","private":true,"project":"shop"}`)
+	if got := f.machine.recorded(); len(got) != 0 {
+		t.Errorf("did %q", got)
+	}
+	if got := minh.expect(200, "POST", "/api/detect", `{"repository":"a/b","branch":"main"}`); !strings.Contains(got, `{"kind":"railpack","technology":".","version":"","buildCommand":"","startCommand":"","output":"","port":0,"variables":[]}`) {
+		t.Error(got)
+	}
+	f.expect(200, "POST", "/api/detect", `{"repository":"a/b","branch":"main","folder":"web","private":true,"project":"shop"}`)
+	if got := minh.expect(502, "POST", "/api/detect", `{"repository":"a/b","branch":"secret"}`); strings.Contains(got, "/var/lib") {
+		t.Error(got)
+	}
+	if events := f.expect(200, "GET", "/api/events", ""); !strings.Contains(events, "no room in /var/lib/vps-control") {
 		t.Error("the owner does not see why")
 	}
 }

@@ -171,6 +171,9 @@ func TestWhichConnectionMakesRoom(t *testing.T) {
 	var calls []*call
 	for i := range 171 {
 		k, _ := d.open(uint16(2000 + i))
+		server.card.mu.Lock()
+		k.opened += time.Duration(i) // the clock of Windows gives some of them the same time
+		server.card.mu.Unlock()
 		calls = append(calls, k)
 	}
 	if _, err := calls[80].Write([]byte("hello")); err != nil { // nobody acknowledges it

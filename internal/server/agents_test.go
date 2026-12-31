@@ -24,7 +24,7 @@ import (
 // openToKeys is written down a second time on purpose: whatever is added to agentRoutes has to be added here too, by
 // somebody who has thought about what a stolen key could do with it.
 var openToKeys = []string{
-	"GET /api/key", "GET /api/projects", "POST /api/projects", "POST /api/projects/{project}/state",
+	"GET /api/key", "GET /api/projects", "POST /api/projects", "POST /api/detect", "POST /api/projects/{project}/state",
 	"GET /api/projects/{project}/app", "PUT /api/projects/{project}/app", "PUT /api/projects/{project}/app/variables",
 	"POST /api/projects/{project}/app/deploy", "GET /api/projects/{project}/app/log", "GET /api/projects/{project}/app/output",
 	"PUT /api/projects/{project}/app/databases/{database}", "GET /api/projects/{project}/stats",
@@ -100,7 +100,7 @@ func TestWhatKeysCanDo(t *testing.T) {
 				if !isOpen && (res.StatusCode != 403 || !strings.Contains(body, errNotForKeys.message)) {
 					t.Errorf("a key of %s at %s = %d %s", who, r.pattern, res.StatusCode, body)
 				}
-				isLans := r.pattern != "POST /api/projects" && !strings.Contains(r.pattern, " /api/sites/") && r.pattern != "POST /api/sites"
+				isLans := r.pattern != "POST /api/projects" && r.pattern != "POST /api/detect" && !strings.Contains(r.pattern, " /api/sites/") && r.pattern != "POST /api/sites"
 				if isOpen && (isLans || who == "the owner") && (res.StatusCode == 401 || res.StatusCode == 403) {
 					t.Errorf("a key of %s at %s = %d %s", who, r.pattern, res.StatusCode, body)
 				}
@@ -109,7 +109,7 @@ func TestWhatKeysCanDo(t *testing.T) {
 		f.server.agents = agentGate{} // this is not about how often
 	}
 	for _, did := range f.machine.recorded() {
-		if !slices.ContainsFunc([]string{"deploy app bank", "save app bank", "variables of app bank", "forget app \n", "deploy ipad", "update site ipad"}, func(may string) bool { return strings.HasPrefix(did, may) }) {
+		if !slices.ContainsFunc([]string{"deploy app bank", "save app bank", "variables of app bank", "forget app \n", "deploy ipad", "update site ipad", "detect "}, func(may string) bool { return strings.HasPrefix(did, may) }) {
 			t.Errorf("a key did %q", did)
 		}
 	}
@@ -229,6 +229,27 @@ func TestPrivateRepositoriesOfAPerson(t *testing.T) {
 	plain.expect(200, "PUT", "/api/projects/shop/app", app("Lan/shop", "")) // was chosen by the person
 	trusted.expect(200, "PUT", "/api/projects/shop/app", app("lan/secret", ""))
 	trusted.expect(200, "POST", "/api/sites", site)
+}
+
+func TestWhatAKeyLooksInto(t *testing.T) {
+	f := newLoggedInServer(t)
+	view := apps.View{Config: apps.Config{Repository: "lan/shop", Via: "github"}}
+	f.server.Apps = &deployments{fakeApps{f.machine}, &view, new(int), apps.Ready}
+	plain, _ := f.agent("plain", `"projects":["shop"]`, password)
+	trusted, _ := f.agent("trusted", `"projects":["bank"],"mayReadGitHub":true`, password)
+	f.machine.actions = nil
+	const through = `{"repository":"lan/%s","branch":"main","via":"github"%s}`
+	look := func(repository, more string) string { return fmt.Sprintf(through, repository, more) }
+	plain.says(403, "POST", "/api/detect", look("secret", ""), errNoGitHub.message)
+	plain.says(403, "POST", "/api/detect", look("secret", `,"project":"shop"`), errNoGitHub.message)
+	plain.says(403, "POST", "/api/detect", look("shop", `,"project":"bank"`), errNotForKeys.message)
+	plain.says(403, "POST", "/api/detect", `{"repository":"lan/shop","branch":"main","private":true,"project":"bank"}`, errNotForKeys.message)
+	if did := f.machine.recorded(); len(did) != 0 {
+		t.Errorf("did %q", did)
+	}
+	plain.expect(200, "POST", "/api/detect", look("shop", `,"project":"shop"`)) // was chosen by the person
+	plain.expect(200, "POST", "/api/detect", `{"repository":"lan/open","branch":"main"}`)
+	trusted.expect(200, "POST", "/api/detect", look("secret", ""))
 }
 
 func TestSitesOfAKey(t *testing.T) {

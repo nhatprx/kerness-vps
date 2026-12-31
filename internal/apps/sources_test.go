@@ -128,8 +128,9 @@ func (h hubAccess) Code(_ context.Context, dir, _, _ string) (deploykey.Code, er
 }
 
 func setupHub(t *testing.T) (*fixture, *hub) {
-	f := &fixture{t: t, store: &memory{}, machine: &fakeMachine{kind: Compose, blocked: make(chan struct{})}}
+	f := newFixture(t)
 	f.machine.model = `{"services":{"web":{"build":{"context":"/x"},"ports":[{"published":"3000","target":80}]}}}`
+	f.builds.model = f.machine.model
 	h := &hub{t: t, keys: map[string]string{}, repos: map[string]*hubRepository{
 		"someone/shop": {commit: "a1", message: "Start", entries: []entry{{name: "compose.yaml", text: "services"}}},
 		"someone/web":  {commit: "b1", message: "The page", entries: []entry{{name: "src/"}, {name: "src/index.html", text: "hello"}}},
@@ -478,7 +479,7 @@ func TestCodeOfSeveralRepositoriesFromGit(t *testing.T) {
 	f.must(f.Save(t.Context(), "shop", with(web), nil))
 	f.step()
 	f.last(Ready, 1, 1)
-	got, want := contentOf(t, []byte(f.machine.input["code"])), []string{"Dockerfile FROM scratch", "src/", "src/main.go package main", "web/", "web/Dockerfile FROM scratch", "web/src/", "web/src/main.go package main"}
+	got, want := contentOf(t, []byte(f.builds.input["code"])), []string{"Dockerfile FROM scratch", "src/", "src/main.go package main", "web/", "web/Dockerfile FROM scratch", "web/src/", "web/src/main.go package main"}
 	if !slices.Equal(got, want) {
 		t.Errorf("%q, want %q", got, want)
 	}

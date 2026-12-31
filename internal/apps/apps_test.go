@@ -54,7 +54,6 @@ type fakeMachine struct {
 	input    map[string]string // the last one of each step
 	commands []string          // everything that others on the VPS could read
 	live     string
-	kind     Kind
 	model    string
 	says     string          // what each step writes into the log
 	fails    map[string]exit // by step
@@ -97,7 +96,7 @@ func (f *fakeMachine) Run(ctx context.Context, name string, in io.Reader, out, l
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	answer := map[string]string{"state": f.live, "code": string(f.kind) + "\n", "model": f.model, "up": "1700\n", "output": says}[step]
+	answer := map[string]string{"state": f.live, "save": "the images", "model": f.model, "up": "1700\n", "output": says}[step]
 	if step == "live" {
 		f.live = strings.Join(args, " ")
 	}
@@ -112,12 +111,53 @@ func (f *fakeMachine) did() (steps []string) {
 	return steps
 }
 
+// fakeBuilder has a machine that answers as image.sh would.
+type fakeBuilder struct {
+	*fakeMachine
+	turn      chan struct{}
+	forgotten []string // the caches
+}
+
+func (b *fakeBuilder) Turn(ctx context.Context, waits func()) (func(), error) {
+	done := func() { <-b.turn }
+	select {
+	case b.turn <- struct{}{}:
+		return done, nil
+	default:
+	}
+	waits()
+	select {
+	case b.turn <- struct{}{}:
+		return done, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (b *fakeBuilder) BuildApp(_ context.Context, project string, _ io.Writer, use func(project.Runner) error) error {
+	return use(func(ctx context.Context, in io.Reader, out, log io.Writer, command ...string) error {
+		if in == nil {
+			in = strings.NewReader("")
+		}
+		return b.Run(ctx, project, in, out, log, command...)
+	})
+}
+
+func (b *fakeBuilder) ForgetCache(_ context.Context, project string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.forgotten = append(b.forgotten, project)
+	return nil
+}
+func (b *fakeBuilder) CleanAppBuilds(context.Context, func(string) bool) error { return nil }
+
 type fixture struct {
 	*Manager
 	t       *testing.T
 	repo    string
 	store   *memory
 	machine *fakeMachine
+	builds  *fakeBuilder
 	mu      sync.Mutex
 	notices []string
 }
@@ -143,12 +183,32 @@ func (f *fixture) push(files map[string]string) {
 	f.git("commit", "-q", "--allow-empty", "-m", "Change the app")
 }
 
+// use has the repository be built in this way from now on.
+func (f *fixture) use(kind Kind) {
+	f.t.Helper()
+	f.git("rm", "-q", "--ignore-unmatch", "Dockerfile", "compose.yaml", "package.json")
+	switch kind {
+	case Docker:
+		f.push(map[string]string{"Dockerfile": "FROM scratch\n"})
+	case Compose:
+		f.push(map[string]string{"compose.yaml": "services: {}\n"})
+	default:
+		f.push(map[string]string{"package.json": `{"dependencies":{"express":"5"}}`})
+	}
+}
+
+func newFixture(t *testing.T) *fixture {
+	builds := &fakeBuilder{fakeMachine: &fakeMachine{blocked: make(chan struct{})}, turn: make(chan struct{}, 1)}
+	return &fixture{t: t, store: &memory{}, machine: &fakeMachine{blocked: make(chan struct{})}, builds: builds}
+}
+
 func setup(t *testing.T) *fixture {
 	unixtest.Needs(t, "ulimit, for git")
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("needs git")
 	}
-	f := &fixture{t: t, repo: t.TempDir(), store: &memory{}, machine: &fakeMachine{kind: Docker, blocked: make(chan struct{})}}
+	f := newFixture(t)
+	f.repo = t.TempDir()
 	f.git("init", "-q", "-b", "main")
 	f.push(map[string]string{"Dockerfile": "FROM scratch\n"})
 	f.open(filepath.Join(t.TempDir(), "apps"))
@@ -157,7 +217,7 @@ func setup(t *testing.T) *fixture {
 
 func (f *fixture) open(dir string) {
 	f.t.Helper()
-	m, err := New(f.store, f.machine, dir, func(message string, _ bool) {
+	m, err := New(f.store, f.machine, f.builds, dir, func(message string, _ bool) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.notices = append(f.notices, message)
@@ -249,7 +309,13 @@ func TestContainerFromPushToGoingBack(t *testing.T) {
 	if d := f.last(Ready, 1, 1); d.WaitedMS != nil || d.Message != "Change the app" || !d.Kept {
 		t.Errorf("the first one: %+v", d)
 	}
-	f.didInOrder("setup", "state", "code 1 . auto", "image 1 .", "free 3000", "start 1", "live docker 1 1 3000", "tidy 1")
+	if got, want := f.builds.did(), []string{"code .", "docker vps-app:1 .", "save vps-app:1", "tidy 4"}; !slices.Equal(got, want) {
+		t.Errorf("built with %q, want %q", got, want)
+	}
+	if got := f.machine.input["load"]; got != "the images" {
+		t.Errorf("the project got %q", got)
+	}
+	f.didInOrder("setup", "state", "load vps-app:1", "free 3000", "start 1", "live docker 1 1 3000", "tidy 1")
 	f.step()
 	if len(f.Get("shop").Deployments) != 1 {
 		t.Error("deployed again without a push")
@@ -262,8 +328,8 @@ func TestContainerFromPushToGoingBack(t *testing.T) {
 	f.didInOrder("start 2", "live docker 2 2 3000", "stop vps-app-1 10")
 
 	// Neither a build that fails nor a version that does not answer takes the one away that runs.
-	for step, code := range map[string]exit{"image": 1, "start": 90} {
-		f.machine.fails = map[string]exit{step: code}
+	for step, code := range map[string]exit{"docker": 1, "save": 1, "load": 88, "start": 90} {
+		f.machine.fails, f.builds.fails = map[string]exit{step: code}, map[string]exit{step: code}
 		f.push(nil)
 		f.step()
 		if d := f.last(Failed, f.Get("shop").Last(), 2); d.Error == "" {
@@ -271,14 +337,17 @@ func TestContainerFromPushToGoingBack(t *testing.T) {
 		}
 		f.didNot("live", "stop vps-app-2")
 	}
-	f.machine.fails = nil
+	f.machine.fails, f.builds.fails = nil, nil
+	f.builds.did()
 
 	f.must(f.GoTo(t.Context(), "shop", 1))
 	f.settle()
 	f.last(Ready, 1, 1)
 	f.step()
 	f.last(Ready, 1, 1) // stays until the next push
-	f.didNot("code", "image")
+	if did := f.builds.did(); len(did) > 0 {
+		t.Errorf("built again: %q", did)
+	}
 	if f.GoTo(t.Context(), "shop", 3) == nil || f.GoTo(t.Context(), "shop", 99) == nil {
 		t.Error("went to a version that does not exist")
 	}
@@ -292,7 +361,7 @@ func TestContainerFromPushToGoingBack(t *testing.T) {
 	f.last(Ready, 1, 1)
 	f.must(f.Deploy(t.Context(), "shop"))
 	f.settle()
-	f.last(Ready, 6, 6)
+	f.last(Ready, 8, 8)
 }
 
 // Last is the number of the newest deployment.
@@ -300,8 +369,9 @@ func (v View) Last() int { return v.Deployments[0].Number }
 
 func TestCompose(t *testing.T) {
 	f := setup(t)
-	f.machine.kind = Compose
+	f.use(Compose)
 	f.machine.model = `{"services":{"web":{"build":{"context":"/x"},"ports":[{"published":"3000","target":80,"protocol":"tcp"}]},"cache":{"image":"redis:8"}}}`
+	f.builds.model = f.machine.model
 	f.must(f.Save(t.Context(), "shop", shop, nil))
 	f.step()
 	f.last(Ready, 1, 1)
@@ -310,7 +380,7 @@ func TestCompose(t *testing.T) {
 	if d := f.last(Ready, 2, 2); d.WaitedMS == nil {
 		t.Error("the page would say that nobody had to wait")
 	}
-	f.didInOrder("model build .", "images", "files 2", "model run .", "up 3000", "live compose 2 0 3000")
+	f.didInOrder("code 2 .", "model build .", "load vps-app:2-1", "images", "files 2", "model run .", "up 3000", "live compose 2 0 3000")
 
 	f.machine.fails = map[string]exit{"up": 90}
 	f.push(nil)
@@ -325,13 +395,13 @@ func TestCompose(t *testing.T) {
 	}
 
 	// The other way to build takes over without a gap, and Compose gives the place back to a container.
-	f.machine.fails, f.machine.kind = nil, Docker
-	f.push(nil)
+	f.machine.fails = nil
+	f.use(Docker)
 	f.step()
 	f.last(Ready, 5, 5)
 	f.didInOrder("live docker 5 1 3000", "stop vps-app 10")
-	f.machine.fails, f.machine.kind = map[string]exit{"up": 91}, Compose
-	f.push(nil)
+	f.machine.fails = map[string]exit{"up": 91}
+	f.use(Compose)
 	f.step()
 	f.last(Failed, 6, 5)
 	f.didInOrder("up 3000", "stop vps-app 0", "live docker 5 1 3000")
@@ -375,6 +445,8 @@ func TestSecretsStayInside(t *testing.T) {
 	f := setup(t)
 	value := secret
 	f.machine.says = "the app says " + secret
+	f.builds.says = "the build says " + secret
+	f.use(Railpack)
 	f.must(f.Save(t.Context(), "shop", shop, map[string]*string{"API_KEY": &value}))
 	f.step()
 	f.must(f.AddDatabase(t.Context(), "shop", "postgres"))
@@ -395,7 +467,10 @@ func TestSecretsStayInside(t *testing.T) {
 	if !strings.Contains(string(view), "API_KEY") || !strings.Contains(string(view), "DATABASE_URL") || !strings.Contains(log, "the app says ***") || !strings.Contains(output, "***") {
 		t.Errorf("view %s\nlog %s\noutput %s", view, log, output)
 	}
-	for what, text := range map[string]string{"the answer": string(view), "the log": log, "the output": output, "the events": strings.Join(f.notices, "\n"), "the list of processes": strings.Join(f.machine.commands, "\n")} {
+	if got := f.builds.input["railpack"]; !strings.Contains(got, "export API_KEY='"+secret+"'") || !strings.Contains(got, "names='API_KEY DATABASE_URL POSTGRES_URL'") {
+		t.Errorf("the build got %s", got)
+	}
+	for what, text := range map[string]string{"the processes of the build": strings.Join(f.builds.commands, "\n"), "the answer": string(view), "the log": log, "the output": output, "the events": strings.Join(f.notices, "\n"), "the list of processes": strings.Join(f.machine.commands, "\n")} {
 		if strings.Contains(text, secret) || strings.Contains(text, password) {
 			t.Errorf("a secret is in %s: %s", what, text)
 		}
@@ -525,9 +600,9 @@ func TestForget(t *testing.T) {
 	value := secret
 	f.must(f.Save(t.Context(), "shop", shop, map[string]*string{"API_KEY": &value}))
 	f.look(t.Context(), "shop")
-	f.machine.block = "image"
+	f.builds.block = "docker"
 	f.work(t.Context(), "shop", make(chan struct{}, 1))
-	<-f.machine.blocked
+	<-f.builds.blocked
 	f.must(f.Forget("shop"))
 	if _, err := os.Stat(f.private("shop")); !errors.Is(err, os.ErrNotExist) {
 		t.Error("the files stay")
@@ -536,6 +611,9 @@ func TestForget(t *testing.T) {
 		t.Error("something stays")
 	}
 	f.didNot("start", "live")
+	if !slices.Contains(f.builds.forgotten, "shop") {
+		t.Error("the next project of this name gets the cache")
+	}
 	f.must(f.Forget("shop"))
 }
 
@@ -601,6 +679,8 @@ func TestBadInput(t *testing.T) {
 		"a folder with a newline": func(c *Config) { c.Folder = "a\nb" },
 		"no folder":               func(c *Config) { c.Folder = "" },
 		"another kind":            func(c *Config) { c.Kind = "sh" },
+		"two lines of commands":   func(c *Config) { c.BuildCommand = "a\nb" },
+		"a version with a quote":  func(c *Config) { c.Version = "2'2" },
 		"no port":                 func(c *Config) { c.Port = 0 },
 		"the port of Storage":     func(c *Config) { c.Port = 3900 },
 		"another way to read":     func(c *Config) { c.Via = "gitlab" },
@@ -619,7 +699,7 @@ func TestBadInput(t *testing.T) {
 
 func TestAnswersOfAProjectAreNotTrusted(t *testing.T) {
 	f := &fakeMachine{}
-	s := steps{f, "shop", io.Discard}
+	s := steps{f, "shop", io.Discard, ""}
 	for _, bad := range []string{"docker", "docker 1 0 3000", "docker 1 3 3000", "docker -1 1 3000", "sh 1 1 3000", "docker 1 1 99999", "docker 1 1 3000 ;", "compose x 0 3000"} {
 		f.live = bad
 		if r, err := s.running(t.Context()); err != nil || r != (running{}) {
@@ -631,7 +711,7 @@ func TestAnswersOfAProjectAreNotTrusted(t *testing.T) {
 		t.Errorf("an answer without an end: %v", err)
 	}
 	for _, bad := range []string{"", "[]", "{", `{"services":3}`, `{"services":{}}`, `{"services":{"a":3}}`, `{"services":{"a":{"ports":3}}}`, `{"services":{"a":{"ports":[3]}}}`, `{"services":{"a":{"ports":[{"published":"3001"}]}}}`, `{"services":{"a":{"ports":[{"published":"3000","protocol":"udp"}]}}}`} {
-		if _, err := composed(bad, 1, 3000, nil, true); err == nil {
+		if _, _, err := composed(bad, 1, 3000, nil, true); err == nil {
 			t.Errorf("accepted %s", bad)
 		}
 	}
@@ -639,9 +719,12 @@ func TestAnswersOfAProjectAreNotTrusted(t *testing.T) {
 
 func TestComposedKeepsVariablesAsTheyAre(t *testing.T) {
 	text := `{"services":{"web":{"build":{},"image":"evil","environment":{"A":"own"},"ports":[{"published":"3000"}]},"db":{"image":"postgres:18","network_mode":"none"}},"networks":{"back":{}}}`
-	model, err := composed(text, 7, 3000, map[string]string{"A": "x", "B": "a$b${C}"}, false)
+	model, built, err := composed(text, 7, 3000, map[string]string{"A": "x", "B": "a$b${C}"}, false)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(built, []string{"vps-app:7-1"}) {
+		t.Errorf("built %q", built)
 	}
 	raw, _ := json.Marshal(model)
 	for _, want := range []string{`"A":"own"`, `"B":"a$$b$${C}"`, `"image":"vps-app:7-1"`, `"back":{}`, `"vps-app":{"external":true`} {

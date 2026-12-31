@@ -174,7 +174,7 @@ func (l *lastWords) after(err error) string {
 func (m *Manager) workOn(ctx context.Context, a app, d database) {
 	var said lastWords
 	log := buildlog.New(&said, a.secrets())
-	s := steps{m.machine, a.Project, log}
+	s := steps{m.machine, a.Project, log, ""}
 	var err error
 	if d.State == Making {
 		if err = s.setUp(ctx); err == nil {

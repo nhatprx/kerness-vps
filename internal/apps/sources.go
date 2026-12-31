@@ -271,7 +271,11 @@ func (m *Manager) heads(ctx context.Context, name string, c Config) (string, err
 
 // head returns the newest commit of one branch.
 func (m *Manager) head(ctx context.Context, s Source, keyFile string, grants map[string]github.Grant) (string, error) {
-	commit, err := m.reader(s, keyFile, grants).Newest(ctx, s.Branch)
+	return newest(ctx, m.reader(s, keyFile, grants), s)
+}
+
+func newest(ctx context.Context, from repository, s Source) (string, error) {
+	commit, err := from.Newest(ctx, s.Branch)
 	if err == nil && commit == "" {
 		return "", project.InputError(fmt.Sprintf("The repository %s has no branch %s", s.Repository, s.Branch))
 	}
@@ -375,7 +379,7 @@ type merged struct {
 }
 
 func newMerged(to io.Writer, extra []Source) *merged {
-	return &merged{tar.NewWriter(&limited{to, maxCode}), extra, map[string]bool{}}
+	return &merged{tar.NewWriter(&limited{to, maxCode, errTooLarge}), extra, map[string]bool{}}
 }
 
 // add puts the files of one repository into its folder. It returns how many are left out, because the folder of another
@@ -449,15 +453,16 @@ func (m *merged) add(from io.Reader, s Source) (left int, err error) {
 	}
 }
 
-// limited keeps the code of an app from filling the disk.
+// limited keeps the code of an app, or what came of it, from filling a disk.
 type limited struct {
 	to   io.Writer
 	left int64
+	over error // what it says then
 }
 
 func (l *limited) Write(p []byte) (int, error) {
 	if l.left -= int64(len(p)); l.left < 0 {
-		return 0, errTooLarge
+		return 0, l.over
 	}
 	return l.to.Write(p)
 }

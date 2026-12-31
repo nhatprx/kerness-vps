@@ -51,10 +51,10 @@ const OWNERS = [
 
 /** What somebody who is not the owner gets when their browser asks for more than the pages offer. */
 async function expectOnlySharedThings(page: Page) {
-  await expect(page.getByRole('navigation').getByRole('link')).toHaveText(['Projects', 'Sites'])
+  await expect(page.getByRole('navigation').getByRole('link')).toHaveText(['Projects', 'Sites', 'Keys for agents', 'Cloudflare', 'GitHub'])
   for (const id of [...Object.keys(PAGES), 'pool']) {
     await page.evaluate(id => { location.hash = id }, id)
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(id === 'sites' ? 'Sites' : 'Projects')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(id === 'sites' || id === 'keys' || id === 'cloudflare' ? PAGES[id] : 'Projects')
   }
   await page.evaluate(() => { location.hash = 'projects' })
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Projects')

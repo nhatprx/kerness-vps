@@ -1,6 +1,6 @@
 #!/bin/bash
 # Turns this computer into a VPS, and tries what an owner does with it: install, install again, Agent Pool on and off,
-# update, a broken update, an exchanged one, an older one, one that is cut off, the build of a website, and an app in a
+# update, a broken update, an exchanged one, an older one, one that is cut off, the build of a website, and apps in a
 # project.
 #
 #   deploy/test-vps.sh make FOLDER   builds the versions for that. Needs web/dist and node_modules, and changes nothing else
@@ -257,5 +257,8 @@ for profile in /etc/apparmor.d/*mysqld*; do [ ! -e "$profile" ] || sudo apparmor
 [ "$(uname -m)" = x86_64 ] || system=debian/13
 say "An app from a repository, and databases, in a project with $system"
 sudo env HOME=/root APPS_PROJECT=$system APPS_DATABASES="postgres mysql redis" "$work/apps.test" -test.run '^TestReal$' -test.v -test.timeout 25m
+
+say "Apps without a Dockerfile, in the machine for builds"
+sudo env HOME=/root APPS_PROJECT=$system APPS_RAILPACK="node react next python php java dotnet" "$work/apps.test" -test.run '^TestRealRailpack$' -test.v -test.timeout 40m
 
 say "All of it works"

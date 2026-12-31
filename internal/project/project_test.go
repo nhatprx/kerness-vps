@@ -30,8 +30,9 @@ type fakeIncus struct {
 	bodies    [][]byte // of all of them
 	instances map[string]map[string]any
 	networks  map[string]bool // the ones that exist already
-	fail      string          // the request, as "METHOD path", that ends in a failed operation
-	reason    string          // why, or "" for a missing image
+	volumes   []string
+	fail      string // the request, as "METHOD path", that ends in a failed operation
+	reason    string // why, or "" for a missing image
 	// anySnapshot is true when every snapshot that somebody asks for exists.
 	anySnapshot bool
 }
@@ -55,7 +56,19 @@ func (f *fakeIncus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply("sync", map[string]any{"status_code": 200})
 		}
 		return
-	case strings.HasPrefix(r.URL.Path, "/1.0/storage-pools/"):
+	case r.URL.Path == volumes && r.Method == "GET":
+		reply("sync", slices.Collect(func(yield func(map[string]any) bool) {
+			for _, name := range f.volumes {
+				if !yield(map[string]any{"name": name}) {
+					return
+				}
+			}
+		}))
+		return
+	case strings.HasPrefix(r.URL.Path, volumes+"/") && !slices.Contains(f.volumes, strings.TrimPrefix(r.URL.Path, volumes+"/")):
+		notFound()
+		return
+	case strings.HasPrefix(r.URL.Path, "/1.0/storage-pools/") && r.Method == "GET":
 		reply("sync", map[string]any{"driver": "zfs", "space": map[string]any{"used": 10 << 30, "total": 100 << 30}})
 		return
 	case request == "GET /1.0/instances":
@@ -269,7 +282,7 @@ func TestBuildIsContained(t *testing.T) {
 	}
 
 	fake.requests, fake.bodies, fake.fail = nil, nil, "POST /1.0/instances"
-	if err := m.throwaway(t.Context(), object{"type": "copy"}, nil); err == nil || !strings.Contains(err.Error(), "no such image") {
+	if err := m.throwaway(t.Context(), websites, object{"type": "copy"}, nil, nil); err == nil || !strings.Contains(err.Error(), "no such image") {
 		t.Errorf("err = %v", err)
 	}
 	if last := fake.requests[len(fake.requests)-1]; !strings.HasPrefix(last, "DELETE ") {

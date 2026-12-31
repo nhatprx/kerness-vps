@@ -31,6 +31,7 @@ var agentRoutes = []agentRoute{
 	{pattern: "GET /api/key", what: "What this key may do, and the limits of its person"},
 	{pattern: "GET /api/projects", what: "The instances of this key, with their state"},
 	{pattern: "POST /api/projects", what: "Make an instance", isCreating: true},
+	{pattern: "POST /api/detect", what: "Find out how a repository would be built"},
 	{pattern: "POST /api/projects/{project}/state", what: "Start or restart an instance"},
 	{pattern: "GET /api/projects/{project}/app", what: "The app of an instance, with its deployments"},
 	{pattern: "PUT /api/projects/{project}/app", what: "Connect a repository, or change how it is built"},
@@ -46,7 +47,6 @@ var agentRoutes = []agentRoute{
 	{pattern: "POST /api/sites/{name}/deploy", what: "Build the newest commit of a static site"},
 	{pattern: "GET /api/sites/{name}/log", what: "The log of a deployment of a static site"},
 	// Not the lists of repositories and branches at GitHub: an agent knows its own, and the others are none of its business.
-	// Here is the place for POST /api/detect, once it exists.
 }
 
 func openToAgents(pattern string) *agentRoute {
@@ -64,7 +64,7 @@ const (
 var (
 	errBadKey      = failure{http.StatusUnauthorized, "This key does not work. It is wrong, has ended or was taken back"}
 	errNotForKeys  = failure{http.StatusForbidden, "This key may not do this. GET /agents.md says what it can do. The rest is for the person whose key it is"}
-	errNoGitHub    = failure{http.StatusForbidden, "This key may not choose private repositories through GitHub. The person can connect this one in the dashboard, or make a key that may"}
+	errNoGitHub    = failure{http.StatusForbidden, "This key may not use private repositories through GitHub. The person can connect this one in the dashboard, or make a key that may"}
 	errTooManyKeys = failure{http.StatusTooManyRequests, "Too many requests. Wait a minute, and then ask less often"}
 )
 
@@ -230,7 +230,7 @@ func (s *server) sitesForAgent(key agentkeys.Key, p accounts.Person) []siteView 
 	return list
 }
 
-// mayRead refuses to choose a private repository with the GitHub account of the person, unless the key is for that. With
+// mayRead refuses to choose or look into a private repository with the GitHub account of the person, unless the key is for that. With
 // an app of its own next to it, a stolen key could read all their code. before are those that were chosen already.
 func mayRead(r *http.Request, before, wanted []string) error {
 	if key := agentOf(r); key == nil || key.MayReadGitHub {

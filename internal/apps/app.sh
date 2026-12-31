@@ -164,26 +164,19 @@ state) # KIND VERSION SLOT PORT of what runs, or nothing
   [ ! -f "$dir/live" ] || cat "$dir/live"
   ;;
 
-code) # VERSION FOLDER KIND: reads the code as a tar file, and answers how to run it
+code) # VERSION FOLDER: reads the code of a Compose app as a tar file
   rm -rf "$dir/build"
   mkdir "$dir/build"
   cat >"$dir/versions/$1.tar"
   tar -x --no-same-owner -f "$dir/versions/$1.tar" -C "$dir/build"
   [ -d "$dir/build/$2" ] || fail 94 "The repository has no folder $2"
-  if [ "$3" != docker ] && name=$(compose_file "$dir/build/$2"); then
-    echo "Found $name" >&2
-    echo compose
-  elif [ "$3" != compose ] && [ -f "$dir/build/$2/Dockerfile" ]; then
-    echo "Found Dockerfile" >&2
-    echo docker
-  else
-    fail 95 "There is no Dockerfile or compose.yaml in this folder"
-  fi
   ;;
 
-image) # VERSION FOLDER
-  cd "$dir/build/$2"
-  docker build -t "vps-app:$1" . >&2
+load) # IMAGE...: reads images that were built outside of the project, which must be these
+  docker load >&2 || fail 88 "The images could not be stored in the project"
+  for image in "$@"; do
+    docker image inspect "$image" >/dev/null 2>&1 || fail 88 "The image $image did not arrive in the project"
+  done
   ;;
 
 model) # build|run FOLDER: reads the variables, and answers with the Compose file, in which everything is filled in
@@ -197,9 +190,8 @@ model) # build|run FOLDER: reads the variables, and answers with the Compose fil
   docker compose -p vps-app --project-directory . "$@" -f "$file" config --format json
   ;;
 
-images) # reads a model, and gets all that it needs, so that the change itself is short
+images) # reads a model, and gets the images that are not built, so that the change itself is short
   cat >"$dir/next.json"
-  compose -p vps-app -f "$dir/next.json" build >&2
   compose -p vps-app -f "$dir/next.json" pull --ignore-buildable --policy missing >&2
   ;;
 

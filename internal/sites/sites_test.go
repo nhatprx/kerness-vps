@@ -339,7 +339,7 @@ func TestPrivateRepositoryHasItsOwnKey(t *testing.T) {
 		t.Error("the key file stayed")
 	}
 	if a, b := f.atGitHub(Config{Repository: "a/b"}), f.atGitHub(Config{Name: "blog", Repository: "a/b", Private: true}); a != (deploykey.Repository{Address: "https://github.com/a/b.git"}) || b.Address != "ssh://git@github.com/a/b.git" || b.KeyFile != f.keyFile("blog") {
-		t.Errorf("%s, %s", a, b)
+		t.Errorf("%+v, %+v", a, b)
 	}
 }
 

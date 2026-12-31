@@ -209,7 +209,7 @@ func TestEveryRouteRefusesMembersByDefault(t *testing.T) {
 	minh, _ := f.newDeveloper("minh", 2)
 	f.machine.actions = nil
 	for _, r := range routes {
-		if !slices.Contains(openToMembers, r.pattern) && r.pattern != "POST /api/projects" && r.pattern != "POST /api/sites" {
+		if !slices.Contains(openToMembers, r.pattern) && !slices.Contains([]string{"POST /api/projects", "POST /api/sites", "POST /api/detect"}, r.pattern) {
 			minh.expect(403, r.method, r.path, "{}")
 		}
 	}

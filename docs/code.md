@@ -38,7 +38,8 @@ A PC with Ubuntu can also be both: `vps-setup` then runs `deploy/install.sh` on 
 | `internal/sites`, `internal/siteserver`, `internal/deploykey` | Static sites, the server that shows them, and reading their repositories at GitHub |
 | `internal/traffic`, `internal/handover` | The proxy that counts requests to projects, the same counting for `vps-sites`, and exchanging a web server without closing its door |
 | `internal/stats` | The statistics: collects what is used once a minute, reads the files of the counters, judges the health and estimates when something runs out |
-| `internal/apps`, `internal/buildlog` | Apps from GitHub and databases in projects, and the log of a build, also for sites. `app.sh` is what runs inside the project, one step at a time |
+| `internal/apps`, `internal/buildlog` | Apps from GitHub and databases in projects, and the log of a build, also for sites. `app.sh` is what runs inside the project, one step at a time, and `image.sh` the same in the machine of a build |
+| `internal/detect` | What a repository is built with, from its files alone |
 | `internal/storage`, `internal/backups` | Storage, and backups with restic |
 | `internal/pool` | Agent Pool on and off, and the way to it |
 | `internal/update` | Updates the VPS, and goes back when they fail |
@@ -72,6 +73,8 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - What `deploy/install.sh` installs must be in `systemFiles` in `internal/update/apply.go`. Otherwise an update that fails cannot be undone completely. Name the services `vps-control*`.
 - `install.sh` runs on new and on existing VPSs, and has to work when it runs twice.
 - It pins `cloudflared`, Garage, restic and Node.js by version and SHA-256.
+- `internal/project/appbuild.sh` pins Railpack: the program by SHA-256, and its frontend by digest. Both need the same version. After a change, run `TestRealRailpack` as `deploy/test-vps.sh` does.
+- Railpack needs the image store of containerd (`containerd-snapshotter`) in the machine of a build. Projects do not have it, and get finished images.
 - An update only restarts what has changed. So nothing in `vps-sites` and `agent-pool.tar` may name the version of a release, and a new `vps-sites` answers before the old one ends.
 - `app.sh` stays in a project as it was at the last deployment, for the start of the project. So a new version of it has to understand the file `live` of an old one.
 - To back up another folder, add a `Folder` in `cmd/vps-control/main.go`.
@@ -146,7 +149,8 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - A handler that asks `s.caller` works only for devices. One for both asks `s.cameFrom`. What decides about a session has to be in `enter` or `mayUseDoor`: they run for every request, and again while one is answered. After a change of what they look at, call `checkAgain`.
 - A key for an agent (`internal/agentkeys`) is refused by every route that is not in `agentRoutes` in `internal/server/agents.go`. A new line there needs one in `openToKeys` in the test, and an example in `internal/server/guide/agents.md`, which the test sends. Name the subject of such a route `{project}` or `{name}`: `subjectOf` reads it. A handler that is open to keys leaves out what `agentOf(r)` may not see, and asks `mayStill` before it changes something.
 - `visitor(r)` is the person also when a key asks. What only a person may do needs no check in the handler, because the route is closed.
-- `internal/apps` runs nothing from a repository on the VPS. Git reads it there, and all else is a step of `app.sh` in the project. What a step answers is not to be trusted, and a Compose file is only read by Docker in the project. Secrets go through its input, never as an argument.
+- `internal/apps` runs nothing from a repository on the VPS. Git reads it there, `internal/detect` looks at some of its files as data, and all else is a step of `image.sh` in the machine of a build or of `app.sh` in the project. What a step answers is not to be trusted, a Compose file is only read by Docker in one of the two, and an image passes the VPS as a stream that nothing reads. Secrets go through its input, never as an argument.
+- What builds keep (`vps-control-app-cache-NAME` in Incus) belongs to one project. A build can put anything into it, so another project would run what the first one wants.
 - All people share one GitHub App. So `internal/github` asks GitHub with the account of a person before it reads a repository for them, and again for each new token. The ID of an installation is never taken from a request, and neither is a `Grant`. Who changes an app or a site comes with the context, see `github.ForPerson`.
 - `github.json` holds the key of the App, and is not in the backups. A `Grant` in the database names only a person and a repository, so it works again after a restore as soon as that person has connected.
 - Everything at a door says that Cloudflare must not cache it. Otherwise scripts would reach people who are not allowed.

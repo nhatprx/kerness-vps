@@ -2,7 +2,7 @@
 
 For AI coding agents and scripts. Read it to the end before the first call.
 
-Kerness runs on a private server (a VPS). It runs apps in **instances**: small Linux machines with their own CPU, memory, disk and network. An instance gets its app from a repository at GitHub, builds it with a Dockerfile or a Compose file, and starts it. There is no upload of code: you push to GitHub, then you deploy. The API calls an instance `project`.
+Kerness runs on a private server (a VPS). It runs apps in **instances**: small Linux machines with their own CPU, memory, disk and network. An instance gets its app from a repository at GitHub, builds it with its Dockerfile or Compose file, or finds out by itself how to build it, and starts it. There is no upload of code: you push to GitHub, then you deploy. The API calls an instance `project`.
 
 A website that is only files, also when a build makes them (React with Vite, Astro, Hugo), needs no instance: it can be a **static site**, see below.
 {{if .Key}}
@@ -27,7 +27,9 @@ A website that is only files, also when a build makes them (React with Vite, Ast
 ## Prepare the repository
 
 - It is at GitHub, and what you want to deploy is pushed. Only pushed commits are built.
-- It has a `Dockerfile`, or a `compose.yaml`, in its root or in one folder. Write one if there is none. Without submodules and Git LFS.
+- A `compose.yaml` or a `Dockerfile` in its root, or in one folder, is used when there is one. Without them, [Railpack](https://railpack.com) builds the usual apps in Node.js, Bun, Python, PHP, Java, .NET, Go, Ruby, Rust and others. So write a `Dockerfile` only if that does not work. No submodules, no Git LFS.
+- Each build runs in a new machine without the files and the databases of the instance, and has 30 minutes. What changes a database, such as migrations, belongs into the start of the app.
+- The variables of the app are there during the build. A `Dockerfile` gets only those that it names with `ARG`, and they stay readable in the image: no secrets there. What begins with `NEXT_PUBLIC_` or `VITE_` ends up in the pages, where everybody can read it.
 - The app listens on `0.0.0.0`, not on `localhost`, and at the port in the variable `PORT`. With a Compose file, publish the port yourself, for example `"3000:3000"`.
 - The app answers HTTP at that port within 90 seconds after its start. Any answer counts. Without one, the deployment fails and the old version goes on.
 - Files that must stay go to `/data`. Everything else in the container is lost with the next version. A Compose file has its own volumes.
@@ -78,7 +80,15 @@ kerness GET /api/key
 kerness GET /api/projects
 ```
 
-**2. Make an instance,** if there is none for this app. A name has lowercase letters, digits and hyphens, and becomes a part of its address later. Disk is at least 5 GB. Take 2 GB of memory if the build is large. The answer can take some minutes. If the connection ends before, look at the list until the instance is `running`, and do not make it again.
+If you do not know how the repository is built, ask. It only reads the code, which has to be public, or to be named with `"via":"github"`, see step 5. Not more than 30 times in 10 minutes.
+
+```sh
+kerness POST /api/detect '{"repository":"OWNER/NAME","branch":"main","folder":"."}'
+```
+
+`kind` in the answer is `docker`, `compose`, `railpack`, or `static` for a website without a server program, and empty when nobody can tell. `port` and the commands are a guess that you can change, and `variables` are the names in an example file. A key of a person who may not make instances gets 403 here. Then leave it out.
+
+**2. Make an instance,** if there is none for this app. A name has lowercase letters, digits and hyphens, and becomes a part of its address later. Disk is at least 5 GB. The memory is for the running app, because builds have their own. The answer can take some minutes. If the connection ends before, look at the list until the instance is `running`, and do not make it again.
 
 ```sh
 kerness POST /api/projects '{"name":"my-app","image":"ubuntu/26.04","limits":{"cpu":1,"memoryGB":2,"diskGB":10}}'
@@ -97,15 +107,15 @@ kerness PUT /api/projects/my-app/app/variables "@$HOME/.kerness-variables.json"
 kerness PUT /api/projects/my-app/app/databases/postgres
 ```
 
-**5. Connect the repository.** This also starts the first deployment. `kind` is `auto`, `docker` or `compose`, `folder` is where the Dockerfile or the Compose file is, and with `follow` each push is deployed. Send all of these fields each time.
+**5. Connect the repository.** This also starts the first deployment. `kind` is `auto`, `railpack`, `docker` or `compose`, `folder` is where the code of the app is, and with `follow` each push is deployed. `buildCommand`, `startCommand` and `version` (of the language, such as `22`) are for Railpack, which finds out what is empty. Send all of these fields each time, with what step 6 shows for those that stay: a field that is missing is emptied.
 
 ```sh
-kerness PUT /api/projects/my-app/app '{"repository":"OWNER/NAME","branch":"main","private":false,"folder":".","kind":"auto","port":3000,"follow":true}'
+kerness PUT /api/projects/my-app/app '{"repository":"OWNER/NAME","branch":"main","private":false,"folder":".","kind":"auto","port":3000,"follow":true,"buildCommand":"","startCommand":"","version":""}'
 ```
 
 For a private repository there are two ways. If `mayReadGitHub` in step 1 is true, and the person has connected their account on the page *GitHub* of the dashboard, add `"via":"github"`, and nothing else is needed. Otherwise, send `"private":true`. Then `key` in the answer of step 6 is the public half of a deploy key. Show it to the person, who adds it at `https://github.com/OWNER/NAME/settings/keys/new`, without write access. Then deploy.
 
-**6. Wait for the deployment.** The newest one comes first in `deployments`. Ask every 3 seconds, not more often, until its `state` is `ready` or `failed`. Before that it is `waiting`, `building` or `starting`. A build can take 10 minutes and more.
+**6. Wait for the deployment.** The newest one comes first in `deployments`. Ask every 3 seconds, not more often, until its `state` is `ready` or `failed`. Before that it is `waiting`, `building` or `starting`. A build can take 10 minutes and more, and waits for the builds of others.
 
 ```sh
 kerness GET /api/projects/my-app/app
@@ -130,9 +140,10 @@ With the header `Accept: text/plain`, the log and the output come as plain text.
 
 | What you see | What to do |
 |---|---|
-| The build fails | Build the image on your side, fix it, push |
+| The build fails | Read the log, fix it, push. If Railpack does not find out how, set `buildCommand` and `startCommand`, or write a `Dockerfile` |
 | No answer at the port | The app listens at another port, only at `localhost`, or ends at its start. Read the output |
-| The build runs out of memory | Ask the person for more memory for the instance |
+| The build runs out of memory | A build has at most 4 GB. Make it smaller, for example with fewer steps at the same time |
+| The app runs out of memory | Ask the person for more memory for the instance |
 | The instance is stopped | Start it, see below |
 
 **8. Deploy again** after a push. With `follow`, the VPS finds each push itself within a minute.

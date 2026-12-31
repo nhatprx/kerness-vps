@@ -259,11 +259,32 @@ export interface AppConfig {
   branch: string
   private: boolean
   folder: string
-  kind: 'auto' | 'docker' | 'compose'
+  kind: 'auto' | 'railpack' | 'docker' | 'compose'
+  /** What Railpack runs and with which version of the language, or '' for what it finds out. */
+  buildCommand: string
+  startCommand: string
+  version: string
   port: number
   follow: boolean
   extra: AppSource[]
   via?: Via
+}
+/** The answer of POST /detect: what a repository has, before anything of it runs. */
+export interface Detected {
+  /** '' when nobody knows how to build it. A static one belongs to Sites. */
+  kind: 'static' | 'railpack' | 'docker' | 'compose' | ''
+  /** For people, for example "Next.js 15". */
+  technology: string
+  version: string
+  /** What runs unless somebody says otherwise, or '' when only the build finds out. */
+  buildCommand: string
+  startCommand: string
+  /** The folder of the finished website, only for a static one. */
+  output: string
+  /** 0 when it has none that is known. */
+  port: number
+  /** The names in .env.example. */
+  variables: string[]
 }
 /** Without a repository there is no app, but there can be databases. */
 export interface App extends AppConfig {

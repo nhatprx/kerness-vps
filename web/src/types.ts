@@ -112,7 +112,7 @@ export type HistoryRange = '1h' | '24h' | '7d'
 
 export type Verb = 'start' | 'stop' | 'restart'
 
-/** A project is one Incus instance with its own network. */
+/** A project is one Incus instance with its own network. In the dashboard it is an instance: a machine, or an app if something from GitHub runs in it. */
 export interface Project {
   name: string
   state: 'running' | 'stopped' | 'other'
@@ -137,7 +137,11 @@ export interface Project {
   publicPorts: { port: number; address: string; progress?: Progress }[]
   /** Whether the person who asks may publish it. */
   canPublish: boolean
+  /** null for a machine without an app. */
+  app: AppSummary | null
 }
+/** `state` is that of the newest deployment, or ''. `isDraft`: its setup was not finished, so nothing of it was built. */
+export interface AppSummary { state: AppDeployment['state'] | ''; isLive: boolean; isDraft: boolean; port: number; error: string }
 export interface ProjectLimits { cpu: number; memoryGB: number; diskGB: number }
 /** cpu is a percentage of the project's own limit. memory and disk are bytes. disk is null until it is known. */
 export interface ProjectUsage { cpu: number; memory: number; disk: number | null }
@@ -268,6 +272,8 @@ export interface AppConfig {
   follow: boolean
   extra: AppSource[]
   via?: Via
+  /** The setup is not finished: it is stored and has its deploy keys, but nothing is built. */
+  draft?: boolean
 }
 /** The answer of POST /detect: what a repository has, before anything of it runs. */
 export interface Detected {

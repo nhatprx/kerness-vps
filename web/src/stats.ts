@@ -36,6 +36,9 @@ export interface InstanceSummary {
   errors: number
 }
 
+/** What the list of instances gets for each one that the person may see. */
+export type InstanceHealth = Pick<InstanceSummary, 'kind' | 'name' | 'health' | 'forecast' | 'requests' | 'errors'>
+
 export type UsageKey = 'cpu' | 'memory' | 'disk' | 'rx' | 'tx'
 /** `time` is the mean, and `slow` is what 90% of the requests stay below, in milliseconds. */
 export type VisitKey = 'requests' | 'visitors' | 'errors' | 'bytes' | 'time' | 'slow'

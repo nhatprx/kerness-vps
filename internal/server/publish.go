@@ -38,6 +38,7 @@ type appSummary struct {
 	State   apps.State `json:"state"` // of the newest deployment, "" if there is none
 	IsLive  bool       `json:"isLive"`
 	IsDraft bool       `json:"isDraft"`
+	Port    int        `json:"port"`
 	Error   string     `json:"error"` // what went wrong in general. The rest is for those who manage the app
 }
 
@@ -46,7 +47,7 @@ func (s *server) summaryOf(name string) *appSummary {
 	if a.Repository == "" {
 		return nil
 	}
-	sum := &appSummary{IsLive: a.Live > 0, IsDraft: a.Draft}
+	sum := &appSummary{IsLive: a.Live > 0, IsDraft: a.Draft, Port: a.Port}
 	if len(a.Deployments) > 0 {
 		sum.State = a.Deployments[0].State
 	}

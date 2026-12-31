@@ -7,8 +7,8 @@ import { useOpenTab } from './openTab.ts'
 const isLocal = () => location.hostname === 'localhost'
 export const pathOf = (project: string, port: number) => `/projects/${project}/open/${port}`
 
-/** Lets the owner see an app of a project that has no domain. */
-export function OpenPortModal({ project, port: known, onClose }: { project: string; port?: number; onClose: () => void }) {
+/** Lets the owner see an app that has no domain. */
+export function OpenPortModal({ project, port: known, onClose }: { project: string; port?: number | undefined; onClose: () => void }) {
   const [port, setPort] = useState(known ? String(known) : '')
   const { isOpening, openTab } = useOpenTab()
   if (!isLocal()) return (
@@ -19,7 +19,7 @@ export function OpenPortModal({ project, port: known, onClose }: { project: stri
   return (
     <Modal title={`Open ${project}`} submitLabel="Open" isPending={isOpening} onSubmit={() => openTab(pathOf(project, Number(port)))} onClose={onClose}>
       <p>Only you can open it, on this computer. Nobody else sees it, and it needs no domain.</p>
-      <LabelledField label="Port" hint="Where your app listens in the project." placeholder="3000" type="number" required min={1} max={65535} step={1} value={port} onChange={e => setPort(e.target.value)} />
+      <LabelledField label="Port" hint="Where your app listens." placeholder="3000" type="number" required min={1} max={65535} step={1} value={port} onChange={e => setPort(e.target.value)} />
     </Modal>
   )
 }

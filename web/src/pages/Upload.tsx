@@ -15,7 +15,7 @@ const WAIT = 3000
 
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), one => one.toString(16).padStart(2, '0')).join('')
 /** Whether the VPS has not answered. VPS Connect and Cloudflare say so with a page of their own, which has no reason of ours. */
-const isLost = (e: unknown) => e instanceof ApiError && (e.status === 0 || (e.status >= 500 && e.body.error === undefined))
+export const isLost = (e: unknown) => e instanceof ApiError && (e.status === 0 || (e.status >= 500 && e.body.error === undefined))
 
 interface Where { project: string; folder: string; isReplace: boolean; isStopped: () => boolean }
 

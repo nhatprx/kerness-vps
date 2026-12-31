@@ -1,4 +1,4 @@
-import { Archive, Boxes, ChartLine, Cloud, Cog, Container, Database, GitBranch, Globe, LayoutDashboard, MonitorSmartphone, ScrollText, Server, Settings, SquareTerminal, Users, UsersRound } from 'lucide-react'
+import { Archive, Boxes, ChartLine, Cloud, Cog, Container, Database, GitBranch, LayoutDashboard, MonitorSmartphone, ScrollText, Server, Settings, SquareTerminal, Users, UsersRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 /** The sidebar, from top to bottom. Pages are for the owner, unless they say `forMembers`. */
@@ -6,8 +6,7 @@ const GROUPS = [
   { name: 'Resources', pages: [
     { id: 'overview', name: 'Overview', icon: LayoutDashboard },
     { id: 'stats', name: 'Statistics', icon: ChartLine },
-    { id: 'projects', name: 'Projects', icon: Boxes, forMembers: true },
-    { id: 'sites', name: 'Sites', icon: Globe, forMembers: true },
+    { id: 'instances', name: 'Instances', icon: Boxes, forMembers: true },
     { id: 'storage', name: 'Storage', icon: Database },
     { id: 'backups', name: 'Backups', icon: Archive },
     { id: 'host', name: 'Host', icon: Server },
@@ -35,19 +34,36 @@ export const groupsFor = (isOwner: boolean, hasPool = true) =>
   GROUPS.map(({ name, pages }) => ({ name, pages: (pages as readonly Page[]).filter(page => (isOwner || 'forMembers' in page) && (hasPool || page.id !== 'pool')) }))
     .filter(({ pages }) => pages.length > 0)
 
-/** `project` is set for the terminal of a project, at `#terminal/NAME`, `site` for one site, at `#sites/NAME`, and `app` for the app of a project, at `#projects/NAME`. `stats` is set for the statistics of either, at `#projects/NAME/stats`. */
-export interface Route { page: Page; project: string | null; site: string | null; app: string | null; stats: boolean }
+/** One instance. The server keeps machines and apps as projects, and static sites apart from them, so both can have the same name. */
+export interface InstanceId { kind: 'project' | 'site'; name: string }
+
+/**
+ * `instance` is set at `#projects/NAME/TAB` and `#sites/NAME/TAB`. These addresses are older than the page Instances and stay, because links to them are everywhere.
+ * `isNew` is set at `#instances/new`, and with `draft` at `#instances/new/NAME`, where the setup of an app in a machine that exists goes on.
+ */
+export interface Route { page: Page; instance: InstanceId | null; tab: string; isNew: boolean; draft: string | null }
+
+/** Where the lists of projects and sites were before there was one of instances. */
+const OLD_LISTS = ['projects', 'sites']
 
 function read(isOwner: boolean): Route {
-  const [id, part, view] = location.hash.slice(1).split('/')
-  const name = part && PROJECT_NAME.test(part) ? part : null
-  const project = id === 'terminal' ? name : null
-  const pages = groupsFor(isOwner || project !== null).flatMap(group => group.pages)
-  const page = pages.find(one => one.id === id) ?? pages[0]!
-  const site = page.id === 'sites' ? name : null
-  const app = id === 'projects' ? name : null
-  return { page, project, site, app, stats: view === 'stats' && (site ?? app) !== null }
+  const [id = '', part, view] = location.hash.slice(1).split('/')
+  const nameOf = (text: string | undefined) => (text && PROJECT_NAME.test(text) ? text : null)
+  const name = nameOf(part)
+  const isTerminal = id === 'terminal' && name !== null
+  const pages = groupsFor(isOwner).flatMap(group => group.pages)
+  const wanted = isTerminal || OLD_LISTS.includes(id) ? 'instances' : id
+  const page = pages.find(one => one.id === wanted) ?? pages[0]!
+  const isNew = id === 'instances' && part === 'new'
+  return {
+    page, isNew, draft: isNew ? nameOf(view) : null, tab: isTerminal ? 'terminal' : view || 'overview',
+    instance: name && (isTerminal || OLD_LISTS.includes(id)) ? { kind: id === 'sites' ? 'site' : 'project', name } : null,
+  }
 }
+
+/** The address of an instance, or of one of its tabs. */
+export const placeOf = ({ kind, name }: InstanceId, tab?: string) => `#${kind}s/${name}${tab && tab !== 'overview' ? `/${tab}` : ''}`
+export const goTo = (place: string) => { location.hash = place }
 
 const PLACE = 'place-before-cloudflare'
 
@@ -57,13 +73,13 @@ export function goToCloudflare() {
   location.hash = 'cloudflare'
 }
 
-/** Where the owner was before, once: a page of the owner such as '#projects', or null. */
+/** Where the owner was before, once: a page of the owner such as '#instances', or null. */
 export function placeBefore(): string | null {
   try {
     const place = sessionStorage.getItem(PLACE)
     sessionStorage.removeItem(PLACE)
     const id = place?.startsWith('#') && place.slice(1).split('/')[0]
-    return id && id !== 'cloudflare' && groupsFor(true).some(({ pages }) => pages.some(page => page.id === id)) ? place : null
+    return id && id !== 'cloudflare' && (OLD_LISTS.includes(id) || groupsFor(true).some(({ pages }) => pages.some(page => page.id === id))) ? place : null
   } catch { return null }
 }
 

@@ -1,10 +1,9 @@
 import '@xterm/xterm/css/xterm.css'
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
-import { ArrowLeft } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { openSocket } from '../lib.ts'
-import { Button, buttonClass } from '../ui/Button.tsx'
+import { Button } from '../ui/Button.tsx'
 import { Panel } from '../ui/Panel.tsx'
 import { DotStatus } from '../ui/Status.tsx'
 
@@ -31,7 +30,7 @@ const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), on
 const ENDINGS = [1000, 1008, 1011, 4404]
 
 /** The terminal of the VPS, or of one project. It goes on when the connection is lost for a while. */
-export function TerminalPage({ project }: { project: string | null }) {
+export function TerminalPage({ project = null }: { project?: string | null }) {
   const box = useRef<HTMLDivElement>(null)
   const [session, setSession] = useState(0)
   const [state, setState] = useState<keyof typeof STATES>('opening')
@@ -108,11 +107,11 @@ export function TerminalPage({ project }: { project: string | null }) {
   }, [session, project])
   const { tone, text } = STATES[state]
   return (
-    <Panel title={project ? `Inside project ${project}` : 'Inside the VPS'} className="min-h-80 flex-1" bodyClass="bg-terminal p-3"
+    <Panel title={project ? `Inside ${project}` : 'Inside the VPS'} className="min-h-80 flex-1" bodyClass="bg-terminal p-3"
       actions={<div className="flex items-center gap-3">
         <span role="status"><DotStatus tone={tone}>{text}</DotStatus></span>
         {state === 'closed' && <Button look="primary" onClick={() => { setState('opening'); setSession(n => n + 1) }}>Reconnect</Button>}
-        {project && <a href="#projects" className={buttonClass()}><ArrowLeft aria-hidden size={16} />Back to Projects</a>}
+
       </div>}>
       <div ref={box} className="h-full" />
     </Panel>

@@ -134,13 +134,13 @@ func printed(d domains.Domain) any {
 		Pool          bool
 	}{d.Name, d.Project, d.Port, d.Storage, d.Site, d.Pool}
 }
-func (f fakeDomains) Publish(_ context.Context, _ string, d domains.Domain, _ []string) (string, string, error) {
-	return "", "", f.record("publish", printed(d))
+func (f fakeDomains) Publish(_ context.Context, _ string, d domains.Domain) (string, error) {
+	return "", f.record("publish", printed(d))
 }
 func (f fakeDomains) Unpublish(_ context.Context, d domains.Domain) error {
 	return f.record("unpublish", printed(d))
 }
-func (f fakeDomains) MoveAutomatic(context.Context, string, []string) error { return f.record("move") }
+func (f fakeDomains) MoveAutomatic(context.Context, string) error { return f.record("move") }
 
 func (f fakeDomains) State() domains.State {
 	s := domains.State{Error: new("secret-bank.example.com fails"), Domains: []domains.Domain{{Name: "shop.example.com", Project: "shop", Port: 80}, {Name: "secret-bank.example.com", Project: "bank", Port: 80}}}
@@ -183,10 +183,12 @@ func (f fakeDomains) Disconnect(context.Context) ([]string, error) {
 }
 
 // Without a main domain. The tests of the doors have the real ones.
-func (fakeDomains) Base() string              { return "" }
-func (fakeDomains) DoorName(string) string    { return "" }
-func (f fakeDomains) Taken() []domains.Domain { return f.State().Domains }
-func (fakeDomains) Doors() []domains.Door     { return nil }
+func (fakeDomains) Base() string                                       { return "" }
+func (fakeDomains) DoorName(string) string                             { return "" }
+func (fakeDomains) Taken() []string                                    { return nil }
+func (fakeDomains) LookUpName(context.Context, string) (string, error) { return "", nil }
+func (fakeDomains) AddressOf(domains.Domain) (string, bool)            { return "", false }
+func (fakeDomains) Doors() []domains.Door                              { return nil }
 func (f fakeDomains) SetBase(context.Context, string, map[string]string, bool) error {
 	return f.record("base")
 }

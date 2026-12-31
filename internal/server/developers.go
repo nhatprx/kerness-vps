@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -153,29 +154,36 @@ func fits(most, others accounts.Limits, now, next project.Limits) error {
 }
 
 // createOwn makes a project that belongs to the member who asks for it.
-func (s *server) createOwn(r *http.Request, name, image string, limits project.Limits) error {
-	release, err := s.reserveNew(r, name, limits)
+func (s *server) createOwn(r *http.Request, name, image string, limits project.Limits) (note string, err error) {
+	note, releaseName, err := s.newName(r, name)
+	isTaken := errors.Is(err, errNameTaken)
+	if err != nil && !isTaken {
+		return "", err
+	}
+	defer releaseName()
+	release, err := s.reserveNew(r, name, limits, isTaken)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer release()
 	ctx, person := context.WithoutCancel(r.Context()), visitor(r).ID
 	if err := s.forgetMissing(ctx, name); err != nil {
-		return err
+		return "", err
 	}
 	if err := s.Projects.Create(ctx, name, image, limits); err != nil {
-		return err
+		return "", err
 	}
 	// Only now, so that nobody gets a right on a project that they did not make.
 	if err := s.PoolAccess.Share(ctx, []string{name}, func() error { return s.Accounts.Give(person, name) }); err != nil {
 		s.event(r, store.Alert, "The new project "+name+" belongs to you, because it could not be given to its developer: "+err.Error(), false)
-		return fmt.Errorf("The project was made, but it could not be given to you. Tell the owner of the VPS: %w", err)
+		return "", fmt.Errorf("The project was made, but it could not be given to you. Tell the owner of the VPS: %w", err)
 	}
-	return nil
+	return note, nil
 }
 
-// reserveNew refuses a name that would bring something of a former project with it.
-func (s *server) reserveNew(r *http.Request, name string, limits project.Limits) (release func(), err error) {
+// reserveNew refuses a name that would bring something of a former project with it. isRefused is for one that has another
+// use, which is said only after the limits.
+func (s *server) reserveNew(r *http.Request, name string, limits project.Limits, isRefused bool) (release func(), err error) {
 	s.changes.checking.Lock()
 	defer s.changes.checking.Unlock()
 	list, err := s.Projects.List(r.Context())
@@ -205,23 +213,22 @@ func (s *server) reserveNew(r *http.Request, name string, limits project.Limits)
 		return list.Has(name) || s.hasNames(name) || s.Apps.Exists(name) || s.PoolAccess.mayHaveKeys(name) ||
 			slices.ContainsFunc(saved.Items, func(i backups.Item) bool { return i.Kind == "project" && i.Name == name })
 	}
-	if !isTaken(name) {
+	if !isRefused && !isTaken(name) {
 		if release, ok := s.changes.begin(name, change{p.ID, limits}); ok {
 			return release, nil
 		}
 	}
-	return nil, s.nameTaken(name, list, isTaken)
+	return nil, s.nameTaken(name, isTaken)
 }
 
 // nameTaken suggests a name whose address is free too, as far as the VPS knows. It does not say why the first one is
 // taken: that may be about somebody else.
-func (s *server) nameTaken(name string, list project.List, isTaken func(string) bool) error {
-	base, names, others := s.Domains.Base(), s.Domains.Taken(), s.taken(list)
+func (s *server) nameTaken(name string, isTaken func(string) bool) error {
+	base, names := s.Domains.Base(), s.Domains.Taken()
 	for i := 2; i < 100; i++ {
 		end := fmt.Sprintf("-%d", i)
 		next := strings.TrimRight(name[:min(len(name), project.MaxName-len(end))], "-") + end
-		if isTaken(next) || s.changes.has(next) || domains.IsReserved(next) || slices.Contains(others, next) ||
-			slices.ContainsFunc(names, func(d domains.Domain) bool { return d.Name == next+"."+base }) {
+		if isTaken(next) || s.changes.has(next) || domains.IsReserved(next) || s.StaticSites.Exists(next) || slices.Contains(names, next+"."+base) {
 			continue
 		}
 		return conflict("The name %s is taken. %s is free", name, next)

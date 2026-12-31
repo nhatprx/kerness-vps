@@ -242,6 +242,7 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	webs.Names = server.Names(projects, static)
 	// Those who may push to a project write no alerts: these are for the owner, and reach a phone.
 	running, err := apps.New(st, projects, filepath.Join(dir, "apps"), func(message string, ok bool) { mon.Event(store.Action, message, ok) })
 	if err != nil {

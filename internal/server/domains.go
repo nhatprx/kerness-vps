@@ -18,9 +18,11 @@ type Domains interface {
 	Set(ctx context.Context, d domains.Domain, takeOver bool) error
 	Remove(ctx context.Context, d domains.Domain) error
 	RemoveAll(ctx context.Context, of domains.Domain) error
-	Publish(ctx context.Context, base string, of domains.Domain, others []string) (name, wanted string, err error)
+	LookUpName(ctx context.Context, name string) (note string, err error)
+	AddressOf(of domains.Domain) (name string, isPublic bool)
+	Publish(ctx context.Context, base string, of domains.Domain) (name string, err error)
 	Unpublish(ctx context.Context, of domains.Domain) error
-	MoveAutomatic(ctx context.Context, base string, others []string) error
+	MoveAutomatic(ctx context.Context, base string) error
 	Accepts(ctx context.Context, client cloudflare.Client, zones []cloudflare.Zone) error
 	Repair(ctx context.Context) error
 	Disconnect(ctx context.Context) (left []string, err error)
@@ -32,6 +34,24 @@ type takeOver struct {
 	TakeOver bool `json:"takeOver"`
 }
 
+// domainView is a name, and how far it is when it does not work yet.
+type domainView struct {
+	domains.Domain
+	Progress *domains.Progress `json:"progress,omitempty"`
+}
+
+func progressOf(state domains.State, name string) *domains.Progress {
+	if now, isFresh := state.Progress[name]; isFresh {
+		return &now
+	}
+	return nil
+}
+
+type domainList struct {
+	domains.State
+	Domains []domainView `json:"domains"`
+}
+
 func (s *server) domains(_ http.ResponseWriter, r *http.Request) (any, error) {
 	state := s.Domains.State()
 	if p := visitor(r); !p.IsOwner() {
@@ -40,7 +60,11 @@ func (s *server) domains(_ http.ResponseWriter, r *http.Request) (any, error) {
 			state.Error = new("Domains do not work right now. Tell the owner of the VPS")
 		}
 	}
-	return state, nil
+	out := domainList{State: state, Domains: []domainView{}}
+	for _, d := range state.Domains {
+		out.Domains = append(out.Domains, domainView{d, progressOf(state, d.Name)})
+	}
+	return out, nil
 }
 
 func (s *server) setDomain(_ http.ResponseWriter, r *http.Request) (any, error) {

@@ -104,6 +104,7 @@ type server struct {
 	codes    codeGate // of people on a device
 	here     here
 	changes  changes
+	naming   naming
 
 	// The tests replace these.
 	firstWithin time.Duration

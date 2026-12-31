@@ -34,8 +34,8 @@ type StaticSites interface {
 	Log(name string, deployment int) (string, error)
 }
 
-func (s *server) listSites(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return s.viewSites(r.Context()), nil
+func (s *server) listSites(http.ResponseWriter, *http.Request) (any, error) {
+	return s.viewSites(), nil
 }
 
 type siteInput struct {
@@ -48,10 +48,16 @@ func (s *server) createSite(_ http.ResponseWriter, r *http.Request) (any, error)
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if err := s.logged(r, "Add site "+in.Name, func(ctx context.Context) error { return s.StaticSites.Create(ctx, in.Config, in.Env) }); err != nil {
-		return nil, err
-	}
-	return s.newSite(r, in.Name), nil
+	note := ""
+	err := s.logged(r, "Add site "+in.Name, func(ctx context.Context) (err error) {
+		var release func()
+		if note, release, err = s.newName(r, in.Name); err != nil {
+			return err
+		}
+		defer release()
+		return s.StaticSites.Create(ctx, in.Config, in.Env)
+	})
+	return created{true, note}, err
 }
 
 func (s *server) updateSite(_ http.ResponseWriter, r *http.Request) (any, error) {

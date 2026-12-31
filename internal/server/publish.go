@@ -14,20 +14,11 @@ import (
 	"vps-control/internal/sites"
 )
 
-// taken are the names of all projects and sites. Each is kept for its own address.
-func (s *server) taken(list project.List) (names []string) {
-	for _, p := range list.Projects {
-		names = append(names, p.Name)
-	}
-	for _, one := range s.StaticSites.List() {
-		names = append(names, one.Name)
-	}
-	return names
-}
-
 type publicPort struct {
 	Port    int    `json:"port"`
 	Address string `json:"address"`
+	// Progress is nil once the address works.
+	Progress *domains.Progress `json:"progress,omitempty"`
 }
 
 // projectView is a project with its person and its automatic names.
@@ -52,7 +43,7 @@ func (s *server) viewProjects(p accounts.Person, list project.List) projectList 
 	if p.IsOwner() {
 		out.Capacity = list.Capacity // is about the VPS
 	}
-	base, names, others := s.Domains.Base(), s.Domains.Taken(), s.taken(list)
+	names := s.Domains.State()
 	owners := s.ownersOf(list)
 	for _, one := range list.Projects {
 		owner := owners[one.Name]
@@ -63,10 +54,10 @@ func (s *server) viewProjects(p accounts.Person, list project.List) projectList 
 		if p.IsOwner() || owner.ID == p.ID {
 			v.Owner = owner.Name
 		}
-		v.Address, v.IsPublic = domains.AddressOf(names, domains.Domain{Project: one.Name}, base, others)
-		for _, d := range names {
+		v.Address, v.IsPublic = s.Domains.AddressOf(domains.Domain{Project: one.Name})
+		for _, d := range names.Domains {
 			if d.Project == one.Name && d.Automatic != "" {
-				v.PublicPorts = append(v.PublicPorts, publicPort{d.Port, d.Name})
+				v.PublicPorts = append(v.PublicPorts, publicPort{d.Port, d.Name, progressOf(names, d.Name)})
 			}
 		}
 		out.Projects = append(out.Projects, v)
@@ -83,7 +74,6 @@ func publisher(p accounts.Person, r *http.Request) bool { return mayPublish(p, r
 
 type published struct {
 	Address string `json:"address"`
-	Wanted  string `json:"wanted"` // the same, unless that was reserved or taken
 }
 
 func (s *server) publishProject(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -101,7 +91,7 @@ func (s *server) publishProject(_ http.ResponseWriter, r *http.Request) (any, er
 		if !list.Has(d.Project) {
 			return project.ErrMissing
 		}
-		out.Address, out.Wanted, err = s.Domains.Publish(ctx, s.Domains.Base(), d, s.taken(list))
+		out.Address, err = s.Domains.Publish(ctx, s.Domains.Base(), d)
 		return err
 	})
 	return out, forVisitor(r, err)
@@ -133,7 +123,10 @@ func forVisitor(r *http.Request, err error) error {
 	if err == nil || visitor(r).IsOwner() {
 		return err
 	}
-	for _, known := range []error{domains.ErrNoBase, domains.ErrManyNames, domains.ErrNoFreeName, domains.ErrNotPublished, project.ErrMissing, project.ErrBusy} {
+	if errors.As(err, new(domains.TakenError)) { // by what is not for everybody
+		return conflict("This address is reserved or taken, so it cannot be published there. Tell the owner of the VPS")
+	}
+	for _, known := range []error{domains.ErrNoBase, domains.ErrManyNames, domains.ErrNotPublished, project.ErrMissing, project.ErrBusy} {
 		if errors.Is(err, known) {
 			return err
 		}
@@ -146,34 +139,22 @@ type siteView struct {
 	sites.View
 	Address  string `json:"address"`
 	IsPublic bool   `json:"isPublic"`
+	// Progress is nil once the address works.
+	Progress *domains.Progress `json:"progress,omitempty"`
 }
 
-func (s *server) viewSites(ctx context.Context) []siteView {
+func (s *server) viewSites() []siteView {
 	out := []siteView{}
-	base, names := s.Domains.Base(), s.Domains.Taken()
-	var others []string
-	if base != "" { // the page Sites also works while Incus does not answer
-		list, _ := s.Projects.List(ctx)
-		others = s.taken(list)
-	}
+	names := s.Domains.State()
 	for _, one := range s.StaticSites.List() {
 		v := siteView{View: one}
-		v.Address, v.IsPublic = domains.AddressOf(names, domains.Domain{Site: one.Name}, base, others)
+		v.Address, v.IsPublic = s.Domains.AddressOf(domains.Domain{Site: one.Name})
+		if v.IsPublic {
+			v.Progress = progressOf(names, v.Address)
+		}
 		out = append(out, v)
 	}
 	return out
-}
-
-func (s *server) publish(r *http.Request, site string) (out published, err error) {
-	err = s.logged(r, "Publish site "+site, func(ctx context.Context) error {
-		list, err := s.Projects.List(ctx)
-		if err != nil {
-			return err
-		}
-		out.Address, out.Wanted, err = s.Domains.Publish(ctx, s.Domains.Base(), domains.Domain{Site: site}, s.taken(list))
-		return err
-	})
-	return out, err
 }
 
 func (s *server) publishSite(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -181,7 +162,12 @@ func (s *server) publishSite(_ http.ResponseWriter, r *http.Request) (any, error
 	if !s.StaticSites.Exists(name) {
 		return nil, sites.ErrMissing
 	}
-	return s.publish(r, name)
+	var out published
+	err := s.logged(r, "Publish site "+name, func(ctx context.Context) (err error) {
+		out.Address, err = s.Domains.Publish(ctx, s.Domains.Base(), domains.Domain{Site: name})
+		return err
+	})
+	return out, forVisitor(r, err)
 }
 
 func (s *server) unpublishSite(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -191,37 +177,9 @@ func (s *server) unpublishSite(_ http.ResponseWriter, r *http.Request) (any, err
 	})
 }
 
-// newSite publishes a site that was just made. The site is there either way, so a problem is no failure.
-func (s *server) newSite(r *http.Request, name string) any {
-	out := struct {
-		OK bool `json:"ok"`
-		published
-		Problem string `json:"problem"`
-	}{OK: true}
-	if s.Domains.Base() == "" {
-		return out
-	}
-	var err error
-	if out.published, err = s.publish(r, name); err != nil {
-		out.published, out.Problem = published{}, err.Error()
-	}
-	return out
-}
-
 // moveAddresses has to follow every change of the main domain.
 func (s *server) moveAddresses(ctx context.Context) error {
-	if s.Domains.Base() == "" { // taking them off the internet has to work also while Incus does not answer
-		return s.Domains.MoveAutomatic(ctx, "", nil)
-	}
-	// Without any, a new VPS gets its address also while Incus is not ready yet.
-	if !slices.ContainsFunc(s.Domains.State().Domains, func(d domains.Domain) bool { return d.Automatic != "" }) {
-		return nil
-	}
-	list, err := s.Projects.List(ctx)
-	if err != nil {
-		return err
-	}
-	return s.Domains.MoveAutomatic(ctx, s.Domains.Base(), s.taken(list))
+	return s.Domains.MoveAutomatic(ctx, s.Domains.Base())
 }
 
 // hasNames says whether a project of this name would get names of somebody else, such as one that was deleted without

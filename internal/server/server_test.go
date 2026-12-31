@@ -134,13 +134,13 @@ func printed(d domains.Domain) any {
 		Pool          bool
 	}{d.Name, d.Project, d.Port, d.Storage, d.Site, d.Pool}
 }
-func (f fakeDomains) Publish(_ context.Context, _ string, d domains.Domain, _ []string) (string, string, error) {
-	return "", "", f.record("publish", printed(d))
+func (f fakeDomains) Publish(_ context.Context, _ string, d domains.Domain) (string, error) {
+	return "", f.record("publish", printed(d))
 }
 func (f fakeDomains) Unpublish(_ context.Context, d domains.Domain) error {
 	return f.record("unpublish", printed(d))
 }
-func (f fakeDomains) MoveAutomatic(context.Context, string, []string) error { return f.record("move") }
+func (f fakeDomains) MoveAutomatic(context.Context, string) error { return f.record("move") }
 
 func (f fakeDomains) State() domains.State {
 	s := domains.State{Error: new("secret-bank.example.com fails"), Domains: []domains.Domain{{Name: "shop.example.com", Project: "shop", Port: 80}, {Name: "secret-bank.example.com", Project: "bank", Port: 80}}}
@@ -183,10 +183,12 @@ func (f fakeDomains) Disconnect(context.Context) ([]string, error) {
 }
 
 // Without a main domain. The tests of the doors have the real ones.
-func (fakeDomains) Base() string              { return "" }
-func (fakeDomains) DoorName(string) string    { return "" }
-func (f fakeDomains) Taken() []domains.Domain { return f.State().Domains }
-func (fakeDomains) Doors() []domains.Door     { return nil }
+func (fakeDomains) Base() string                                       { return "" }
+func (fakeDomains) DoorName(string) string                             { return "" }
+func (fakeDomains) Taken() []string                                    { return nil }
+func (fakeDomains) LookUpName(context.Context, string) (string, error) { return "", nil }
+func (fakeDomains) AddressOf(domains.Domain) (string, bool)            { return "", false }
+func (fakeDomains) Doors() []domains.Door                              { return nil }
 func (f fakeDomains) SetBase(context.Context, string, map[string]string, bool) error {
 	return f.record("base")
 }
@@ -440,7 +442,7 @@ func newHandler(t *testing.T) *fixture {
 	}
 	f.server = build(ctx, Parts{
 		PoolAccess: f.access,
-		Network:    f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, Cloudflare: noCloudflare(t), DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Apps: fakeApps{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
+		Network:    f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, Cloudflare: noCloudflare(t), GitHub: noGitHub(t), DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Apps: fakeApps{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
 		Stats: fakeStats{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, HostKey: settings, UI: ui,
 		SecondSteps: steps, Allowed: list, PublicAddresses: func(context.Context) []netip.Addr { return []netip.Addr{netip.MustParseAddr(homeAddress)} },
@@ -1089,7 +1091,7 @@ func TestProjects(t *testing.T) {
 	f.expect(400, "POST", "/api/projects/shop/state", `{"verb":"explode"}`)
 	f.expect(400, "DELETE", "/api/projects/shop", `{"confirm":"shoe"}`)
 	f.expect(200, "DELETE", "/api/projects/shop", `{"confirm":"shop"}`)
-	want := []string{"forget app new\n", "forget statistics project new\n", "create new debian/13 {2 3 10}\n", "forget app \n", "forget statistics project \n", "configure shop {1 2 20}\n", "restart shop\n", "delete shop\n", "forget app shop\n", "forget statistics project shop\n", "remove domains of { shop 0 false  false}\n"}
+	want := []string{"forget app new\n", "forget statistics project new\n", "create new debian/13 {2 3 10}\n", "configure shop {1 2 20}\n", "restart shop\n", "delete shop\n", "forget app shop\n", "forget statistics project shop\n", "remove domains of { shop 0 false  false}\n"}
 	if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
 		t.Errorf("ran %q, want %q", got, want)
 	}
@@ -1134,7 +1136,7 @@ func TestDomains(t *testing.T) {
 	f := newLoggedInServer(t)
 	f.machine.isPoolOn = true
 	var want []string
-	for path, of := range map[string]string{"projects/shop": "shop 3000 false  false", "sites/shop": " 0 false shop false", "storage": " 0 true  false", "pool": " 0 false  true"} {
+	for path, of := range map[string]string{"projects/shop": "shop 3000 false  false", "sites/pages": " 0 false pages false", "storage": " 0 true  false", "pool": " 0 false  true"} {
 		port := ""
 		if strings.HasPrefix(path, "projects") {
 			port = `"port":3000,`

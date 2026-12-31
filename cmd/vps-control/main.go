@@ -29,6 +29,7 @@ import (
 	"vps-control/internal/config"
 	"vps-control/internal/domains"
 	"vps-control/internal/dyndns"
+	"vps-control/internal/github"
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
 	"vps-control/internal/pool"
@@ -209,6 +210,8 @@ func serve(ctx context.Context, dir string) error {
 	var updates *update.Updater
 	cloud := cloudflare.Open(dir, cloudflare.Real, func() bool { return updates.IsRunning() }, notice)
 	defer cloud.Close()
+	hub := github.Open(dir, github.Real, func() bool { return updates.IsRunning() }, notice)
+	defer hub.Close()
 	names, err := dyndns.New(st, cloud, tun, notice)
 	if err != nil {
 		return err
@@ -241,15 +244,25 @@ func serve(ctx context.Context, dir string) error {
 	if err := errors.Join(err1, err2); err != nil {
 		return err
 	}
-	static, err := sites.New(st, projects, filepath.Join(dir, "sites"), siteserver.Public, notice)
+	// As with apps below, what a developer pushes writes no alerts.
+	static, err := sites.New(st, projects, filepath.Join(dir, "sites"), siteserver.Public, func(site, message string, ok bool) {
+		if people.SiteOwner(site).IsOwner() {
+			notice(message, ok)
+		} else {
+			mon.Event(store.Action, message, ok)
+		}
+	})
 	if err != nil {
 		return err
 	}
+	webs.Names = server.Names(projects, static)
+	static.GitHub = hub
 	// Those who may push to a project write no alerts: these are for the owner, and reach a phone.
 	running, err := apps.New(st, projects, filepath.Join(dir, "apps"), func(message string, ok bool) { mon.Event(store.Action, message, ok) })
 	if err != nil {
 		return err
 	}
+	running.GitHub = hub
 	mon = monitor.New(name, st, machine, windows)
 	// In the cache, because it is large and nobody needs it to go on. An update copies all other data, and a backup saves it.
 	statistics, err := stats.New(filepath.Join(cacheFolder(dir), stats.File), stats.Parts{
@@ -330,7 +343,7 @@ func serve(ctx context.Context, dir string) error {
 		return err
 	}
 	handlers := server.New(ctx, server.Parts{
-		Network: tun, Machine: machine, Projects: projects, Windows: programs, Cloudflare: cloud, DynDNS: names, Domains: webs, StaticSites: static, Apps: running, Storage: files, Backups: saver, Updates: updates,
+		Network: tun, Machine: machine, Projects: projects, Windows: programs, Cloudflare: cloud, GitHub: hub, DynDNS: names, Domains: webs, StaticSites: static, Apps: running, Storage: files, Backups: saver, Updates: updates,
 		Pool: agentPool, PoolAccess: poolAccess, Store: st, Monitor: mon, Stats: statistics, Accounts: people, HostKey: settings, UI: ui,
 		SecondSteps: steps, Allowed: addresses, PublicAddresses: dyndns.PublicAddresses,
 	})

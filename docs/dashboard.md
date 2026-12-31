@@ -3,6 +3,7 @@
 - [Overview](#overview)
 - [Host](#host)
 - [Cloudflare](#cloudflare)
+- [GitHub](#github)
 - [The dashboard on the internet](#the-dashboard-on-the-internet)
 - [Projects](#projects)
 - [Apps from GitHub](#apps-from-github)
@@ -53,7 +54,7 @@ On the page *Cloudflare*, you can give the VPS a main domain, for example `examp
 | Name | For | From where |
 |---|---|---|
 | `vps.example.com` | The owner | Only from addresses that you allow |
-| `dev.example.com` | Members, such as developers | Everywhere |
+| `dev.example.com` | Developers: everybody else whom you add under *People* | Everywhere |
 
 When one of these names is in use for something else, choose another first part. Nothing at Cloudflare is overwritten.
 
@@ -64,7 +65,7 @@ When one of these names is in use for something else, choose another first part.
 
 At any other address, the page stays an empty *403*. When your provider changes your address, allow the new one on a connected device.
 
-**Members** open `dev.example.com`, enter name and password, and set up their own app the first time. They need no WireGuard. When somebody has lost the app and the recovery codes, reset it on the page *People*.
+**Developers** open `dev.example.com`, enter name and password, and set up their own app the first time. They need no WireGuard. When somebody has lost the app and the recovery codes, reset it on the page *People*.
 
 - `http://localhost:8787` and WireGuard work as before, and are your way back in after every lockout.
 - After 10 wrong codes, somebody has to wait an hour at that name. Wrong passwords make them wait a minute.
@@ -76,11 +77,28 @@ At any other address, the page stays an empty *403*. When your provider changes 
 
 If you go back to version 1.0.x, the two names stay at Cloudflare and lead to an error page. When you update again, the VPS removes them, and you set the main domain once more.
 
+## GitHub
+
+With a GitHub App, people choose their repositories from a list, also private ones, instead of typing a name and adding a deploy key. This is optional: names and deploy keys go on working without it, and next to it.
+
+**The owner, once:** on the page *GitHub*, press *Make the GitHub App*. All is filled in, you only confirm at GitHub. The App can read code and nothing else, and it belongs to you or to an organization of yours. If the addresses of the dashboard change later, the page says which one to add at GitHub.
+
+**Everybody, once:** press *Connect GitHub*, on the page *GitHub* or in the form of an app or a site. Then choose at GitHub which repositories the App may read, all or only some.
+
+- You see only the repositories that your own account can see and that you have chosen at GitHub. Other people on the VPS do not see them, and the owner's do not appear in the lists of developers. When you share a project, its other people can use the code that is in it.
+- The VPS still looks for new commits every minute by itself. GitHub sends it nothing.
+- When you take a repository away from the App, lose access to it, disconnect, or are removed from the VPS, what runs goes on running. New commits do not come, and the page of the app or site says why. If the VPS reads the repository at that moment, it can take up to an hour until it stops.
+- To repair that, connect again, or have somebody else who can see the repository choose it again. The VPS tries again after at most 32 minutes, and *Deploy* tries at once.
+- On an address that GitHub does not know, such as that of a phone in WireGuard, you copy the address of the last page at the end.
+- *Disconnect* and *Remove* are on the page *GitHub*. The App itself, and what it may read, you delete at GitHub.
+
 ## Projects
 
 ![The page Projects, with made-up data](images/projects.png)
 
 - CPU, memory and disk can change while a project runs. The disk cannot get smaller than what is in use.
+- The limits are the most that a project can use. Nothing is kept aside: CPU, memory and disk that a project leaves unused are free for the others.
+- So all limits together may be more than the VPS has. One project cannot get more than the VPS has. The page shows what is really in use, and says when more is promised than there is. If all projects need it at the same time, they get slower, run short of memory, or cannot write any more data. Watch *Disk in use*.
 - A project can be given more memory than the VPS has at this moment. The page says how much that is.
 - A project reaches the internet, but not other projects, the VPS or your home network.
 - Deleting a project deletes its data and its snapshots. Copies outside the VPS stay.
@@ -92,7 +110,7 @@ If you go back to version 1.0.x, the two names stay at Cloudflare and lead to an
 **Open in browser** shows you an app without a domain. Enter the port of the app. It opens at an address such as `http://3000-shop.localhost:8791`, only on your own computer and only while you are signed in.
 
 - It needs a computer that is connected with `vps connect`, and the dashboard at `http://localhost:8787`. It does not work with the WireGuard app on a phone.
-- Only the owner has it. Members need a domain to see their apps.
+- Only the owner has it. Developers need a domain to see their apps.
 - Each port has an address of its own. If a page on port 3000 asks an API on port 8080 from the browser, that does not work here. Let the server on port 3000 pass such requests on.
 
 **Domain names:** in the menu of a project, choose *Domains*. Enter a name and the port of your app, for example `shop.example.com` and `3000`. Visitors use HTTPS, and your router needs no open port.
@@ -102,13 +120,23 @@ If you go back to version 1.0.x, the two names stay at Cloudflare and lead to an
 - The app finds the address of the visitor in the header `CF-Connecting-IP`.
 - Who types `http://` stays without HTTPS, unless the app sends them on. To do that for all names, turn on *Always Use HTTPS* at Cloudflare, under *SSL/TLS*, *Edge Certificates*. Static sites and the names of the dashboard do it by themselves.
 
-**Automatic addresses:** when the VPS has a main domain, such as `example.com`, every project has an address under it. The project `shop` has `shop.example.com`.
+**Automatic addresses:** when the VPS has a main domain, such as `example.com`, every project and every site can have an address under it. It is always exactly its name: the project `shop` has `shop.example.com`.
 
 - A project is private until you press *Publish* and enter the port of the app. A second port gets `shop-8080.example.com`. A project can have 10 public ports.
-- Some names are never given, such as `www`, `mail` or `login`. If a name is reserved or in use, also at Cloudflare, the project gets `shop-2.example.com`, and the page says so. A record that is there already is never changed.
-- A name stays with whoever has it first. If there is a project `shop-8080`, port 8080 of `shop` gets `shop-8080-2.example.com`.
+- A new site is private too, until you press *Publish*. Sites that are public already stay so.
+- So a name can be used only once. You cannot create a project or a site when its name is taken by another one, by a name under *Domains*, or by a record at Cloudflare. A record that is there already is never changed. Some names are never given, such as `www`, `mail` or `login`.
+- Whoever has a name first keeps it. If there is a project `shop-8080`, port 8080 of `shop` cannot be published at an automatic address, and the other way around. Give it a name under *Domains* instead.
+- A project and a site that had the same name before this version stay as they are.
+- Without a main domain, or while Cloudflare does not answer, you can still create projects and sites. Then *Publish* tells you if the address is taken.
+- An address with a number from an earlier version, such as `shop-2.example.com`, stays as it is.
 - *Unpublish*, or deleting the project, removes the address. If Cloudflare cannot be reached at that moment, the VPS goes on trying.
-- A new site is public at its automatic address at once.
+
+**Creating the address:** a new address or domain needs a moment, because the DNS servers of Cloudflare, its certificate and the tunnel have to know it. The VPS opens it from outside every few seconds, and the page shows the link when it works.
+
+- Do not open the address before the link appears. Your network could remember for half an hour that it does not exist. If that has happened, wait, or use another network, such as that of your phone.
+- After 3 minutes, the page says what is missing, and the VPS goes on trying.
+- *The app does not answer* means that the address works, but nothing listens at the port.
+- *Not checked* means that your network does not let the VPS ask the DNS servers of Cloudflare. Then open the address to find out.
 
 ## Apps from GitHub
 
@@ -116,13 +144,13 @@ A project can build and run an app from a repository. In its menu, choose *App a
 
 1. The repository needs a `Dockerfile` or a `compose.yaml`. With a folder in the form, the VPS looks there.
 2. Enter the port of the app. An app with a Dockerfile also gets it in the variable `PORT`. A Compose file has to publish this port, for example `3000:80`.
-3. For a private repository, the dashboard makes a deploy key that can only read, and shows where to paste it.
+3. Choose the repository from the list, see [GitHub](#github). Or type its name: for a private one, the dashboard then makes a deploy key that can only read, and shows where to paste it.
 4. Publish the port, or give it a name under *Domains*, as for every project. Without a domain, use *Open in browser*.
 
 **Several repositories:** an app can use up to 6, for example a backend and a frontend. Choose *Add another repository*, and give it a branch and a folder.
 
 - Its files go into this folder of the first repository, so a `compose.yaml` there can say `build: ./web`. The first repository can also have nothing but a `compose.yaml`. Files that it has in that folder are left out, and the log says so.
-- Each private repository needs a deploy key of its own, because GitHub takes a key for one repository only. Add all of them at GitHub, then press *Check and deploy*.
+- Without the GitHub App, each private repository needs a deploy key of its own, because GitHub takes a key for one repository only. Add all of them at GitHub, then press *Check and deploy*.
 - A push to any of them deploys all of them together as one version. *Go back to this* goes back with all of them.
 - All their code together can have at most 1 GB.
 
@@ -159,13 +187,15 @@ The project gets Docker the first time, which takes a few minutes. Give it at le
 
 ## Sites
 
-Static websites from GitHub: *Sites*, *Add site*. The VPS looks at the repository every minute, builds each new commit, and puts it online.
+Static websites from GitHub: *Sites*, *Add site*. The VPS looks at the repository every minute, and builds each new commit. Visitors see it after you press *Publish*, or give the site a domain.
 
-- For a private repository, the dashboard makes a deploy key that can only read, and shows where to paste it.
+- Choose the repository from the list, see [GitHub](#github). Or type its name: for a private one, the dashboard then makes a deploy key that can only read, and shows where to paste it.
 - When a build fails, visitors keep seeing the last version. The five newest ones are kept, and you can go back to one of them.
 - *Open preview* shows a site without a domain, on a computer that is connected with `connect`.
 - An app with a server, such as an API, belongs in a project, see [Apps from GitHub](#apps-from-github).
 - Everybody can read variables that begin with `VITE_`, because they end up in the website.
+- [Developers](#people) can have sites of their own. Only the owner can open a preview or add other domain names. Everybody with *Manage* can change a site, deploy it and read its logs. Only the person whose site it is, or the owner of the VPS, can delete it.
+- One site is built at a time. When several wait, the next one is that of the person whose last build is longest ago.
 - Limits: Node.js 24, 15 minutes per build, 500 MB and 20,000 files per site, no submodules, no Git LFS.
 
 ## Storage
@@ -197,12 +227,12 @@ Snapshots need no setup: every night at 03:00, kept for 7 days. *Schedule* chang
 
 Somebody who takes over the VPS could also delete the copies. The page shows the settings at R2 and B2 that prevent this.
 
-**After you have lost the computer:** install a new VPS. Set up the same bucket and folder with the password that you kept, and choose *Restore everything*. Projects, files, settings, people, sites and Agent Pool come back. You then make new key files for your devices, connect Cloudflare again, and turn Agent Pool on. Do this only when the old VPS is gone for good.
+**After you have lost the computer:** install a new VPS. Set up the same bucket and folder with the password that you kept, and choose *Restore everything*. Projects, files, settings, people, sites and Agent Pool come back. You then make new key files for your devices, connect Cloudflare again, make a new GitHub App if you had one, and turn Agent Pool on. Do this only when the old VPS is gone for good.
 
 - A running database is saved as if the power had gone out. PostgreSQL, MySQL and SQLite recover from that.
 - The settings and variables of an app from GitHub come back with the settings of the dashboard. Its versions and databases come back with the project.
 - Restoring the settings of the dashboard also takes domain names off the internet that the backup does not have.
-- Not in the backups: the connection to Cloudflare, built files of sites, Docker containers that run directly on the VPS, and the history of the charts.
+- Not in the backups: the connection to Cloudflare, the GitHub App and the accounts connected with it, built files of sites, Docker containers that run directly on the VPS, and the history of the charts.
 
 ## Agent Pool
 
@@ -224,7 +254,7 @@ Then press *Turn on*, and add your accounts.
 | Any other device, after you set a domain under *Share* | `https://` and the domain |
 
 - *Share*, *Add device* makes a key for one device, with a limit per week if you want. The key is shown once, with the text for Claude Code, VS Code and Codex, and is only for requests to a model. You take it back in Agent Pool, under *Settings*, *Connect*.
-- A project gets a key of its own. Everybody who can open the project can read it, so this does not work for a project with members, and you cannot add members while it is on. The key ends when you turn it off or delete the project.
+- A project gets a key of its own. Everybody who can open the project can read it, so this does not work for a project that others can use too, and you cannot share the project while it is on. The key ends when you turn it off or delete the project.
 - With a domain, Agent Pool can be reached from the internet, but only with a key. Do not turn on Cloudflare Access for it: the programs cannot pass its sign-in page.
 - On a phone, Agent Pool opens in a tab of its own.
 - *Turn off* keeps the accounts. *Delete everything* deletes accounts and keys from the VPS, but copies outside the VPS keep them. If the VPS or a device is in wrong hands, also end the sign-ins at Anthropic and OpenAI.
@@ -232,23 +262,27 @@ Then press *Turn on*, and add your accounts.
 
 ## People
 
-*People*, *Add person*, then choose the access to each project:
+*People*, *Add person*. Everybody whom you add is a developer: they make projects and sites of their own within limits, and use those that you share with them.
+
+Choose the access to each project and site of yours:
 
 | Access | Allows |
 |---|---|
-| *No access* | Nothing. The project is not visible |
+| *No access* | Nothing. It is not visible |
 | *View* | State, usage and domains |
-| *Manage* | Also start, stop, restart, a terminal with all rights inside the project, uploading files, and its app and databases |
+| *Manage* | Also start, stop, restart, a terminal with all rights inside the project, uploading files, and its app and databases. For a site: change and deploy it, and read its logs |
 
-**Developers** make projects of their own. Give a person limits: how many projects, and how much CPU, memory and disk they can have together.
+**Limits** say how many projects and sites a person can make, and how much CPU, memory and disk these can use together. A new person starts with 2 projects, 2 CPU, 4 GB of memory and 40 GB of disk. Change that when you add them, or later with *Limits* in their menu. With 0 projects they only use what you share with them.
 
-- What counts is what a project may use, not what it does use, and a project that is off counts too.
-- Developers can change, start, stop, publish and delete their own projects, and open a terminal in them. They do not see the projects of others, or anything about the VPS.
-- They can publish at automatic addresses only. Other domain names, Storage, Agent Pool, snapshots and backups stay with the owner. They can also publish a project of yours, if they have *Manage* on it.
+- What counts is the most that a project may use, not what it does use, and a project that is off counts too. Nothing is kept aside for a person, so you can promise more than the VPS has. The form says when you do.
+- A site counts as one project, and with the disk that its kept versions take, in whole GB and at least 1. When there is no room for a new version, the oldest ones go first. If that is not enough, the deployment fails, and visitors keep seeing the last version.
+- Developers can change, start, stop, publish and delete their own projects and sites, and open a terminal in their projects. They do not see those of others, or anything about the VPS.
+- They can publish at automatic addresses only. Other domain names, Storage, Agent Pool, snapshots and backups stay with the owner. They can also publish a project or site of yours, if they have *Manage* on it and may make projects themselves.
 - With lower limits, the projects that are there stay as they are, and only cannot grow.
-- When you remove the person, their projects stay and belong to you. They keep running and stay public until you change that.
-- All projects share the Linux kernel of the VPS. So only make somebody a developer whom you trust.
+- When you remove the person, their projects and sites stay and belong to you. They keep running and stay public until you change that.
+- All projects share the Linux kernel of the VPS. So only add somebody whom you trust.
+- Somebody from before an update keeps exactly the access and the limits that they had.
 
-A person without limits makes no projects. Everything else is for the owner only. Give the person the temporary password and the key file in two different ways. The password works for 3 days, and they choose their own at the first sign-in.
+Everything else is for the owner only. Give the person the temporary password and the key file in two different ways. The password works for 3 days, and they choose their own at the first sign-in.
 
 Taking access away works at once. What the person left inside a project stays, such as a program or an SSH key, so look at the project afterwards.

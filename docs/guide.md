@@ -203,13 +203,13 @@ Both are only for the owner. They do not work on a phone or tablet with the Wire
 | What | Instead |
 |---|---|
 | Others open your apps and sites. *Publish* and *Domains* need Cloudflare | Nothing. Only you see them, as above |
-| `dev.example.com`, where members sign in without a key file | Give each of their devices a [key file](#connect-a-device). They can manage their projects with it, but not open the apps in a browser |
+| `dev.example.com`, where developers sign in without a key file | Give each of their devices a [key file](#connect-a-device). They can manage their projects and sites with it, but not open the apps in a browser |
 | The dashboard in any browser, at `vps.example.com` | A connected device |
 | *Auto-update IP*, which writes a new IP address of your home to Cloudflare | Under *Devices*, *VPS address*, type your public IP address, or a name of another DDNS service that your router keeps up to date. You need this only away from home |
 | Signed links of Storage, with which a browser uploads or downloads | Let your app send and receive the files itself |
 | Programs that use Agent Pool on a device without `connect` | Run them on a connected computer, in the terminal of the VPS or in a project |
 
-**A domain can come later.** [Connect Cloudflare](dashboard.md#cloudflare) and choose the main domain. Projects, sites, devices and people stay as they are. What you have made before stays private until you press *Publish*. Only new sites are public at once.
+**A domain can come later.** [Connect Cloudflare](dashboard.md#cloudflare) and choose the main domain. Projects, sites, devices and people stay as they are. What you have made stays private until you press *Publish*.
 
 ## Updates
 

@@ -29,7 +29,7 @@ test('a new person is sent with the chosen rights, and the password and the key 
   const password = await dialog('Temporary password of kim')
   within(password).getByText('first-pass-123')
   await waitFor(() => expect(sent()).toEqual([
-    { method: 'POST', path: '/people', body: { name: 'kim' } },
+    { method: 'POST', path: '/people', body: { name: 'kim', limits: { projects: 2, cpu: 2, memoryGB: 4, diskGB: 40 } } },
     { method: 'PUT', path: '/people/p3/rights', body: { shop: 'manage', blog: 'view' } },
     { method: 'POST', path: '/devices', body: { name: 'kim-first', person: 'p3' } },
   ]))

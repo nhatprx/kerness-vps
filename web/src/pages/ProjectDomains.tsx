@@ -6,7 +6,7 @@ import { ConfirmModal } from '../ui/ConfirmModal.tsx'
 import { LabelledField } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
 import { useAction } from '../ui/useAction.ts'
-import { CloudflareNotice, DomainField, DomainLink, hostOf, HttpsHint, useCloudflare, useSetDomain } from './DomainParts.tsx'
+import { CloudflareNotice, DomainField, DomainLink, hostOf, HttpsHint, ProgressNotes, useCloudflare, useSetDomain } from './DomainParts.tsx'
 
 /** What the domains lead to. */
 type Target = { project: string; site?: never } | { site: string; project?: never }
@@ -24,7 +24,7 @@ export function DomainsModal({ target: { project, site }, state: { domains, conn
   const add = async () => {
     const domain = hostOf(name)
     const body = project ? { port: Number(port) } : {}
-    await set({ name: domain, path: `${path}/${encodeURIComponent(domain)}`, body, success: `${domain} is set up. It can take a minute before it opens.`, then: () => { setName(''); setPort('') } })
+    await set({ name: domain, path: `${path}/${encodeURIComponent(domain)}`, body, success: `Creating ${domain}`, then: () => { setName(''); setPort('') } })
     // Also after an error: a part may be done.
     await onChanged()
   }
@@ -46,6 +46,7 @@ export function DomainsModal({ target: { project, site }, state: { domains, conn
           </li>
         ))}
       </ul>}
+      <ProgressNotes names={mine} />
       {project && mine.length > 0 && <HttpsHint />}
       <CloudflareNotice cloudflare={cloudflare} />
       {!cloudflare.isMissing && <div className={project ? 'grid grid-cols-[minmax(0,1fr)_8rem] gap-4' : ''}>

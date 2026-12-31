@@ -7,6 +7,7 @@ import { CloudflarePage } from '../pages/CloudflarePage.tsx'
 import { DevicesPage } from '../pages/DevicesPage.tsx'
 import { DockerPage } from '../pages/DockerPage.tsx'
 import { EventsPage } from '../pages/EventsPage.tsx'
+import { GitHubPage } from '../pages/GitHubPage.tsx'
 import { HostPage } from '../pages/HostPage.tsx'
 import { InstanceStats, SiteStats } from '../pages/InstanceStats.tsx'
 import { OverviewPage } from '../pages/OverviewPage.tsx'
@@ -43,7 +44,7 @@ function pageOf({ page, project, site, app, stats }: Route, snap: Snapshot, me: 
     case 'overview': return <OverviewPage snap={snap} />
     case 'stats': return <VpsStats />
     case 'projects': return app && stats ? <InstanceStats project={app} isOwner /> : app ? <AppPage key={app} project={app} isOwner /> : <ProjectsPage me={me} hasPool={hasPool} />
-    case 'sites': return site && stats ? <SiteStats site={site} /> : site ? <SitePage key={site} name={site} /> : <SitesPage />
+    case 'sites': return site && stats ? <SiteStats site={site} isOwner /> : site ? <SitePage key={site} name={site} me={me} /> : <SitesPage me={me} />
     case 'storage': return <StoragePage />
     case 'backups': return <BackupsPage />
     case 'host': return <HostPage machine={snap.machine} />
@@ -56,13 +57,14 @@ function pageOf({ page, project, site, app, stats }: Route, snap: Snapshot, me: 
     case 'devices': return <DevicesPage />
     case 'events': return <EventsPage lastEventId={snap.lastEvent?.id} />
     case 'cloudflare': return <CloudflarePage isAtDoor={me.door === 'owner'} />
+    case 'github': return <GitHubPage isOwner />
     case 'settings': return <SettingsPage />
   }
 }
 
 interface ShellProps { me: Me; onSignOut: () => void }
 
-/** Members get nothing about the VPS itself, so theirs works without the live figures. */
+/** Developers get nothing about the VPS itself, so theirs works without the live figures. */
 export const Shell = ({ me, onSignOut }: ShellProps) => (me.isOwner ? <OwnersShell me={me} onSignOut={onSignOut} /> : <MembersShell me={me} onSignOut={onSignOut} />)
 
 function OwnersShell({ me, onSignOut }: ShellProps) {
@@ -86,7 +88,9 @@ function MembersShell({ me: before, onSignOut }: ShellProps) {
   const me = data ?? before
   return (
     <Frame me={me} route={route} vpsName="Kerness" status={error ? { tone: 'danger', text: 'Connection lost' } : { tone: 'success', text: 'Connected' }} isOnline={!error} onSignOut={onSignOut}>
-      {route.project ? <TerminalPage key={route.project} project={route.project} /> : route.app && route.stats ? <InstanceStats project={route.app} isOwner={false} /> : route.app ? <AppPage key={route.app} project={route.app} /> : <ProjectsPage me={me} />}
+      {route.project ? <TerminalPage key={route.project} project={route.project} /> : route.app && route.stats ? <InstanceStats project={route.app} isOwner={false} /> : route.app ? <AppPage key={route.app} project={route.app} />
+        : route.site && route.stats ? <SiteStats site={route.site} isOwner={false} /> : route.site ? <SitePage key={route.site} name={route.site} me={me} /> : route.page.id === 'sites' ? <SitesPage me={me} />
+        : route.page.id === 'github' ? <GitHubPage /> : <ProjectsPage me={me} />}
     </Frame>
   )
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -130,6 +131,10 @@ type settings struct {
 	Labels map[string]string `json:"labels,omitempty"`
 	// Counted is what Cloudflare has now, see counting.go.
 	Counted bool `json:"counted,omitempty"`
+	// Kept has the first part of an automatic name that is not the usual one, in Name, see keepLabels.
+	Kept []Domain `json:"kept,omitempty"`
+	// Fresh are the names that have not answered to visitors yet, see fresh.go.
+	Fresh map[string]fresh `json:"fresh,omitempty"`
 }
 
 type oldTunnel struct {
@@ -148,9 +153,14 @@ type State struct {
 	Domains   []Domain `json:"domains"`
 	Connected bool     `json:"connected"`
 	Error     *string  `json:"error"`
+	// Progress has the names that are not known to work yet.
+	Progress map[string]Progress `json:"-"`
 }
 
 type Manager struct {
+	// Names are those of all projects and sites. Each is kept for its own address.
+	Names func(ctx context.Context) ([]string, error)
+
 	store     Store
 	cloud     Cloud
 	projects  Projects
@@ -171,12 +181,16 @@ type Manager struct {
 	isWanted  bool      // to repair, by the owner
 	repairAt  time.Time // not before, after it has failed
 	repairErr error     // why it has failed
+	seen      map[string]sight
+
+	ask func(ctx context.Context, zone, name string) (answer, string) // whether a name works; the tests replace it
 }
 
 func New(store Store, cloud Cloud, projects Projects, connector Connector, notice func(message string, ok bool)) (*Manager, error) {
-	m := &Manager{store: store, cloud: cloud, projects: projects, connector: connector, notice: notice, wake: make(chan struct{}, 1)}
+	m := &Manager{store: store, cloud: cloud, projects: projects, connector: connector, notice: notice, wake: make(chan struct{}, 1), seen: map[string]sight{}, ask: internet.ask}
 	err := store.Domains(&m.settings)
 	m.settings.closeUnknown()
+	m.settings.keepLabels()
 	return m, err
 }
 
@@ -192,6 +206,7 @@ func (m *Manager) Reload() error {
 		return err
 	}
 	s.closeUnknown()
+	s.keepLabels()
 	var names []string
 	for _, d := range append(now.Domains, now.Leaving...) {
 		if slices.Contains(s.Domains, d) || slices.Contains(s.Leaving, d) {
@@ -296,7 +311,7 @@ func (m *Manager) Accepts(ctx context.Context, client cloudflare.Client, zones [
 func (m *Manager) State() State {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s := State{Domains: append([]Domain{}, m.settings.Domains...), Connected: m.connected}
+	s := State{Domains: append([]Domain{}, m.settings.Domains...), Connected: m.connected, Progress: m.progress(time.Now())}
 	if m.err != nil {
 		text := m.err.Error()
 		s.Error = &text
@@ -310,6 +325,7 @@ func (m *Manager) current() settings {
 	defer m.mu.Unlock()
 	s := m.settings
 	s.Domains, s.Leaving, s.Old = slices.Clone(s.Domains), slices.Clone(s.Leaving), slices.Clone(s.Old)
+	s.Kept, s.Fresh = slices.Clone(s.Kept), maps.Clone(s.Fresh)
 	return s
 }
 
@@ -332,6 +348,8 @@ func (m *Manager) save(s settings) error {
 }
 
 func (m *Manager) keep(s settings) error {
+	s.Fresh = maps.Clone(s.Fresh) // whoever saves may go on changing theirs
+	maps.DeleteFunc(s.Fresh, func(name string, _ fresh) bool { return s.index(name) < 0 })
 	if err := m.store.SetDomains(s); err != nil {
 		return err
 	}
@@ -440,6 +458,7 @@ func (m *Manager) set(ctx context.Context, d Domain, takeOver bool) error {
 		next.Domains[at] = d
 	} else {
 		next.Domains = append(next.Domains, d)
+		next.follow(d, zone.Name)
 	}
 	// If it is leaving another project, the port there still has to be closed.
 	next.Leaving = slices.DeleteFunc(next.Leaving, func(l Domain) bool { return l.Name == d.Name && l.target() == d.target() })
@@ -623,6 +642,9 @@ func (m *Manager) Remove(ctx context.Context, d Domain) error {
 
 // RemoveAll is for something that was deleted, such as a project: Domain{Project: "shop"} stands for all of its names.
 func (m *Manager) RemoveAll(ctx context.Context, of Domain) error {
+	if err := m.forgetKept(of); err != nil {
+		return err
+	}
 	return m.leave(ctx, func(d Domain) bool { return d.target() == of.target() })
 }
 
@@ -977,6 +999,7 @@ func (m *Manager) erase(ctx context.Context, step func(func(ctx context.Context)
 
 // Run watches the connection, and finishes what could not be done at once, until ctx ends.
 func (m *Manager) Run(ctx context.Context) {
+	go m.followFresh(ctx)
 	tick := time.NewTicker(checkEvery)
 	defer tick.Stop()
 	for {

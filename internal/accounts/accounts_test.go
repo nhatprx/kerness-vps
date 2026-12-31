@@ -48,7 +48,7 @@ func newManager(t *testing.T) (*Manager, *memory, *string) {
 
 func add(t *testing.T, m *Manager, name string) (Person, string) {
 	t.Helper()
-	p, password, err := m.Add(name)
+	p, password, err := m.Add(name, Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestOwner(t *testing.T) {
 			t.Errorf("%s the owner: %v", what, err)
 		}
 	}
-	if _, _, err := m.Add(Owner); !errors.Is(err, ErrNameTaken) {
+	if _, _, err := m.Add(Owner, Limits{}); !errors.Is(err, ErrNameTaken) {
 		t.Errorf("a member took the owner's name: %v", err)
 	}
 	if _, err := m.SetPassword(owner, "another long password"); err != nil {
@@ -167,12 +167,12 @@ func TestOwner(t *testing.T) {
 func TestMembers(t *testing.T) {
 	m, store, _ := newManager(t)
 	for _, name := range []string{"", "Lan", "a b", "-a", "a/b", "a\n", strings.Repeat("a", 32)} {
-		if _, _, err := m.Add(name); !errors.Is(err, ErrBadName) {
+		if _, _, err := m.Add(name, Limits{}); !errors.Is(err, ErrBadName) {
 			t.Errorf("Add(%q) = %v", name, err)
 		}
 	}
 	lan, _ := add(t, m, "lan")
-	if _, _, err := m.Add("lan"); !errors.Is(err, ErrNameTaken) {
+	if _, _, err := m.Add("lan", Limits{}); !errors.Is(err, ErrNameTaken) {
 		t.Errorf("the same name twice: %v", err)
 	}
 	for _, rights := range []map[string]Right{{"shop": "root"}, {"shop": ""}, {"": View}} {
@@ -279,5 +279,59 @@ func TestOwnProjects(t *testing.T) {
 	}
 	if err := m.ForgetProject("app"); err != nil || len(find(m, lan.ID).Own)+len(find(m, lan.ID).Rights) != 0 {
 		t.Errorf("a deleted project is still there: %+v, %v", find(m, lan.ID), err)
+	}
+}
+
+func TestOwnSites(t *testing.T) {
+	m, store, _ := newManager(t)
+	lan, _ := add(t, m, "lan")
+	minh, _ := add(t, m, "minh")
+	ready := func(a *account) { a.Temporary = time.Time{} }
+	if err := errors.Join(m.change(lan.ID, ready), m.change(minh.ID, ready), m.GiveSite(lan.ID, "docs"), m.SetSiteRights(minh.ID, map[string]Right{"docs": View}), m.Give(minh.ID, "docs")); err != nil {
+		t.Fatal(err)
+	}
+	find := func(m *Manager, id string) Person { p, _ := m.Find(id); return p }
+	// A project of the same name is something else.
+	if p := find(m, lan.ID); !p.OwnsSite("docs") || p.Owns("docs") || p.May(View, "docs") || m.SiteOwner("docs").ID != lan.ID || m.SiteOwner("other").ID != Owner {
+		t.Errorf("lan: %+v", p)
+	}
+	if p := find(m, minh.ID); p.OwnsSite("docs") || p.MaySite(Manage, "docs") || !p.MaySite(View, "docs") || !p.Owns("docs") {
+		t.Errorf("minh: %+v", p)
+	}
+	if err := m.SetSiteRights(lan.ID, map[string]Right{"docs": View}); !errors.Is(err, ErrOwnSite) {
+		t.Errorf("less right on an own site: %v", err)
+	}
+	if err := m.SetSiteRights(lan.ID, map[string]Right{"docs": "root"}); !errors.Is(err, ErrBadRight) {
+		t.Errorf("a right that does not exist: %v", err)
+	}
+	if err := m.SetSiteRights(lan.ID, nil); err != nil || !find(m, lan.ID).OwnsSite("docs") {
+		t.Errorf("an own site was taken away: %v", err)
+	}
+
+	// A backup does not make a site belong to two people.
+	fresh, _, _ := newManager(t)
+	now, _ := add(t, fresh, "now")
+	if err := errors.Join(fresh.GiveSite(now.ID, "docs"), fresh.Restore(store)); err != nil {
+		t.Fatal(err)
+	}
+	if got := find(fresh, lan.ID); len(got.OwnSites) != 0 || fresh.SiteOwner("docs").ID != now.ID {
+		t.Errorf("lan came back with %v", got.OwnSites)
+	}
+
+	if err := m.ForgetSite("docs"); err != nil || len(find(m, lan.ID).OwnSites)+len(find(m, lan.ID).SiteRights)+len(find(m, minh.ID).SiteRights) != 0 || !find(m, minh.ID).Owns("docs") {
+		t.Errorf("after the site is gone: %+v, %+v, %v", find(m, lan.ID), find(m, minh.ID), err)
+	}
+	if err := errors.Join(m.GiveSite(lan.ID, "docs"), m.Remove(lan.ID)); err != nil || m.SiteOwner("docs").ID != Owner {
+		t.Errorf("a site of somebody who is gone: %v", err)
+	}
+}
+
+func TestLimitsFromTheStart(t *testing.T) {
+	m, _, _ := newManager(t)
+	if p, _, err := m.Add("lan", Usual); err != nil || p.Limits != Usual || p.IsDeveloper() { // only with a password of their own
+		t.Errorf("%+v, %v", p, err)
+	}
+	if _, _, err := m.Add("minh", Limits{Projects: -1}); !errors.Is(err, ErrBadLimits) {
+		t.Errorf("negative limits: %v", err)
 	}
 }

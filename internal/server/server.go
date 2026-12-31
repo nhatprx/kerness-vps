@@ -18,6 +18,7 @@ import (
 	"vps-control/internal/cloudflare"
 	"vps-control/internal/domains"
 	"vps-control/internal/dyndns"
+	"vps-control/internal/github"
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
 	"vps-control/internal/pool"
@@ -71,6 +72,7 @@ type Parts struct {
 	Projects    Projects
 	Windows     Windows
 	Cloudflare  Cloudflare
+	GitHub      *github.Connection
 	DynDNS      DynDNS
 	Pool        Pool
 	PoolAccess  *PoolAccess
@@ -105,6 +107,7 @@ type server struct {
 	codes    codeGate // of people on a device
 	here     here
 	changes  changes
+	naming   naming
 
 	// The tests replace these.
 	firstWithin time.Duration
@@ -130,6 +133,7 @@ func build(ctx context.Context, parts Parts) *server {
 	}
 	s.orders.challenge = rand.Text()
 	s.Windows.Obey(s.obey)
+	s.StaticSites.Share(func(site string) string { return s.Accounts.SiteOwner(site).ID }, s.roomForSite)
 	s.tellHost()
 	return s
 }
@@ -143,6 +147,7 @@ func (s *server) sites() Sites {
 	public.Handle("GET /api/login", api(s.loginForm))
 	public.Handle("POST /api/login", api(s.login))
 	public.HandleFunc("GET "+cloudflare.ReturnPath, cloudflareReturn)
+	public.HandleFunc("GET "+github.ReturnPath, gitHubReturn)
 	public.Handle("/api/", private.mux)
 	public.Handle("/ws/", private.mux)
 	public.Handle("/", http.FileServerFS(s.UI))
@@ -179,6 +184,7 @@ func (s *server) routes() *router {
 	private.handle("POST /api/people", ownerOnly, api(s.addPerson))
 	private.handle("DELETE /api/people/{person}", ownerOnly, api(s.removePerson))
 	private.handle("PUT /api/people/{person}/rights", ownerOnly, api(s.setRights))
+	private.handle("PUT /api/people/{person}/site-rights", ownerOnly, api(s.setSiteRights))
 	private.handle("PUT /api/people/{person}/limits", ownerOnly, api(s.setLimits))
 	private.handle("PUT /api/people/{person}/state", ownerOnly, api(s.setPersonState))
 	private.handle("POST /api/people/{person}/password", ownerOnly, api(s.resetPassword))
@@ -225,6 +231,15 @@ func (s *server) routes() *router {
 	private.handle("PUT /api/cloudflare/client", ownerOnly, api(s.setCloudflareClient))
 	private.handle("POST /api/cloudflare/repair", ownerOnly, api(s.repairCloudflare))
 	private.handle("POST /api/cloudflare/disconnect", ownerOnly, api(s.disconnectCloudflare))
+	private.handle("GET /api/github", anyMember, api(s.gitHubState))
+	private.handle("DELETE /api/github", anyMember, api(s.disconnectGitHub))
+	private.handle("POST /api/github/sign-in", anyMember, api(s.signInToGitHub))
+	private.handle("POST /api/github/finish", anyMember, api(s.finishGitHub))
+	private.handle("GET /api/github/repositories", anyMember, api(s.gitHubRepositories))
+	private.handle("GET /api/github/branches", anyMember, api(s.gitHubBranches))
+	private.handle("POST /api/github/app", ownerOnly, api(s.makeGitHubApp))
+	private.handle("DELETE /api/github/app", ownerOnly, api(s.removeGitHubApp))
+	private.handle("PUT /api/github/app/addresses", ownerOnly, api(s.gitHubAddressesAdded))
 	private.handle("GET /api/backups", ownerOnly, api(s.backups))
 	private.handle("PUT /api/backups", ownerOnly, api(s.saveBackupSettings))
 	private.handle("POST /api/backups/run", ownerOnly, api(s.runBackups))
@@ -243,17 +258,17 @@ func (s *server) routes() *router {
 	private.handle("DELETE /api/projects/{project}/snapshots/{snapshot}", ownerOnly, api(s.deleteSnapshot))
 	private.handle("POST /api/projects/{project}/restore", ownerOnly, api(s.restoreProject))
 	private.handle("DELETE /api/projects/{project}/copies", ownerOnly, api(s.deleteCopies))
-	private.handle("GET /api/sites", ownerOnly, api(s.listSites))
-	private.handle("POST /api/sites", ownerOnly, api(s.createSite))
-	private.handle("PUT /api/sites/{name}", ownerOnly, api(s.updateSite))
-	private.handle("DELETE /api/sites/{name}", ownerOnly, api(s.deleteSite))
-	private.handle("POST /api/sites/{name}/deploy", ownerOnly, api(s.deploySite))
-	private.handle("POST /api/sites/{name}/live", ownerOnly, api(s.goToDeployment))
-	private.handle("GET /api/sites/{name}/log", ownerOnly, api(s.siteLog))
-	private.handle("GET /api/sites/{name}/stats", ownerOnly, api(s.siteStats))
+	private.handle("GET /api/sites", anyMember, api(s.listSites))
+	private.handle("POST /api/sites", developer, api(s.createSite))
+	private.handle("PUT /api/sites/{name}", siteManager, api(s.updateSite))
+	private.handle("DELETE /api/sites/{name}", ownSite, api(s.deleteSite))
+	private.handle("POST /api/sites/{name}/deploy", siteManager, api(s.deploySite))
+	private.handle("POST /api/sites/{name}/live", siteManager, api(s.goToDeployment))
+	private.handle("GET /api/sites/{name}/log", siteManager, api(s.siteLog))
+	private.handle("GET /api/sites/{name}/stats", onSite(accounts.View), api(s.siteStats))
 	private.handle("POST /api/sites/{name}/open", ownerOnly, api(s.openSite))
-	private.handle("PUT /api/sites/{name}/public", ownerOnly, api(s.publishSite))
-	private.handle("DELETE /api/sites/{name}/public", ownerOnly, api(s.unpublishSite))
+	private.handle("PUT /api/sites/{name}/public", sitePublisher, api(s.publishSite))
+	private.handle("DELETE /api/sites/{name}/public", sitePublisher, api(s.unpublishSite))
 	private.handle("PUT /api/sites/{name}/domains/{domain}", ownerOnly, api(s.setSiteDomain))
 	private.handle("DELETE /api/sites/{name}/domains/{domain}", ownerOnly, api(s.removeSiteDomain))
 	private.handle("GET /api/storage", ownerOnly, api(s.storage))
@@ -300,7 +315,7 @@ func (s *server) routes() *router {
 
 // guard runs before everything else: it sets security headers and turns away unknown hosts and devices.
 func (s *server) guard(next http.Handler) http.Handler {
-	policy := fmt.Sprintf("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src http://%s http://%s:%d; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+	policy := fmt.Sprintf("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src http://%s http://%s:%d; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"+gitHubForms,
 		tunnel.LocalPool, s.Network.Host(), tunnel.PoolPort)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		protect(w.Header(), policy)
@@ -396,7 +411,7 @@ func fail(w http.ResponseWriter, err error) {
 		errors.Is(err, system.ErrBadName), errors.Is(err, store.ErrBadRange),
 		errors.Is(err, tunnel.ErrBadName), errors.Is(err, tunnel.ErrNameTaken), errors.Is(err, tunnel.ErrNoDevice), errors.Is(err, tunnel.ErrBadEndpoint),
 		errors.Is(err, accounts.ErrNoPerson), errors.Is(err, accounts.ErrNameTaken), errors.Is(err, accounts.ErrBadName), errors.Is(err, accounts.ErrBadRight),
-		errors.Is(err, accounts.ErrBadPassword), errors.Is(err, accounts.ErrSamePassword), errors.Is(err, accounts.ErrTooMany), errors.Is(err, accounts.ErrBadLimits), errors.Is(err, accounts.ErrOwnProject),
+		errors.Is(err, accounts.ErrBadPassword), errors.Is(err, accounts.ErrSamePassword), errors.Is(err, accounts.ErrTooMany), errors.Is(err, accounts.ErrBadLimits), errors.Is(err, accounts.ErrOwnProject), errors.Is(err, accounts.ErrOwnSite),
 		errors.Is(err, update.ErrRunning), errors.Is(err, update.ErrNoOffer):
 		status = http.StatusBadRequest
 	}

@@ -10,6 +10,7 @@ import { Status } from '../ui/Status.tsx'
 import { Table, TwoLines } from '../ui/Table.tsx'
 import { Tabs } from '../ui/Tabs.tsx'
 import { useAction } from '../ui/useAction.ts'
+import { useToast } from '../ui/toast.tsx'
 import { PasswordModal, PlaceModal, RestoreModal, ScheduleModal } from './BackupForms.tsx'
 import { OutsidePlace } from './BackupPlace.tsx'
 
@@ -23,6 +24,7 @@ export function BackupsPage() {
   const [open, setOpen] = useState<Open | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const { isPending, run } = useAction()
+  const toast = useToast()
   // The VPS does not know where its owner lives, and 03:00 there may be a busy hour here.
   const unzoned = data?.settings.zone === '' ? data.settings : null
   const needsZone = unzoned !== null
@@ -35,7 +37,10 @@ export function BackupsPage() {
   const close = () => setOpen(null)
   /** Does not wait: the work can take long, and the page shows it. */
   const start = (path: string, method: string, body: unknown, success: string) => {
-    void run(() => api(path, method, body), success).then(reload)
+    void run(async () => {
+      const { note } = await api<{ note?: string }>(path, method, body)
+      if (note) toast(note)
+    }, success).then(reload)
     setTimeout(reload, 500)
   }
   const showPassword = () => run(async () => {

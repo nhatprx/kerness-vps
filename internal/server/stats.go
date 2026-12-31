@@ -53,7 +53,7 @@ func (s *server) vpsStats(_ http.ResponseWriter, r *http.Request) (any, error) {
 	owners := s.ownersOf(projects)
 	list := []owned{}
 	for _, i := range report.Instances {
-		one := owned{i, s.Accounts.People()[0].Name} // all sites are the owner's
+		one := owned{i, s.Accounts.SiteOwner(i.Name).Name}
 		if i.Kind == traffic.OfProject {
 			one.Owner = owners[i.Name].Name
 		}

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { expect, test } from 'vitest'
+import { startOf } from '../src/pages/ProjectForms.tsx'
 import { ProjectsPage } from '../src/pages/ProjectsPage.tsx'
 import { SettingsPage } from '../src/pages/SettingsPage.tsx'
 import { ToastProvider } from '../src/ui/toast.tsx'
@@ -110,7 +111,7 @@ test('the owner is offered everything, but nothing while a project is busy', asy
 
 test('the owner is told when the VPS has less RAM now than a project may use', async () => {
   const { row } = await openProjects(undefined, { ...projects, capacity: { ...projects.capacity, memoryGB: 24, memoryNowGB: 2.9 } })
-  screen.getByText('The VPS has 2.9 GB now, and gets more when it needs it')
+  screen.getByText(/ all limits together\. The VPS has 2\.9 GB now, and gets more when it needs it$/)
   fireEvent.click(row('shop').getByRole('button', { name: 'Change resources' }))
   type('RAM, GB', '2')
   expect(screen.queryByText(/The VPS itself has/)).toBeNull()
@@ -134,7 +135,26 @@ test('a developer changes and deletes only their own projects, within what is le
   expect(sent()).toEqual([])
   type('CPU', '3')
   fireEvent.click(screen.getByRole('button', { name: 'Create' }))
-  await waitFor(() => expect(sent()).toMatchObject([{ body: { name: 'web', limits: { cpu: 3, memoryGB: 2, diskGB: 20 } } }]))
+  await waitFor(() => expect(sent()).toMatchObject([{ body: { name: 'web', limits: { cpu: 3, memoryGB: 1, diskGB: 20 } } }]))
+})
+
+test('a limit is the most that a project can use, and more than the VPS has may be promised', async () => {
+  const { row, sent } = await openProjects(undefined, { ...projects, capacity: { ...projects.capacity, cpu: 8, diskGB: 100 } })
+  fireEvent.click(row('shop').getByRole('button', { name: 'Change resources' }))
+  screen.getByText(/^This is the most that the project can use\. Nothing is kept aside for it/)
+  expect(screen.queryByText(/^With this, up to/)).toBeNull()
+  // One project cannot have more than the VPS, but all together can.
+  expect(screen.getByLabelText<HTMLInputElement>('CPU', { selector: 'input' }).max).toBe('8')
+  type('CPU', '8')
+  screen.getByText(/^With this, up to 12 CPU are promised in all, which is more than the VPS has/)
+  expect(sent()).toEqual([])
+})
+
+test('a start for a project leaves something for the others that somebody can still make', () => {
+  const vps = { cpu: 8, memoryGB: 16, diskGB: 100 }
+  expect(startOf(vps)).toEqual({ cpu: 2, memoryGB: 2, diskGB: 20 })
+  expect(startOf({ cpu: 2, memoryGB: 4, diskGB: 40 }, { projects: 2, cpu: 2, memoryGB: 4, diskGB: 40 })).toEqual({ cpu: 1, memoryGB: 2, diskGB: 20 })
+  expect(startOf({ cpu: 1, memoryGB: 1, diskGB: 8 }, { projects: 3, cpu: 1, memoryGB: 1, diskGB: 8 })).toEqual({ cpu: 1, memoryGB: 1, diskGB: 5 })
 })
 
 test('a developer who has used everything is told, and cannot create', async () => {

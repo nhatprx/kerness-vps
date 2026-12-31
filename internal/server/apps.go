@@ -44,10 +44,10 @@ func (s *server) changeApp(r *http.Request, label string, work func(ctx context.
 
 // appError keeps what an error says about the VPS away from members. The owner finds it in the events.
 func appError(r *http.Request, err error) error {
-	if err == nil || visitor(r).IsOwner() || errors.As(err, new(project.InputError)) {
+	if err == nil || visitor(r).IsOwner() || errors.As(err, new(project.InputError)) || errors.As(err, new(failure)) {
 		return err
 	}
-	for _, known := range []error{deploykey.ErrDenied, deploykey.ErrNotPublic, deploykey.ErrNotGitHub, deploykey.ErrUnreachable, deploykey.ErrTooLarge} {
+	for _, known := range []error{deploykey.ErrDenied, deploykey.ErrRefused, deploykey.ErrNotPublic, deploykey.ErrNotGitHub, deploykey.ErrUnreachable, deploykey.ErrTooLarge} {
 		if errors.Is(err, known) {
 			return err
 		}
@@ -68,7 +68,7 @@ func (s *server) saveApp(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, err
 	}
 	return s.changeApp(r, "Change the app of project %s", func(ctx context.Context, name string) error {
-		return s.Apps.Save(ctx, name, in.Config, in.Env)
+		return s.Apps.Save(asVisitor(ctx, r), name, in.Config, in.Env)
 	})
 }
 

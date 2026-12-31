@@ -19,7 +19,7 @@ import (
 type Doors interface {
 	Base() string
 	DoorName(kind string) string // "" while it is off
-	Taken() []domains.Domain     // also what is kept for a door that is off
+	Taken() []string             // also what is kept for a door that is off
 	Doors() []domains.Door
 	SetBase(ctx context.Context, base string, labels map[string]string, takeOver bool) error
 	SetDoor(ctx context.Context, kind string, isOn, takeOver bool) error

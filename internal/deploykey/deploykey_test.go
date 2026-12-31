@@ -20,7 +20,7 @@ import (
 
 func TestCheck(t *testing.T) {
 	for name, ok := range map[string]bool{
-		"owner/my-site": true, "a/b.c_d-e": true,
+		"owner/my-site": true, "a/b.c_d-e": true, "lan_company/a": true,
 		"": false, "my-site": false, "a/b/c": false, "-a/b": false, "a/..": false, "a/.": false, "a/...": false, "a/b.git": false,
 		"a/b c": false, "a/b\n": false, "a/$(id)": false, "a/'b": false, "--upload-pack=x/b": false, "https://github.com/a/b": false, "../b": false,
 	} {
@@ -90,7 +90,7 @@ func TestRefusalsOfARealServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	address, host := server(t)
-	r := Repository{"ssh://git@" + address + "/a/b.git", key.File}
+	r := Repository{Address: "ssh://git@" + address + "/a/b.git", KeyFile: key.File}
 	real := hostKeys
 	t.Cleanup(func() { hostKeys = real })
 	if _, err := r.Refs(t.Context(), "*"); err != ErrNotGitHub {
@@ -124,7 +124,7 @@ func TestGitTalksOnlyOneProtocol(t *testing.T) {
 
 func TestExplain(t *testing.T) {
 	failed := errors.New("exit status 128")
-	private, public := Private("a/b", "key"), Public("a/b")
+	private, public, installed := Private("a/b", "key"), Public("a/b"), Installed("https://github.com", "a/b", "ghs_secret")
 	for _, tc := range []struct {
 		from   Repository
 		output string
@@ -139,6 +139,10 @@ func TestExplain(t *testing.T) {
 		{public, "fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com", ErrUnreachable},
 		{public, "fatal: unable to access 'https://github.com/a/b.git/': server certificate verification failed", ErrNotGitHub},
 		{public, "fatal: write error: File too large", ErrTooLarge},
+		{installed, "remote: Invalid username or token.\nfatal: Authentication failed for 'https://github.com/a/b.git/'", ErrRefused},
+		{installed, "fatal: could not read Username for 'https://github.com': terminal prompts disabled", ErrRefused},
+		{installed, "remote: Repository not found.\nfatal: repository 'https://github.com/a/b.git/' not found", ErrRefused},
+		{installed, "fatal: unable to access 'https://github.com/a/b.git/': The requested URL returned error: 403", ErrRefused},
 	} {
 		if err := tc.from.explain(t.Context(), failed, tc.output); err != tc.want {
 			t.Errorf("%q = %v", tc.output, err)

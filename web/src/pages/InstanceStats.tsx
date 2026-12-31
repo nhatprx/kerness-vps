@@ -15,8 +15,8 @@ export function InstanceStats({ project, isOwner }: { project: string; isOwner: 
 }
 
 /** The same for a static site, which has no CPU and RAM of its own. */
-export function SiteStats({ site }: { site: string }) {
-  return <Stats key={site} path={`/sites/${site}`} name={site} isOwner />
+export function SiteStats({ site, isOwner }: { site: string; isOwner: boolean }) {
+  return <Stats key={site} path={`/sites/${site}`} name={site} isOwner={isOwner} />
 }
 
 function Stats({ path, name, isOwner }: { path: string; name: string; isOwner: boolean }) {

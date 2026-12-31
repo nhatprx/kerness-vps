@@ -58,12 +58,12 @@ test('a new instance has no data yet, and an error is shown', async () => {
 })
 
 test('an error is shown', async () => {
-  await page(<SiteStats site="docs" />, { 'GET /sites/docs/stats?range=24h': refuse(502, 'The disk is broken') })
+  await page(<SiteStats site="docs" isOwner />, { 'GET /sites/docs/stats?range=24h': refuse(502, 'The disk is broken') })
   screen.getByText('The disk is broken')
 })
 
 test('a site has requests and a disk, but no CPU and RAM', async () => {
-  await page(<SiteStats site="docs" />)
+  await page(<SiteStats site="docs" isOwner />)
   screen.getByText('Healthy')
   chart('Requests')
   chart('Disk')

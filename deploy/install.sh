@@ -193,10 +193,14 @@ made vps-control-images.socket <<'UNIT' || true
 [Unit]
 Description=Images of Docker for all projects of VPS Control
 After=vps-control-address.service
+# That one closes the port when it starts again.
+PartOf=vps-control-address.service
 
 [Socket]
 ListenStream=192.0.2.1:5000
 FreeBind=yes
+ExecStartPost=/usr/sbin/iptables -w -I INPUT -i vc-+ -d 192.0.2.1 -p tcp --dport 5000 -j ACCEPT
+ExecStopPre=-/usr/sbin/iptables -w -D INPUT -i vc-+ -d 192.0.2.1 -p tcp --dport 5000 -j ACCEPT
 
 [Install]
 WantedBy=sockets.target

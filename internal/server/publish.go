@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/apps"
 	"vps-control/internal/domains"
 	"vps-control/internal/project"
 	"vps-control/internal/sites"
@@ -29,6 +30,30 @@ type projectView struct {
 	IsPublic    bool         `json:"isPublic"`
 	PublicPorts []publicPort `json:"publicPorts"`
 	CanPublish  bool         `json:"canPublish"`
+	App         *appSummary  `json:"app"` // nil for an empty machine
+}
+
+// appSummary is what a list says about an app. Nothing in it is a secret: people who may only look see it too.
+type appSummary struct {
+	State   apps.State `json:"state"` // of the newest deployment, "" if there is none
+	IsLive  bool       `json:"isLive"`
+	IsDraft bool       `json:"isDraft"`
+	Error   string     `json:"error"` // what went wrong in general. The rest is for those who manage the app
+}
+
+func (s *server) summaryOf(name string) *appSummary {
+	a := s.Apps.Get(name)
+	if a.Repository == "" {
+		return nil
+	}
+	sum := &appSummary{IsLive: a.Live > 0, IsDraft: a.Draft}
+	if len(a.Deployments) > 0 {
+		sum.State = a.Deployments[0].State
+	}
+	if a.Error != "" {
+		sum.Error = "The VPS cannot look for new commits"
+	}
+	return sum
 }
 
 type projectList struct {
@@ -50,7 +75,7 @@ func (s *server) viewProjects(p accounts.Person, list project.List) projectList 
 		if !p.May(accounts.View, one.Name) && owner.ID != p.ID { // a new project is theirs before they have the right
 			continue
 		}
-		v := projectView{Project: one, PublicPorts: []publicPort{}, CanPublish: mayPublish(p, one.Name)}
+		v := projectView{Project: one, PublicPorts: []publicPort{}, CanPublish: mayPublish(p, one.Name), App: s.summaryOf(one.Name)}
 		if p.IsOwner() || owner.ID == p.ID {
 			v.Owner = owner.Name
 		}

@@ -193,6 +193,7 @@ func (s *server) routes() *router {
 	private.handle("POST /api/people/{person}/sign-out", ownerOnly, api(s.signOutPerson))
 	private.handle("GET /api/snapshot", ownerOnly, api(s.snapshot))
 	private.handle("GET /api/history", ownerOnly, api(s.history))
+	private.handle("GET /api/health", anyMember, api(s.health))
 	private.handle("GET /api/stats", ownerOnly, api(s.vpsStats))
 	private.handle("GET /api/events", ownerOnly, api(s.events))
 	private.handle("GET /api/events/people", ownerOnly, api(s.eventPeople))

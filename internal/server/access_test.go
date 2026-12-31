@@ -98,7 +98,7 @@ func memberLogin(name, password string) string {
 // openToMembers are the only routes that a member without any right can use. Whatever is added to it must leave out
 // what the visitor may not see.
 var openToMembers = []string{
-	"GET /api/domains", "GET /api/me", "GET /api/projects", "GET /api/sites", "POST /api/logout", "PUT /api/me/password",
+	"GET /api/domains", "GET /api/health", "GET /api/me", "GET /api/projects", "GET /api/sites", "POST /api/logout", "PUT /api/me/password",
 	"GET /api/github", "DELETE /api/github", "POST /api/github/sign-in", "POST /api/github/finish", "GET /api/github/repositories", "GET /api/github/branches", // with their own account
 	"GET /api/second-step", "POST /api/second-step/begin", "POST /api/second-step/confirm", "DELETE /api/second-step", // their own
 	"GET /api/own-domains", "GET /api/my/cloudflare", "POST /api/my/cloudflare", "DELETE /api/my/cloudflare",

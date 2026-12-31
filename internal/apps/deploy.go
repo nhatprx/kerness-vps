@@ -78,7 +78,7 @@ func (m *Manager) lookLater(ctx context.Context, name string, places chan struct
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	c, i := m.checks[name], m.index(name)
-	if i < 0 || m.apps[i].Repository == "" || !m.apps[i].Follow && !m.apps[i].Ask || c.isLooking || time.Now().Before(c.next) {
+	if i < 0 || !m.apps[i].wantsCommits() || c.isLooking || time.Now().Before(c.next) {
 		return
 	}
 	select {

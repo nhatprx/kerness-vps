@@ -248,11 +248,11 @@ test('at the door of the owner there is no Agent Pool, and no first run', async 
 })
 
 test('a developer sees their projects and nothing of the VPS', async () => {
-  serve({ 'GET /me': developer, 'GET /projects': ownProjects, 'GET /sites': developerSites(), 'GET /domains': { domains: [], connected: true, error: null }, 'GET /second-step': { isOn: true, left: 1 } })
+  serve({ 'GET /me': developer, 'GET /projects': ownProjects, 'GET /sites': developerSites(), 'GET /own-domains': [], 'GET /domains': { domains: [], connected: true, error: null }, 'GET /second-step': { isOn: true, left: 1 } })
   render(<ToastProvider><Shell me={developer} onSignOut={() => {}} /></ToastProvider>)
   expect((await row('api')).textContent).toContain('api-8080.example.com')
   expect((await row('shop')).textContent).toContain('Private')
-  expect([...new Set(screen.getAllByRole('link').map(link => link.getAttribute('href')))]).toEqual(['#projects', '#sites', '#github', 'https://api.example.com', 'https://api-8080.example.com'])
+  expect([...new Set(screen.getAllByRole('link').map(link => link.getAttribute('href')))]).toEqual(['#projects', '#sites', '#cloudflare', '#github', 'https://api.example.com', 'https://api-8080.example.com'])
   click('Change password', screen.getByRole('complementary'))
   const form = await dialog('Change password')
   await within(form).findByText(/1 recovery code left\. You can change this on a connected device\.$/)

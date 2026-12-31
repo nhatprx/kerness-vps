@@ -85,6 +85,7 @@ func (m *Manager) SetPorts(ctx context.Context, name string, ports []int) error 
 	return m.act(ctx, name, "Changing domains", func() error {
 		return m.changeDevices(ctx, name, func(devices map[string]map[string]string) error {
 			maps.DeleteFunc(devices, func(device string, _ map[string]string) bool { return strings.HasPrefix(device, webDevice) })
+			defer fitOwnWeb(name, devices)
 			if len(ports) == 0 {
 				return nil
 			}
@@ -93,15 +94,18 @@ func (m *Manager) SetPorts(ctx context.Context, name string, ports []int) error 
 				return err
 			}
 			for _, port := range ports {
-				number := strconv.Itoa(port)
-				devices[webDevice+number] = map[string]string{
-					"type": "proxy", "bind": "host", "listen": "unix:" + WebSocket(name, port), "connect": "tcp:127.0.0.1:" + number,
-					"uid": "0", "gid": group, "mode": "0660",
-				}
+				devices[webDevice+strconv.Itoa(port)] = webProxy(name, port, group)
 			}
 			return nil
 		})
 	})
+}
+
+func webProxy(name string, port int, group string) map[string]string {
+	return map[string]string{
+		"type": "proxy", "bind": "host", "listen": "unix:" + WebSocket(name, port), "connect": "tcp:127.0.0.1:" + strconv.Itoa(port),
+		"uid": "0", "gid": group, "mode": "0660",
+	}
 }
 
 // changeDevices keeps everything else about a project as it is.

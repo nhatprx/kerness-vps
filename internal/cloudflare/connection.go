@@ -132,7 +132,12 @@ type Connection struct {
 // Open always gives a connection that can be used. When the file is damaged, State says so, and the owner connects again.
 // While isPaused, nothing is renewed: an update that fails brings back the data of before, and with it an old refresh token.
 func Open(dir string, at Endpoints, isPaused func() bool, notice func(message string, ok bool)) *Connection {
-	c := &Connection{file: filepath.Join(dir, File), api: at.API, login: newLogin(at.Login), isPaused: isPaused, notice: notice, now: time.Now,
+	return OpenFile(filepath.Join(dir, File), at, isPaused, notice)
+}
+
+// OpenFile does the same for the account of somebody else, see internal/owndomains.
+func OpenFile(file string, at Endpoints, isPaused func() bool, notice func(message string, ok bool)) *Connection {
+	c := &Connection{file: file, api: at.API, login: newLogin(at.Login), isPaused: isPaused, notice: notice, now: time.Now,
 		busy: make(chan struct{}, 1)}
 	raw, err := os.ReadFile(c.file)
 	if err == nil {
@@ -569,9 +574,12 @@ func (c *Connection) Run(ctx context.Context) {
 	}
 }
 
-func (c *Connection) look(ctx context.Context) {
+func (c *Connection) look(ctx context.Context) { c.Look(ctx, false) }
+
+// Look asks for the domains when that is due, or with isUrgent now, because something was refused.
+func (c *Connection) Look(ctx context.Context, isUrgent bool) {
 	before := c.current()
-	isDue := before.Kind != "" && !before.Ended && c.now().Sub(before.Looked) >= lookEvery
+	isDue := before.Kind != "" && !before.Ended && (isUrgent || c.now().Sub(before.Looked) >= lookEvery)
 	if !isDue && !c.hasWork() {
 		return
 	}

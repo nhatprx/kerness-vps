@@ -226,8 +226,8 @@ func TestInstallCutOffAnywhere(t *testing.T) {
 			after, before := in.state(), map[string]string{}
 			for name, content := range after {
 				before[name] = "# old\n" + content
-				// The program of the firewall unit is a part of Linux.
-				if onlyPrograms && (strings.HasPrefix(name, "/etc/") || strings.HasPrefix(name, "/loaded/") || strings.Contains(name, "firewall")) {
+				// The programs of the units for the firewall and the swap file are a part of Linux.
+				if onlyPrograms && (strings.HasPrefix(name, "/etc/") || strings.HasPrefix(name, "/loaded/") || strings.Contains(name, "firewall") || strings.Contains(name, "swap")) {
 					before[name] = content
 				}
 			}

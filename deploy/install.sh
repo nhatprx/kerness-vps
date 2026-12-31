@@ -102,12 +102,11 @@ if [ ! -e $swap/file ] && [ -z "$(swapon --show=NAME --noheadings)" ] && ! grep 
   { install -d -m 700 $swap && rm -f $swap/file.new && (umask 077 && fallocate -l 4GiB $swap/file.new) && mkswap $swap/file.new >/dev/null &&
     sync $swap/file.new && mv $swap/file.new $swap/file; } || { rm -f $swap/file.new; echo "Could not make a swap file" >&2; }
 fi
-unit vps-control-swap.service || true
-
 copy_unit vps-control-update@.service
 copy_unit vps-control-recover.service
 systemctl daemon-reload
 systemctl enable -q vps-control-recover
+unit vps-control-swap.service || true
 
 # Incus runs the projects, and ZFS gives each of them a disk with a size of its own.
 if ! command -v incus >/dev/null || ! command -v zpool >/dev/null; then

@@ -122,25 +122,40 @@ func TestLargeFilesAreNotRead(t *testing.T) {
 	}
 }
 
-// A repository can have one large file under thousands of names, and stays small itself.
-func TestManyLargeFiles(t *testing.T) {
-	files := map[string]string{"package.json": "{}", strings.Repeat("long", 1000): ""}
-	text := strings.Repeat("x", maxFile)
-	for i := range 200 {
-		files[fmt.Sprintf("p%03d.csproj", i)] = text
+// Many small files that compress well cost a repository next to nothing, but would fill the memory of the dashboard.
+func TestReadKeepsLittle(t *testing.T) {
+	var code bytes.Buffer
+	to := tar.NewWriter(&code)
+	add := func(name, text string) {
+		if err := errors.Join(to.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Size: int64(len(text)), Mode: 0o644}), func() error { _, err := to.Write([]byte(text)); return err }()); err != nil {
+			t.Fatal(err)
+		}
 	}
-	f, err := Read(pack(t, files), ".")
+	add("package.json", `{"scripts":{"start":"node ."}}`)
+	large := strings.Repeat(" ", maxFile)
+	for i := range 100 {
+		add(fmt.Sprintf("%d.csproj", i), large)
+	}
+	long := strings.Repeat("x", 100<<10)
+	for i := range 100 {
+		add(fmt.Sprint(i, long), "")
+	}
+	add("Dockerfile", "EXPOSE 80")
+	if err := to.Close(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := Read(&code, ".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := 0
-	for name, text := range f.texts {
-		sum += len(name) + len(text)
+	kept := 0
+	for name, text := range files.texts {
+		kept += len(name) + len(text)
 	}
-	if sum > maxTexts+10_000 {
-		t.Errorf("%d MB are in memory", sum>>20)
+	if kept > 5<<20 {
+		t.Errorf("%d MB stay in memory", kept>>20)
 	}
-	if !f.has("package.json", "p199.csproj") {
-		t.Error("files are missing")
+	if !files.HasDockerfile() || files.texts["package.json"] == "" {
+		t.Error("the files that count are missing")
 	}
 }

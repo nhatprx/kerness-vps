@@ -137,13 +137,16 @@ func (s *server) isOfMember(name string) bool {
 }
 
 // keyMayStill is the part of mayStill about the key.
-func (s *server) keyMayStill(r *http.Request) error {
+func (s *server) keyMayStill(r *http.Request) error { return s.keyStillCovers(r, subjectOf(r)) }
+
+// keyStillCovers is for a project that is not in the path. Without a name, it only asks whether the key still works.
+func (s *server) keyStillCovers(r *http.Request, name string) error {
 	before := agentOf(r)
 	if before == nil {
 		return nil
 	}
 	key, ok := s.AgentKeys.Get(before.ID)
-	if name := subjectOf(r); !ok || name != "" && !s.covers(key, visitor(r), name) {
+	if !ok || name != "" && !s.covers(key, visitor(r), name) {
 		return errNotForKeys
 	}
 	return nil

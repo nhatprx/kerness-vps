@@ -23,7 +23,7 @@ import (
 const (
 	signInWithin  = 10 * time.Minute // from pressing Connect to coming back
 	makeAppWithin = time.Hour        // as long as GitHub takes the answer
-	mostAttempts  = 1000
+	mostAttempts  = 10               // of a person at a time
 )
 
 const (
@@ -51,8 +51,16 @@ func (c *Connection) begin(a attempt) (state string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	maps.DeleteFunc(c.attempts, func(_ string, old attempt) bool { return time.Since(old.since) > old.within })
-	if len(c.attempts) >= mostAttempts { // people can start as many as they like
-		clear(c.attempts)
+	theirs, oldest := 0, ""
+	for one, old := range c.attempts {
+		if old.person == a.person {
+			if theirs++; oldest == "" || old.since.Before(c.attempts[oldest].since) {
+				oldest = one
+			}
+		}
+	}
+	if theirs >= mostAttempts { // people can start as many as they like, but only their own ones make room
+		delete(c.attempts, oldest)
 	}
 	c.attempts[state] = a
 	return state

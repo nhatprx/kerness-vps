@@ -35,7 +35,7 @@ const (
 // looks keeps people from filling the disk and the line of the VPS by looking into repositories.
 type looks struct {
 	mu   sync.Mutex
-	now  int
+	now  map[string]bool        // the people who are looking
 	last map[string][]time.Time // by person
 }
 
@@ -51,17 +51,17 @@ func (l *looks) begin(person string) (end func(), err error) {
 	switch {
 	case len(l.last[person]) >= looksInAWhile:
 		return nil, errManyLooks
-	case l.now >= looksAtOnce:
+	case l.now[person] || len(l.now) >= looksAtOnce: // one person with slow repositories must not take all places
 		return nil, errBusyLooks
 	case l.last == nil:
-		l.last = map[string][]time.Time{}
+		l.last, l.now = map[string][]time.Time{}, map[string]bool{}
 	}
-	l.now++
+	l.now[person] = true
 	l.last[person] = append(l.last[person], time.Now())
 	return func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		l.now--
+		delete(l.now, person)
 	}, nil
 }
 

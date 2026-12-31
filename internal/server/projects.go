@@ -10,6 +10,7 @@ import (
 	"vps-control/internal/project"
 	"vps-control/internal/store"
 	"vps-control/internal/system"
+	"vps-control/internal/traffic"
 )
 
 type Projects interface {
@@ -126,6 +127,9 @@ func (s *server) deleteProject(_ http.ResponseWriter, r *http.Request) (any, err
 	if err := s.Apps.Forget(name); err != nil {
 		s.event(r, store.Alert, "The app of "+name+": "+err.Error(), false)
 	}
+	if err := s.Stats.Forget(traffic.OfProject, name); err != nil {
+		s.event(r, store.Alert, "The statistics of "+name+": "+err.Error(), false)
+	}
 	if err := s.OwnDomains.RemoveProject(name); err != nil {
 		s.event(r, store.Alert, "The domains of "+name+": "+err.Error(), false)
 	}
@@ -167,12 +171,12 @@ func (s *server) setProjectPool(_ http.ResponseWriter, r *http.Request) (any, er
 	return map[string]string{"key": key}, nil
 }
 
-// forgetMissing makes sure that a new project does not start with the rights on a former one or its app of the same name, for
+// forgetMissing makes sure that a new project does not start with the rights on a former one of the same name, its app or its statistics, for
 // example one that was deleted outside of the dashboard.
 func (s *server) forgetMissing(ctx context.Context, name string) error {
 	list, err := s.Projects.List(ctx)
 	if err != nil || list.Has(name) {
 		return err
 	}
-	return errors.Join(s.Accounts.ForgetProject(name), s.Apps.Forget(name), s.OwnDomains.RemoveProject(name))
+	return errors.Join(s.Accounts.ForgetProject(name), s.Apps.Forget(name), s.OwnDomains.RemoveProject(name), s.Stats.Forget(traffic.OfProject, name))
 }

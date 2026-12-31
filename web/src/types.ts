@@ -6,8 +6,14 @@ export interface GuestMetrics {
   cpu: number
   cores: number
   load: number[]
+  /** What the VPS has now. It can grow to `memCeiling`. */
   memTotal: number
   memUsed: number
+  memCeiling: number
+  /** The part of the last minute, in percent, in which nothing went on because RAM was missing. */
+  memWaiting: number
+  /** Programs that Linux ended since the start because RAM was missing. */
+  oomKills: number
   swapTotal: number
   swapUsed: number
   diskTotal: number

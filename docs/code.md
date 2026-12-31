@@ -13,7 +13,7 @@ A PC with Ubuntu can also be both: `vps-setup` then runs `deploy/install.sh` on 
 | Program | Runs on | Job |
 |---|---|---|
 | `vps-control` | The VPS | The dashboard, with WireGuard in it |
-| `vps-sites` | The VPS | The web server for static sites |
+| `vps-sites` | The VPS | The web server for static sites. Installed a second time as `vps-traffic`, which counts the visitors of projects |
 | `vps-connect` | Devices | Brings the dashboard to `http://localhost:8787` |
 | `vps-setup` | The host | Installs, updates and removes everything |
 | `vps` | A Windows host | What somebody types: starts the installed `vps-setup.exe`. On Linux and macOS, a link to `vps-setup` does that |
@@ -37,6 +37,8 @@ A PC with Ubuntu can also be both: `vps-setup` then runs `deploy/install.sh` on 
 | `internal/domains`, `internal/dyndns` | Domain names, also the automatic ones in `automatic.go`, and Auto-update IP |
 | `internal/owndomains` | Domains of developers in their own Cloudflare accounts. The part inside a project is `owntunnel.go` and `owntunnel.sh` in `internal/project` |
 | `internal/sites`, `internal/siteserver`, `internal/deploykey` | Static sites, the server that shows them, and reading their repositories at GitHub |
+| `internal/traffic`, `internal/handover` | The proxy that counts requests to projects, the same counting for `vps-sites`, and exchanging a web server without closing its door |
+| `internal/stats` | The statistics: collects what is used once a minute, reads the files of the counters, judges the health and estimates when something runs out |
 | `internal/apps`, `internal/buildlog` | Apps from GitHub and databases in projects, and the log of a build, also for sites. `app.sh` is what runs inside the project, one step at a time |
 | `internal/storage`, `internal/backups` | Storage, and backups with restic |
 | `internal/pool` | Agent Pool on and off, and the way to it |
@@ -80,6 +82,16 @@ On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/l
 - The dashboard is among the last to end when the memory runs out, and what it starts would inherit that. So a program that can need much memory gets `system.Ordinary`.
 - The key of the first repository of an app is the file `key`. The others are named by their repository, see `internal/apps/sources.go`.
 - `vps-control-pool.service` may not make links. The dashboard connects to its sockets, and has the rights for Docker and Incus.
+
+**Statistics**
+
+- Visitors go from `cloudflared` to `traffic.Socket(name, port)`, from there to the socket of Incus, `project.WebSocket`, and into the project. The proxy finds the sockets of Incus by itself, within half a second.
+- A counter must never keep a visitor from an answer. When the proxy does not answer, `internal/domains/counting.go` leads the visitors straight to the sockets of Incus. For the domains of developers, `Way` does the same.
+- `vps-traffic` and `vps-sites` are one program with two services. An update exchanges each only when the program has changed. So `internal/traffic` and `internal/siteserver` may not import a package that often changes, or that has the version in it.
+- The counters write a file for each minute into `counts` of their folder in `/run`, and delete it after two hours. The dashboard reads each file once. It takes over numbers only, and only for what exists. The fields of these files can get more, but not change: the other side can be older.
+- The sockets of the proxy are for the group `vps-control-web`: `cloudflared`, and Incus for the domains of developers.
+- `stats.db` is in the cache folder of the dashboard. A damaged one is made anew, so nothing that anybody needs may go in there.
+- What a project uses of its memory leaves out files, see `usedMemory`. What the VPS has now and what it can get are two numbers: `MemTotal` and `MemCeiling`.
 
 **Tunnels of developers**
 

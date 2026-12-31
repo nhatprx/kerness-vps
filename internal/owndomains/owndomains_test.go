@@ -586,3 +586,27 @@ func TestNothingChangesWithoutTheDisk(t *testing.T) {
 		t.Errorf("%v, %+v", err, f.current())
 	}
 }
+
+// The way changes when the counter stops working. The project hears of it at once, and only then.
+func TestAnotherWayToTheApp(t *testing.T) {
+	f := newFixture(t)
+	way := "/counter"
+	f.Way = func(project string, port int) string { return fmt.Sprintf("%s/%s.%d", way, project, port) }
+	f.must(f.set("app", "lan.dev", 80))
+	look := func() int {
+		var working sync.WaitGroup
+		f.round(t.Context(), &working)
+		working.Wait()
+		return f.projects.calls
+	}
+	f.cloud.SetTunnels("healthy")
+	f.again()
+	before := look()
+	if look() != before {
+		t.Error("nothing has changed, but the project was asked again")
+	}
+	way = "/around"
+	if look() != before+1 || look() != before+1 {
+		t.Errorf("the project was changed %d times", f.projects.calls-before)
+	}
+}

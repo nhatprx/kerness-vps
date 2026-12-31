@@ -170,9 +170,10 @@ func (m *Manager) work(ctx context.Context, p *person) {
 	}
 	for _, t := range m.current().Tunnels {
 		m.mu.Lock()
-		next := m.checks[t.Name].next
+		c := m.checks[t.Name]
 		m.mu.Unlock()
-		if t.Person != p.id || time.Now().Before(next) || ctx.Err() != nil {
+		isMoved := c.isGood(t) && c.ran != fmt.Sprint(t.ID, t.ports(), m.ways(t)) // visitors must not wait for the next look
+		if t.Person != p.id || time.Now().Before(c.next) && !isMoved || ctx.Err() != nil {
 			continue
 		}
 		within, cancel := context.WithTimeout(ctx, callWithin)
@@ -207,7 +208,7 @@ func (m *Manager) settle(ctx context.Context, p *person, called string) (c check
 	m.mu.Lock()
 	before := m.checks[called]
 	m.mu.Unlock()
-	wanted := fmt.Sprint(t.ID, t.ports())
+	wanted := fmt.Sprint(t.ID, t.ports(), m.ways(t))
 	c.ran = before.ran
 	// A tunnel that has its token goes on also when the token of the person has ended.
 	if _, missing := os.Stat(m.keyFile(t.ID)); t.ID != "" && missing == nil && (!c.isConnected || c.ran != wanted) {
@@ -242,6 +243,16 @@ func (m *Manager) settle(ctx context.Context, p *person, called string) (c check
 	}
 	m.checks[called] = c
 	return c
+}
+
+func (m *Manager) ways(t tunnel) (list []string) {
+	if m.Way == nil {
+		return nil
+	}
+	for _, port := range t.ports() {
+		list = append(list, m.Way(t.Project, port))
+	}
+	return list
 }
 
 type rule struct {

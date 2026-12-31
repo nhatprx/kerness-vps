@@ -211,7 +211,7 @@ func (m *Monitor) poll(context.Context) {
 	if err != nil {
 		return
 	}
-	m.windows.SetGuest(host.Guest{CPU: metrics.CPU, MemUsed: metrics.MemUsed, MemTotal: metrics.MemTotal, DiskUsed: metrics.DiskUsed, DiskTotal: metrics.DiskTotal, UptimeSec: metrics.UptimeSec})
+	m.windows.SetGuest(host.Guest{CPU: metrics.CPU, MemUsed: metrics.MemUsed, MemTotal: max(metrics.MemTotal, metrics.MemCeiling), DiskUsed: metrics.DiskUsed, DiskTotal: metrics.DiskTotal, UptimeSec: metrics.UptimeSec})
 	s, err := m.store.Settings()
 	if err != nil {
 		log.Printf("Could not read the settings: %v", err)
@@ -219,7 +219,7 @@ func (m *Monitor) poll(context.Context) {
 	}
 	hold := time.Duration(s.SustainMinutes) * time.Minute
 	m.check("cpu", metrics.CPU >= float64(s.CPUPercent), hold, fmt.Sprintf("VPS CPU above %d%%", s.CPUPercent))
-	m.check("mem", metrics.MemPercent() >= float64(s.MemPercent), hold, fmt.Sprintf("VPS RAM above %d%%", s.MemPercent))
+	m.checkMemory(metrics, float64(s.MemPercent), hold)
 	m.check("disk", metrics.DiskPercent() >= float64(s.DiskPercent), time.Minute, fmt.Sprintf("VPS disk above %d%%", s.DiskPercent))
 }
 

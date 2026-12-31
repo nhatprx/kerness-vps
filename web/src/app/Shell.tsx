@@ -9,6 +9,7 @@ import { DockerPage } from '../pages/DockerPage.tsx'
 import { EventsPage } from '../pages/EventsPage.tsx'
 import { GitHubPage } from '../pages/GitHubPage.tsx'
 import { HostPage } from '../pages/HostPage.tsx'
+import { InstanceStats, SiteStats } from '../pages/InstanceStats.tsx'
 import { MyCloudflarePage } from '../pages/MyCloudflarePage.tsx'
 import { OverviewPage } from '../pages/OverviewPage.tsx'
 import { PeoplePage } from '../pages/PeoplePage.tsx'
@@ -20,6 +21,7 @@ import { SitePage } from '../pages/SitePage.tsx'
 import { SitesPage } from '../pages/SitesPage.tsx'
 import { StoragePage } from '../pages/StoragePage.tsx'
 import { TerminalPage } from '../pages/TerminalPage.tsx'
+import { VpsStats } from '../pages/VpsStats.tsx'
 import type { Me, Snapshot } from '../types.ts'
 import { IconButton } from '../ui/IconButton.tsx'
 import { Loading, Notice } from '../ui/Notice.tsx'
@@ -38,11 +40,12 @@ function statusOf(snap: Snapshot | null, isOnline: boolean): { tone: Tone; text:
   return snap.guest ? { tone: 'success', text: 'Running' } : { tone: 'warning', text: 'Loading figures' }
 }
 
-function pageOf({ page, project, site, app }: Route, snap: Snapshot, me: Me, hasPool: boolean): ReactNode {
+function pageOf({ page, project, site, app, stats }: Route, snap: Snapshot, me: Me, hasPool: boolean): ReactNode {
   switch (page.id) {
     case 'overview': return <OverviewPage snap={snap} />
-    case 'projects': return app ? <AppPage key={app} project={app} isOwner /> : <ProjectsPage me={me} hasPool={hasPool} />
-    case 'sites': return site ? <SitePage key={site} name={site} me={me} /> : <SitesPage me={me} />
+    case 'stats': return <VpsStats />
+    case 'projects': return app && stats ? <InstanceStats project={app} isOwner /> : app ? <AppPage key={app} project={app} isOwner /> : <ProjectsPage me={me} hasPool={hasPool} />
+    case 'sites': return site && stats ? <SiteStats site={site} isOwner /> : site ? <SitePage key={site} name={site} me={me} /> : <SitesPage me={me} />
     case 'storage': return <StoragePage />
     case 'backups': return <BackupsPage />
     case 'host': return <HostPage machine={snap.machine} />
@@ -86,8 +89,8 @@ function MembersShell({ me: before, onSignOut }: ShellProps) {
   const me = data ?? before
   return (
     <Frame me={me} route={route} vpsName="Kerness" status={error ? { tone: 'danger', text: 'Connection lost' } : { tone: 'success', text: 'Connected' }} isOnline={!error} onSignOut={onSignOut}>
-      {route.project ? <TerminalPage key={route.project} project={route.project} /> : route.app ? <AppPage key={route.app} project={route.app} />
-        : route.site ? <SitePage key={route.site} name={route.site} me={me} /> : route.page.id === 'sites' ? <SitesPage me={me} />
+      {route.project ? <TerminalPage key={route.project} project={route.project} /> : route.app && route.stats ? <InstanceStats project={route.app} isOwner={false} /> : route.app ? <AppPage key={route.app} project={route.app} />
+        : route.site && route.stats ? <SiteStats site={route.site} isOwner={false} /> : route.site ? <SitePage key={route.site} name={route.site} me={me} /> : route.page.id === 'sites' ? <SitesPage me={me} />
         : route.page.id === 'github' ? <GitHubPage /> : route.page.id === 'cloudflare' ? <MyCloudflarePage /> : <ProjectsPage me={me} />}
     </Frame>
   )

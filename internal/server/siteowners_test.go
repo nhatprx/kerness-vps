@@ -78,7 +78,7 @@ func TestADeveloperAndTheirSite(t *testing.T) {
 	// The routes of a site, and who else than the owner of the VPS may use them.
 	own := map[string]string{
 		"PUT /api/sites/{name}": "manage", "DELETE /api/sites/{name}": "own", "POST /api/sites/{name}/deploy": "manage", "POST /api/sites/{name}/live": "manage",
-		"GET /api/sites/{name}/log": "manage", "PUT /api/sites/{name}/public": "own", "DELETE /api/sites/{name}/public": "own",
+		"GET /api/sites/{name}/log": "manage", "GET /api/sites/{name}/stats": "view", "PUT /api/sites/{name}/public": "own", "DELETE /api/sites/{name}/public": "own",
 	}
 	count := 0
 	for _, r := range f.routes() {
@@ -87,8 +87,8 @@ func TestADeveloperAndTheirSite(t *testing.T) {
 		}
 		path := strings.Replace(r.path, "ipad", "app", 1)
 		minh.expect(403, r.method, path, "{}")
-		viewer.expect(403, r.method, path, "{}")
-		for who, may := range map[*fixture]bool{lan: own[r.pattern] != "", helper: own[r.pattern] == "manage"} {
+		right := own[r.pattern]
+		for who, may := range map[*fixture]bool{lan: right != "", helper: right == "manage" || right == "view", viewer: right == "view"} {
 			if !may {
 				who.expect(403, r.method, path, "{}")
 			} else if res, body := who.send(who.request(r.method, path, "{}")); res.StatusCode == 403 {
@@ -97,7 +97,7 @@ func TestADeveloperAndTheirSite(t *testing.T) {
 		}
 		count++
 	}
-	if count != 10 {
+	if count != 11 {
 		t.Errorf("%d routes of a site", count)
 	}
 

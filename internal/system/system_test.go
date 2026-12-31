@@ -50,6 +50,35 @@ func TestParseMemory(t *testing.T) {
 	}
 }
 
+func TestMemoryThatCanBeTakenBack(t *testing.T) {
+	const stats = "13 1 0x01 147 39984 1 2\nname                            type data\nhits 4 100\nc_min                           4    1000\nsize                            4    5000\n"
+	if got := zfsCache(stats); got != 4000 {
+		t.Errorf("ZFS gives back %d, want 4000", got)
+	}
+	if got := zfsCache(""); got != 0 {
+		t.Errorf("without ZFS: %d", got)
+	}
+}
+
+func TestShortageOfMemory(t *testing.T) {
+	const pressure = "some avg10=1.00 avg60=20.00 avg300=3.00 total=1\nfull avg10=4.00 avg60=12.50 avg300=6.00 total=2\n"
+	if got := parseWaiting(pressure); got != 12.5 || parseWaiting("") != 0 {
+		t.Errorf("waiting %v", got)
+	}
+	if got := parseCounter("oom_kill_x 9\noom_kill 3\nother 1\n", "oom_kill"); got != 3 {
+		t.Errorf("%d kills", got)
+	}
+	const gb = 1 << 30
+	for _, tc := range []struct {
+		total, ceiling uint64
+		want           bool
+	}{{4 * gb, 16 * gb, true}, {16*gb - 300<<20, 16 * gb, false}, {4 * gb, 0, false}} {
+		if got := (Metrics{MemTotal: tc.total, MemCeiling: tc.ceiling}).CanGrow(); got != tc.want {
+			t.Errorf("%+v: %v", tc, got)
+		}
+	}
+}
+
 func TestParseNetworkSkipsVirtualInterfaces(t *testing.T) {
 	const dev = `Inter-|   Receive                                                |  Transmit
  face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed

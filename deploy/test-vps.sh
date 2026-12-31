@@ -213,14 +213,14 @@ sudo head -c 1G /dev/urandom | sudo tee /mnt/vps-trial/file >/dev/null
 sudo zpool sync projects
 full=$(size)
 sudo zfs destroy projects/trial
-# ZFS frees in the background, and keeps what was freed last for a power cut.
-is_freed() { [ "$(zpool get -Hpo value freeing projects)" = 0 ]; }
-within 60 is_freed
+sudo zpool get -Hp freeing,allocated,free projects
 sudo systemctl start vps-control-trim.service
+sudo zpool get -Hp freeing,allocated,free projects
 is "The end of the trim" "$(systemctl show --value -p Result vps-control-trim.service)" success
 echo "The file had $full MB with 1 GB more in it, and has $(size) MB after the trim"
-zpool status -t projects; zpool list projects
-[ $((full - $(size))) -gt 700 ] || fail "The file of the projects did not get smaller"
+sudo zpool status -t projects
+late=
+[ $((full - $(size))) -gt 700 ] || late="The file of the projects did not get smaller" # said at the end: the rest works without it
 for timer in reclaim trim; do systemctl is-active --quiet vps-control-$timer.timer || fail "Nothing starts vps-control-$timer"; done
 sudo systemctl start vps-control-reclaim.service
 
@@ -309,4 +309,5 @@ sudo env HOME=/root APPS_PROJECT=$system APPS_DATABASES="postgres mysql redis" "
 say "Apps without a Dockerfile, in the machine for builds"
 sudo env HOME=/root APPS_PROJECT=$system APPS_RAILPACK="node react next python php java dotnet" "$work/apps.test" -test.run '^TestRealRailpack$' -test.v -test.timeout 40m
 
+[ -z "$late" ] || fail "$late"
 say "All of it works"

@@ -141,7 +141,7 @@ for (const look of Object.keys(LOOKS)) {
     await expect(owner.getByLabel('What you may use')).toContainText('1 / 3')
     await expect(owner.getByRole('row', { name: 'api' })).toContainText('Private')
     if (look === 'phone') await owner.getByRole('button', { name: 'Open menu' }).click()
-    await expect(owner.getByRole('navigation').getByRole('link')).toHaveText(['Instances', 'Keys for agents', 'Cloudflare', 'GitHub'])
+    await expect(owner.getByRole('navigation', { name: 'Main navigation' }).getByRole('link')).toHaveText(['Instances', 'Keys for agents', 'Cloudflare', 'GitHub'])
     if (look === 'phone') await owner.keyboard.press('Escape')
     await check('instances')
     await owner.getByRole('button', { name: 'New instance' }).click()

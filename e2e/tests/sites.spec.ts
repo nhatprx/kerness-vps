@@ -8,6 +8,7 @@ test('a static site without a domain opens in a tab of its own, with a pass that
   mkdirSync('/srv/repository', { recursive: true })
   writeFileSync('/srv/repository/index.html', '<title>Docs</title><h1>A small website</h1><script src="/app.js"></script>')
   writeFileSync('/srv/repository/app.js', 'document.title = document.cookie || "no cookie"; document.body.append(typeof localStorage.getItem("vps-key"))')
+  await vps.incus.start() // a new site asks whether a machine has its name
   const web = await vps.startSites()
   await open(owner, 'instances')
   await owner.getByRole('button', { name: 'New instance' }).first().click()
@@ -22,6 +23,7 @@ test('a static site without a domain opens in a tab of its own, with a pass that
   await expect(owner.getByRole('table', { name: 'Deployments' })).toContainText('Live', { timeout: 30_000 })
   await open(owner, 'instances')
   await expect(owner.getByRole('row', { name: 'docs' })).toContainText('Live')
+  await vps.incus.stop() // which a site that is there does not need
 
   // The web server looks for new sites every second.
   await owner.waitForTimeout(1500)

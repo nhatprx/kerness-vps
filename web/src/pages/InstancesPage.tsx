@@ -25,14 +25,18 @@ function fits(one: Instance, { search, type, state, owner }: typeof NO_FILTER) {
     && (state === ALL || (state === 'attention' ? one.needsAttention : one.is === state))
 }
 
+const NO_PROJECTS: ProjectList = { projects: [], capacity: { cpu: 0, memoryGB: 0, memoryNowGB: 0, diskGB: 0, diskFreeGB: 0 }, images: [] }
+
 /** Machines, apps and static sites in one list. The server only sends what `me` may see, and refuses all that is not offered here. */
 export function InstancesPage({ me, hasPool = false }: { me: Me; hasPool?: boolean }) {
   const { isOwner, limits } = me
-  const { data: list, error, reload } = usePoll<ProjectList>('/projects', 5000)
+  const { data: known, error, reload } = usePoll<ProjectList>('/projects', 5000)
   const { data: sites, error: sitesError, reload: reloadSites } = usePoll<Site[]>('/sites', 5000)
   const { data: web, error: webError, reload: reloadWeb } = usePoll<DomainState>('/domains', 5000)
   const { data: own } = usePoll<OwnDomain[]>('/own-domains', 5000)
   const health = useHealth()
+  // Static sites need no Incus, so they stay here when it does not answer.
+  const list = known ?? (error === null ? null : NO_PROJECTS)
   const { run } = useAction()
   const [filter, setFilter] = useState(NO_FILTER)
   const ofProjects = useProjectActions({ me, hasPool, list, sites, web, reload, reloadWeb })
@@ -45,12 +49,12 @@ export function InstancesPage({ me, hasPool = false }: { me: Me; hasPool?: boole
   /** For somebody who may have instances of their own. */
   const isMaker = isOwner || (limits?.projects ?? 0) > 0
   const hasRoom = !allowance || (allowance.left.projects > 0 && allowance.left.diskGB > 0)
-  const lost = !isOwner ? [] : web?.domains.filter(({ project, site }) => (project && !list.projects.some(({ name }) => name === project)) || (site && !sites.some(({ name }) => name === site))) ?? []
+  const lost = !isOwner || !known ? [] : web?.domains.filter(({ project, site }) => (project && !list.projects.some(({ name }) => name === project)) || (site && !sites.some(({ name }) => name === site))) ?? []
   const owners = [...new Set(all.map(({ owner }) => owner).filter(Boolean))]
   const isShared = isOwner && owners.some(owner => owner !== 'owner')
   const nameOf = (owner: string) => (owner === 'owner' ? 'You' : owner || '–')
   const removeName = ({ name, project, site }: Domain) => { void run(() => api(`/${project ? `projects/${project}` : `sites/${site}`}/domains/${name}`, 'DELETE')).then(reloadWeb) }
-  const add = isMaker && <Button look="primary" disabled={!hasRoom} onClick={() => goTo('#instances/new')}>New instance</Button>
+  const add = isMaker && known && <Button look="primary" disabled={!hasRoom} onClick={() => goTo('#instances/new')}>New instance</Button>
   const set = (part: Partial<typeof filter>) => setFilter(old => ({ ...old, ...part }))
   return (
     <>
@@ -67,8 +71,8 @@ export function InstancesPage({ me, hasPool = false }: { me: Me; hasPool?: boole
         </Notice>
       ))}
       {isOwner && list.projects.length > 0 && <Promised data={list} />}
-      {allowance && <OwnAllowance {...allowance} />}
-      {isMaker && !hasRoom && <Notice tone="info">You have used what you were given, so there is no room for another instance. Make one smaller, delete one, or ask the owner of the VPS for more.</Notice>}
+      {known && allowance && <OwnAllowance {...allowance} />}
+      {known && isMaker && !hasRoom && <Notice tone="info">You have used what you were given, so there is no room for another instance. Make one smaller, delete one, or ask the owner of the VPS for more.</Notice>}
       {all.length > 1 && <div role="search" aria-label="Instances" className="grid shrink-0 grid-cols-2 gap-2 sm:flex">
         <input type="search" aria-label="Search" placeholder="Search by name, repository or address" className="field h-8 min-w-0 px-3 text-mini max-sm:col-span-2 sm:w-72" value={filter.search} onChange={e => set({ search: e.target.value })} />
         <Select aria-label="Kind" value={filter.type} onChange={type => set({ type })} options={[{ value: ALL, name: 'All kinds' }, ...TYPES.map(value => ({ value, name: value }))]} />
@@ -78,7 +82,7 @@ export function InstancesPage({ me, hasPool = false }: { me: Me; hasPool?: boole
       <Table label="Instances" items={shown} isPaged={shown.length > 25} idOf={({ kind, name }) => `${kind} ${name}`} nameOf={({ name, kind }) => (kind === 'site' && list.projects.some(one => one.name === name) ? `the site ${name}` : name)}
         actionsOf={({ project, site }) => (project ? ofProjects.actionsOf(project) : ofSites.actionsOf(site!))}
         empty={all.length > 0 ? <div className="flex flex-col items-center gap-3"><p>No instance fits.</p><Button onClick={() => setFilter(NO_FILTER)}>Show all</Button></div>
-          : !isMaker ? 'No instance is shared with you yet. Ask the owner of the VPS.' : <div className="flex flex-col items-center gap-3">
+          : !known ? 'The other instances cannot be shown now.' : !isMaker ? 'No instance is shared with you yet. Ask the owner of the VPS.' : <div className="flex flex-col items-center gap-3">
             <p className="text-small text-text">No instances yet</p>
             <p className="max-w-110">Deploy an app or a website from GitHub, or start with an empty Linux machine. Each one is kept apart, so if one breaks, the others keep running.</p>
             {add}

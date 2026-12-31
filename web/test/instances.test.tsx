@@ -84,6 +84,18 @@ test('the list works without the health and the domains, and says when it is old
   await screen.findByText('No sites')
 })
 
+test('static sites stay in the list when Incus does not answer, and nothing is said about the others', async () => {
+  start(<InstancesPage me={owner} />, { 'GET /projects': refuse(502, 'Incus does not answer') })
+  await screen.findByText('Incus does not answer')
+  expect(names()).toEqual(['docs', 'plain'])
+  expect(screen.queryByText(/which does not exist any more/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'New instance' })).toBeNull()
+  cleanup()
+  start(<InstancesPage me={owner} />, { ...emptyAnswers, 'GET /projects': refuse(502, 'Incus does not answer') })
+  await screen.findByText('The other instances cannot be shown now.')
+  expect(screen.queryByText('No instances yet')).toBeNull()
+})
+
 test('a developer sees what they may use, and that others are of the VPS', async () => {
   await open({ 'GET /projects': ownProjects, 'GET /sites': developerSites() }, developer)
   const allowance = within(screen.getByLabelText('What you may use'))

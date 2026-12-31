@@ -198,6 +198,11 @@ func TestInstallTwice(t *testing.T) {
 			t.Errorf("%s does not run", unit)
 		}
 	}
+	for _, name := range []string{"reclaim", "trim"} {
+		if timer := first["/running/vps-control-"+name+".timer"]; !strings.Contains(timer, "\nOnCalendar=") || !strings.Contains(timer, "\nWantedBy=timers.target\n") {
+			t.Errorf("the timer of %s is %q", name, timer)
+		}
+	}
 
 	log, err = in.run("all")
 	if err != nil {
@@ -226,8 +231,8 @@ func TestInstallCutOffAnywhere(t *testing.T) {
 			after, before := in.state(), map[string]string{}
 			for name, content := range after {
 				before[name] = "# old\n" + content
-				// The programs of the units for the firewall and the swap file are a part of Linux.
-				if onlyPrograms && (strings.HasPrefix(name, "/etc/") || strings.HasPrefix(name, "/loaded/") || strings.Contains(name, "firewall") || strings.Contains(name, "swap")) {
+				// The programs of the units for the firewall and the swap file are a part of Linux, and timers have none.
+				if onlyPrograms && (strings.HasPrefix(name, "/etc/") || strings.HasPrefix(name, "/loaded/") || strings.Contains(name, "firewall") || strings.Contains(name, "swap") || strings.HasSuffix(name, ".timer")) {
 					before[name] = content
 				}
 			}

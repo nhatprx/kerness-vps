@@ -65,6 +65,8 @@ func main() {
 		err = serve(ctx, *dir)
 	case "copy": // only for vps-control-copy.service
 		err = backups.Work(ctx)
+	case "reclaim": // only for vps-control-reclaim.service
+		err = takeBack(ctx, os.Getenv("RUNTIME_DIRECTORY"))
 	// Units of systemd use these, see internal/update.
 	case "update":
 		stop() // systemd ends it at once, and has it undone by the next one

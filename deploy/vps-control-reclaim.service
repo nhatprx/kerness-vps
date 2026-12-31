@@ -1,0 +1,32 @@
+# Takes memory back from projects that do nothing: files that Linux only still remembers. See internal/reclaim.
+[Unit]
+Description=Memory that idle projects of VPS Control do not use
+After=incus.service
+ConditionPathExists=/var/lib/incus/unix.socket
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/vps-control reclaim
+TimeoutStartSec=2min
+Nice=19
+IOSchedulingClass=idle
+RuntimeDirectory=vps-control-reclaim
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+
+# It is root only because the files of cgroups belong to root.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/sys/fs/cgroup
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

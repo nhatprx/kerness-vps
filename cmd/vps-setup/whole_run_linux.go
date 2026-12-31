@@ -26,7 +26,7 @@ import (
 
 // wholeServices are what the VPS runs, in the order in which they stop. vps-control-recover stays on, because it repairs an
 // update that was cut off.
-var wholeServices = []string{dashboardService, "vps-control-web.service", "vps-control-sites.service", "vps-control-pool.service", "vps-control-storage.service", "vps-control-firewall.service", "vps-control-swap.service"}
+var wholeServices = []string{dashboardService, "vps-control-web.service", "vps-control-sites.service", "vps-control-pool.service", "vps-control-storage.service", "vps-control-firewall.service", "vps-control-reclaim.timer", "vps-control-trim.timer", "vps-control-swap.service"}
 
 // stoppedFile says that somebody has stopped the VPS, and which projects ran then.
 func (p places) stoppedFile() string { return filepath.Join(p.settings, "stopped_projects.json") }

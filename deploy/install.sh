@@ -34,6 +34,21 @@ unit() {
   systemctl enable -q "$1"
   systemctl start "$1"
 }
+# timer NAME LINE...: starts NAME.service at the times that the lines say.
+timer() {
+  unit=$1.timer file=/etc/systemd/system/$1.timer name=$1
+  shift
+  printf '%s\n' '[Unit]' "Description=Times of $name.service" '' '[Timer]' "$@" '' '[Install]' WantedBy=timers.target >"$file.new" || exit 1
+  if cmp -s "$file.new" "$file"; then
+    rm "$file.new"
+  else
+    stop "$unit"
+    place 644 "$file"
+    systemctl daemon-reload || exit 1
+  fi
+  systemctl enable -q "$unit"
+  systemctl start "$unit"
+}
 
 # The web server for static sites changes without closing its door. A second one, "next", starts with the new program and
 # takes over the sockets, see internal/siteserver. Then there is time to exchange the usual one, which takes them back.
@@ -104,9 +119,14 @@ if [ ! -e $swap/file ] && [ -z "$(swapon --show=NAME --noheadings)" ] && ! grep 
 fi
 copy_unit vps-control-update@.service
 copy_unit vps-control-recover.service
+copy_unit vps-control-reclaim.service
+copy_unit vps-control-trim.service
 systemctl daemon-reload
 systemctl enable -q vps-control-recover
 unit vps-control-swap.service || true
+# Both give back what projects do not use any more. The first trim comes soon, for a VPS that never did it before.
+timer vps-control-reclaim OnCalendar=*:0/10 AccuracySec=2min
+timer vps-control-trim OnActiveSec=1h "OnCalendar=Sun 04:30" RandomizedDelaySec=30min
 
 # Incus runs the projects, and ZFS gives each of them a disk with a size of its own.
 if ! command -v incus >/dev/null || ! command -v zpool >/dev/null; then

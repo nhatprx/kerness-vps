@@ -22,29 +22,36 @@ import (
 const (
 	// Whoever has just found the old socket is still on the way in.
 	lastVisitorsWithin = 300 * time.Millisecond
-	// Whoever keeps a connection is asked for a new one with the next answer. Closing it from here could meet a request.
-	keptWithin = 3 * time.Second
 	// largeFileWithin is for a download that goes on while another server answers all others. An update waits for it.
 	largeFileWithin = 30 * time.Second
 	// closesWithin is for the end of everything, when nobody answers after this one.
 	closesWithin = 3 * time.Second
 )
 
+// Whoever keeps a connection is asked for a new one with the next answer. Closing it from here could meet a request.
+var keptWithin = 3 * time.Second
+
 // Door is one socket with the server behind it.
 type Door struct {
 	Server *http.Server
 	Socket string
 
+	// Wrap may stand between the socket and the server. It is set before the first Keep.
+	Wrap func(net.Listener) net.Listener
+
 	listen net.Listener
 	file   fs.FileInfo // of the socket, to know it from that of another server
 
+	serving   sync.WaitGroup // lets visitors in
 	isLeaving atomic.Bool
-	kept      atomic.Int64 // connections
+
+	mu   sync.Mutex
+	kept map[net.Conn]bool // connections
 }
 
 // New makes a door that does not answer yet.
 func New(socket string, server *http.Server) *Door {
-	d := &Door{Server: server, Socket: socket}
+	d := &Door{Server: server, Socket: socket, kept: map[net.Conn]bool{}}
 	next := server.Handler
 	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if d.isLeaving.Load() {
@@ -52,12 +59,25 @@ func New(socket string, server *http.Server) *Door {
 		}
 		next.ServeHTTP(w, r)
 	})
-	server.ConnState = func(_ net.Conn, state http.ConnState) {
+	// Whoever has made the server knows the connections as Wrap returns them.
+	if with := server.ConnContext; with != nil {
+		server.ConnContext = func(ctx context.Context, conn net.Conn) context.Context { return with(ctx, conn.(*visitor).Conn) }
+	}
+	tell := server.ConnState
+	server.ConnState = func(conn net.Conn, state http.ConnState) {
+		v := conn.(*visitor)
+		if tell != nil {
+			tell(v.Conn, state)
+		}
+		d.mu.Lock()
+		defer d.mu.Unlock()
 		switch state {
 		case http.StateNew:
-			d.kept.Add(1)
+			d.kept[conn] = true
+		case http.StateIdle:
+			v.wait()
 		case http.StateClosed, http.StateHijacked:
-			d.kept.Add(-1)
+			delete(d.kept, conn)
 		}
 	}
 	return d
@@ -97,7 +117,11 @@ func (d *Door) takeOver() error {
 	if before != nil {
 		before.Close()
 	}
-	go func() { _ = d.Server.Serve(listener) }()
+	var door net.Listener = listener
+	if d.Wrap != nil {
+		door = d.Wrap(door)
+	}
+	d.serving.Go(func() { _ = d.Server.Serve(visitors{door}) })
 	return nil
 }
 
@@ -114,6 +138,36 @@ func Answers(socket string) bool {
 	}
 	conn.Close()
 	return true
+}
+
+func (d *Door) hasVisitors() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.kept) > 0
+}
+
+// end waits for the visitors who are being answered. Shutdown of the server would close connections that a request has just
+// reached, see visitor.
+func (d *Door) end(by time.Time) {
+	if d.listen != nil {
+		d.listen.Close()
+	}
+	// Somebody can be between the door and kept.
+	allIn := make(chan struct{})
+	go func() { defer close(allIn); d.serving.Wait() }()
+	select {
+	case <-allIn:
+	case <-time.After(time.Until(by)):
+	}
+	for d.hasVisitors() && time.Now().Before(by) {
+		d.mu.Lock()
+		for conn := range d.kept {
+			conn.(*visitor).leave()
+		}
+		d.mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+	}
+	d.Server.Close()
 }
 
 // Remove ends the server at once, and takes its socket away if no newer one has it.
@@ -141,19 +195,13 @@ func Close(doors []*Door) {
 	if len(doors) > 0 {
 		time.Sleep(lastVisitorsWithin)
 	}
-	hasVisitors := func(d *Door) bool { return d.kept.Load() > 0 }
-	for end := time.Now().Add(keptWithin); isReplaced && slices.ContainsFunc(doors, hasVisitors) && time.Now().Before(end); {
+	for end := time.Now().Add(keptWithin); isReplaced && slices.ContainsFunc(doors, (*Door).hasVisitors) && time.Now().Before(end); {
 		time.Sleep(20 * time.Millisecond)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), wait)
-	defer cancel()
+	by := time.Now().Add(wait)
 	var closing sync.WaitGroup
 	for _, d := range doors {
-		closing.Go(func() {
-			if d.Server.Shutdown(ctx) != nil {
-				d.Server.Close()
-			}
-		})
+		closing.Go(func() { d.end(by) })
 	}
 	closing.Wait()
 }

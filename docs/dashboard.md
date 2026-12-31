@@ -42,6 +42,8 @@ No addresses of visitors are stored, see [Security](../SECURITY.md#what-protects
 
 **When the counter stops,** websites go on. After about a minute, visitors are led around it, and the owner gets an alert. They come through it again once it has worked for a while.
 
+**One instance can serve 1000 connections at the same time,** and 750 of them can be WebSockets or events. With more, its visitors get the answer 503, "Too many visitors at once". It is the same for more than 2000 requests in a second, or 500 headers in one. Open connections are never cut for this, and other instances go on as before. When several instances are that full at once, each gets less.
+
 ## Host
 
 Here you change how much CPU and memory the VPS has. The upper limits are set on the computer that runs the VPS, so that it always keeps enough for itself.

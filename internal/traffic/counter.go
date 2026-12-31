@@ -178,6 +178,7 @@ func (c *Counter) saltOf(day int64) []byte {
 			_ = os.Remove(file)
 		}
 	}
+	_ = os.Mkdir(c.folder, 0o750) // the first visitor can be faster than Run
 	salt := make([]byte, 32)
 	rand.Read(salt)
 	c.day, c.salt = day, salt

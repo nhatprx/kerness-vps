@@ -27,7 +27,7 @@ const (
 	maxMembers    = 100
 )
 
-// Right is what a member may do with one project. Everything else belongs to the owner.
+// Right is what a member may do with one project or static site. Everything else belongs to the owner.
 type Right string
 
 const (
@@ -46,6 +46,9 @@ type Person struct {
 	// Limits are for the projects that the person makes, and Own names those. An own project is in Rights too.
 	Limits Limits   `json:"limits,omitzero"`
 	Own    []string `json:"own,omitempty"` // replaced as a whole too
+	// SiteRights and OwnSites are the same for static sites, see sites.go.
+	SiteRights map[string]Right `json:"siteRights,omitempty"`
+	OwnSites   []string         `json:"ownSites,omitempty"`
 	// Temporary is when the password that the owner passed on ends. It is zero once the person has chosen their own.
 	Temporary time.Time `json:"temporary,omitzero"`
 	CreatedAt time.Time `json:"createdAt,omitzero"`
@@ -58,14 +61,15 @@ func (p Person) IsOwner() bool { return p.ID == Owner }
 // MustChoosePassword is true until a new member has a password that only they know. Until then they can do nothing else.
 func (p Person) MustChoosePassword() bool { return !p.Temporary.IsZero() }
 
-func (p Person) May(right Right, project string) bool {
+func (p Person) May(right Right, project string) bool { return p.may(right, p.Rights[project]) }
+
+func (p Person) may(right, given Right) bool {
 	switch {
 	case p.IsOwner():
 		return true
 	case p.ID == "" || p.Disabled || p.MustChoosePassword():
 		return false
 	}
-	given := p.Rights[project]
 	return given == Manage && (right == View || right == Manage) || given == View && right == View
 }
 
@@ -195,10 +199,13 @@ func (m *Manager) save(next []account) error {
 	return nil
 }
 
-// Add makes a member who may do nothing yet, and returns their temporary password. It is not kept.
-func (m *Manager) Add(name string) (p Person, password string, err error) {
-	if !validName.MatchString(name) {
+// Add makes a member with these limits and no rights, and returns their temporary password. It is not kept.
+func (m *Manager) Add(name string, limits Limits) (p Person, password string, err error) {
+	switch {
+	case !validName.MatchString(name):
 		return p, "", ErrBadName
+	case !limits.isValid():
+		return p, "", ErrBadLimits
 	}
 	password = rand.Text()
 	hash := m.hash(password)
@@ -212,7 +219,7 @@ func (m *Manager) Add(name string) (p Person, password string, err error) {
 	}
 	now := time.Now()
 	// The ID is new each time: somebody who gets the name of a former member gets nothing else of theirs.
-	p = Person{ID: "m-" + strings.ToLower(rand.Text()), Name: name, Temporary: now.Add(temporaryLife), CreatedAt: now}
+	p = Person{ID: "m-" + strings.ToLower(rand.Text()), Name: name, Limits: limits, Temporary: now.Add(temporaryLife), CreatedAt: now}
 	if err := m.save(append(slices.Clone(m.members), account{p, hash})); err != nil {
 		return Person{}, "", err
 	}
@@ -235,6 +242,9 @@ func (m *Manager) Restore(backup Store) error {
 			a.Own = slices.DeleteFunc(a.Own, func(project string) bool { // one project never has two owners
 				return slices.ContainsFunc(next, func(b account) bool { return slices.Contains(b.Own, project) })
 			})
+			a.OwnSites = slices.DeleteFunc(a.OwnSites, func(site string) bool {
+				return slices.ContainsFunc(next, func(b account) bool { return slices.Contains(b.OwnSites, site) })
+			})
 			next = append(next, a)
 		}
 	}
@@ -251,16 +261,9 @@ func (m *Manager) Remove(id string) error {
 }
 
 func (m *Manager) SetRights(id string, rights map[string]Right) error {
-	for project, right := range rights {
-		if project == "" || (right != View && right != Manage) {
-			return ErrBadRight
-		}
-	}
 	p, _ := m.Find(id)
-	for _, project := range p.Own {
-		if right, isSet := rights[project]; isSet && right != Manage {
-			return ErrOwnProject
-		}
+	if err := checkRights(rights, p.Own, ErrOwnProject); err != nil {
+		return err
 	}
 	return m.change(id, func(a *account) {
 		a.Rights = maps.Clone(rights)
@@ -270,19 +273,39 @@ func (m *Manager) SetRights(id string, rights map[string]Right) error {
 	})
 }
 
+func checkRights(rights map[string]Right, own []string, ownError error) error {
+	for name, right := range rights {
+		if name == "" || (right != View && right != Manage) {
+			return ErrBadRight
+		}
+		if right != Manage && slices.Contains(own, name) {
+			return ownError
+		}
+	}
+	return nil
+}
+
 // ForgetProject takes the rights on a project from everyone, so that a later one with the same name starts without them.
 func (m *Manager) ForgetProject(project string) error {
+	return m.forget(func(a *account) bool {
+		if _, ok := a.Rights[project]; !ok {
+			return false
+		}
+		a.Rights = maps.Clone(a.Rights)
+		delete(a.Rights, project)
+		a.Own = without(a.Own, project)
+		return true
+	})
+}
+
+// forget saves what edit did to the members, if it did anything.
+func (m *Manager) forget(edit func(*account) (changed bool)) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	next := slices.Clone(m.members)
 	changed := false
-	for i, a := range next {
-		if _, ok := a.Rights[project]; ok {
-			next[i].Rights = maps.Clone(a.Rights)
-			delete(next[i].Rights, project)
-			next[i].Own = without(a.Own, project)
-			changed = true
-		}
+	for i := range next {
+		changed = edit(&next[i]) || changed
 	}
 	if !changed {
 		return nil

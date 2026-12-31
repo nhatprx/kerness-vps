@@ -26,7 +26,7 @@ A PC with Ubuntu can also be both: `vps-setup` then runs `deploy/install.sh` on 
 |---|---|
 | `cmd/` | The programs. In `vps-setup`: `commands.go` has the commands, `remove.go` the removal, `traces_*.go` the list of what may be there, `command_*.go` the command `vps` and the PATH, `units/` the services of a host with Linux or macOS, `agents_unix.go` the folders of VPS Agent for each VPS. `whole.go` asks how the computer runs the VPS, and `whole_*linux.go` has the way without a virtual machine. In `vps-connect`: `update.go` gets new versions of itself and tries them |
 | `internal/server` | The API. Every route names who may use it, see `access.go` |
-| `internal/accounts` | People, passwords, access per project, and the limits of developers |
+| `internal/accounts` | People, passwords, access per project and site, and the limits of developers |
 | `internal/secondstep`, `internal/allowed` | Codes of authenticator apps, and the addresses from which the owner may come through the internet |
 | `internal/tunnel` | WireGuard and the list of devices |
 | `internal/project` | Projects and snapshots, through the API of Incus |

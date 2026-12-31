@@ -45,6 +45,9 @@ func (s *server) createProject(_ http.ResponseWriter, r *http.Request) (any, err
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
+	if err := checkName(in.Name, project.ErrBadName); err != nil {
+		return nil, err
+	}
 	note := ""
 	err := s.logged(r, "Create project "+in.Name, func(ctx context.Context) (err error) {
 		if !visitor(r).IsOwner() {

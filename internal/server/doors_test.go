@@ -175,7 +175,7 @@ func (f *doorFixture) ownerAtDoor(step int64) *browser {
 func (f *doorFixture) newDeveloper(name, address string) (b *browser, id, secret string) {
 	f.t.Helper()
 	var made struct{ ID, Password string }
-	if err := json.Unmarshal([]byte(f.do(200, "POST", "/api/people", fmt.Sprintf(`{"name":%q}`, name))), &made); err != nil {
+	if err := json.Unmarshal([]byte(f.do(200, "POST", "/api/people", fmt.Sprintf(`{"name":%q,"limits":{"projects":0}}`, name))), &made); err != nil {
 		f.t.Fatal(err)
 	}
 	b = f.at(domains.DevDoor, address)

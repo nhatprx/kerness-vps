@@ -6,7 +6,7 @@ const GROUPS = [
   { name: 'Resources', pages: [
     { id: 'overview', name: 'Overview', icon: LayoutDashboard },
     { id: 'projects', name: 'Projects', icon: Boxes, forMembers: true },
-    { id: 'sites', name: 'Sites', icon: Globe },
+    { id: 'sites', name: 'Sites', icon: Globe, forMembers: true },
     { id: 'storage', name: 'Storage', icon: Database },
     { id: 'backups', name: 'Backups', icon: Archive },
     { id: 'host', name: 'Host', icon: Server },

@@ -53,7 +53,7 @@ On the page *Cloudflare*, you can give the VPS a main domain, for example `examp
 | Name | For | From where |
 |---|---|---|
 | `vps.example.com` | The owner | Only from addresses that you allow |
-| `dev.example.com` | Members, such as developers | Everywhere |
+| `dev.example.com` | Developers: everybody else whom you add under *People* | Everywhere |
 
 When one of these names is in use for something else, choose another first part. Nothing at Cloudflare is overwritten.
 
@@ -64,7 +64,7 @@ When one of these names is in use for something else, choose another first part.
 
 At any other address, the page stays an empty *403*. When your provider changes your address, allow the new one on a connected device.
 
-**Members** open `dev.example.com`, enter name and password, and set up their own app the first time. They need no WireGuard. When somebody has lost the app and the recovery codes, reset it on the page *People*.
+**Developers** open `dev.example.com`, enter name and password, and set up their own app the first time. They need no WireGuard. When somebody has lost the app and the recovery codes, reset it on the page *People*.
 
 - `http://localhost:8787` and WireGuard work as before, and are your way back in after every lockout.
 - After 10 wrong codes, somebody has to wait an hour at that name. Wrong passwords make them wait a minute.
@@ -81,6 +81,8 @@ If you go back to version 1.0.x, the two names stay at Cloudflare and lead to an
 ![The page Projects, with made-up data](images/projects.png)
 
 - CPU, memory and disk can change while a project runs. The disk cannot get smaller than what is in use.
+- The limits are the most that a project can use. Nothing is kept aside: CPU, memory and disk that a project leaves unused are free for the others.
+- So all limits together may be more than the VPS has. One project cannot get more than the VPS has. The page shows what is really in use, and says when more is promised than there is. If all projects need it at the same time, they get slower, run short of memory, or cannot write any more data. Watch *Disk in use*.
 - A project can be given more memory than the VPS has at this moment. The page says how much that is.
 - A project reaches the internet, but not other projects, the VPS or your home network.
 - Deleting a project deletes its data and its snapshots. Copies outside the VPS stay.
@@ -92,7 +94,7 @@ If you go back to version 1.0.x, the two names stay at Cloudflare and lead to an
 **Open in browser** shows you an app without a domain. Enter the port of the app. It opens at an address such as `http://3000-shop.localhost:8791`, only on your own computer and only while you are signed in.
 
 - It needs a computer that is connected with `vps connect`, and the dashboard at `http://localhost:8787`. It does not work with the WireGuard app on a phone.
-- Only the owner has it. Members need a domain to see their apps.
+- Only the owner has it. Developers need a domain to see their apps.
 - Each port has an address of its own. If a page on port 3000 asks an API on port 8080 from the browser, that does not work here. Let the server on port 3000 pass such requests on.
 
 **Domain names:** in the menu of a project, choose *Domains*. Enter a name and the port of your app, for example `shop.example.com` and `3000`. Visitors use HTTPS, and your router needs no open port.
@@ -108,6 +110,7 @@ If you go back to version 1.0.x, the two names stay at Cloudflare and lead to an
 - A new site is private too, until you press *Publish*. Sites that are public already stay so.
 - So a name can be used only once. You cannot create a project or a site when its name is taken by another one, by a name under *Domains*, or by a record at Cloudflare. A record that is there already is never changed. Some names are never given, such as `www`, `mail` or `login`.
 - Whoever has a name first keeps it. If there is a project `shop-8080`, port 8080 of `shop` cannot be published at an automatic address, and the other way around. Give it a name under *Domains* instead.
+- A project and a site that had the same name before this version stay as they are.
 - Without a main domain, or while Cloudflare does not answer, you can still create projects and sites. Then *Publish* tells you if the address is taken.
 - An address with a number from an earlier version, such as `shop-2.example.com`, stays as it is.
 - *Unpublish*, or deleting the project, removes the address. If Cloudflare cannot be reached at that moment, the VPS goes on trying.
@@ -175,6 +178,8 @@ Static websites from GitHub: *Sites*, *Add site*. The VPS looks at the repositor
 - *Open preview* shows a site without a domain, on a computer that is connected with `connect`.
 - An app with a server, such as an API, belongs in a project, see [Apps from GitHub](#apps-from-github).
 - Everybody can read variables that begin with `VITE_`, because they end up in the website.
+- [Developers](#people) can have sites of their own. Only the owner can open a preview or add other domain names. Everybody with *Manage* can change a site, deploy it and read its logs. Only the person whose site it is, or the owner of the VPS, can delete it.
+- One site is built at a time. When several wait, the next one is that of the person whose last build is longest ago.
 - Limits: Node.js 24, 15 minutes per build, 500 MB and 20,000 files per site, no submodules, no Git LFS.
 
 ## Storage
@@ -233,7 +238,7 @@ Then press *Turn on*, and add your accounts.
 | Any other device, after you set a domain under *Share* | `https://` and the domain |
 
 - *Share*, *Add device* makes a key for one device, with a limit per week if you want. The key is shown once, with the text for Claude Code, VS Code and Codex, and is only for requests to a model. You take it back in Agent Pool, under *Settings*, *Connect*.
-- A project gets a key of its own. Everybody who can open the project can read it, so this does not work for a project with members, and you cannot add members while it is on. The key ends when you turn it off or delete the project.
+- A project gets a key of its own. Everybody who can open the project can read it, so this does not work for a project that others can use too, and you cannot share the project while it is on. The key ends when you turn it off or delete the project.
 - With a domain, Agent Pool can be reached from the internet, but only with a key. Do not turn on Cloudflare Access for it: the programs cannot pass its sign-in page.
 - On a phone, Agent Pool opens in a tab of its own.
 - *Turn off* keeps the accounts. *Delete everything* deletes accounts and keys from the VPS, but copies outside the VPS keep them. If the VPS or a device is in wrong hands, also end the sign-ins at Anthropic and OpenAI.
@@ -241,23 +246,27 @@ Then press *Turn on*, and add your accounts.
 
 ## People
 
-*People*, *Add person*, then choose the access to each project:
+*People*, *Add person*. Everybody whom you add is a developer: they make projects and sites of their own within limits, and use those that you share with them.
+
+Choose the access to each project and site of yours:
 
 | Access | Allows |
 |---|---|
-| *No access* | Nothing. The project is not visible |
+| *No access* | Nothing. It is not visible |
 | *View* | State, usage and domains |
-| *Manage* | Also start, stop, restart, a terminal with all rights inside the project, uploading files, and its app and databases |
+| *Manage* | Also start, stop, restart, a terminal with all rights inside the project, uploading files, and its app and databases. For a site: change and deploy it, and read its logs |
 
-**Developers** make projects of their own. Give a person limits: how many projects, and how much CPU, memory and disk they can have together.
+**Limits** say how many projects and sites a person can make, and how much CPU, memory and disk these can use together. A new person starts with 2 projects, 2 CPU, 4 GB of memory and 40 GB of disk. Change that when you add them, or later with *Limits* in their menu. With 0 projects they only use what you share with them.
 
-- What counts is what a project may use, not what it does use, and a project that is off counts too.
-- Developers can change, start, stop, publish and delete their own projects, and open a terminal in them. They do not see the projects of others, or anything about the VPS.
-- They can publish at automatic addresses only. Other domain names, Storage, Agent Pool, snapshots and backups stay with the owner. They can also publish a project of yours, if they have *Manage* on it.
+- What counts is the most that a project may use, not what it does use, and a project that is off counts too. Nothing is kept aside for a person, so you can promise more than the VPS has. The form says when you do.
+- A site counts as one project, and with the disk that its kept versions take, in whole GB and at least 1. When there is no room for a new version, the oldest ones go first. If that is not enough, the deployment fails, and visitors keep seeing the last version.
+- Developers can change, start, stop, publish and delete their own projects and sites, and open a terminal in their projects. They do not see those of others, or anything about the VPS.
+- They can publish at automatic addresses only. Other domain names, Storage, Agent Pool, snapshots and backups stay with the owner. They can also publish a project or site of yours, if they have *Manage* on it and may make projects themselves.
 - With lower limits, the projects that are there stay as they are, and only cannot grow.
-- When you remove the person, their projects stay and belong to you. They keep running and stay public until you change that.
-- All projects share the Linux kernel of the VPS. So only make somebody a developer whom you trust.
+- When you remove the person, their projects and sites stay and belong to you. They keep running and stay public until you change that.
+- All projects share the Linux kernel of the VPS. So only add somebody whom you trust.
+- Somebody from before an update keeps exactly the access and the limits that they had.
 
-A person without limits makes no projects. Everything else is for the owner only. Give the person the temporary password and the key file in two different ways. The password works for 3 days, and they choose their own at the first sign-in.
+Everything else is for the owner only. Give the person the temporary password and the key file in two different ways. The password works for 3 days, and they choose their own at the first sign-in.
 
 Taking access away works at once. What the person left inside a project stays, such as a program or an SSH key, so look at the project afterwards.

@@ -3,7 +3,6 @@ package server
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -17,7 +16,7 @@ import (
 
 type listedSites struct{ fakeSites }
 
-func (listedSites) Exists(string) bool { return true }
+func (listedSites) Exists(name string) bool { return name == "blog" || name == "docs" }
 
 func (listedSites) List() []sites.View {
 	return []sites.View{{Config: sites.Config{Name: "blog"}}, {Config: sites.Config{Name: "docs"}}}
@@ -106,8 +105,6 @@ func TestMembersDoNotLearnAboutCloudflare(t *testing.T) {
 		t.Errorf("without a main domain: %+v", p)
 	}
 }
-
-func newSite(name string) string { return fmt.Sprintf(`{"name":%q,"repository":"a/b","env":{}}`, name) }
 
 // In 1.3.0, a new site was public at once, and those that are public stay so.
 func TestASiteIsPrivateUntilItIsPublished(t *testing.T) {

@@ -10,6 +10,7 @@ const HOUR = 3_600_000
 
 export const owner: Me = { name: 'admin', isOwner: true, mustChoosePassword: false, rights: {}, door: '', limits: null, used: null, secondStep: true }
 const nothing = { projects: 0, cpu: 0, memoryGB: 0, diskGB: 0 }
+/** Somebody who only works on what the owner shares. */
 export const member: Me = { name: 'lan', isOwner: false, mustChoosePassword: false, rights: { shop: 'manage', blog: 'view' }, door: '', limits: nothing, used: nothing, secondStep: false }
 /** A developer at dev.example.com, with one project of their own and one that the owner shares. */
 export const developer: Me = {
@@ -59,6 +60,15 @@ export const ownProjects: ProjectList = {
   ],
   capacity: { cpu: 0, memoryGB: 0, memoryNowGB: 0, diskGB: 0, diskFreeGB: 0 }, images: projects.images,
 }
+/** Sites as a developer gets them: one of their own, and one that they may only look at. */
+export const developerSites = (): Site[] => {
+  const [docs, plain] = sites as [Site, Site]
+  return [
+    { ...docs, name: 'notes', owner: 'dana', address: 'notes.example.com', isPublic: false, diskGB: 2 },
+    { ...plain, owner: '', canManage: false, canPublish: false, repository: '', branch: '', error: '', env: [], live: 2, isPublic: true,
+      deployments: [{ ...docs.deployments[1]!, commit: '', message: '' }] },
+  ]
+}
 const domains: DomainState = {
   connected: true, error: null,
   domains: [
@@ -93,13 +103,14 @@ export const newAddresses: Addresses = {
 export const secret = { secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', uri: 'otpauth://totp/VPS%20Control:admin?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=VPS%20Control' }
 export const recovery = Array.from({ length: 10 }, (_, i) => `K7WQ-${2222 + i}-X2MZ-Q5RT`)
 
-const deployment = { commit: '0123456789abcdef', message: 'Change the title', createdAt: NOW, startedAt: NOW, finishedAt: NOW + 65_000, error: '', kept: true }
+const deployment = { commit: '0123456789abcdef', message: 'Change the title', createdAt: NOW, startedAt: NOW, finishedAt: NOW + 65_000, error: '', kept: true, size: 5 * 1024 ** 2 }
 export const sites: Site[] = [
   {
+    owner: 'owner', canManage: true, canPublish: true, diskGB: 1,
     name: 'docs', repository: 'someone/docs', branch: 'main', private: true, command: 'npm run build', output: 'dist', singlePage: false, env: ['VITE_API'], key: 'ssh-ed25519 AAAA docs', live: 2, error: '', address: 'docs.example.com', isPublic: true,
     deployments: [{ ...deployment, number: 3, state: 'failed', error: 'npm ended with 1', kept: false }, { ...deployment, number: 2, state: 'ready' }, { ...deployment, number: 1, state: 'ready', message: '' }],
   },
-  { name: 'plain', repository: 'someone/plain', branch: 'main', private: false, command: '', output: '.', singlePage: true, env: [], key: '', live: 0, error: 'GitHub did not answer', address: 'plain.example.com', isPublic: false, deployments: [] },
+  { owner: 'owner', canManage: true, canPublish: true, diskGB: 1, name: 'plain', repository: 'someone/plain', branch: 'main', private: false, command: '', output: '.', singlePage: true, env: [], key: '', live: 0, error: 'GitHub did not answer', address: 'plain.example.com', isPublic: false, deployments: [] },
 ]
 
 const appDeployment = { commit: 'fedcba9876543210', message: 'Show the price', createdAt: NOW, startedAt: NOW, finishedAt: NOW + 40_000, error: '', kept: true, state: 'ready' as const, waitedMs: 0 }
@@ -143,10 +154,10 @@ const host: Host = {
 export const pool: PoolState = { condition: 'running', proxy: true, accounts: 3, domain: 'agents.example.com' }
 
 const people: Person[] = [
-  { id: 'owner', name: 'admin', isOwner: true, isDisabled: false, isTemporary: false, rights: {}, devices: ['laptop'], limits: null, own: [], secondStep: true },
-  { id: 'p1', name: 'lan', isOwner: false, isDisabled: false, isTemporary: true, rights: { shop: 'manage', gone: 'view' }, devices: [], limits: nothing, own: [], secondStep: false },
-  { id: 'p2', name: 'minh', isOwner: false, isDisabled: true, isTemporary: false, rights: {}, devices: ['phone'], limits: nothing, own: [], secondStep: false },
-  { id: 'p4', name: 'dana', isOwner: false, isDisabled: false, isTemporary: false, rights: { blog: 'manage' }, devices: [], limits: { projects: 3, cpu: 4, memoryGB: 4, diskGB: 60 }, own: ['blog'], secondStep: true },
+  { id: 'owner', name: 'admin', isOwner: true, isDisabled: false, isTemporary: false, rights: {}, devices: ['laptop'], limits: null, own: [], siteRights: {}, ownSites: [], secondStep: true },
+  { id: 'p1', name: 'lan', isOwner: false, isDisabled: false, isTemporary: true, rights: { shop: 'manage', gone: 'view' }, devices: [], limits: nothing, own: [], siteRights: {}, ownSites: [], secondStep: false },
+  { id: 'p2', name: 'minh', isOwner: false, isDisabled: true, isTemporary: false, rights: {}, devices: ['phone'], limits: nothing, own: [], siteRights: {}, ownSites: [], secondStep: false },
+  { id: 'p4', name: 'dana', isOwner: false, isDisabled: false, isTemporary: false, rights: { blog: 'manage' }, devices: [], limits: { projects: 3, cpu: 4, memoryGB: 4, diskGB: 60 }, own: ['blog'], siteRights: {}, ownSites: [], secondStep: true },
 ]
 const devices: Device[] = [
   { name: 'laptop', person: 'admin', ip: '10.213.77.2', agent: false, current: true, online: true, lastSeen: NOW, createdAt: NOW },

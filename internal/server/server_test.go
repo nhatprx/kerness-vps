@@ -1090,7 +1090,7 @@ func TestProjects(t *testing.T) {
 	f.expect(400, "POST", "/api/projects/shop/state", `{"verb":"explode"}`)
 	f.expect(400, "DELETE", "/api/projects/shop", `{"confirm":"shoe"}`)
 	f.expect(200, "DELETE", "/api/projects/shop", `{"confirm":"shop"}`)
-	want := []string{"forget app new\n", "create new debian/13 {2 3 10}\n", "forget app \n", "configure shop {1 2 20}\n", "restart shop\n", "delete shop\n", "forget app shop\n", "remove domains of { shop 0 false  false}\n"}
+	want := []string{"forget app new\n", "create new debian/13 {2 3 10}\n", "configure shop {1 2 20}\n", "restart shop\n", "delete shop\n", "forget app shop\n", "remove domains of { shop 0 false  false}\n"}
 	if got := f.machine.recorded(); !reflect.DeepEqual(got, want) {
 		t.Errorf("ran %q, want %q", got, want)
 	}
@@ -1135,7 +1135,7 @@ func TestDomains(t *testing.T) {
 	f := newLoggedInServer(t)
 	f.machine.isPoolOn = true
 	var want []string
-	for path, of := range map[string]string{"projects/shop": "shop 3000 false  false", "sites/shop": " 0 false shop false", "storage": " 0 true  false", "pool": " 0 false  true"} {
+	for path, of := range map[string]string{"projects/shop": "shop 3000 false  false", "sites/pages": " 0 false pages false", "storage": " 0 true  false", "pool": " 0 false  true"} {
 		port := ""
 		if strings.HasPrefix(path, "projects") {
 			port = `"port":3000,`

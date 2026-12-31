@@ -134,20 +134,15 @@ func forVisitor(r *http.Request, err error) error {
 	return errors.New("This did not work completely. Tell the owner of the VPS, who sees why in the events")
 }
 
-// siteView is a site with its automatic name.
-type siteView struct {
-	sites.View
-	Address  string `json:"address"`
-	IsPublic bool   `json:"isPublic"`
-	// Progress is nil once the address works.
-	Progress *domains.Progress `json:"progress,omitempty"`
-}
-
-func (s *server) viewSites() []siteView {
+// viewSites leaves out what p may not see.
+func (s *server) viewSites(p accounts.Person) []siteView {
 	out := []siteView{}
 	names := s.Domains.State()
 	for _, one := range s.StaticSites.List() {
-		v := siteView{View: one}
+		v, ok := s.siteFor(p, one)
+		if !ok {
+			continue
+		}
 		v.Address, v.IsPublic = s.Domains.AddressOf(domains.Domain{Site: one.Name})
 		if v.IsPublic {
 			v.Progress = progressOf(names, v.Address)
@@ -162,8 +157,13 @@ func (s *server) publishSite(_ http.ResponseWriter, r *http.Request) (any, error
 	if !s.StaticSites.Exists(name) {
 		return nil, sites.ErrMissing
 	}
+	release, err := s.holdSite(r, sitePublisher)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	var out published
-	err := s.logged(r, "Publish site "+name, func(ctx context.Context) (err error) {
+	err = s.logged(r, "Publish site "+name, func(ctx context.Context) (err error) {
 		out.Address, err = s.Domains.Publish(ctx, s.Domains.Base(), domains.Domain{Site: name})
 		return err
 	})
@@ -172,9 +172,14 @@ func (s *server) publishSite(_ http.ResponseWriter, r *http.Request) (any, error
 
 func (s *server) unpublishSite(_ http.ResponseWriter, r *http.Request) (any, error) {
 	name := r.PathValue("name")
-	return nil, s.logged(r, "Take the automatic address of site "+name+" off the internet", func(ctx context.Context) error {
+	release, err := s.holdSite(r, sitePublisher)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return nil, forVisitor(r, s.logged(r, "Take the automatic address of site "+name+" off the internet", func(ctx context.Context) error {
 		return s.Domains.Unpublish(ctx, domains.Domain{Site: name})
-	})
+	}))
 }
 
 // moveAddresses has to follow every change of the main domain.
@@ -182,8 +187,8 @@ func (s *server) moveAddresses(ctx context.Context) error {
 	return s.Domains.MoveAutomatic(ctx, s.Domains.Base())
 }
 
-// hasNames says whether a project of this name would get names of somebody else, such as one that was deleted without
+// hasNames says whether a project or a site of this name would get names of somebody else, such as one that was deleted without
 // the dashboard.
 func (s *server) hasNames(name string) bool {
-	return slices.ContainsFunc(s.Domains.State().Domains, func(d domains.Domain) bool { return d.Project == name })
+	return slices.ContainsFunc(s.Domains.State().Domains, func(d domains.Domain) bool { return d.Project == name || d.Site == name })
 }

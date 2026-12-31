@@ -128,7 +128,6 @@ const DIALOGS: [hash: string, button: string, row: string | null, title: string]
   ['projects/shop/settings', 'Change the app', null, 'Change the app of shop'],
   ['projects/shop/settings', 'Remove the app', null, 'Remove the app from shop?'],
   ['projects/shop/deployments', 'Go back to this', 'Show the price2', 'Go back to version 2?'],
-  ['projects/shop/databases', 'Delete', null, 'Delete PostgreSQL?'],
   ['sites/docs/settings', 'Change the site', null, 'Change docs'],
   ['sites/docs/settings', 'Delete instance', null, 'Delete instance docs?'],
   ['sites/docs', 'Open its log', null, 'Log of deployment 3'],

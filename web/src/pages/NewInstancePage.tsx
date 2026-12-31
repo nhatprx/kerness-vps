@@ -9,12 +9,11 @@ import { LabelledField, LabelledSelect } from '../ui/LabelledField.tsx'
 import { Loading, Notice } from '../ui/Notice.tsx'
 import { Panel } from '../ui/Panel.tsx'
 import { useToast } from '../ui/toast.tsx'
-import { useAction } from '../ui/useAction.ts'
 import { CommandFields, folderOf, KINDS, sameEnv, SourceFields, useSources } from './AppForms.tsx'
 import { DATABASES, type DatabaseKind } from './AppParts.tsx'
 import { RepositoryPicker, type RepositoryChoice } from './GitHubParts.tsx'
 import { NoInstance } from './InstanceFrame.tsx'
-import { createMachine, createSite, Found, Hint, isAboutName, nameFor, Progress, WhatField, type StepId, type What, type Work } from './NewInstanceParts.tsx'
+import { createMachine, createSite, Found, Hint, isAboutName, lookInto, nameFor, Progress, WhatField, type StepId, type What, type Work } from './NewInstanceParts.tsx'
 import { allowanceOf } from './ProjectActions.tsx'
 import { draftOf, freeName, isEnough, LimitFields, limitsOf, startOf, sumOf } from './ProjectForms.tsx'
 import { DeployKeyModal, KeySteps, outputOf, repositoryOf, SiteBuildFields } from './SiteForms.tsx'
@@ -74,7 +73,9 @@ function Wizard({ me, list, sites, existing }: WizardProps) {
   const allowance = allowanceOf(me, list.projects, sites)
   const [limits, setLimits] = useState(() => draftOf(startOf(allowance?.left ?? list.capacity, allowance?.left)))
   const [key, setKey] = useState(app?.key ?? '')
-  const { isPending: isLooking, run: runLook } = useAction()
+  const [isLooking, setIsLooking] = useState(false)
+  /** Counts the looks into a repository. Only the newest one counts, and none after the repository has changed. */
+  const looks = useRef(0)
   const toast = useToast()
   const [isDeleting, setIsDeleting] = useState(false)
   /** The site whose deploy key has to go to GitHub. */
@@ -105,13 +106,14 @@ function Wizard({ me, list, sites, existing }: WizardProps) {
   const taken = isSite ? sites.map(one => one.name) : list.projects.map(one => one.name)
   const place = `/projects/${name}/app`
 
+  const stopLooking = () => { looks.current++; setIsLooking(false); setLookError('') }
   const changeSource = (value: RepositoryChoice) => {
     setSource(value)
-    setLookError('')
+    stopLooking()
     if (phase !== 'key') setPhase('code')
     if (isNameOurs && !isMade) setName(nameFor(value.repository, taken))
   }
-  const chooseWhat = (next: What) => { setWhat(next); setNameError(''); setPhase('code'); setLookError('') }
+  const chooseWhat = (next: What) => { setWhat(next); setNameError(''); setPhase('code'); stopLooking() }
   /** Says what is wrong with the name at its field. */
   const isNameGood = () => {
     if (isMade) return true
@@ -128,13 +130,16 @@ function Wizard({ me, list, sites, existing }: WizardProps) {
     variables.suggest(found.variables)
     setPhase('settings')
   }
-  const look = () => {
+  const look = async () => {
+    const mine = ++looks.current
+    const isWanted = () => mine === looks.current && isShown.current
     setLookError('')
-    void runLook(async () => {
-      try {
-        take(await api<Detected>('/detect', 'POST', { repository: repositoryOf(source.repository), branch: source.branch.trim(), folder: folderOf(folder), private: source.private, via: source.via || undefined, ...(isMade && { project: name }) }))
-      } catch (e) { setLookError((e as Error).message) }
-    })
+    setIsLooking(true)
+    try {
+      const found = await lookInto({ repository: repositoryOf(source.repository), branch: source.branch.trim(), folder: folderOf(folder), private: source.private, via: source.via || undefined, ...(isMade && { project: name }) }, isWanted)
+      if (found && isWanted()) take(found)
+    } catch (e) { if (isWanted()) setLookError((e as Error).message) }
+    if (isWanted()) setIsLooking(false)
   }
 
   /** What is the same as the VPS found stays empty, so that it follows the code when that changes. */
@@ -257,14 +262,14 @@ function Wizard({ me, list, sites, existing }: WizardProps) {
         <Hint>You can change the resources later, without a restart.</Hint>
       </Form>}
 
-      {(isApp || isSite) && phase !== 'key' && <Form title="Code" isPending={isLooking} button={isReady ? undefined : isLooking ? 'Looking at the code…' : canSkip ? 'Continue' : isApp && isKeyed && !isMade ? 'Create it and show the key' : 'Continue'}
+      {(isApp || isSite) && phase !== 'key' && <Form title="Code" isPending={isLooking} button={isReady ? undefined : isLooking ? 'Looking at the code…' : canSkip ? 'Continue' : isApp && isKeyed && !isMade ? 'Create it and show the key' : lookError ? 'Try again' : 'Continue'}
         onSubmit={() => {
           if (!repositoryOf(source.repository)) return toast('Choose a repository.', true)
-          if (isSite && isKeyed) { setDetected(null); setPhase('settings') } else if (isApp && isKeyed) createForKey(); else look()
+          if (isSite && isKeyed) { setDetected(null); setPhase('settings') } else if (isApp && isKeyed) createForKey(); else void look()
         }}>
         <RepositoryPicker value={source} onChange={changeSource} />
         {!canSkip && <LabelledField label="Folder" hint={isSite ? 'With the website, if the repository has more than one thing in it. "." is the whole repository.' : 'With the app, its Dockerfile or compose.yaml. "." is the whole repository.'} required autoComplete="off" autoCapitalize="none" spellCheck={false}
-          value={folder} onChange={e => { setFolder(e.target.value); setPhase('code') }} />}
+          value={folder} onChange={e => { setFolder(e.target.value); stopLooking(); setPhase('code') }} />}
         {isApp && isKeyed && !isReady && <>
           <Notice tone="info">The VPS needs a deploy key to read this repository, and the key belongs to a machine. So the machine comes first. With the GitHub App, private repositories need no key.</Notice>
           {nameField}
@@ -273,9 +278,9 @@ function Wizard({ me, list, sites, existing }: WizardProps) {
         <LookFailed error={lookError} onSkip={() => take(NOTHING_FOUND)} />
       </Form>}
 
-      {isApp && phase === 'key' && <Form title="Deploy key" isPending={isLooking} button={isLooking ? 'Looking at the code…' : 'Check the key'} onSubmit={look}>
+      {isApp && phase === 'key' && <Form title="Deploy key" isPending={isLooking} button={isLooking ? 'Looking at the code…' : lookError ? 'Try again' : 'Check the key'} onSubmit={() => void look()}>
         <KeySteps repository={repositoryOf(source.repository)} value={key} then="Check the key" />
-        <div><Button onClick={() => setPhase('code')}>Choose another repository</Button></div>
+        <div><Button onClick={() => { stopLooking(); setPhase('code') }}>Choose another repository</Button></div>
         <LookFailed error={lookError} onSkip={() => take(NOTHING_FOUND)} />
       </Form>}
 

@@ -51,7 +51,7 @@ test('a key for some instances names them, and needs one if it makes none', asyn
   type('Name', 'one')
   type('Your password', 'my password')
   type('Works for', '7')
-  type('Instances and sites', 'some')
+  type('Instances', 'some')
   const mine = Object.entries(developer.rights).find(([, right]) => right === 'manage')![0]
   const box = await screen.findByRole('checkbox', { name: mine })
   screen.getByRole('checkbox', { name: /It can make new ones, within your limits/ }).click()

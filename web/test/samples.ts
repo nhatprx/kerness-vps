@@ -203,7 +203,7 @@ const summary: InstanceSummary = {
 const siteSummary: InstanceSummary = {
   ...summary, kind: 'site', name: 'docs', startedAt: 0, limits: { cpu: 0, memory: 0, disk: 0 }, now: { cpu: null, memory: null, disk: 3_000_000, rx: null, tx: null }, health: { state: 'good', reasons: [] }, forecast: [], requests: 40, errors: 0,
 }
-export const health: InstanceHealth[] = [summary, siteSummary, { ...summary, name: 'blog', health: { state: 'stopped', reasons: ['It is turned off'] }, forecast: [], requests: 0, errors: 0 }]
+export const health: InstanceHealth[] = [summary, siteSummary, { ...summary, name: 'blog', health: { state: 'stopped' as const, reasons: ['It is turned off'] }, forecast: [], requests: 0, errors: 0 }]
   .map(({ kind, name, health, forecast, requests, errors }) => ({ kind, name, health, forecast, requests, errors }))
 /** With a gap in the middle, and nothing known about the time before. */
 export const statsOf = (range: StatsRange, more: Partial<StatsReport> = {}): StatsReport => ({

@@ -131,7 +131,7 @@ test('a start for an instance leaves something for the others that somebody can 
 })
 
 test('a developer who has used everything is told, and cannot create', async () => {
-  await openInstances({ ...developer, limits: { projects: 3, cpu: 1, memoryGB: 4, diskGB: 60 } }, ownProjects)
+  await openInstances({ ...developer, limits: { projects: 1, cpu: 4, memoryGB: 4, diskGB: 60 } }, ownProjects)
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'New instance' }).disabled).toBe(true)
   screen.getByText(/^You have used what you were given/)
 })

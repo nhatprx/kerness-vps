@@ -117,8 +117,8 @@ test('a key is deleted only after a confirmation', async () => {
 
 test('a project is connected and disconnected, and nothing else is offered meanwhile', async () => {
   const wait = held()
-  const sent = await open('Projects', { 'PUT /projects/blog/storage': wait.answer, 'PUT /projects/shop/storage': refuse(409, 'The instance is off') })
-  await screen.findByRole('table', { name: 'Projects' })
+  const sent = await open('Instances', { 'PUT /projects/blog/storage': wait.answer, 'PUT /projects/shop/storage': refuse(409, 'The instance is off') })
+  await screen.findByRole('table', { name: 'Instances' })
   await waitFor(() => row('blog'))
   click('Connect', row('blog'))
   expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull()

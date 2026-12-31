@@ -95,6 +95,19 @@ export async function createSite(body: { name: string; repository: string }): Pr
   }
 }
 
+/** The look that runs, or the last one. */
+let lastLook: Promise<unknown> = Promise.resolve()
+
+/**
+ * Asks the VPS what is in a repository, or gives null when nobody wants to know any more. The VPS looks into one repository of a person at a time and refuses the next,
+ * and a look that somebody has turned away from goes on there. So each one waits for the one before.
+ */
+export function lookInto(body: object, isWanted: () => boolean): Promise<Detected | null> {
+  const look = lastLook.then(() => (isWanted() ? api<Detected>('/detect', 'POST', body) : null))
+  lastLook = look.catch(() => {})
+  return look
+}
+
 const BUILDERS = { railpack: 'built by Railpack', docker: 'built from its Dockerfile', compose: 'started with its compose.yaml', static: 'only files, without a server' } as const
 
 /** What the VPS has found in the repository. */

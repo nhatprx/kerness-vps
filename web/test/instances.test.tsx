@@ -1,0 +1,127 @@
+import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import { expect, test } from 'vitest'
+import { projectStateOf } from '../src/pages/InstanceParts.tsx'
+import { InstancesPage } from '../src/pages/InstancesPage.tsx'
+import { SitePage } from '../src/pages/SitePage.tsx'
+import type { AppSummary, Me } from '../src/types.ts'
+import { developer, developerSites, emptyAnswers, member, owner, ownProjects, projects, sites } from './samples.ts'
+import { refuse, type Answers } from './server.ts'
+import { button, click, row, start, type } from './submitting.tsx'
+
+async function open(more: Answers = {}, me: Me = owner) {
+  const sent = start(<InstancesPage me={me} />, more)
+  await screen.findByRole('table', { name: 'Instances' })
+  return sent
+}
+const names = () => screen.getAllByRole('row').slice(1).map(one => within(one).queryAllByRole('link')[0]?.textContent)
+
+test('machines, apps and static sites are in one list, each with what it is and how it is', async () => {
+  await open()
+  expect(names()).toEqual(['blog', 'docs', 'new', 'plain', 'shop'])
+  row('shop').getByText('App · Ubuntu 26.04, uses Agent Pool')
+  row('blog').getByText('Machine · Ubuntu 26.04')
+  row('docs').getByText('Static site · someone/docs, main')
+  expect(row('docs').getAllByRole('link')[0]!.getAttribute('href')).toBe('#sites/docs')
+  expect(row('shop').getAllByRole('link')[0]!.getAttribute('href')).toBe('#projects/shop')
+  // The app failed to deploy, and the version before it has trouble. What is off has no health.
+  await row('shop').findByText('Trouble')
+  row('shop').getByText('Last deployment failed')
+  expect(row('blog').queryByText(/^(Healthy|Trouble|No answer)$/)).toBeNull()
+  row('shop').getByText('1 / 2 GB')
+  row('docs').getByText('Shared')
+})
+
+test('the list is searched by all that it says, and filtered', async () => {
+  await open({ 'GET /projects': { ...projects, projects: projects.projects.map(one => (one.name === 'blog' ? { ...one, owner: 'dana' } : one)) } })
+  await row('docs').findByRole('link', { name: 'docs.example.com' })
+  type('Search', 'SITE someone/pl')
+  expect(names()).toEqual(['plain'])
+  type('Search', 'shop.example')
+  expect(names()).toEqual(['shop'])
+  type('Search', 'nothing like it')
+  screen.getByText('No instance fits.')
+  click('Show all')
+  expect(names()).toHaveLength(5)
+  type('Kind', 'Machine')
+  expect(names()).toEqual(['blog', 'new'])
+  type('State', 'stopped')
+  expect(names()).toEqual(['blog'])
+  type('Kind', '')
+  type('State', 'attention')
+  expect(names()).toEqual(['docs', 'plain', 'shop'])
+  type('State', '')
+  type('Person', 'dana')
+  expect(names()).toEqual(['blog'])
+})
+
+test('a machine and a static site can have the same name', async () => {
+  await open({ 'GET /sites': [{ ...sites[0]!, name: 'shop', deployments: [] }] })
+  expect(names()).toEqual(['blog', 'new', 'shop', 'shop'])
+  button('Actions for shop')
+  button('Actions for the site shop')
+})
+
+test('nothing yet offers the first one, and a member hears whom to ask', async () => {
+  await open(emptyAnswers)
+  screen.getByText('No instances yet')
+  expect(screen.queryByLabelText('Search')).toBeNull()
+  click('New instance')
+  expect(location.hash).toBe('#instances/new')
+  cleanup()
+  await open({ ...emptyAnswers }, member)
+  screen.getByText(/^No instance is shared with you yet/)
+  expect(screen.queryByRole('button', { name: 'New instance' })).toBeNull()
+})
+
+test('the list works without the health and the domains, and says when it is old', async () => {
+  await open({ 'GET /health': refuse(500, 'No statistics'), 'GET /domains': refuse(500, 'Broken') })
+  await screen.findByText('Domains: Broken')
+  expect(names()).toHaveLength(5)
+  // Nobody knows whether they are private.
+  expect(screen.queryByText('Private')).toBeNull()
+  cleanup()
+  start(<InstancesPage me={owner} />, { 'GET /sites': refuse(500, 'No sites') })
+  await screen.findByText('No sites')
+})
+
+test('a developer sees what they may use, and that others are of the VPS', async () => {
+  await open({ 'GET /projects': ownProjects, 'GET /sites': developerSites() }, developer)
+  const allowance = within(screen.getByLabelText('What you may use'))
+  allowance.getByText('2 / 3')
+  expect(screen.queryByLabelText('What the instances use of the VPS')).toBeNull()
+  expect(screen.queryByLabelText('Person')).toBeNull()
+})
+
+test('the state says what happens with the app, after what happens with its machine', () => {
+  const app: AppSummary = { state: 'ready', isLive: true, isDraft: false, port: 80, error: '' }
+  const of = (more: Partial<AppSummary> | null, rest = {}) => projectStateOf({ busy: null, state: 'running', app: more && { ...app, ...more }, ...rest }).text
+  expect([of({}), of(null), of({}, { state: 'stopped' }), of({}, { busy: 'Restarting' })]).toEqual(['Running', 'Running', 'Stopped', 'Restarting…'])
+  expect([of({ isDraft: true }), of({ state: 'building' }), of({ state: 'building', isLive: false }), of({ state: 'starting' })]).toEqual(['Setup not finished', 'Building a new version…', 'Building…', 'Starting…'])
+  expect([of({ state: 'failed' }), of({ state: 'failed', isLive: false }), of({ state: '', isLive: false }), of({ state: '', isLive: false, error: 'No key' })])
+    .toEqual(['Last deployment failed', 'Deployment failed', 'Not deployed yet', 'No access to the code'])
+})
+
+test('the page of a static site has the tabs that fit it, and never a terminal', async () => {
+  const tabs = () => within(screen.getByRole('navigation', { name: 'Parts of docs' })).getAllByRole('link').map(({ textContent }) => textContent)
+  start(<SitePage name="docs" tab="terminal" me={owner} />)
+  await screen.findByRole('navigation')
+  expect(tabs()).toEqual(['Overview', 'Deployments', 'Variables', 'Domains', 'Statistics', 'Settings'])
+  screen.getByRole('region', { name: 'Overview' })
+  cleanup()
+  start(<SitePage name="docs" tab="settings" me={developer} />, { 'GET /sites': [{ ...sites[0]!, owner: '', canManage: false, repository: '', env: [] }] })
+  await screen.findByRole('navigation')
+  expect(tabs()).toEqual(['Overview', 'Deployments', 'Statistics'])
+  expect(screen.queryByRole('button', { name: 'Open its log' })).toBeNull()
+})
+
+test('a static site that is built is published with one click, and only then', async () => {
+  const [docs, plain] = sites
+  const quiet = { 'GET /domains': { domains: [], connected: true, error: null } }
+  const sent = start(<SitePage name="docs" tab="overview" me={owner} />, { ...quiet, 'GET /sites': [{ ...docs!, isPublic: false }], 'PUT /sites/docs/public': { address: 'docs.example.com' } })
+  click('Publish', within(await screen.findByRole('region', { name: 'Publish' })))
+  await waitFor(() => expect(sent()).toEqual([{ method: 'PUT', path: '/sites/docs/public', body: undefined }]))
+  cleanup()
+  start(<SitePage name="plain" tab="overview" me={owner} />, { ...quiet, 'GET /sites': [plain!] })
+  await screen.findByRole('navigation')
+  expect(screen.queryByRole('region', { name: 'Publish' })).toBeNull()
+})

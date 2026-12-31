@@ -4,7 +4,7 @@ import { goToCloudflare } from '../src/app/routes.ts'
 import { CloudflarePage } from '../src/pages/CloudflarePage.tsx'
 import { DevicesPage } from '../src/pages/DevicesPage.tsx'
 import { offers } from '../src/pages/DomainParts.tsx'
-import { ProjectsPage } from '../src/pages/ProjectsPage.tsx'
+import { ProjectPage } from '../src/pages/ProjectPage.tsx'
 import { StoragePage } from '../src/pages/StoragePage.tsx'
 import type { CloudflareState } from '../src/types.ts'
 import { alerted, button, click, dialog, held, noDialog, open, row, type } from './owner.tsx'
@@ -165,7 +165,7 @@ test('an own OAuth client makes signing in possible, and can be removed', async 
 
 test('shows what leads where, and the domains of all accounts', async () => {
   start(cloudflare)
-  const targets = { 'shop.example.com': 'Project shop, port 3000', 'docs.example.com': 'Site docs', 'files.example.com': 'Storage', 'agents.example.com': 'Agent Pool',
+  const targets = { 'shop.example.com': 'Instance shop, port 3000', 'docs.example.com': 'Static site docs', 'files.example.com': 'Storage', 'agents.example.com': 'Agent Pool',
     'home.example.com': 'Your home, by Auto-update IP, 203.0.113.5' }
   await facts()
   for (const [name, target] of Object.entries(targets)) expect((await row(name)).textContent, name).toContain(target)
@@ -258,7 +258,7 @@ test('without a domain at Cloudflare the page says what to do', async () => {
 
 /** The page, how its form opens, the request, and what else is in it. */
 const FORMS = [
-  { name: 'projects', page: <ProjectsPage me={owner} />, open: async () => click('Domains', await row('shop')), field: 'Domain', request: '/projects/shop/domains/new.example.com', body: { port: 3000 }, submit: 'Save' },
+  { name: 'an instance', page: <ProjectPage name="shop" tab="domains" me={owner} />, open: async () => { await screen.findByLabelText('Domain') }, field: 'Domain', request: '/projects/shop/domains/new.example.com', body: { port: 3000 }, submit: 'Add domain' },
   { name: 'Storage', page: <StoragePage />, open: async () => { fireEvent.click(await screen.findByRole('button', { name: 'Public' })); await row('files'); click('Add address') }, field: 'Domain', request: '/storage/domains/new.example.com', body: {}, submit: 'Add' },
   { name: 'Auto-update IP', page: <DevicesPage />, open: async () => { click('Auto-update IP'); await waitFor(() => expect(button('Save').disabled).toBe(false)) }, field: 'Domain name', request: '/dyndns', body: { name: 'new.example.com' }, submit: 'Save' },
 ]
@@ -290,19 +290,18 @@ test('any other conflict is an error, and does not offer to take the name', asyn
   await form!.open()
   type('Domain', 'new.example.com')
   type('Port', '3000')
-  click('Save')
+  click('Add domain')
   expect(await alerted()).toBe('new.example.com is in use for something else')
-  await dialog('Domains of shop')
+  expect(noDialog()).toBeNull()
 })
 
 test('a form that was closed too early still says that the name was not taken', async () => {
   const { answer, resolve } = held()
-  const [form] = FORMS
+  const form = FORMS[1]
   open(form!.page, { [`PUT ${form!.request}`]: answer })
   await form!.open()
   type('Domain', 'new.example.com')
-  type('Port', '3000')
-  click('Save')
+  click('Add')
   click('Cancel')
   await waitFor(() => expect(noDialog()).toBeNull())
   resolve(Response.json({ error: 'new.example.com belongs to another VPS', otherVPS: true }, { status: 409 }))
@@ -314,7 +313,7 @@ test('a form says when the connection has ended, and offers the domains that can
   const [form] = FORMS
   open(form!.page, { 'GET /cloudflare': { ...cloudflare, error: ENDED } })
   await form!.open()
-  const shown = await dialog('Domains of shop')
+  const shown = await screen.findByRole('region', { name: 'Domains of shop' })
   await within(shown).findByText(/^Cloudflare ended the connection/)
   type('Domain', 'blog')
   expect([...shown.querySelectorAll('datalist option')].map(one => one.getAttribute('value'))).toEqual(['blog.example.com', 'blog.example.org'])

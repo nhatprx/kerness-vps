@@ -3,10 +3,10 @@ import { useState } from 'react'
 import { expect, test, vi } from 'vitest'
 import { GitHubPage } from '../src/pages/GitHubPage.tsx'
 import { RepositoryPicker, type RepositoryChoice } from '../src/pages/GitHubParts.tsx'
-import { SiteModal } from '../src/pages/SiteForms.tsx'
+import { NewInstancePage } from '../src/pages/NewInstancePage.tsx'
 import type { GitHubState, RepositoryPage } from '../src/types.ts'
 import { button, click, dialog, held, noDialog, open, type } from './owner.tsx'
-import { github, noGitHub, NOW } from './samples.ts'
+import { github, noGitHub, NOW, owner } from './samples.ts'
 import { refuse, serve, type Answers } from './server.ts'
 
 const alone: GitHubState = { ...github, account: null, app: null }
@@ -211,15 +211,20 @@ test('a chosen repository of somebody without an account asks for no branches', 
 })
 
 test('a site with a repository from the list says so to the server, and needs one', async () => {
-  const sent = open(<SiteModal onSaved={async () => {}} onClose={() => {}} />, { 'GET /github': connected, [FIRST]: list(), [BRANCHES]: branches, 'POST /sites': { ok: true } })
+  const sent = open(<NewInstancePage me={owner} />, { 'GET /github': connected, [FIRST]: list(), [BRANCHES]: branches, 'POST /sites': { ok: true },
+    'POST /detect': { kind: 'static', technology: 'Vite', version: '', buildCommand: 'npm run build', startCommand: '', output: 'dist', port: 0, variables: [] } })
+  fireEvent.click(await screen.findByLabelText('Static site'))
   await screen.findByRole('button', { name: 'Choose olivia/shop' })
-  type('Name', 'docs')
-  const form = await dialog('Add site')
-  fireEvent.submit(within(form).getByRole('button', { name: 'Add' }).closest('form')!)
+  click('Continue')
   expect(await screen.findByText('Choose a repository.')).toBeTruthy()
   expect(sent()).toEqual([])
   click('Choose olivia/shop')
-  fireEvent.submit(within(form).getByRole('button', { name: 'Add' }).closest('form')!)
-  await waitFor(() => expect(sent()).toHaveLength(1))
-  expect(sent()[0]!.body).toMatchObject({ name: 'docs', repository: 'olivia/shop', branch: 'trunk', private: false, via: 'github' })
+  // The branch comes with the list, and the name from the repository.
+  await screen.findByLabelText('Branch')
+  click('Continue')
+  await screen.findByText('Vite')
+  expect(sent()[0]!.body).toEqual({ repository: 'olivia/shop', branch: 'trunk', folder: '.', private: false, via: 'github' })
+  click('Deploy')
+  await waitFor(() => expect(sent()).toHaveLength(2))
+  expect(sent()[1]!.body).toMatchObject({ name: 'shop', repository: 'olivia/shop', branch: 'trunk', private: false, via: 'github' })
 })

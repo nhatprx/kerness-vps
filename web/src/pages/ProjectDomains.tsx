@@ -6,6 +6,7 @@ import { ConfirmModal } from '../ui/ConfirmModal.tsx'
 import { LabelledField } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
 import { useAction } from '../ui/useAction.ts'
+import { DevelopersDomains } from './OwnDomains.tsx'
 import { CloudflareNotice, DomainField, DomainLink, hostOf, HttpsHint, ProgressNotes, useCloudflare, useSetDomain } from './DomainParts.tsx'
 
 /** What the domains lead to. */
@@ -48,6 +49,7 @@ export function DomainsModal({ target: { project, site }, state: { domains, conn
       </ul>}
       <ProgressNotes names={mine} />
       {project && mine.length > 0 && <HttpsHint />}
+      {project && <DevelopersDomains project={project} />}
       <CloudflareNotice cloudflare={cloudflare} />
       {!cloudflare.isMissing && <div className={project ? 'grid grid-cols-[minmax(0,1fr)_8rem] gap-4' : ''}>
         <DomainField label="Domain" hint="A name you do not use yet. Its main domain must be at Cloudflare." placeholder="shop.example.com" required zones={cloudflare.zones} value={name} onChange={setName} />

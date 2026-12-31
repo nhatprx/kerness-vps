@@ -126,6 +126,9 @@ func (s *server) deleteProject(_ http.ResponseWriter, r *http.Request) (any, err
 	if err := s.Apps.Forget(name); err != nil {
 		s.event(r, store.Alert, "The app of "+name+": "+err.Error(), false)
 	}
+	if err := s.OwnDomains.RemoveProject(name); err != nil {
+		s.event(r, store.Alert, "The domains of "+name+": "+err.Error(), false)
+	}
 	s.requests.checkAgain()
 	// The project is gone either way, so these are reported on their own.
 	if err := s.PoolAccess.Gone(context.WithoutCancel(r.Context()), name); err != nil {
@@ -171,5 +174,5 @@ func (s *server) forgetMissing(ctx context.Context, name string) error {
 	if err != nil || list.Has(name) {
 		return err
 	}
-	return errors.Join(s.Accounts.ForgetProject(name), s.Apps.Forget(name))
+	return errors.Join(s.Accounts.ForgetProject(name), s.Apps.Forget(name), s.OwnDomains.RemoveProject(name))
 }

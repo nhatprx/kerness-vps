@@ -21,7 +21,7 @@ const GROUPS = [
     { id: 'people', name: 'People', icon: Users },
     { id: 'devices', name: 'Devices', icon: MonitorSmartphone },
     { id: 'events', name: 'Events', icon: ScrollText },
-    { id: 'cloudflare', name: 'Cloudflare', icon: Cloud },
+    { id: 'cloudflare', name: 'Cloudflare', icon: Cloud, forMembers: true },
     { id: 'github', name: 'GitHub', icon: GitBranch, forMembers: true },
     { id: 'settings', name: 'Settings', icon: Settings },
   ] },

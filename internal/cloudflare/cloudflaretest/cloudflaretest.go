@@ -73,7 +73,11 @@ type permission struct {
 type accessToken struct {
 	*permission
 	expires time.Time // zero for an API token
+	zones   []string  // the IDs of the only domains that it is for, or none for all
 }
+
+// sees tells whether a token is for a domain. Its tunnels are those of the whole account of such a domain, as at the real one.
+func (a accessToken) sees(z Zone) bool { return len(a.zones) == 0 || slices.Contains(a.zones, z.ID) }
 
 type refreshToken struct {
 	*permission
@@ -199,6 +203,22 @@ func (c *Cloud) Token(scopes string) string {
 	token := c.secret("cfat_")
 	c.access[token] = &accessToken{permission: &permission{scope: scopes}}
 	return token
+}
+
+// TokenFor makes an API token that is limited to some domains, named by their IDs.
+func (c *Cloud) TokenFor(scopes string, zones ...string) string {
+	token := c.Token(scopes)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.access[token].zones = zones
+	return token
+}
+
+// Revoke ends one token, as somebody does who deletes it at Cloudflare.
+func (c *Cloud) Revoke(token string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.access[token].isRevoked = true
 }
 
 // Authorize is the owner who opens the address, signs in and agrees. It returns the address that the browser is sent to.
@@ -420,7 +440,7 @@ func (c *Cloud) serveToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	access := c.secret("access.")
-	c.access[access] = &accessToken{p, c.now.Add(accessLasts)}
+	c.access[access] = &accessToken{permission: p, expires: c.now.Add(accessLasts)}
 	answer := map[string]any{"access_token": access, "expires_in": int(accessLasts.Seconds()), "scope": p.scope, "token_type": "bearer"}
 	if slices.Contains(strings.Fields(p.scope), "offline_access") {
 		refresh := c.secret("refresh.")
@@ -495,6 +515,10 @@ func (c *Cloud) serveAPI(w http.ResponseWriter, r *http.Request) {
 		refuse(w, 403, 9109, "Unauthorized to access requested resource")
 		return
 	}
+	if len(parts) > 2 && len(token.zones) > 0 && !slices.ContainsFunc(c.zones, func(z Zone) bool { return token.sees(z) && (z.ID == parts[1] || z.Account == parts[1]) }) {
+		refuse(w, 403, 10000, "Authentication error")
+		return
+	}
 	switch {
 	case area == "dns":
 		c.serveRecords(w, r, parts[1], parts[3:])
@@ -515,7 +539,7 @@ func (c *Cloud) serveAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		var list []zone
 		for _, z := range c.zones {
-			if name := r.URL.Query().Get("name"); name == "" || name == z.Name {
+			if name := r.URL.Query().Get("name"); token.sees(z) && (name == "" || name == z.Name) {
 				list = append(list, zone{z.ID, z.Name, z.Status, account{z.Account, z.AccountName}})
 			}
 		}

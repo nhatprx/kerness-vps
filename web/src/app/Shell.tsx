@@ -9,6 +9,7 @@ import { DockerPage } from '../pages/DockerPage.tsx'
 import { EventsPage } from '../pages/EventsPage.tsx'
 import { GitHubPage } from '../pages/GitHubPage.tsx'
 import { HostPage } from '../pages/HostPage.tsx'
+import { MyCloudflarePage } from '../pages/MyCloudflarePage.tsx'
 import { OverviewPage } from '../pages/OverviewPage.tsx'
 import { PeoplePage } from '../pages/PeoplePage.tsx'
 import { PoolPage } from '../pages/PoolPage.tsx'
@@ -87,7 +88,7 @@ function MembersShell({ me: before, onSignOut }: ShellProps) {
     <Frame me={me} route={route} vpsName="Kerness" status={error ? { tone: 'danger', text: 'Connection lost' } : { tone: 'success', text: 'Connected' }} isOnline={!error} onSignOut={onSignOut}>
       {route.project ? <TerminalPage key={route.project} project={route.project} /> : route.app ? <AppPage key={route.app} project={route.app} />
         : route.site ? <SitePage key={route.site} name={route.site} me={me} /> : route.page.id === 'sites' ? <SitesPage me={me} />
-        : route.page.id === 'github' ? <GitHubPage /> : <ProjectsPage me={me} />}
+        : route.page.id === 'github' ? <GitHubPage /> : route.page.id === 'cloudflare' ? <MyCloudflarePage /> : <ProjectsPage me={me} />}
     </Frame>
   )
 }

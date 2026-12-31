@@ -149,6 +149,30 @@ export interface Progress { state: 'creating' | 'late' | 'silent' | 'unchecked';
 export interface Domain { name: string; project?: string; port?: number; site?: string; storage?: boolean; pool?: boolean; door?: Door['kind']; automatic?: 'main' | 'port'; progress?: Progress }
 export interface DomainState { domains: Domain[]; connected: boolean; error: string | null }
 
+/** A name in the Cloudflare account of a developer. */
+export interface OwnDomain {
+  name: string
+  project: string
+  port: number
+  /** `off` is about the project. `unknown`: Cloudflare does not say, but it most likely works. */
+  state: 'connected' | 'connecting' | 'off' | 'unknown' | 'failed'
+  /** What is wrong, only for the person whose domain it is. */
+  error: string
+  progress?: Progress
+}
+/** The Cloudflare account of the developer who asks. */
+export interface MyCloudflare {
+  isConnected: boolean
+  since: number
+  error: string
+  zones: CloudflareZone[]
+  domains: OwnDomain[]
+  /** Names that lead nowhere any more, while their records are still at Cloudflare. */
+  leaving: string[]
+  tokenPage: string
+  userTokenPage: string
+}
+
 /** How the VPS uses the Cloudflare account of the owner. Asking for it does not ask Cloudflare. */
 export interface CloudflareState {
   /** '' while it is not connected. */

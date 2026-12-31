@@ -89,9 +89,13 @@ func lookAgain(age time.Duration) time.Duration {
 
 // progress needs mu.
 func (m *Manager) progress(now time.Time) map[string]Progress {
+	return progressOf(m.settings.Fresh, m.seen, now)
+}
+
+func progressOf(names map[string]fresh, sights map[string]sight, now time.Time) map[string]Progress {
 	list := map[string]Progress{}
-	for name, f := range m.settings.Fresh {
-		seen, isSeen := m.seen[name]
+	for name, f := range names {
+		seen, isSeen := sights[name]
 		isSeen = isSeen && seen.since == f.Since
 		switch {
 		case isSeen && seen.answer == works:
@@ -124,13 +128,30 @@ func (m *Manager) followFresh(ctx context.Context) {
 // checkFresh only asks for names that were made here, so nobody can have the VPS call an address of their choice.
 func (m *Manager) checkFresh(ctx context.Context, now time.Time) {
 	m.mu.Lock()
+	due := dueOf(m.settings.Fresh, m.seen, now)
+	m.mu.Unlock()
+	lookAtAll(ctx, m.ask, due, now, func(name string, seen sight) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.seen[name] = seen
+	})
+	m.forgetFresh()
+}
+
+func dueOf(names map[string]fresh, sights map[string]sight, now time.Time) map[string]fresh {
 	due := map[string]fresh{}
-	for name, f := range m.settings.Fresh {
-		if seen, ok := m.seen[name]; !ok || seen.since != f.Since || seen.answer != works && !now.Before(seen.next) {
+	for name, f := range names {
+		if seen, ok := sights[name]; !ok || seen.since != f.Since || seen.answer != works && !now.Before(seen.next) {
 			due[name] = f
 		}
 	}
-	m.mu.Unlock()
+	return due
+}
+
+type asker func(ctx context.Context, zone, name string) (found answer, problem string)
+
+// lookAtAll tells what it has seen from several goroutines.
+func lookAtAll(ctx context.Context, ask asker, due map[string]fresh, now time.Time, tell func(name string, seen sight)) {
 	var all sync.WaitGroup
 	turns := make(chan struct{}, atOnce)
 	for name, f := range due {
@@ -139,7 +160,7 @@ func (m *Manager) checkFresh(ctx context.Context, now time.Time) {
 			defer func() { <-turns }()
 			asked, cancel := context.WithTimeout(ctx, askedWithin)
 			defer cancel()
-			found, problem := m.ask(asked, f.Zone, name)
+			found, problem := ask(asked, f.Zone, name)
 			if ctx.Err() != nil {
 				return
 			}
@@ -150,13 +171,10 @@ func (m *Manager) checkFresh(ctx context.Context, now time.Time) {
 			case found == empty, found == silent && age >= silentFor:
 				found = works
 			}
-			m.mu.Lock()
-			defer m.mu.Unlock()
-			m.seen[name] = sight{f.Since, now.Add(lookAgain(age)), found, problem}
+			tell(name, sight{f.Since, now.Add(lookAgain(age)), found, problem})
 		})
 	}
 	all.Wait()
-	m.forgetFresh()
 }
 
 // forgetFresh saves which names work. When something else is being changed, it is done the next time.

@@ -572,6 +572,8 @@ func TestBadInput(t *testing.T) {
 		"another kind":            func(c *Config) { c.Kind = "sh" },
 		"no port":                 func(c *Config) { c.Port = 0 },
 		"the port of Storage":     func(c *Config) { c.Port = 3900 },
+		"another way to read":     func(c *Config) { c.Via = "gitlab" },
+		"another way for extra":   func(c *Config) { c.Extra = []Source{{Repository: "a/b", Branch: "main", Folder: "b", Via: "x"}} },
 	} {
 		c := shop
 		edit(&c)

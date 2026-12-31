@@ -18,17 +18,20 @@ func (s *server) detect(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	person := visitor(r)
-	if in.Project != "" && !person.May(accounts.Manage, in.Project) {
-		return nil, errNotAllowed
+	// The project is not in the path here, so nothing has looked at it yet. And while the rest of the request came, it may
+	// have been deleted and made again by somebody else, whose deploy key is not for this person.
+	mayUse := func() error {
+		err := s.mayStill(r, func(now accounts.Person, r *http.Request) bool {
+			return developer(now, r) && (in.Project == "" || now.May(accounts.Manage, in.Project))
+		})
+		return cmp.Or(err, s.keyStillCovers(r, in.Project))
 	}
-	if key := agentOf(r); key != nil {
-		// The project is not in the path here, so nothing has looked at it yet.
+	if err := mayUse(); err != nil {
+		return nil, err
+	}
+	if agentOf(r) != nil {
 		var before []string
 		if in.Project != "" {
-			if !s.covers(*key, person, in.Project) {
-				return nil, errNotForKeys
-			}
 			before = throughGitHub(s.Apps.Get(in.Project).Config)
 		}
 		if err := mayRead(r, before, throughGitHub(apps.Config{Repository: in.Repository, Via: in.Via})); err != nil {
@@ -36,7 +39,7 @@ func (s *server) detect(_ http.ResponseWriter, r *http.Request) (any, error) {
 		}
 	}
 	in.Folder = cmp.Or(in.Folder, ".")
-	answer, err := s.Apps.Detect(r.Context(), person.ID, in.Project, in.Source)
+	answer, err := s.Apps.Detect(r.Context(), visitor(r).ID, in.Project, in.Source)
 	if err != nil {
 		told := appError(r, err)
 		if told != err {
@@ -44,5 +47,5 @@ func (s *server) detect(_ http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		return nil, told
 	}
-	return answer, nil
+	return answer, mayUse() // looking takes a while too
 }

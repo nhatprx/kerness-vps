@@ -494,3 +494,21 @@ func TestTheTokenStaysOutOfArguments(t *testing.T) {
 	}
 	f.hasNoSecrets()
 }
+
+// Whoever presses Connect very often must not end what others have begun.
+func TestSignInsOfOthersStay(t *testing.T) {
+	f := setup(t)
+	page, _, err := f.SignIn(minh, "session", Local)
+	f.must(err)
+	for range 1000 {
+		_, _, err := f.SignIn(lan, "session", Local)
+		f.must(err)
+	}
+	last, _, err := f.SignIn(lan, "session", Local)
+	f.must(err)
+	for person, one := range map[string]string{minh: page, lan: last} {
+		if _, err := f.Finish(t.Context(), person, "session", f.hub.Authorize(one, person[2:])); err != nil {
+			t.Errorf("%s: %v", person, err)
+		}
+	}
+}

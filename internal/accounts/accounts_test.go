@@ -335,3 +335,21 @@ func TestLimitsFromTheStart(t *testing.T) {
 		t.Errorf("negative limits: %v", err)
 	}
 }
+
+// A project or site of somebody who is here now can have the name of one that the person from the backup had.
+func TestRestoreGivesNoRightsOnWhatOthersHave(t *testing.T) {
+	old, backup, _ := newManager(t)
+	lan, _ := add(t, old, "lan")
+	if err := errors.Join(old.Give(lan.ID, "app"), old.Give(lan.ID, "mine"), old.GiveSite(lan.ID, "docs"), old.SetSiteRights(lan.ID, map[string]Right{"pages": View, "open": View})); err != nil {
+		t.Fatal(err)
+	}
+	m, _, _ := newManager(t)
+	minh, _ := add(t, m, "minh")
+	if err := errors.Join(m.Give(minh.ID, "app"), m.GiveSite(minh.ID, "docs"), m.GiveSite(minh.ID, "pages"), m.Restore(backup)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := m.Find(lan.ID)
+	if len(got.Rights) != 1 || got.Rights["mine"] != Manage || len(got.SiteRights) != 1 || got.SiteRights["open"] != View || len(got.Own) != 1 || len(got.OwnSites) != 0 {
+		t.Errorf("lan came back with %+v", got)
+	}
+}

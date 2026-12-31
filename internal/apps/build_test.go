@@ -257,3 +257,22 @@ func TestOldAppsStayAsTheyAre(t *testing.T) {
 	f.step()
 	f.last(Ready, 3, 3)
 }
+
+// Or one person with a slow repository could keep all others from looking.
+func TestOnePersonLooksOnceAtATime(t *testing.T) {
+	var l looks
+	end, err := l.begin("lan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.begin("lan"); !errors.Is(err, errBusyLooks) {
+		t.Errorf("a second one of lan: %v", err)
+	}
+	if _, err := l.begin("minh"); err != nil {
+		t.Errorf("minh: %v", err)
+	}
+	end()
+	if _, err := l.begin("lan"); err != nil {
+		t.Errorf("lan, after the first: %v", err)
+	}
+}

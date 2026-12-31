@@ -80,7 +80,7 @@ kerness GET /api/key
 kerness GET /api/projects
 ```
 
-If you do not know how the repository is built, ask. It only reads the code, which has to be public, or to be named with `"via":"github"`, see step 5. Not more than 30 times in 10 minutes.
+If you do not know how the repository is built, ask. It only reads the code, which has to be public, or to be named with `"via":"github"`, see step 5. Not more than 30 times in 10 minutes, and one after the other.
 
 ```sh
 kerness POST /api/detect '{"repository":"OWNER/NAME","branch":"main","folder":"."}'

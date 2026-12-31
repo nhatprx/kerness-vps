@@ -45,10 +45,18 @@ func (s *server) createProject(_ http.ResponseWriter, r *http.Request) (any, err
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
+	if err := checkName(in.Name, project.ErrBadName); err != nil {
+		return nil, err
+	}
 	return nil, s.logged(r, "Create project "+in.Name, func(ctx context.Context) error {
 		if !visitor(r).IsOwner() {
 			return s.createOwn(r, in.Name, in.Image, in.Limits)
 		}
+		release, err := s.newName(in.Name)
+		if err != nil {
+			return err
+		}
+		defer release()
 		if err := s.forgetMissing(ctx, in.Name); err != nil {
 			return err
 		}
@@ -124,6 +132,19 @@ func (s *server) deleteProject(_ http.ResponseWriter, r *http.Request) (any, err
 		s.event(r, store.Alert, "Domains of "+name+": "+err.Error(), false)
 	}
 	return nil, nil
+}
+
+// newName keeps a name for a new project of the owner. A static site must not have it already.
+func (s *server) newName(name string) (release func(), err error) {
+	release, ok := s.changes.begin(name, change{})
+	if !ok {
+		return nil, errWorking
+	}
+	if s.StaticSites.Exists(name) {
+		release()
+		return nil, conflict("There is a site named %s already. Choose another name", name)
+	}
+	return release, nil
 }
 
 // setProjectPool also makes the key, which is in the answer and nowhere else.

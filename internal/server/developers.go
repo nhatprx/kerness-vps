@@ -9,14 +9,15 @@ import (
 	"sync"
 
 	"vps-control/internal/accounts"
-	"vps-control/internal/backups"
+
 	"vps-control/internal/domains"
 	"vps-control/internal/project"
 	"vps-control/internal/store"
 )
 
-// Developers are members who make projects of their own, up to their limits. What counts is what their projects may use,
-// not what they do use, and also that of a project which is off.
+// Developers are members who make projects and static sites of their own, up to their limits. What counts is what their
+// projects may use at most, not what they do use, and also that of a project which is off. That is not taken away from
+// anybody: all projects of the VPS together may be allowed more than it has.
 
 var (
 	errWorking = failure{http.StatusConflict, project.ErrBusy.Error()}
@@ -34,6 +35,13 @@ type changes struct {
 type change struct {
 	person string         // whose new project it is, or ""
 	limits project.Limits // that it shall have, zero for other changes
+	isSite bool           // a new static site, not a project
+}
+
+// thing is a project or a static site. Old ones can have the same name.
+type thing struct {
+	name   string
+	isSite bool
 }
 
 // begin fails when there is something going on with the project already.
@@ -99,9 +107,9 @@ func (s *server) ownersOf(list project.List) map[string]accounts.Person {
 	of := map[string]accounts.Person{}
 	for _, one := range list.Projects {
 		of[one.Name] = people[0]
-		creating := s.changes.get(one.Name).person
+		creating := s.changes.get(one.Name)
 		for _, p := range people[1:] {
-			if slices.Contains(p.Own, one.Name) || p.ID == creating {
+			if slices.Contains(p.Own, one.Name) || p.ID == creating.person && !creating.isSite {
 				of[one.Name] = p
 			}
 		}
@@ -109,18 +117,24 @@ func (s *server) ownersOf(list project.List) map[string]accounts.Person {
 	return of
 }
 
-// used is what the projects of a person have together, except for one of them.
-func (s *server) used(p accounts.Person, list project.List, except string) (sum accounts.Limits) {
-	sizes := map[string]project.Limits{}
+// used is what the projects and sites of a person have together, except for one of them.
+func (s *server) used(p accounts.Person, list project.List, except thing) (sum accounts.Limits) {
+	sizes := map[thing]project.Limits{}
 	for _, one := range list.Projects {
 		if slices.Contains(p.Own, one.Name) {
-			sizes[one.Name] = one.Limits
+			sizes[thing{name: one.Name}] = one.Limits
+		}
+	}
+	for _, one := range s.StaticSites.List() {
+		if slices.Contains(p.OwnSites, one.Name) {
+			sizes[thing{one.Name, true}] = project.Limits{DiskGB: one.DiskGB}
 		}
 	}
 	s.changes.mu.Lock()
 	for name, one := range s.changes.of {
-		if now, isOwn := sizes[name]; isOwn || one.person == p.ID {
-			sizes[name] = project.Limits{CPU: max(now.CPU, one.limits.CPU), MemoryGB: max(now.MemoryGB, one.limits.MemoryGB), DiskGB: max(now.DiskGB, one.limits.DiskGB)}
+		is := thing{name, one.isSite}
+		if now, isOwn := sizes[is]; isOwn || one.person == p.ID {
+			sizes[is] = project.Limits{CPU: max(now.CPU, one.limits.CPU), MemoryGB: max(now.MemoryGB, one.limits.MemoryGB), DiskGB: max(now.DiskGB, one.limits.DiskGB)}
 		}
 	}
 	s.changes.mu.Unlock()
@@ -146,7 +160,7 @@ func fits(most, others accounts.Limits, now, next project.Limits) error {
 		{"GB of disk", most.DiskGB, others.DiskGB, now.DiskGB, next.DiskGB},
 	} {
 		if one.next > one.now && one.next > one.most-one.others { // a difference, because a request can name any number
-			return badRequest(fmt.Sprintf("Your projects can have %d %s together, and %d are free for this one", one.most, one.what, max(0, one.most-one.others)))
+			return badRequest(fmt.Sprintf("Your projects and sites can have %d %s together, and %d are free for this one", one.most, one.what, max(0, one.most-one.others)))
 		}
 	}
 	return nil
@@ -174,7 +188,7 @@ func (s *server) createOwn(r *http.Request, name, image string, limits project.L
 	return nil
 }
 
-// reserveNew refuses a name that would bring something of a former project with it.
+// reserveNew also keeps the name, see reserveName.
 func (s *server) reserveNew(r *http.Request, name string, limits project.Limits) (release func(), err error) {
 	s.changes.checking.Lock()
 	defer s.changes.checking.Unlock()
@@ -186,31 +200,13 @@ func (s *server) reserveNew(r *http.Request, name string, limits project.Limits)
 	if !ok || !p.IsDeveloper() {
 		return nil, errNotAllowed
 	}
-	sum := s.used(p, list, "")
-	if sum.Projects >= p.Limits.Projects {
-		return nil, badRequest(fmt.Sprintf("You can have %d projects, and you have %d", p.Limits.Projects, sum.Projects))
-	}
 	if limits.CPU < 1 || limits.MemoryGB < 1 || limits.DiskGB < 1 { // a negative number would make room for others
 		return nil, badRequest("Choose CPU, RAM and disk")
 	}
-	if err := fits(p.Limits, sum, project.Limits{}, limits); err != nil {
+	if err := s.hasRoom(p, list, limits); err != nil {
 		return nil, err
 	}
-	// The copies outside the VPS go by the name, and those of a new project would push out the old ones.
-	saved, err := s.Backups.State(r.Context())
-	if err != nil {
-		return nil, err
-	}
-	isTaken := func(name string) bool {
-		return list.Has(name) || s.hasNames(name) || s.Apps.Exists(name) || s.PoolAccess.mayHaveKeys(name) ||
-			slices.ContainsFunc(saved.Items, func(i backups.Item) bool { return i.Kind == "project" && i.Name == name })
-	}
-	if !isTaken(name) {
-		if release, ok := s.changes.begin(name, change{p.ID, limits}); ok {
-			return release, nil
-		}
-	}
-	return nil, s.nameTaken(name, list, isTaken)
+	return s.reserveName(r.Context(), name, list, change{person: p.ID, limits: limits})
 }
 
 // nameTaken suggests a name whose address is free too, as far as the VPS knows. It does not say why the first one is
@@ -254,7 +250,7 @@ func (s *server) reserveSize(r *http.Request, name string, limits project.Limits
 	if !ok {
 		return nil, project.ErrMissing
 	}
-	if err := fits(p.Limits, s.used(p, list, name), now.Limits, limits); err != nil {
+	if err := fits(p.Limits, s.used(p, list, thing{name: name}), now.Limits, limits); err != nil {
 		return nil, err
 	}
 	release, ok = s.changes.begin(name, change{limits: limits})
@@ -272,14 +268,14 @@ func (s *server) myLimits(ctx context.Context, p accounts.Person) (most, used *a
 	if p.MustChoosePassword() {
 		return &p.Limits, nil
 	}
-	if !p.IsDeveloper() && len(p.Own) == 0 {
+	if !p.IsDeveloper() && len(p.Own)+len(p.OwnSites) == 0 {
 		return &p.Limits, &accounts.Limits{}
 	}
 	list, err := s.Projects.List(ctx)
 	if err != nil {
 		return &p.Limits, nil
 	}
-	sum := s.used(p, list, "")
+	sum := s.used(p, list, thing{})
 	return &p.Limits, &sum
 }
 
@@ -296,6 +292,6 @@ func (s *server) setLimits(_ http.ResponseWriter, r *http.Request) (any, error) 
 		return nil, err
 	}
 	s.requests.checkAgain()
-	s.event(r, store.Auth, fmt.Sprintf("Set the limits of %s: %d projects, %d CPU cores, %d GB of RAM, %d GB of disk", p.Name, in.Projects, in.CPU, in.MemoryGB, in.DiskGB), true)
+	s.event(r, store.Auth, fmt.Sprintf("Set the limits of %s: %d projects and sites, %d CPU cores, %d GB of RAM, %d GB of disk", p.Name, in.Projects, in.CPU, in.MemoryGB, in.DiskGB), true)
 	return nil, nil
 }

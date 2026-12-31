@@ -1133,7 +1133,7 @@ func TestDomains(t *testing.T) {
 	f := newLoggedInServer(t)
 	f.machine.isPoolOn = true
 	var want []string
-	for path, of := range map[string]string{"projects/shop": "shop 3000 false  false", "sites/shop": " 0 false shop false", "storage": " 0 true  false", "pool": " 0 false  true"} {
+	for path, of := range map[string]string{"projects/shop": "shop 3000 false  false", "sites/pages": " 0 false pages false", "storage": " 0 true  false", "pool": " 0 false  true"} {
 		port := ""
 		if strings.HasPrefix(path, "projects") {
 			port = `"port":3000,`

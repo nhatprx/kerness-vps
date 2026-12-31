@@ -104,6 +104,11 @@ func (s *server) restoreProject(_ http.ResponseWriter, r *http.Request) (any, er
 	}
 	return nil, s.logged(r, label, func(ctx context.Context) error {
 		if in.As != name { // a project that comes back under its own name also gets its people back
+			release, err := s.newName(in.As)
+			if err != nil {
+				return err
+			}
+			defer release()
 			if err := s.forgetMissing(ctx, in.As); err != nil {
 				return err
 			}

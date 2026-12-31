@@ -16,10 +16,10 @@ import (
 
 type listedSites struct{ fakeSites }
 
-func (listedSites) Exists(string) bool { return true }
+func (listedSites) Exists(name string) bool { return name == "notes" || name == "docs" }
 
 func (listedSites) List() []sites.View {
-	return []sites.View{{Config: sites.Config{Name: "blog"}}, {Config: sites.Config{Name: "docs"}}}
+	return []sites.View{{Config: sites.Config{Name: "docs"}}, {Config: sites.Config{Name: "notes"}}}
 }
 
 func newPublishFixture(t *testing.T) *cloudFixture {
@@ -118,18 +118,18 @@ func TestASiteIsPublicAtOnce(t *testing.T) {
 	if got := create("docs"); got != (answer{true, "docs.example.com", "docs.example.com", ""}) {
 		t.Errorf("made %+v", got)
 	}
-	f.cloud.AddRecord(cloudflaretest.Record{Zone: "z1", Type: "A", Name: "blog.example.com", Content: "192.0.2.1"})
-	if got := create("blog"); got.Address != "blog-2.example.com" || got.Wanted != "blog.example.com" {
+	f.cloud.AddRecord(cloudflaretest.Record{Zone: "z1", Type: "A", Name: "notes.example.com", Content: "192.0.2.1"})
+	if got := create("notes"); got.Address != "notes-2.example.com" || got.Wanted != "notes.example.com" {
 		t.Errorf("made %+v", got)
 	}
 	var list []siteView
-	if err := json.Unmarshal([]byte(f.do(200, "GET", "/api/sites", "")), &list); err != nil || list[0].Address != "blog-2.example.com" || !list[1].IsPublic || list[1].Name != "docs" {
+	if err := json.Unmarshal([]byte(f.do(200, "GET", "/api/sites", "")), &list); err != nil || list[1].Address != "notes-2.example.com" || !list[0].IsPublic || list[0].Name != "docs" {
 		t.Errorf("sites %+v, %v", list, err)
 	}
 	f.do(200, "DELETE", "/api/sites/docs/public", "")
 	f.do(200, "PUT", "/api/sites/docs/public", "")
 	f.do(200, "DELETE", "/api/sites/docs", `{"confirm":"docs"}`)
-	if got := f.names(); !slices.Equal(got, []string{"blog-2.example.com", "blog.example.com"}) {
+	if got := f.names(); !slices.Equal(got, []string{"notes-2.example.com", "notes.example.com"}) {
 		t.Errorf("records %v", got)
 	}
 	f.cloud.SetDown(true)

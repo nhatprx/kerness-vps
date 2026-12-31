@@ -85,13 +85,13 @@ func (m *Manager) look(ctx context.Context, name string) {
 	m.mu.Unlock()
 	switch {
 	case after.failures == toleratedFailures:
-		m.notice(fmt.Sprintf("Site %s: could not look for new commits: %v", name, err), false)
+		m.notice(name, fmt.Sprintf("Site %s: could not look for new commits: %v", name, err), false)
 	case err == nil && before.failures >= toleratedFailures:
-		m.notice(fmt.Sprintf("Site %s: looking for new commits works again", name), true)
+		m.notice(name, fmt.Sprintf("Site %s: looking for new commits works again", name), true)
 	}
 	if err == nil {
 		if err := m.queue(name, commit, false); err != nil && !errors.Is(err, ErrMissing) {
-			m.notice(fmt.Sprintf("Site %s: could not start a deployment: %v", name, err), false)
+			m.notice(name, fmt.Sprintf("Site %s: could not start a deployment: %v", name, err), false)
 		}
 	}
 }
@@ -120,8 +120,11 @@ func (m *Manager) settle() {
 			err = m.settleSite(m.sites[i])
 		}
 		m.mu.Unlock()
+		if s, missing := m.get(v.Name); missing == nil {
+			err = errors.Join(err, m.measure(s))
+		}
 		if err != nil {
-			m.notice(fmt.Sprintf("Site %s: could not clean up after a restart: %v", v.Name, err), false)
+			m.notice(v.Name, fmt.Sprintf("Site %s: could not clean up after a restart: %v", v.Name, err), false)
 		}
 	}
 }
@@ -148,7 +151,7 @@ func (m *Manager) settleSite(s site) error {
 	return err
 }
 
-// buildNext builds what has waited longest. It returns false when nothing waits.
+// buildNext builds what has waited longest, but see isBefore. It returns false when nothing waits.
 func (m *Manager) buildNext(ctx context.Context) bool {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -157,7 +160,7 @@ func (m *Manager) buildNext(ctx context.Context) bool {
 	var next *Deployment
 	for _, one := range m.sites {
 		for i, d := range one.Deployments {
-			if d.State == Waiting && (next == nil || d.CreatedAt < next.CreatedAt) {
+			if d.State == Waiting && (next == nil || m.isBefore(one.Name, d, s.Name, *next)) {
 				s, next = one.clone(), &one.Deployments[i]
 			}
 		}
@@ -173,6 +176,7 @@ func (m *Manager) buildNext(ctx context.Context) bool {
 	defer func() {
 		m.mu.Lock()
 		m.now = running{}
+		m.hasBuilt(s.Name)
 		m.mu.Unlock()
 		close(done)
 	}()
@@ -184,7 +188,7 @@ func (m *Manager) buildNext(ctx context.Context) bool {
 	})
 	if err != nil {
 		if !errors.Is(err, ErrMissing) {
-			m.notice(fmt.Sprintf("Site %s: could not start a deployment: %v", s.Name, err), false)
+			m.notice(s.Name, fmt.Sprintf("Site %s: could not start a deployment: %v", s.Name, err), false)
 			select { // the database does not work, so do not try this in a tight loop
 			case <-ctx.Done():
 			case <-time.After(checkEvery):
@@ -192,28 +196,40 @@ func (m *Manager) buildNext(ctx context.Context) bool {
 		}
 		return true
 	}
-	err = m.deploy(ctx, s, number)
+	made, err := m.deploy(ctx, s, number)
 	if ctx.Err() != nil { // the dashboard stops, or the site was deleted
 		return false
 	}
-	m.finish(s.Name, number, err)
+	m.finish(s.Name, number, made, err)
 	return true
 }
 
+// result is what a deployment takes of the disk, and what all of the site may take.
+type result struct{ size, room int64 }
+
 // deploy makes the files of a deployment ready to be served.
-func (m *Manager) deploy(ctx context.Context, s site, number int) error {
+func (m *Manager) deploy(ctx context.Context, s site, number int) (made result, err error) {
 	log, err := buildlog.Create(m.logFile(s.Name, number), s.Env)
 	if err != nil {
-		return err
+		return made, err
 	}
 	defer log.Close()
 	target := m.files(s.Name, number)
 	unfinished := target + ".new"
 	defer os.RemoveAll(unfinished)
 	if err := errors.Join(os.RemoveAll(unfinished), os.RemoveAll(target)); err != nil {
+		return made, err
+	}
+	receive := func(tar io.Reader) (err error) {
+		if made.room, err = m.room(ctx, s.Name); err != nil { // as late as this, because a build takes long
+			return fmt.Errorf("Could not find out how much disk is left for this site: %w", err)
+		}
+		if isFull(m.public) {
+			return errors.New("The disk of the VPS is nearly full, so nothing new is published")
+		}
+		made.size, err = unpack(tar, unfinished, made.room, log)
 		return err
 	}
-	receive := func(tar io.Reader) error { return unpack(tar, unfinished, log) }
 
 	fmt.Fprintf(log, "Getting branch %s of %s\n", s.Branch, s.Repository)
 	code, err := m.fetch(ctx, s)
@@ -250,10 +266,10 @@ func (m *Manager) deploy(ctx context.Context, s site, number int) error {
 	}
 	if err != nil {
 		fmt.Fprintf(log, "\nFailed: %v\n", err)
-		return err
+		return made, err
 	}
 	fmt.Fprintln(log, "\nDone")
-	return nil
+	return made, nil
 }
 
 // script is what runs in the container. The variables come last, so that the owner has the last word.
@@ -277,7 +293,8 @@ fi
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // finish makes a deployment live if it worked. If not, visitors keep what they have.
-func (m *Manager) finish(name string, number int, failed error) {
+func (m *Manager) finish(name string, number int, made result, failed error) {
+	room := int64(noLimit)
 	var gone []Deployment
 	err := m.change(name, func(s *site) error {
 		d := s.deployment(number)
@@ -285,10 +302,10 @@ func (m *Manager) finish(name string, number int, failed error) {
 		if failed != nil {
 			d.State, d.Error = Failed, failed.Error()
 		} else {
-			d.State, d.Kept = Ready, true
-			s.Live = number
+			d.State, d.Kept, d.Size = Ready, true, made.size
+			s.Live, room = number, made.room
 		}
-		gone = s.prune()
+		gone = s.prune(room)
 		return nil
 	})
 	if errors.Is(err, ErrMissing) {
@@ -306,10 +323,10 @@ func (m *Manager) finish(name string, number int, failed error) {
 		}
 	}
 	if failed != nil {
-		m.notice(fmt.Sprintf("Site %s: deployment %d failed: %v", name, number, failed), false)
+		m.notice(name, fmt.Sprintf("Site %s: deployment %d failed: %v", name, number, failed), false)
 		return
 	}
-	m.notice(fmt.Sprintf("Site %s: deployment %d is live", name, number), true)
+	m.notice(name, fmt.Sprintf("Site %s: deployment %d is live", name, number), true)
 }
 
 // giveUp is for a deployment whose end could not be saved. It must not look as if it still went on.
@@ -326,8 +343,9 @@ func (m *Manager) giveUp(name string, number int, failed error) {
 	_ = os.RemoveAll(m.files(name, number))
 }
 
-// prune forgets old deployments. It returns those that lose their files, and with Kept false also their log.
-func (s *site) prune() (gone []Deployment) {
+// prune forgets old deployments, and more of them when the site takes more than room. It returns those that lose their
+// files, and with Kept false also their log.
+func (s *site) prune(room int64) (gone []Deployment) {
 	kept := 0
 	for i := range s.Deployments {
 		d := &s.Deployments[i]
@@ -335,6 +353,12 @@ func (s *site) prune() (gone []Deployment) {
 			continue
 		}
 		if kept++; kept > keptDeployments && d.Number != s.Live {
+			gone = append(gone, *d)
+			d.Kept = false
+		}
+	}
+	for i := len(s.Deployments) - 1; i >= 0 && room >= 0 && s.used() > room; i-- {
+		if d := &s.Deployments[i]; d.Kept && d.Number != s.Live {
 			gone = append(gone, *d)
 			d.Kept = false
 		}

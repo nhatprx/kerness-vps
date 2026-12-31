@@ -42,7 +42,7 @@ type Builder interface {
 	CleanBuilds(ctx context.Context) error
 }
 
-// Config is what the owner decides.
+// Config is what the person decides whose site it is.
 type Config struct {
 	Name       string `json:"name"`
 	Repository string `json:"repository"` // OWNER/NAME at GitHub
@@ -72,6 +72,7 @@ type Deployment struct {
 	FinishedAt int64  `json:"finishedAt"`
 	Error      string `json:"error"`
 	Kept       bool   `json:"kept"` // its files are still here
+	Size       int64  `json:"size"` // of these files on the disk, in bytes
 	Restarted  bool   `json:"restarted"`
 }
 
@@ -105,11 +106,13 @@ type View struct {
 	Live        int          `json:"live"`
 	Error       string       `json:"error"` // why the VPS cannot look for new commits
 	Deployments []Deployment `json:"deployments"`
+	DiskGB      int          `json:"diskGB"` // what it counts for, see share.go
 }
 
 const (
 	errTaken   = project.InputError("A site with this name already exists")
 	ErrMissing = project.InputError("This site does not exist")
+	ErrBadName = project.InputError("A site name has lowercase letters, digits and hyphens, starts with a letter, and has at most 30 characters")
 )
 
 type Manager struct {
@@ -117,17 +120,20 @@ type Manager struct {
 	builder Builder
 	dir     string // private: keys and logs
 	public  string // what the web server reads
-	notice  func(message string, ok bool)
+	notice  func(site, message string, ok bool)
+	ownerOf func(site string) string // see Share
+	room    func(ctx context.Context, site string) (int64, error)
 	// repository is where git finds a site. Tests replace it.
 	repository func(Config) deploykey.Repository
 
-	busy sync.Mutex // one change by the owner at a time
+	busy sync.Mutex // one change by a person at a time
 	work chan struct{}
 
 	mu     sync.Mutex
 	sites  []site
 	checks map[string]check
 	now    running
+	built  map[string]time.Time // when the last build of each person ended
 }
 
 // check is how looking for new commits goes.
@@ -143,8 +149,9 @@ type running struct {
 	done chan struct{}
 }
 
-func New(store Store, builder Builder, dir, public string, notice func(message string, ok bool)) (*Manager, error) {
-	m := &Manager{store: store, builder: builder, dir: dir, public: public, notice: notice, work: make(chan struct{}, 1), checks: map[string]check{}}
+func New(store Store, builder Builder, dir, public string, notice func(site, message string, ok bool)) (*Manager, error) {
+	m := &Manager{store: store, builder: builder, dir: dir, public: public, notice: notice, work: make(chan struct{}, 1), checks: map[string]check{}, built: map[string]time.Time{}}
+	m.Share(func(string) string { return "" }, func(context.Context, string) (int64, error) { return noLimit, nil })
 	m.repository = m.atGitHub
 	if err := store.StaticSites(&m.sites); err != nil {
 		return nil, err
@@ -170,7 +177,7 @@ func (m *Manager) List() []View {
 	defer m.mu.Unlock()
 	list := []View{}
 	for _, s := range m.sites {
-		v := View{Config: s.Config, Env: append([]string{}, slices.Sorted(maps.Keys(s.Env))...), Key: s.Key, Live: s.Live, Deployments: append([]Deployment{}, s.Deployments...)}
+		v := View{Config: s.Config, Env: append([]string{}, slices.Sorted(maps.Keys(s.Env))...), Key: s.Key, Live: s.Live, Deployments: append([]Deployment{}, s.Deployments...), DiskGB: s.diskGB()}
 		if err := m.checks[s.Name].err; err != nil {
 			v.Error = err.Error()
 		}
@@ -249,7 +256,7 @@ func isPrintable(s string) bool {
 func (c Config) check() error {
 	switch {
 	case !siteserver.ValidName.MatchString(c.Name):
-		return project.InputError("A site name has lowercase letters, digits and hyphens, starts with a letter, and has at most 30 characters")
+		return ErrBadName
 	case deploykey.Check(c.Repository) != nil:
 		return project.InputError(deploykey.ErrBadRepository.Error())
 	case deploykey.CheckBranch(c.Branch) != nil:
@@ -297,7 +304,7 @@ func (m *Manager) Create(ctx context.Context, c Config, env map[string]*string) 
 		return errTaken
 	}
 	if len(m.List()) >= maxSites {
-		return project.InputError(fmt.Sprintf("There can be at most %d sites", maxSites))
+		return project.InputError(fmt.Sprintf("There can be at most %d sites on this VPS", maxSites))
 	}
 	s := site{Config: c}
 	var err error

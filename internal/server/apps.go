@@ -44,7 +44,7 @@ func (s *server) changeApp(r *http.Request, label string, work func(ctx context.
 
 // appError keeps what an error says about the VPS away from members. The owner finds it in the events.
 func appError(r *http.Request, err error) error {
-	if err == nil || visitor(r).IsOwner() || errors.As(err, new(project.InputError)) {
+	if err == nil || visitor(r).IsOwner() || errors.As(err, new(project.InputError)) || errors.As(err, new(failure)) {
 		return err
 	}
 	for _, known := range []error{deploykey.ErrDenied, deploykey.ErrNotPublic, deploykey.ErrNotGitHub, deploykey.ErrUnreachable, deploykey.ErrTooLarge} {

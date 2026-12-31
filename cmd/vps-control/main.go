@@ -238,7 +238,14 @@ func serve(ctx context.Context, dir string) error {
 	if err := errors.Join(err1, err2); err != nil {
 		return err
 	}
-	static, err := sites.New(st, projects, filepath.Join(dir, "sites"), siteserver.Public, notice)
+	// As with apps below, what a developer pushes writes no alerts.
+	static, err := sites.New(st, projects, filepath.Join(dir, "sites"), siteserver.Public, func(site, message string, ok bool) {
+		if people.SiteOwner(site).IsOwner() {
+			notice(message, ok)
+		} else {
+			mon.Event(store.Action, message, ok)
+		}
+	})
 	if err != nil {
 		return err
 	}

@@ -109,11 +109,13 @@ func (s *server) me(_ http.ResponseWriter, r *http.Request) (any, error) {
 		"door": currentSession(r).from.door, "secondStep": s.SecondSteps.IsOn(p.ID)}, nil
 }
 
-func rightsOf(p accounts.Person) map[string]accounts.Right {
-	if p.Rights == nil {
+func rightsOf(p accounts.Person) map[string]accounts.Right { return orNone(p.Rights) }
+
+func orNone(rights map[string]accounts.Right) map[string]accounts.Right {
+	if rights == nil {
 		return map[string]accounts.Right{}
 	}
-	return p.Rights
+	return rights
 }
 
 // changePassword ends all other sessions of the person, and gives this browser a new one.
@@ -189,6 +191,8 @@ type personView struct {
 	Devices     []string                  `json:"devices"`
 	Limits      accounts.Limits           `json:"limits"`
 	Own         []string                  `json:"own"` // projects
+	SiteRights  map[string]accounts.Right `json:"siteRights"`
+	OwnSites    []string                  `json:"ownSites"`
 }
 
 func (s *server) people(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -198,7 +202,7 @@ func (s *server) people(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	list := []personView{}
 	for _, p := range s.Accounts.People() {
-		v := personView{ID: p.ID, Name: p.Name, IsOwner: p.IsOwner(), IsDisabled: p.Disabled, IsTemporary: p.MustChoosePassword(), SecondStep: s.SecondSteps.IsOn(p.ID), Rights: rightsOf(p), Devices: []string{}, Limits: p.Limits, Own: append([]string{}, p.Own...)}
+		v := personView{ID: p.ID, Name: p.Name, IsOwner: p.IsOwner(), IsDisabled: p.Disabled, IsTemporary: p.MustChoosePassword(), SecondStep: s.SecondSteps.IsOn(p.ID), Rights: rightsOf(p), Devices: []string{}, Limits: p.Limits, Own: append([]string{}, p.Own...), SiteRights: orNone(p.SiteRights), OwnSites: append([]string{}, p.OwnSites...)}
 		for _, d := range devices {
 			if d.Person == p.ID {
 				v.Devices = append(v.Devices, d.Name)
@@ -211,12 +215,16 @@ func (s *server) people(_ http.ResponseWriter, r *http.Request) (any, error) {
 
 func (s *server) addPerson(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
-		Name string `json:"name"`
+		Name   string           `json:"name"`
+		Limits *accounts.Limits `json:"limits"` // without them, the usual ones
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	p, password, err := s.Accounts.Add(in.Name)
+	if in.Limits == nil {
+		in.Limits = &accounts.Usual
+	}
+	p, password, err := s.Accounts.Add(in.Name, *in.Limits)
 	if err != nil {
 		return nil, err
 	}

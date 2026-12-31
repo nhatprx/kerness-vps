@@ -30,12 +30,13 @@ type StaticSites interface {
 	Update(ctx context.Context, c sites.Config, env map[string]*string) error
 	Delete(ctx context.Context, name string) error
 	Deploy(ctx context.Context, name string) error
+	Share(ownerOf func(site string) string, room func(ctx context.Context, site string) (int64, error))
 	GoTo(name string, deployment int) error
 	Log(name string, deployment int) (string, error)
 }
 
 func (s *server) listSites(_ http.ResponseWriter, r *http.Request) (any, error) {
-	return s.viewSites(r.Context()), nil
+	return s.viewSites(r.Context(), visitor(r)), nil
 }
 
 type siteInput struct {
@@ -48,9 +49,17 @@ func (s *server) createSite(_ http.ResponseWriter, r *http.Request) (any, error)
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if err := s.logged(r, "Add site "+in.Name, func(ctx context.Context) error { return s.StaticSites.Create(ctx, in.Config, in.Env) }); err != nil {
+	if err := checkName(in.Name, sites.ErrBadName); err != nil {
 		return nil, err
 	}
+	var release func()
+	if err := s.logged(r, "Add site "+in.Name, func(ctx context.Context) (err error) {
+		release, err = s.makeSite(ctx, r, in)
+		return err
+	}); err != nil {
+		return nil, appError(r, err)
+	}
+	defer release()
 	return s.newSite(r, in.Name), nil
 }
 
@@ -59,8 +68,10 @@ func (s *server) updateSite(_ http.ResponseWriter, r *http.Request) (any, error)
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	in.Name = r.PathValue("name")
-	return nil, s.logged(r, "Change site "+in.Name, func(ctx context.Context) error { return s.StaticSites.Update(ctx, in.Config, in.Env) })
+	return s.changeSite(r, "Change site", func(ctx context.Context, name string) error {
+		in.Name = name
+		return s.StaticSites.Update(ctx, in.Config, in.Env)
+	})
 }
 
 func (s *server) deleteSite(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -74,9 +85,18 @@ func (s *server) deleteSite(_ http.ResponseWriter, r *http.Request) (any, error)
 	if in.Confirm != name {
 		return nil, badRequest("The site name you typed does not match")
 	}
-	if err := s.logged(r, "Delete site "+name, func(ctx context.Context) error { return s.StaticSites.Delete(ctx, name) }); err != nil {
+	release, err := s.holdSite(r, ownSite)
+	if err != nil {
 		return nil, err
 	}
+	defer release()
+	if err := s.logged(r, "Delete site "+name, func(ctx context.Context) error { return s.StaticSites.Delete(ctx, name) }); err != nil {
+		return nil, appError(r, err)
+	}
+	if err := s.Accounts.ForgetSite(name); err != nil {
+		s.event(r, store.Alert, "Permissions on site "+name+": "+err.Error(), false)
+	}
+	s.requests.checkAgain()
 	// The site is gone either way, so this is reported on its own.
 	if err := s.Domains.RemoveAll(context.WithoutCancel(r.Context()), domains.Domain{Site: name}); err != nil {
 		s.event(r, store.Alert, "Domains of "+name+": "+err.Error(), false)
@@ -85,8 +105,7 @@ func (s *server) deleteSite(_ http.ResponseWriter, r *http.Request) (any, error)
 }
 
 func (s *server) deploySite(_ http.ResponseWriter, r *http.Request) (any, error) {
-	name := r.PathValue("name")
-	return nil, s.logged(r, "Deploy site "+name, func(ctx context.Context) error { return s.StaticSites.Deploy(ctx, name) })
+	return s.changeSite(r, "Deploy site", s.StaticSites.Deploy)
 }
 
 func (s *server) goToDeployment(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -96,8 +115,7 @@ func (s *server) goToDeployment(_ http.ResponseWriter, r *http.Request) (any, er
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	name := r.PathValue("name")
-	return nil, s.logged(r, fmt.Sprintf("Switch site %s to deployment %d", name, in.Deployment), func(context.Context) error {
+	return s.changeSite(r, fmt.Sprintf("Switch to deployment %d of site", in.Deployment), func(_ context.Context, name string) error {
 		return s.StaticSites.GoTo(name, in.Deployment)
 	})
 }
@@ -105,7 +123,7 @@ func (s *server) goToDeployment(_ http.ResponseWriter, r *http.Request) (any, er
 func (s *server) siteLog(_ http.ResponseWriter, r *http.Request) (any, error) {
 	number, _ := strconv.Atoi(r.FormValue("deployment")) // 0 does not exist
 	text, err := s.StaticSites.Log(r.PathValue("name"), number)
-	return logText{text}, err
+	return logText{text}, appError(r, err)
 }
 
 // previews let the owner see a site without a domain, or a port of a project. Their scripts are not to be trusted with the

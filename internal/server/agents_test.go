@@ -332,7 +332,7 @@ func TestWhatAKeyDoes(t *testing.T) {
 	if err := json.Unmarshal([]byte(f.expect(200, "GET", "/api/events?person=owner", "")), &events); err != nil {
 		t.Fatal(err)
 	}
-	for _, message := range []string{"Key claude: Change the app of instance shop", "Key claude: Set variables of the app of instance shop", "Key claude: Add a database to instance shop", "Key claude: Restart project shop"} {
+	for _, message := range []string{"Key claude: Change the app of instance shop", "Key claude: Set variables of the app of instance shop", "Key claude: Add a database to instance shop", "Key claude: Restart instance shop"} {
 		if !slices.ContainsFunc(events, func(e struct{ Message, Person string }) bool { return e.Message == message }) {
 			t.Errorf("no event %q in %v", message, events)
 		}

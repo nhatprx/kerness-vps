@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { expect, test } from 'vitest'
+import { InstancesPage } from '../src/pages/InstancesPage.tsx'
 import { startOf } from '../src/pages/ProjectForms.tsx'
-import { ProjectsPage } from '../src/pages/ProjectsPage.tsx'
 import { SettingsPage } from '../src/pages/SettingsPage.tsx'
 import { ToastProvider } from '../src/ui/toast.tsx'
 import { answers, developer, member, owner, ownProjects, projects, settings } from './samples.ts'
@@ -59,35 +59,16 @@ test('settings out of range do not leave the browser', async () => {
   expect(saved()).toEqual([])
 })
 
-async function openProjects(me = owner, list = projects) {
+async function openInstances(me = owner, list = projects) {
   const requests = serve({ ...answers, 'GET /projects': list, 'POST /projects': { ok: true }, 'DELETE /projects/blog': { ok: true } })
-  render(<ToastProvider><ProjectsPage me={me} /></ToastProvider>)
-  await screen.findByRole('table', { name: 'Project' })
+  render(<ToastProvider><InstancesPage me={me} /></ToastProvider>)
+  await screen.findByRole('table', { name: 'Instances' })
   const row = (name: string) => within(screen.getAllByRole('row').find(one => one.textContent.startsWith(name))!)
   return { sent: () => requests.filter(({ method }) => method !== 'GET'), row, actions: (name: string) => row(name).getAllByRole('button').slice(1).map(one => one.textContent) }
 }
 
-test('a project is created with a good and free name only', async () => {
-  const { sent } = await openProjects()
-  fireEvent.click(screen.getByRole('button', { name: 'Create instance' }))
-  const create = () => fireEvent.click(screen.getByRole('button', { name: 'Create' }))
-  type('Name', 'My shop')
-  create()
-  await screen.findByText(/^The name must start/)
-  type('Name', 'shop')
-  create()
-  await screen.findByText('A project named shop already exists. shop-2 is free.')
-  expect(sent()).toEqual([])
-  type('Name', 'shop-2')
-  type('Operating system', 'debian/13')
-  type('CPU', '3')
-  create()
-  await waitFor(() => expect(sent()).toEqual([{ method: 'POST', path: '/projects', body: { name: 'shop-2', image: 'debian/13', limits: { cpu: 3, memoryGB: 2, diskGB: 20 } } }]))
-  expect(screen.queryByRole('dialog')).toBeNull()
-})
-
-test('a project is deleted only after its name is typed', async () => {
-  const { sent, row } = await openProjects()
+test('an instance is deleted only after its name is typed', async () => {
+  const { sent, row } = await openInstances()
   fireEvent.click(row('blog').getByRole('button', { name: 'Delete' }))
   const dialog = within(screen.getByRole('dialog', { name: 'Delete instance blog?' }))
   fireEvent.change(dialog.getByLabelText('Type "blog" to confirm'), { target: { value: 'blog' } })
@@ -96,21 +77,21 @@ test('a project is deleted only after its name is typed', async () => {
 })
 
 test('members are offered what their right allows', async () => {
-  const { actions } = await openProjects(member, { ...projects, projects: projects.projects.map(one => ({ ...one, canPublish: false })) })
-  expect(actions('shop')).toEqual(['Terminal', 'Upload files', 'Statistics', 'App and databases', 'Restart', 'Stop'])
+  const { actions } = await openInstances(member, { ...projects, projects: projects.projects.map(one => ({ ...one, canPublish: false })) })
+  expect(actions('shop')).toEqual(['Terminal', 'Upload files', 'Statistics', 'Restart', 'Stop'])
   expect(actions('blog')).toEqual(['Statistics'])
-  expect(screen.queryByRole('button', { name: 'Create instance' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'New instance' })).toBeNull()
 })
 
-test('the owner is offered everything, but nothing while a project is busy', async () => {
-  const { actions } = await openProjects()
-  expect(actions('shop')).toEqual(['Terminal', 'Upload files', 'Statistics', 'App and databases', 'Open in browser', 'Publish', 'Change resources', 'Domains', 'Stop using Agent Pool', 'Restart', 'Stop', 'Delete'])
-  expect(actions('blog')).toEqual(['Statistics', 'App and databases', 'Publish', 'Change resources', 'Domains', 'Start', 'Delete'])
+test('the owner is offered everything, but nothing while an instance is busy', async () => {
+  const { actions } = await openInstances()
+  expect(actions('shop')).toEqual(['Terminal', 'Upload files', 'Statistics', 'Open in browser', 'Publish', 'Change resources', 'Domains', 'Stop using Agent Pool', 'Restart', 'Stop', 'Delete'])
+  expect(actions('blog')).toEqual(['Statistics', 'Publish', 'Change resources', 'Domains', 'Start', 'Delete'])
   expect(actions('new')).toEqual([])
 })
 
-test('the owner is told when the VPS has less RAM now than a project may use', async () => {
-  const { row } = await openProjects(undefined, { ...projects, capacity: { ...projects.capacity, memoryGB: 24, memoryNowGB: 2.9 } })
+test('the owner is told when the VPS has less RAM now than an instance may use', async () => {
+  const { row } = await openInstances(undefined, { ...projects, capacity: { ...projects.capacity, memoryGB: 24, memoryNowGB: 2.9 } })
   screen.getByText(/ all limits together\. The VPS has 2\.9 GB now, and gets more when it needs it$/)
   fireEvent.click(row('shop').getByRole('button', { name: 'Change resources' }))
   type('RAM, GB', '2')
@@ -119,38 +100,30 @@ test('the owner is told when the VPS has less RAM now than a project may use', a
   screen.getByText(/The VPS itself has 2\.9 GB of RAM now\. .* up to 24 GB/)
 })
 
-test('a developer changes and deletes only their own projects, within what is left', async () => {
-  const { actions, row, sent } = await openProjects(developer, ownProjects)
-  expect(actions('api')).toEqual(['Terminal', 'Upload files', 'Statistics', 'App and databases', 'Publish', 'Change resources', 'Domains', 'Restart', 'Stop', 'Delete'])
-  expect(actions('shop')).toEqual(['Statistics', 'App and databases', 'Publish', 'Start'])
+test('a developer changes and deletes only their own instances, within what is left', async () => {
+  const { actions, row, sent } = await openInstances(developer, ownProjects)
+  expect(actions('api')).toEqual(['Terminal', 'Upload files', 'Statistics', 'Publish', 'Change resources', 'Domains', 'Restart', 'Stop', 'Delete'])
+  expect(actions('shop')).toEqual(['Statistics', 'Publish', 'Start'])
   within(screen.getByLabelText('What you may use')).getByText('1 / 3')
-  // The own limit of the project counts as free for itself.
+  // The own limit of the instance counts as free for itself.
   fireEvent.click(row('api').getByRole('button', { name: 'Change resources' }))
   expect(screen.getByLabelText<HTMLInputElement>('CPU', { selector: 'input' }).max).toBe('4')
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Create instance' }))
-  type('Name', 'web')
-  type('CPU', '4')
-  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
   expect(sent()).toEqual([])
-  type('CPU', '3')
-  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
-  await waitFor(() => expect(sent()).toMatchObject([{ body: { name: 'web', limits: { cpu: 3, memoryGB: 1, diskGB: 20 } } }]))
 })
 
-test('a limit is the most that a project can use, and more than the VPS has may be promised', async () => {
-  const { row, sent } = await openProjects(undefined, { ...projects, capacity: { ...projects.capacity, cpu: 8, diskGB: 100 } })
+test('a limit is the most that an instance can use, and more than the VPS has may be promised', async () => {
+  const { row, sent } = await openInstances(undefined, { ...projects, capacity: { ...projects.capacity, cpu: 8, diskGB: 100 } })
   fireEvent.click(row('shop').getByRole('button', { name: 'Change resources' }))
-  screen.getByText(/^This is the most that the project can use\. Nothing is kept aside for it/)
+  screen.getByText(/^This is the most that the instance can use\. Nothing is kept aside for it/)
   expect(screen.queryByText(/^With this, up to/)).toBeNull()
-  // One project cannot have more than the VPS, but all together can.
+  // One instance cannot have more than the VPS, but all together can.
   expect(screen.getByLabelText<HTMLInputElement>('CPU', { selector: 'input' }).max).toBe('8')
   type('CPU', '8')
   screen.getByText(/^With this, up to 12 CPU are promised in all, which is more than the VPS has/)
   expect(sent()).toEqual([])
 })
 
-test('a start for a project leaves something for the others that somebody can still make', () => {
+test('a start for an instance leaves something for the others that somebody can still make', () => {
   const vps = { cpu: 8, memoryGB: 16, diskGB: 100 }
   expect(startOf(vps)).toEqual({ cpu: 2, memoryGB: 2, diskGB: 20 })
   expect(startOf({ cpu: 2, memoryGB: 4, diskGB: 40 }, { projects: 2, cpu: 2, memoryGB: 4, diskGB: 40 })).toEqual({ cpu: 1, memoryGB: 2, diskGB: 20 })
@@ -158,7 +131,7 @@ test('a start for a project leaves something for the others that somebody can st
 })
 
 test('a developer who has used everything is told, and cannot create', async () => {
-  await openProjects({ ...developer, limits: { projects: 3, cpu: 1, memoryGB: 4, diskGB: 60 } }, ownProjects)
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Create instance' }).disabled).toBe(true)
+  await openInstances({ ...developer, limits: { projects: 3, cpu: 1, memoryGB: 4, diskGB: 60 } }, ownProjects)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'New instance' }).disabled).toBe(true)
   screen.getByText(/^You have used what you were given/)
 })

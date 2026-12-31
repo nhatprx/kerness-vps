@@ -1,9 +1,9 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { expect, test } from 'vitest'
 import { Shell } from '../src/app/Shell.tsx'
+import { InstancesPage } from '../src/pages/InstancesPage.tsx'
 import { MyCloudflarePage } from '../src/pages/MyCloudflarePage.tsx'
 import { DevelopersDomains, OwnDomains } from '../src/pages/OwnDomains.tsx'
-import { ProjectsPage } from '../src/pages/ProjectsPage.tsx'
 import type { MyCloudflare, OwnDomain } from '../src/types.ts'
 import { ToastProvider } from '../src/ui/toast.tsx'
 import { alerted, button, click, dialog, open, row, type } from './owner.tsx'
@@ -39,7 +39,7 @@ test('shows the domains and names, and what is wrong with them', async () => {
   await screen.findByText('Cloudflare does not accept the token any more')
   screen.getByText(/keeps trying: old\.dana\.dev/)
   screen.getByText('Needs attention')
-  const names = within(screen.getByRole('table', { name: 'Names of your projects' }))
+  const names = within(screen.getByRole('table', { name: 'Names of your instances' }))
   names.getByText('Not working')
   names.getByText(/already used for something else/)
   expect((await row('late.dev')).textContent).toContain('Not active: pending')
@@ -95,7 +95,7 @@ test('shows only the names of this instance, and removes one', async () => {
 })
 
 test('without a connection it leads to the page, and without a domain it says so', async () => {
-  location.hash = 'projects'
+  location.hash = 'instances'
   part(none)
   await screen.findByText(/Connect your Cloudflare account first/)
   expect(screen.queryByLabelText('Port')).toBeNull()
@@ -120,14 +120,14 @@ test('the owner sees the names of a developer, and can only remove them', async 
 })
 
 test('a developer gets Domains for their own project, not for one that is shared', async () => {
-  open(<ProjectsPage me={developer} />, { 'GET /projects': ownProjects, 'GET /own-domains': given })
+  open(<InstancesPage me={developer} />, { 'GET /projects': ownProjects, 'GET /own-domains': given })
   await screen.findByRole('link', { name: /dana\.dev/ })
   // The menus are always in the page, and only hidden.
   const own = screen.getAllByText('Domains', { selector: 'button' })
   expect(own).toHaveLength(1)
   expect(own[0]!.closest('tr')!.textContent).toMatch(/^api/)
   fireEvent.click(own[0]!)
-  await dialog('Domains of api')
+  expect(location.hash).toBe('#projects/api/domains')
 })
 
 test('the page is in the menu of a developer', async () => {
@@ -147,7 +147,7 @@ test('a new name is no link before it works, and says what is missing', async ()
 test('nobody waits for the name of a project that is off', async () => {
   const [one] = myCloudflare.domains
   part({ ...myCloudflare, domains: [{ ...one!, state: 'off', progress: { state: 'creating' } }] })
-  await screen.findByText(/Project is off/)
+  await screen.findByText(/Instance is off/)
   expect(screen.queryByText(/This usually takes less than a minute/)).toBeNull()
   expect(screen.queryByRole('link', { name: /dana\.dev/ })).toBeNull()
 })

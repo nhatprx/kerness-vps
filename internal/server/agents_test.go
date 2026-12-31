@@ -194,7 +194,7 @@ func TestAKeyReachesItsProjectsOnly(t *testing.T) {
 	all.expect(403, "POST", "/api/projects", newProject("more", 1, 1, 5))
 	one.expect(200, "POST", "/api/projects", newProject("made", 1, 1, 5))
 	one.expect(200, "GET", fmt.Sprintf(path, "made"), "") // it gets what it makes
-	one.says(400, "POST", "/api/projects", newProject("four", 1, 1, 5), "You can have 3 projects")
+	one.says(400, "POST", "/api/projects", newProject("four", 1, 1, 5), "You can have 3 instances")
 	lan.expect(200, "DELETE", "/api/projects/made", `{"confirm":"made"}`)
 	lan.expect(200, "POST", "/api/projects", newProject("made", 1, 1, 5))
 	one.expect(403, "GET", fmt.Sprintf(path, "made"), "") // another one of the same name

@@ -1,5 +1,5 @@
 # Kerness (Windows & Linux)
-> Turn your own PC into a private VPS, with a dashboard, projects, websites and backups.
+> Turn your own PC into a private VPS, with a dashboard, instances, websites and backups.
 > **Your server. Your hardware. One open port.**
 
 ![Windows](https://img.shields.io/badge/Windows%20Pro-0078D4?style=for-the-badge)
@@ -12,13 +12,13 @@
 
 ## Features
 
-- **Projects:** Small Linux machines with their own CPU, memory and disk. Docker works in them.
-- **Deploy by Push:** A project runs what is in your GitHub repository, with a Dockerfile or Compose. Each push goes live, one click goes back, and PostgreSQL, MySQL and Redis are one click too.
+- **Instances:** Small Linux machines with their own CPU, memory and disk, apps from GitHub, and static sites, all in one list. Docker works in the machines.
+- **Deploy by Push:** Choose a repository at GitHub, look at what was found in it, and press Deploy. It works with a Dockerfile, with Compose, or without either. Each push goes live, one click goes back, and PostgreSQL, MySQL and Redis are one click too.
 - **Websites:** Static sites built from GitHub, and your own domains through Cloudflare, without an open web port at home.
 - **Storage & Backups:** Files for your apps like Amazon S3, a snapshot every night, and encrypted copies outside your home.
 - **Private by Default:** The dashboard opens through WireGuard, with a key file for each device.
 - **Your Own Address:** With a domain at Cloudflare, also at `vps.your-domain.com`: only from addresses that you allow, with a password and a code from your phone.
-- **Developers:** They get `dev.your-domain.com`, make projects and static sites within the limits that you set, and publish them at `project.your-domain.com`.
+- **Developers:** They get `dev.your-domain.com`, make instances within the limits that you set, and publish them at `name.your-domain.com`.
 - **Several VPSs:** `vps add NAME` makes another one on the same PC, with its own disk, key and password.
 - **One Command:** `vps` starts, stops and updates everything, protected by an SSH key on your PC.
 - **Agent Pool:** Your own Claude and Codex accounts behind one address. Optional, [read this first](docs/dashboard.md#agent-pool).

@@ -73,7 +73,7 @@ func TestADeveloperAndTheirSite(t *testing.T) {
 	}
 	f.expect(200, "PUT", "/api/people/"+viewerID+"/site-rights", `{"app":"view"}`)
 	f.expect(200, "PUT", "/api/people/"+helperID+"/site-rights", `{"app":"manage"}`)
-	f.says(400, "PUT", "/api/people/"+helperID+"/site-rights", `{"later":"manage"}`, "no site named later")
+	f.says(400, "PUT", "/api/people/"+helperID+"/site-rights", `{"later":"manage"}`, "no static site named later")
 
 	// The routes of a site, and who else than the owner of the VPS may use them.
 	own := map[string]string{

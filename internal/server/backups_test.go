@@ -66,6 +66,7 @@ func TestRestoreNeedsConfirmation(t *testing.T) {
 	for _, body := range []string{
 		`{}`, `{"as":"shop","confirm":"shop"}`, `{"snapshot":"a","copy":"b","as":"new"}`,
 		`{"snapshot":"a","as":"shop"}`, `{"snapshot":"a","as":"shop","confirm":"shpo"}`,
+		`{"snapshot":"a"}`, `{"copy":"b","as":""}`, `{"copy":"b","as":".."}`, `{"copy":"b","as":"../sites"}`, `{"copy":"b","as":"/"}`,
 	} {
 		f.expect(400, "POST", "/api/projects/shop/restore", body)
 	}

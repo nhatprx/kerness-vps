@@ -617,6 +617,20 @@ func TestForget(t *testing.T) {
 	f.must(f.Forget("shop"))
 }
 
+// Nothing but a name may become the path of files that go.
+func TestForgetWithoutAName(t *testing.T) {
+	f := setup(t)
+	f.must(f.Save(t.Context(), "shop", shop, nil))
+	for _, name := range []string{"", ".", "..", "../shop", "shop/", "/"} {
+		if err := f.Forget(name); !errors.Is(err, project.ErrBadName) {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(f.private("shop")); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestDisconnect(t *testing.T) {
 	f := setup(t)
 	f.must(f.Save(t.Context(), "shop", shop, nil))

@@ -186,6 +186,9 @@ func (s *server) setProjectPool(_ http.ResponseWriter, r *http.Request) (any, er
 // forgetMissing makes sure that a new project does not start with the rights on a former one of the same name, its app or its statistics, for
 // example one that was deleted outside of the dashboard.
 func (s *server) forgetMissing(ctx context.Context, name string) error {
+	if err := checkName(name, project.ErrBadName); err != nil {
+		return err // the name is about to be a part of the path of files that go
+	}
 	list, err := s.Projects.List(ctx)
 	if err != nil || list.Has(name) {
 		return err

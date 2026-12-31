@@ -28,6 +28,7 @@ import (
 	"vps-control/internal/github"
 	"vps-control/internal/project"
 	"vps-control/internal/sites"
+	"vps-control/internal/siteserver"
 )
 
 const (
@@ -613,6 +614,9 @@ func (m *Manager) interrupt(name string) {
 
 // Forget is for a project that is gone. A new one of the same name must get nothing of it, least of all its secrets.
 func (m *Manager) Forget(name string) error {
+	if !siteserver.ValidName.MatchString(name) {
+		return project.ErrBadName // no name, or "..", would take the files of all apps
+	}
 	m.busy.Lock()
 	defer m.busy.Unlock()
 	m.mu.Lock()

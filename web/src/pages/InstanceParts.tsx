@@ -55,6 +55,9 @@ export const namesOfSite = ({ name, address, isPublic, progress }: Site, web: Do
   ...web.domains.filter(({ site }) => site === name), ...(isPublic ? [{ name: address, progress }] : []),
 ]
 
+/** While something is done with it, or its app never ran, what the VPS measures says nothing: of course nothing answers. */
+export const healthOfProject = ({ busy, state, app }: Project, health: Health | undefined) => (busy || state !== 'running' || (app && !app.isLive) ? undefined : health)
+
 const isBad = ({ tone }: State, health: Health | undefined) => tone === 'warning' || tone === 'danger' || health?.state === 'trouble' || health?.state === 'no answer'
 
 interface Lists { list: ProjectList; sites: Site[]; web: DomainState | null; own: OwnDomain[] | null; health: InstanceHealth[] | null }
@@ -65,7 +68,7 @@ export function instancesOf({ list: { projects, images }, sites, web, own, healt
   return [
     ...projects.map((project): Instance => {
       const { name, app, image, owner, usage, pool, busy, state: machine } = project
-      const state = projectStateOf(project), itsHealth = busy ? undefined : healthOf('project', name)
+      const state = projectStateOf(project), itsHealth = healthOfProject(project, healthOf('project', name))
       return {
         kind: 'project', name, project, owner, state, health: itsHealth, type: app ? 'App' : 'Machine', is: busy ? 'busy' : machine === 'running' ? 'running' : 'stopped',
         about: `${images.find(({ id }) => id === image)?.label ?? image}${pool ? ', uses Agent Pool' : ''}`,

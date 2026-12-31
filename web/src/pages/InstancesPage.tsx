@@ -91,7 +91,7 @@ export function InstancesPage({ me, hasPool = false }: { me: Me; hasPool?: boole
             </div>
           ) },
           ...(isShared ? [{ name: 'Person', width: 'w-24', sortBy: ({ owner }: Instance) => nameOf(owner), show: ({ owner }: Instance) => nameOf(owner) }] : []),
-          { name: 'State', width: 'w-42', sortBy: ({ state }) => state.text, show: ({ state, health }) => <div className="flex flex-col gap-0.5 @max-3xl:items-end"><StateChip state={state} /><HealthLine health={health} /></div> },
+          { name: 'State', width: 'w-42', sortBy: ({ state }) => state.text, show: ({ state, health }) => <div className="flex flex-col items-start gap-0.5 @max-3xl:items-end"><StateChip state={state} /><HealthLine health={health} /></div> },
           // Without the domains nobody knows whether it is private.
           { name: 'Address', width: 'w-52', show: ({ names }) => (names ? <Names names={names} /> : '–') },
           { name: 'RAM', width: 'w-30', sortBy: ({ memory }) => memory, show: ({ project, memory }) => (project ? <Size label="RAM" used={memory} limitGB={project.limits.memoryGB} /> : <span title="All static sites share one web server">Shared</span>) },

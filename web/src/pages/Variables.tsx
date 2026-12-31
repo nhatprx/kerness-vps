@@ -63,7 +63,7 @@ export function VariableRows({ variables: { list, stored, set, add, remove, merg
           <IconButton label={`Remove ${name || 'the variable'}`} icon={Trash2} onClick={() => remove(id)} />
         </div>
       ))}
-      {text !== null && <LabelledField label="Text of the .env file" rows={6} placeholder={'API_KEY=…\nLOG_LEVEL=info'} autoComplete="off" autoCapitalize="none" spellCheck={false} className="font-mono" autoFocus
+      {text !== null && <LabelledField label="Text of the .env file" rows={6} placeholder={'API_KEY=…\nLOG_LEVEL=info'} autoComplete="off" autoCapitalize="none" spellCheck={false} autoFocus
         value={text} onChange={e => setText(e.target.value)} hint={text.trim() && pasted.length === 0 ? 'There is no line like NAME=value in it.' : 'Lines like NAME=value. The values go to the VPS only when you save.'} />}
       <div className="flex flex-wrap gap-2">
         {text === null

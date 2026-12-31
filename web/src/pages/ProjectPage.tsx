@@ -15,7 +15,7 @@ import { AppDeployments, Databases, keysOf, RepositoryLink } from './AppParts.ts
 import { CopyForAgent } from './CopyForAgent.tsx'
 import { Names, ProgressNotes } from './DomainParts.tsx'
 import { InstanceFrame, NoInstance, PublishHint, Setting, Settings, tabOf, type Tab } from './InstanceFrame.tsx'
-import { namesOfProject, projectStateOf, useHealth } from './InstanceParts.tsx'
+import { healthOfProject, namesOfProject, projectStateOf, useHealth } from './InstanceParts.tsx'
 import { InstanceStats } from './InstanceStats.tsx'
 import { OwnDomains } from './OwnDomains.tsx'
 import { useProjectActions } from './ProjectActions.tsx'
@@ -38,7 +38,7 @@ export function ProjectPage({ name, tab, me, hasPool = false }: PageProps) {
   if (!list) return <Loading error={error} />
   const project = list.projects.find(one => one.name === name)
   if (!project) return <><NoInstance name={name} />{actions.modals}</>
-  const shared = { project, me, health: project.busy ? undefined : health, image: list.images.find(({ id }) => id === project.image)?.label ?? project.image, names: namesOfProject(project, web, own) }
+  const shared = { project, me, health: healthOfProject(project, health), image: list.images.find(({ id }) => id === project.image)?.label ?? project.image, names: namesOfProject(project, web, own) }
   return (
     <>
       {error && <Notice tone="danger">{error}</Notice>}

@@ -279,6 +279,9 @@ is "The way to the internet" "$(wall https://registry-1.docker.io/v2/)" 0
 sudo rm /run/systemd/system/vps-control-trial.service
 sudo systemctl daemon-reload
 
+say "Functions, each with the time of its first call"
+sudo env HOME=/root FUNCTIONS_FOR_REAL=incus "$work/functions.test" -test.run '^TestReal$' -test.v -test.timeout 40m
+
 say "What projects do not use goes back"
 # Something that was deleted has to make the file of the projects smaller. The images of new projects, which came in the
 # background until now, make it larger meanwhile, so this looks at what the file has and the projects do not use.
@@ -326,9 +329,6 @@ sudo env HOME=/root APPS_PROJECT=$system APPS_DATABASES="postgres mysql redis" "
 
 say "Apps without a Dockerfile, in the machine for builds"
 sudo env HOME=/root APPS_PROJECT=$system APPS_RAILPACK="node react next python php java dotnet" "$work/apps.test" -test.run '^TestRealRailpack$' -test.v -test.timeout 40m
-
-say "Functions, each with the time of its first call"
-sudo env HOME=/root FUNCTIONS_FOR_REAL=incus "$work/functions.test" -test.run '^TestReal$' -test.v -test.timeout 40m
 
 [ -z "$late" ] || fail "$late"
 say "All of it works"

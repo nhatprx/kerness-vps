@@ -98,7 +98,7 @@ func TestReal(t *testing.T) {
 	var machine Machine = &thisComputer{}
 	isReal := kind == "incus"
 	if isReal {
-		machine = project.New(project.Socket, nil)
+		machine = project.New(project.Socket, func() uint64 { return 8 << 30 })
 		t.Cleanup(func() {
 			for _, id := range []string{real1, real2} {
 				if err := machine.DeleteFunctions(context.Background(), id); err != nil {

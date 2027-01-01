@@ -129,7 +129,7 @@ func (m *Manager) SetPorts(ctx context.Context, name string, ports []int) error 
 	isOpen := slices.Contains(ports, project.FunctionPort)
 	f, err := m.get(name)
 	if err != nil {
-		return err
+		return project.ErrMissing // which domains know
 	}
 	if f.IsOpen != isOpen {
 		if err := m.change(name, func(f *function) error { f.IsOpen = isOpen; return nil }); err != nil {

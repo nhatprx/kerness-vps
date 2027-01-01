@@ -66,11 +66,12 @@ type Domain struct {
 	Port    int    `json:"port,omitempty"`
 	// Storage is true for a name that leads to the S3 server of the VPS, Site is set for one that leads to a static site,
 	// and Pool is true for one that leads to Agent Pool. Door is set for one that leads to the dashboard, see doors.go. Then
-	// there is no project and no port.
-	Storage bool   `json:"storage,omitempty"`
-	Site    string `json:"site,omitempty"`
-	Pool    bool   `json:"pool,omitempty"`
-	Door    string `json:"door,omitempty"`
+	// there is no project and no port. Function is set for one that leads to a function, and is never together with the others.
+	Storage  bool   `json:"storage,omitempty"`
+	Site     string `json:"site,omitempty"`
+	Pool     bool   `json:"pool,omitempty"`
+	Door     string `json:"door,omitempty"`
+	Function string `json:"function,omitempty"`
 	// Automatic is set for a name that was not typed, see automatic.go.
 	Automatic Automatic `json:"automatic,omitempty"`
 }
@@ -94,7 +95,7 @@ func (d Domain) kind() string {
 	return "this instance"
 }
 
-// socket is where cloudflared finds what the name leads to. With isCounted, visitors of a project come through the proxy that
+// socket is where cloudflared finds what the name leads to. With isCounted, visitors of a project or a function come through the proxy that
 // counts them.
 func (d Domain) socket(isCounted bool) string {
 	switch {
@@ -107,11 +108,23 @@ func (d Domain) socket(isCounted bool) string {
 	case d.Site != "":
 		return siteserver.Socket(d.Site)
 	}
+	name, port := d.door()
 	if isCounted {
-		return traffic.Socket(d.Project, d.Port)
+		return traffic.Socket(name, port)
 	}
-	return project.WebSocket(d.Project, d.Port)
+	return project.WebSocket(name, port)
 }
+
+// door is what Incus opens for a project or a function, or "".
+func (d Domain) door() (name string, port int) {
+	if d.Function != "" {
+		return d.Function, project.FunctionPort
+	}
+	return d.Project, d.Port
+}
+
+// hasDoor is false for what always has its socket.
+func (d Domain) hasDoor() bool { return d.Project != "" || d.Function != "" }
 
 type settings struct {
 	Account string   `json:"account"`
@@ -156,8 +169,10 @@ type State struct {
 }
 
 type Manager struct {
-	// Names are those of all projects and sites. Each is kept for its own address.
+	// Names are those of all projects, sites and functions. Each is kept for its own address.
 	Names func(ctx context.Context) ([]string, error)
+	// Functions opens the doors of functions. It is set before Run.
+	Functions Projects
 
 	store     Store
 	cloud     Cloud
@@ -243,8 +258,8 @@ func (m *Manager) Reload() error {
 
 const stillRuns = "The tunnel program is still running. Stop " + unit + " on the Services page"
 
-// Reconnect leads the domains of a project to it again, after it was restored from a backup. Those of sites, Storage and
-// Agent Pool have no project, so "" stands for them. What Cloudflare needs for it goes on in the background.
+// Reconnect leads the domains of a project to it again, after it was restored from a backup. Those of all else
+// have no project, so "" stands for them. What Cloudflare needs for it goes on in the background.
 func (m *Manager) Reconnect(ctx context.Context, project string) error {
 	m.busy.Lock()
 	defer m.busy.Unlock()
@@ -382,10 +397,10 @@ func (s settings) index(name string) int {
 	return slices.IndexFunc(s.Domains, func(d Domain) bool { return d.Name == name })
 }
 
-func (s settings) ports(project string) (ports []int) {
+func (s settings) ports(of Domain) (ports []int) {
 	for _, d := range s.Domains {
-		if d.Project == project && !slices.Contains(ports, d.Port) {
-			ports = append(ports, d.Port)
+		if _, port := d.door(); d.target() == of.target() && !slices.Contains(ports, port) {
+			ports = append(ports, port)
 		}
 	}
 	return ports
@@ -592,15 +607,23 @@ func (m *Manager) putRecord(ctx context.Context, client cloudflare.Client, s set
 	return cloudflare.Lacks(cloudflare.DNSRight, client.Put(ctx, zone, id, s.record(name)))
 }
 
-// setPorts opens the ports of the project that a name leads to. All else always has its sockets.
+// setPorts opens the ports of the project or the function that a name leads to, and closes those without a name.
 func (m *Manager) setPorts(ctx context.Context, s settings, d Domain) error {
-	if d.Project == "" {
+	if !d.hasDoor() {
 		return nil
 	}
-	if err := m.projects.SetPorts(ctx, d.Project, s.ports(d.Project)); err != nil {
+	opener := m.projects
+	if d.Function != "" {
+		opener = m.Functions
+	}
+	if opener == nil {
+		return project.ErrMissing
+	}
+	name, _ := d.door()
+	if err := opener.SetPorts(ctx, name, s.ports(d)); err != nil {
 		return err
 	}
-	m.awaitProxy(ctx, d.Project, s.ports(d.Project))
+	m.awaitProxy(ctx, name, s.ports(d))
 	return nil
 }
 
@@ -818,15 +841,15 @@ func (m *Manager) repair(ctx context.Context) error {
 		}
 	}
 	var tell []func() // at the end, and not each time that this is cut off
-	var opened []string
+	var opened []Domain
 	for _, d := range s.Domains {
-		if slices.Contains(opened, d.Project) {
+		if slices.Contains(opened, d.target()) {
 			continue
 		}
-		opened = append(opened, d.Project)
+		opened = append(opened, d.target())
 		err := step(func(ctx context.Context) error { return m.setPorts(ctx, s, d) })
 		if errors.Is(err, project.ErrMissing) { // perhaps it comes back from the backup in a moment
-			tell = append(tell, func() { m.notice("A domain leads to the instance "+d.Project+", which is not here", true) })
+			tell = append(tell, func() { m.notice("A domain leads to the instance "+d.called()+", which is not here", true) })
 			continue
 		}
 		keep(err)

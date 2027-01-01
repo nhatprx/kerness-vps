@@ -13,7 +13,7 @@ import (
 	"vps-control/internal/traffic"
 )
 
-// Visitors of projects come through the proxy that counts them, see internal/traffic. When it does not answer for a while,
+// Visitors of projects and functions come through the proxy that counts them, see internal/traffic. When it does not answer for a while,
 // the rules at Cloudflare lead around it, and back when it works again. Changing the rules interrupts nobody, and what
 // they lead to is there before and after the change.
 
@@ -36,7 +36,7 @@ type counting struct {
 	isLost   bool // and the owner knows
 }
 
-// CountRequests has visitors of projects come through the proxy as long as it works. It comes before the first use.
+// CountRequests has visitors of projects and functions come through the proxy as long as it works. It comes before the first use.
 func (m *Manager) CountRequests() {
 	m.counting.answers = handover.Answers
 	m.counting.exists = func(socket string) bool {
@@ -51,15 +51,15 @@ func (c *counting) isOn() bool {
 	return c.works
 }
 
-// look asks the proxy for each port that projects have open. At the first time, one answer decides.
+// look asks the proxy for each port that projects and functions have open. That alone starts no function. At the first time, one answer decides.
 func (c *counting) look(s settings) {
 	if c.answers == nil {
 		return
 	}
 	works := c.answers(traffic.Ready)
 	for _, d := range s.Domains {
-		if d.Project != "" && works && c.exists(project.WebSocket(d.Project, d.Port)) {
-			works = c.answers(traffic.Socket(d.Project, d.Port))
+		if name, port := d.door(); d.hasDoor() && works && c.exists(project.WebSocket(name, port)) {
+			works = c.answers(traffic.Socket(name, port))
 		}
 	}
 	c.mu.Lock()
@@ -87,7 +87,7 @@ func (m *Manager) Way(name string, port int) string {
 }
 
 func (m *Manager) mustSwitch(s settings) bool {
-	return s.Tunnel != "" && slices.ContainsFunc(s.Domains, func(d Domain) bool { return d.Project != "" }) && s.Counted != m.counting.isOn()
+	return s.Tunnel != "" && slices.ContainsFunc(s.Domains, Domain.hasDoor) && s.Counted != m.counting.isOn()
 }
 
 // setCounted remembers what the rules at Cloudflare are.

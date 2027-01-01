@@ -11,7 +11,7 @@ import (
 	"vps-control/internal/project"
 )
 
-// Automatic says why a project or a site has a name under the main domain of the VPS that nobody typed. For the project
+// Automatic says why a project, a site or a function has a name under the main domain of the VPS that nobody typed. For the project
 // shop that is shop.example.com, and shop-8080.example.com for a second port.
 //
 // The name is exactly that, or none. Two of them can want the same one: the project shop with its port 8080, and a project
@@ -37,13 +37,13 @@ const (
 var reserved = strings.Fields(`vps dev www mail smtp imap pop ftp ns ns1 ns2 api admin administrator login signin auth sso
 	account accounts support help status billing pay secure webmail autodiscover autoconfig mx root cloudflare dashboard`)
 
-// IsReserved says whether a label is never given to a project or a site by itself.
+// IsReserved says whether a label is never given to an instance by itself.
 func IsReserved(label string) bool {
 	// Browsers show xn-- as letters of other alphabets, which can look like any other name.
 	return slices.Contains(reserved, label) || strings.HasPrefix(label, "_") || strings.HasPrefix(label, "xn--")
 }
 
-func (d Domain) called() string { return d.Project + d.Site } // one of them is always ""
+func (d Domain) called() string { return d.Project + d.Site + d.Function } // all but one are always ""
 
 func isUnder(name, base string) bool {
 	_, parent, _ := strings.Cut(name, ".")
@@ -60,7 +60,7 @@ func automatic(list []Domain, of Domain, base string) (names []Domain) {
 	return names
 }
 
-// labelOf is the first part of the name that a port of a project, or a site, gets when it is published now.
+// labelOf is the first part of the name that a port of a project, a site or a function gets when it is published now.
 func (s settings) labelOf(of Domain, base string) (label string, kind Automatic) {
 	port := 0
 	label, kind = of.called(), Main
@@ -92,7 +92,7 @@ func (s *settings) keepLabels() {
 	}
 }
 
-// AddressOf is the automatic name of a project or a site, also when it is not public yet. Only when it is published,
+// AddressOf is the automatic name of a project, a site or a function, also when it is not public yet. Only when it is published,
 // Cloudflare is asked whether the name is really free. It is "" without a main domain.
 func (m *Manager) AddressOf(of Domain) (name string, isPublic bool) {
 	s := m.current()
@@ -109,7 +109,7 @@ func (m *Manager) AddressOf(of Domain) (name string, isPublic bool) {
 	return label + "." + s.Base, len(now) > 0
 }
 
-// Publish gives a port of a project, or a site, its automatic name. When something else has it, that is a TakenError.
+// Publish gives a port of a project, a site or a function its automatic name. When something else has it, that is a TakenError.
 func (m *Manager) Publish(ctx context.Context, base string, of Domain) (name string, err error) {
 	others, err := m.names(ctx)
 	if err != nil {
@@ -152,7 +152,7 @@ func (m *Manager) publishNext(ctx context.Context, base string, of Domain, other
 	return of.Name, m.set(ctx, of, false)
 }
 
-// Unpublish takes the automatic name of a port, or of a site, off the internet. Names that were typed stay.
+// Unpublish takes the automatic name of a port, a site or a function off the internet. Names that were typed stay.
 func (m *Manager) Unpublish(ctx context.Context, of Domain) error {
 	isIt := func(d Domain) bool { return d.Automatic != "" && d.target() == of.target() && d.Port == of.Port }
 	if !slices.ContainsFunc(m.State().Domains, isIt) {
@@ -181,7 +181,7 @@ func (m *Manager) MoveAutomatic(ctx context.Context, base string) error {
 	var failed error
 	for _, d := range old {
 		if base != "" {
-			if _, err := m.publishNext(ctx, base, Domain{Project: d.Project, Site: d.Site, Port: d.Port}, others); err != nil {
+			if _, err := m.publishNext(ctx, base, Domain{Project: d.Project, Site: d.Site, Function: d.Function, Port: d.Port}, others); err != nil {
 				failed = errors.Join(failed, fmt.Errorf("%s keeps its address: %w", d.Name, err))
 				continue
 			}

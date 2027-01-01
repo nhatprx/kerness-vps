@@ -20,7 +20,7 @@ func (m *Manager) names(ctx context.Context) ([]string, error) {
 	return m.Names(ctx)
 }
 
-// CheckName says why a new project or site cannot have this name, or nil. The name is also its address under the main
+// CheckName says why a new project, site or function cannot have this name, or nil. The name is also its address under the main
 // domain, so it has to be free there too. A TakenError may tell about things that are not for everybody.
 func (m *Manager) CheckName(ctx context.Context, name string) error {
 	_, err := m.LookUpName(ctx, name)

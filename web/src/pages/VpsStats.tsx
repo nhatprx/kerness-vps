@@ -64,7 +64,7 @@ function Instances({ rows }: { rows: Row[] }) {
   return (
     <Table label="Instances" items={rows} idOf={({ kind, name }) => `${kind} ${name}`} nameOf={({ name }) => name} isPaged empty="No instances yet" columns={[
       { name: 'Instance', sortBy: ({ name }) => name, show: ({ kind, name, owner }) => (
-        <TwoLines main={<a href={`#${kind}s/${name}/stats`} className="underline decoration-line-strong underline-offset-2 hover:decoration-current">{name}</a>} sub={`${kind === 'site' ? 'Site' : 'Instance'} of ${owner}`} />
+        <TwoLines main={<a href={`#${kind}s/${name}/stats`} className="underline decoration-line-strong underline-offset-2 hover:decoration-current">{name}</a>} sub={`${kind === 'site' ? 'Site' : kind === 'function' ? 'Function' : 'Instance'} of ${owner}`} />
       ) },
       { name: 'Health', width: 'w-28', sortBy: ({ health }) => BY_HEALTH.indexOf(health.state), show: ({ health }) => <span title={health.reasons.join('. ') || undefined}><HealthStatus health={health} /></span> },
       { name: 'CPU', width: 'w-20', isNumber: true, sortBy: ({ now }) => now.cpu, show: ({ now }) => (now.cpu === null ? '–' : `${num(now.cpu, now.cpu < 10 ? 1 : 0)}%`) },

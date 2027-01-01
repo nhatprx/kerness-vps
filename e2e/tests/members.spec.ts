@@ -13,6 +13,7 @@ async function addPerson(owner: Page, name: string, rights: Record<string, strin
   await owner.getByLabel('Name').fill(name)
   // They only work on what is shared with them.
   await owner.getByLabel('Instances', { exact: true }).fill('0')
+  await owner.getByLabel('Functions', { exact: true }).fill('0')
   for (const [project, right] of Object.entries(rights)) await owner.getByLabel(project, { exact: true }).selectOption(right)
   await shot(owner, `add-person-${name}`)
   await owner.getByRole('button', { name: 'Add', exact: true }).click()

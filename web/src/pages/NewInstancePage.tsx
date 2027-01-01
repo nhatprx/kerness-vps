@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { goTo, placeOf, PROJECT_NAME } from '../app/routes.ts'
 import { api, usePoll } from '../lib.ts'
-import type { App, AppConfig, Detected, Me, Project, ProjectList, Site, SiteConfig } from '../types.ts'
+import type { App, AppConfig, Detected, FunctionList, Me, Project, ProjectList, Site, SiteConfig } from '../types.ts'
 import { Button, buttonClass } from '../ui/Button.tsx'
 import { Checkbox } from '../ui/Checkbox.tsx'
 import { ConfirmModal } from '../ui/ConfirmModal.tsx'
@@ -13,7 +13,8 @@ import { CommandFields, folderOf, KINDS, sameEnv, SourceFields, useSources } fro
 import { DATABASES, type DatabaseKind } from './AppParts.tsx'
 import { RepositoryPicker, type RepositoryChoice } from './GitHubParts.tsx'
 import { NoInstance } from './InstanceFrame.tsx'
-import { createMachine, createSite, Found, Hint, isAboutName, lookInto, nameFor, Progress, WhatField, type StepId, type What, type Work } from './NewInstanceParts.tsx'
+import { NewFunction } from './NewFunction.tsx'
+import { Advanced, BAD_NAME, createMachine, createSite, Form, Found, Group, Hint, isAboutName, lookInto, nameFor, Progress, WhatField, type StepId, type What, type Work } from './NewInstanceParts.tsx'
 import { allowanceOf } from './ProjectActions.tsx'
 import { draftOf, freeName, isEnough, LimitFields, limitsOf, startOf, sumOf } from './ProjectForms.tsx'
 import { DeployKeyModal, KeySteps, outputOf, repositoryOf, SiteBuildFields } from './SiteForms.tsx'
@@ -23,13 +24,14 @@ import { useVariables, VariableRows } from './Variables.tsx'
 export function NewInstancePage({ me, draft = null }: { me: Me; draft?: string | null }) {
   const { data: list, error } = usePoll<ProjectList>('/projects', 10_000)
   const { data: sites, error: sitesError } = usePoll<Site[]>('/sites', 10_000)
+  const { data: functions } = usePoll<FunctionList>('/functions', 10_000)
   if (!list || !sites) return <Loading error={error ?? sitesError} />
-  if (draft === null) return <Wizard me={me} list={list} sites={sites} />
+  if (draft === null) return <Wizard me={me} list={list} sites={sites} functions={functions} />
   const project = list.projects.find(({ name }) => name === draft)
-  return project ? <Continued me={me} list={list} sites={sites} project={project} /> : <NoInstance name={draft} />
+  return project ? <Continued me={me} list={list} sites={sites} functions={functions} project={project} /> : <NoInstance name={draft} />
 }
 
-interface WizardProps { me: Me; list: ProjectList; sites: Site[]; /** A machine that is there already, with what is stored about its app. */ existing?: { project: Project; app: App } }
+interface WizardProps { me: Me; list: ProjectList; sites: Site[]; /** null while they are not known. */ functions: FunctionList | null; /** A machine that is there already, with what is stored about its app. */ existing?: { project: Project; app: App } }
 
 function Continued({ project, ...rest }: WizardProps & { project: Project }) {
   const { data, error } = usePoll<App>(`/projects/${project.name}/app`, 60_000)
@@ -47,12 +49,11 @@ type SiteBuild = Pick<SiteConfig, 'command' | 'output' | 'singlePage'>
 /** `key` waits until GitHub knows the deploy key, because nothing can read the code before that. */
 type Phase = 'code' | 'key' | 'settings'
 
-const BAD_NAME = 'Use lowercase letters, digits and hyphens. Start with a letter, and do not end with a hyphen.'
 const NOTHING_FOUND: Detected = { kind: '', technology: '', version: '', buildCommand: '', startCommand: '', output: '', port: 0, variables: [] }
 /** They have a router of their own, so every address has to show index.html. */
 const HAS_ROUTER = /vite|react|vue|svelte|angular/i
 
-function Wizard({ me, list, sites, existing }: WizardProps) {
+function Wizard({ me, list, sites, functions, existing }: WizardProps) {
   const app = existing?.app
   const [what, setWhat] = useState<What | null>(existing ? 'app' : null)
   const [phase, setPhase] = useState<Phase>(() => (app?.draft && app.private && !app.via ? 'key' : 'code'))
@@ -103,7 +104,11 @@ function Wizard({ me, list, sites, existing }: WizardProps) {
   const noRoom = 'You have no room left for it. Make another instance smaller, delete one, or ask the owner of the VPS.'
   const machineRefused = !isMaker ? 'Only for people who got room for instances from the owner of the VPS.' : allowance && !isEnough(allowance.left) ? noRoom : ''
   const siteRefused = !isMaker ? machineRefused : allowance && (allowance.left.projects < 1 || allowance.left.diskGB < 1) ? noRoom : ''
-  const taken = isSite ? sites.map(one => one.name) : list.projects.map(one => one.name)
+  const allowed = functions?.limits
+  const functionRefused = !allowed ? '' : allowed.count === 0 ? 'Only for people who got room for functions from the owner of the VPS.'
+    : functions.used.count >= allowed.count ? 'You have as many functions as you may. Delete one, or ask the owner of the VPS.' : ''
+  const ofFunctions = (functions?.functions ?? []).map(one => one.name)
+  const taken = [...(isSite ? sites : list.projects).map(one => one.name), ...ofFunctions]
   const place = `/projects/${name}/app`
 
   const stopLooking = () => { looks.current++; setIsLooking(false); setLookError('') }
@@ -255,7 +260,9 @@ function Wizard({ me, list, sites, existing }: WizardProps) {
     <div className="flex w-full max-w-180 shrink-0 flex-col gap-4">
       {existing ? <p className="text-mini text-text-secondary">An app from GitHub for {name}. Each push is built and started in this machine.</p>
         : isMade ? <Notice tone="info">The machine {name} is there. Finish the setup of its app here, or later from its page.</Notice>
-        : <WhatField value={what} refused={{ app: machineRefused, machine: machineRefused, site: siteRefused }} onChange={chooseWhat} />}
+        : <WhatField value={what} refused={{ app: machineRefused, machine: machineRefused, site: siteRefused, function: functionRefused }} onChange={chooseWhat} />}
+
+      {what === 'function' && <NewFunction taken={[...[...list.projects, ...sites].map(one => one.name), ...ofFunctions]} memoryGB={allowed?.memoryGB} />}
 
       {what === 'machine' && <Form title="Machine" button="Create instance" onSubmit={createEmpty}>
         {nameField}{imageField}{limitFields}
@@ -327,32 +334,6 @@ function Wizard({ me, list, sites, existing }: WizardProps) {
         <Hint>Whoever can push to this repository can run programs in this instance, as you can. The app stays private until you publish it.</Hint>
       </Form>}
     </div>
-  )
-}
-
-/** One part of the way, with the button that leads on. */
-function Form({ title, button, isPending = false, onSubmit, children }: { title: string; button: string | undefined; isPending?: boolean; onSubmit: () => void; children: ReactNode }) {
-  return (
-    <form aria-label={title} onSubmit={e => { e.preventDefault(); if (button && !isPending) onSubmit() }}>
-      <Panel title={title} footer={button && <Button type="submit" look="primary" disabled={isPending}>{button}</Button>}>
-        <div className="flex flex-col gap-4 text-mini text-text-secondary">{children}</div>
-      </Panel>
-    </form>
-  )
-}
-
-const Group = ({ title, children }: { title: string; children: ReactNode }) => (
-  <fieldset className="flex min-w-0 flex-col gap-2"><legend className="mb-1.5 text-mini leading-4.5 text-text-secondary">{title}</legend>{children}</fieldset>
-)
-
-/** What is good as it is for most. It opens by itself when something in it is wrong, or nobody would see why nothing happens. */
-function Advanced({ summary, children }: { summary: string; children: ReactNode }) {
-  const [isOpen, setIsOpen] = useState(false)
-  return (
-    <details open={isOpen} onToggle={e => setIsOpen(e.currentTarget.open)} onInvalidCapture={() => setIsOpen(true)} className="rounded-control border border-line">
-      <summary className="cursor-pointer px-3 py-2 text-mini text-text-secondary hover:text-text">Advanced: {summary}</summary>
-      <div className="flex flex-col gap-4 border-t border-line p-3">{children}</div>
-    </details>
   )
 }
 

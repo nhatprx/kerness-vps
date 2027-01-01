@@ -19,6 +19,11 @@ export function SiteStats({ site, isOwner }: { site: string; isOwner: boolean })
   return <Stats key={site} path={`/sites/${site}`} name={site} isOwner={isOwner} />
 }
 
+/** And for a function. */
+export function FunctionStats({ name, isOwner }: { name: string; isOwner: boolean }) {
+  return <Stats key={name} path={`/functions/${name}`} name={name} isOwner={isOwner} />
+}
+
 function Stats({ path, name, isOwner }: { path: string; name: string; isOwner: boolean }) {
   const [range, setRange] = useState<StatsRange>('24h')
   const { data: report, error } = usePoll<StatsReport>(`${path}/stats?range=${range}`, 30_000)
@@ -69,7 +74,7 @@ function Requests({ report, isOwner }: { report: StatsReport; isOwner: boolean }
   const one = (key: keyof typeof series, label: string) => [{ label, values: series[key] }]
   const all = totals.requests.value ?? 0
   if (all === 0 && !summary.isPublished) {
-    return <Notice tone="info">Nothing of it is public, so there are no visitors to count. {summary.kind === 'site' ? 'Publish it to see them here.' : isOwner ? 'Publish a port or add a domain to see them here.' : ''}</Notice>
+    return <Notice tone="info">Nothing of it is public, so there are no visitors to count. {summary.kind !== 'project' ? 'Publish it to see them here.' : isOwner ? 'Publish a port or add a domain to see them here.' : ''}</Notice>
   }
   const share = (part: number) => `${num((part / Math.max(1, all)) * 100, 1)}%`
   return (
@@ -110,6 +115,7 @@ function Use({ report }: { report: StatsReport }) {
   if (kind === 'site') {
     return <ChartGrid label="Use over time"><StatsChart report={report} name="Disk" series={[{ label: 'Disk', values: series.disk }]} total={totals.disk} show={bytes} /></ChartGrid>
   }
+  if (kind === 'function') return null // it only uses something while it runs
   const percent = (value: number) => `${num(value, value < 10 ? 1 : 0)}%`
   return (
     <ChartGrid label="Use over time">

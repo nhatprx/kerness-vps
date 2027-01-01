@@ -35,30 +35,31 @@ export const groupsFor = (isOwner: boolean, hasPool = true) =>
   GROUPS.map(({ name, pages }) => ({ name, pages: (pages as readonly Page[]).filter(page => (isOwner || 'forMembers' in page) && (hasPool || page.id !== 'pool')) }))
     .filter(({ pages }) => pages.length > 0)
 
-/** One instance. The server keeps machines and apps as projects, and static sites apart from them, so both can have the same name. */
-export interface InstanceId { kind: 'project' | 'site'; name: string }
+/** One instance. The server keeps machines and apps as projects, and static sites and functions apart from them. A project and a site can have the same name. */
+export interface InstanceId { kind: 'project' | 'site' | 'function'; name: string }
 
 /**
- * `instance` is set at `#projects/NAME/TAB` and `#sites/NAME/TAB`. These addresses are older than the page Instances and stay, because links to them are everywhere.
+ * `instance` is set at `#projects/NAME/TAB`, `#sites/NAME/TAB` and `#functions/NAME/TAB`. The first two are older than the page Instances and stay, because links to them are everywhere.
  * `isNew` is set at `#instances/new`, and with `draft` at `#instances/new/NAME`, where the setup of an app in a machine that exists goes on.
  */
 export interface Route { page: Page; instance: InstanceId | null; tab: string; isNew: boolean; draft: string | null }
 
-/** Where the lists of projects and sites were before there was one of instances. */
-const OLD_LISTS = ['projects', 'sites']
+/** What is in front of the name of an instance. The first two had lists of their own before there was one of instances. */
+const KINDS: Record<string, InstanceId['kind']> = { projects: 'project', sites: 'site', functions: 'function' }
 
 function read(isOwner: boolean): Route {
   const [id = '', part, view] = location.hash.slice(1).split('/')
   const nameOf = (text: string | undefined) => (text && PROJECT_NAME.test(text) ? text : null)
   const name = nameOf(part)
   const isTerminal = id === 'terminal' && name !== null
+  const kind = isTerminal ? 'project' : Object.hasOwn(KINDS, id) ? KINDS[id] : undefined
   const pages = groupsFor(isOwner).flatMap(group => group.pages)
-  const wanted = isTerminal || OLD_LISTS.includes(id) ? 'instances' : id
+  const wanted = kind ? 'instances' : id
   const page = pages.find(one => one.id === wanted) ?? pages[0]!
   const isNew = id === 'instances' && part === 'new'
   return {
     page, isNew, draft: isNew ? nameOf(view) : null, tab: isTerminal ? 'terminal' : view || 'overview',
-    instance: name && (isTerminal || OLD_LISTS.includes(id)) ? { kind: id === 'sites' ? 'site' : 'project', name } : null,
+    instance: name && kind ? { kind, name } : null,
   }
 }
 
@@ -80,11 +81,11 @@ export function placeBefore(): string | null {
     const place = sessionStorage.getItem(PLACE)
     sessionStorage.removeItem(PLACE)
     const id = place?.startsWith('#') && place.slice(1).split('/')[0]
-    return id && id !== 'cloudflare' && (OLD_LISTS.includes(id) || groupsFor(true).some(({ pages }) => pages.some(page => page.id === id))) ? place : null
+    return id && id !== 'cloudflare' && (Object.hasOwn(KINDS, id) || groupsFor(true).some(({ pages }) => pages.some(page => page.id === id))) ? place : null
   } catch { return null }
 }
 
-/** Sites follow the same rule. */
+/** Sites and functions follow the same rule. */
 export const PROJECT_NAME = /^[a-z](?:[a-z0-9-]{0,28}[a-z0-9])?$/
 
 export function useRoute(isOwner: boolean) {

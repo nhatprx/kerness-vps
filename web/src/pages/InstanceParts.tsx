@@ -2,20 +2,21 @@ import type { ReactNode } from 'react'
 import type { InstanceId } from '../app/routes.ts'
 import { bytes, num, usePoll } from '../lib.ts'
 import { HEALTH, type Health, type InstanceHealth } from '../stats.ts'
-import type { Allowance, DomainState, OwnDomain, Project, ProjectList, Site } from '../types.ts'
+import type { Allowance, DomainState, FunctionInstance, OwnDomain, Project, ProjectList, Site } from '../types.ts'
 import { Figures, Meter, toneOf } from '../ui/Figures.tsx'
 import { Notice } from '../ui/Notice.tsx'
 import { DotStatus, Status, type Tone } from '../ui/Status.tsx'
 import { overOf } from './Ceilings.tsx'
 import type { Names } from './DomainParts.tsx'
+import { aboutFunction, functionStateOf, namesOfFunction } from './FunctionParts.tsx'
 import { canGrow, sumOf } from './ProjectForms.tsx'
 import { siteStateOf } from './SiteParts.tsx'
 
 type State = { tone: Tone; text: string }
 
-/** One row in the list of instances. A machine and an app are a project, and a static site is a site. */
+/** One row in the list of instances. A machine and an app are a project, a static site is a site, and a function is one. */
 export interface Instance extends InstanceId {
-  type: 'Machine' | 'App' | 'Static site'
+  type: 'Machine' | 'App' | 'Static site' | 'Function'
   owner: string
   /** What it was made from. */
   about: string
@@ -31,6 +32,7 @@ export interface Instance extends InstanceId {
   names: Parameters<typeof Names>[0]['names'] | null
   project?: Project
   site?: Site
+  fn?: FunctionInstance
 }
 
 const MACHINES = { running: { tone: 'success', text: 'Running' }, stopped: { tone: 'neutral', text: 'Stopped' }, other: { tone: 'warning', text: 'Unknown' } } as const
@@ -60,10 +62,10 @@ export const healthOfProject = ({ busy, state, app }: Project, health: Health | 
 
 const isBad = ({ tone }: State, health: Health | undefined) => tone === 'warning' || tone === 'danger' || health?.state === 'trouble' || health?.state === 'no answer'
 
-interface Lists { list: ProjectList; sites: Site[]; web: DomainState | null; own: OwnDomain[] | null; health: InstanceHealth[] | null }
+interface Lists { list: ProjectList; sites: Site[]; functions: FunctionInstance[]; web: DomainState | null; own: OwnDomain[] | null; health: InstanceHealth[] | null }
 
-/** Both lists of the server as one, by name. */
-export function instancesOf({ list: { projects, images }, sites, web, own, health }: Lists): Instance[] {
+/** All lists of the server as one, by name. */
+export function instancesOf({ list: { projects, images }, sites, functions, web, own, health }: Lists): Instance[] {
   const healthOf = (kind: Instance['kind'], name: string) => health?.find(one => one.kind === kind && one.name === name)?.health
   return [
     ...projects.map((project): Instance => {
@@ -81,6 +83,14 @@ export function instancesOf({ list: { projects, images }, sites, web, own, healt
       return {
         kind: 'site', name, site, owner, state, health: itsHealth, type: 'Static site', is: state.tone === 'info' ? 'busy' : live ? 'running' : 'stopped',
         about: repository && `${repository}, ${branch}`, needsAttention: isBad(state, itsHealth), memory: null, disk: diskOf(site), names: namesOfSite(site, web),
+      }
+    }),
+    ...functions.map((fn): Instance => {
+      const { name, owner = '', config, live } = fn
+      const state = functionStateOf(fn), itsHealth = live ? healthOf('function', name) : undefined
+      return {
+        kind: 'function', name, fn, owner, state, health: itsHealth, type: 'Function', is: fn.state === 'deploying' ? 'busy' : live ? 'running' : 'stopped',
+        about: aboutFunction(config), needsAttention: isBad(state, itsHealth), memory: null, disk: null, names: namesOfFunction(fn),
       }
     }),
   ].sort((a, b) => a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind))

@@ -31,6 +31,7 @@ test('addresses from before there was one list go on working, also for a member'
     expect(routeAt('#sites/docs', isOwner)).toEqual(['instances', 'site docs', 'overview'])
     expect(routeAt('#projects/shop/stats', isOwner)).toEqual(['instances', 'project shop', 'stats'])
     expect(routeAt('#sites/docs/stats', isOwner)).toEqual(['instances', 'site docs', 'stats'])
+    expect(routeAt('#functions/hello/code', isOwner)).toEqual(['instances', 'function hello', 'code'])
     expect(routeAt('#terminal/shop', isOwner)).toEqual(['instances', 'project shop', 'terminal'])
   }
 })

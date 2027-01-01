@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, usePoll } from '../lib.ts'
-import type { Addresses, Allowance, Person, ProjectLimits, ProjectList, Right, Site } from '../types.ts'
+import type { Addresses, Allowance, FunctionAllowance, Person, ProjectLimits, ProjectList, Right, Site } from '../types.ts'
 import type { Action } from '../ui/ActionMenu.tsx'
 import { Button } from '../ui/Button.tsx'
 import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
@@ -25,6 +25,11 @@ const NONE: Allowance = { projects: 0, cpu: 0, memoryGB: 0, diskGB: 0 }
 const USUAL: Allowance = { projects: 2, cpu: 2, memoryGB: 4, diskGB: 40 }
 const draftOf = (allowance: Allowance) => Object.fromEntries(Object.entries(allowance).map(([key, value]) => [key, String(value)])) as Draft
 const allowanceOf = ({ projects, cpu, memoryGB, diskGB }: Draft): Allowance => ({ projects: Number(projects), cpu: Number(cpu), memoryGB: Number(memoryGB), diskGB: Number(diskGB) })
+const NO_FUNCTIONS: FunctionAllowance = { count: 0, cpu: 0, memoryGB: 0, diskGB: 0 }
+const USUAL_FUNCTIONS: FunctionAllowance = { count: 10, cpu: 1, memoryGB: 1, diskGB: 5 }
+type FunctionDraft = Record<keyof FunctionAllowance, string>
+const functionDraftOf = ({ count, cpu, memoryGB, diskGB }: FunctionAllowance): FunctionDraft => ({ count: String(count), cpu: String(cpu), memoryGB: String(memoryGB), diskGB: String(diskGB) })
+const functionAllowanceOf = ({ count, cpu, memoryGB, diskGB }: FunctionDraft): FunctionAllowance => ({ count: Number(count), cpu: Number(cpu), memoryGB: Number(memoryGB), diskGB: Number(diskGB) })
 /** Somebody without projects of their own only works on what is shared with them. */
 const isMaker = ({ limits }: Person) => (limits?.projects ?? 0) > 0
 const most = (a: ProjectLimits, b: ProjectLimits): ProjectLimits => ({ cpu: Math.max(a.cpu, b.cpu), memoryGB: Math.max(a.memoryGB, b.memoryGB), diskGB: Math.max(a.diskGB, b.diskGB) })
@@ -101,6 +106,7 @@ export function PeoplePage() {
           { name: 'Person', show: person => <TwoLines main={person.name} sub={person.isOwner ? 'You' : 'Developer'} /> },
           { name: 'State', width: 'w-44', show: person => <PersonStatus person={person} /> },
           { name: 'Own instances', width: 'w-56', show: person => <OwnThings person={person} used={usedBy(person)} /> },
+          { name: 'Functions', width: 'w-44', show: ({ isOwner, functionLimits: most }) => (isOwner ? 'No limit' : !most ? '–' : most.count === 0 ? 'None' : <TwoLines main={`At most ${most.count}`} sub={`${most.cpu} CPU · ${most.memoryGB} GB · ${most.diskGB} GB disk`} />) },
           { name: 'Shared with them', show: ({ isOwner, rights, own, siteRights, ownSites }) => (isOwner ? 'Everything'
             : [...sharedOf(rights, own), ...sharedOf(siteRights, ownSites)].map(([name, right]) => `${name} (${NAMES[right]})`).join(', ') || 'None') },
           { name: 'Devices', show: ({ devices }) => devices.join(', ') || 'None' },
@@ -143,11 +149,12 @@ function AddPerson({ others, vps, onAdded, onKey, onEnd, onClose }: AddProps) {
   const [rights, setRights] = useState<Record<string, Right>>({})
   const [siteRights, setSiteRights] = useState<Record<string, Right>>({})
   const [draft, setDraft] = useState(() => draftOf(USUAL))
+  const [functions, setFunctions] = useState(() => functionDraftOf(USUAL_FUNCTIONS))
   const { isPending, run } = useAction()
   const close = useWhileShown(onClose)
   const add = async () => {
     await run(async () => {
-      const { id, password } = await api<{ id: string; password: string }>('/people', 'POST', { name, limits: allowanceOf(draft) })
+      const { id, password } = await api<{ id: string; password: string }>('/people', 'POST', { name, limits: allowanceOf(draft), functionLimits: functionAllowanceOf(functions) })
       // From here on the person exists, so the password must be shown whatever happens next.
       onAdded({ name, password, isNew: true })
       close()
@@ -164,6 +171,7 @@ function AddPerson({ others, vps, onAdded, onKey, onEnd, onClose }: AddProps) {
       <LabelledField label="Name" hint="They sign in with it. Lowercase letters a to z, numbers and hyphens" placeholder="lan" required maxLength={31} pattern="[a-z0-9][a-z0-9\-]*"
         autoComplete="off" autoCapitalize="none" spellCheck={false} value={name} onChange={e => setName(e.target.value)} />
       <AllowanceFields draft={draft} others={others} vps={vps} onChange={setDraft} />
+      <FunctionAllowanceFields draft={functions} onChange={setFunctions} />
       <RightFields rights={rights} siteRights={siteRights} onChange={setRights} onChangeSites={setSiteRights} />
     </Modal>
   )
@@ -182,15 +190,33 @@ function AllowanceFields({ draft, others, vps, onChange }: Room & { draft: Draft
   )
 }
 
+function FunctionAllowanceFields({ draft, onChange }: { draft: FunctionDraft; onChange: (draft: FunctionDraft) => void }) {
+  const field = (key: keyof FunctionAllowance, label: string, max: number) => (
+    <LabelledField label={label} type="number" required min={key === 'count' || Number(draft.count) === 0 ? 0 : 1} max={max} step={1} value={draft[key]} onChange={e => onChange({ ...draft, [key]: e.target.value })} />
+  )
+  return (
+    <fieldset className="min-w-0">
+      <legend className="mb-3">For all their functions together, apart from the above. They only take CPU and RAM while somebody calls them:</legend>
+      <div className="grid grid-cols-4 gap-4 max-sm:grid-cols-2">{field('count', 'Functions', 1000)}{field('cpu', 'Their CPU', 1000)}{field('memoryGB', 'Their RAM, GB', 10_000)}{field('diskGB', 'Their disk, GB', 100_000)}</div>
+    </fieldset>
+  )
+}
+
 interface LimitsOfPersonProps extends Room { person: Person; used: Allowance | null; onSaved: () => Promise<void>; onClose: () => void }
 
 function LimitsOfPerson({ person, used, others, vps, onSaved, onClose }: LimitsOfPersonProps) {
-  const { id, name, limits } = person
+  const { id, name, limits, functionLimits } = person
   const [draft, setDraft] = useState(() => draftOf(limits ?? NONE))
+  const [functions, setFunctions] = useState(() => functionDraftOf(functionLimits ?? NO_FUNCTIONS))
+  const hasChanged = JSON.stringify(functions) !== JSON.stringify(functionDraftOf(functionLimits ?? NO_FUNCTIONS))
   const { isPending, run } = useAction()
   const close = useWhileShown(onClose)
   const save = async () => {
-    if (!await run(() => api(`/people/${id}/limits`, 'PUT', allowanceOf(draft)))) return
+    const isSaved = await run(async () => {
+      await api(`/people/${id}/limits`, 'PUT', allowanceOf(draft))
+      if (hasChanged) await api(`/people/${id}/function-limits`, 'PUT', functionAllowanceOf(functions))
+    })
+    if (!isSaved) return
     await onSaved()
     close()
   }
@@ -200,6 +226,7 @@ function LimitsOfPerson({ person, used, others, vps, onSaved, onClose }: LimitsO
       <AllowanceFields draft={draft} others={others} vps={vps} onChange={setDraft} />
       {used && used.projects > 0 && <p>In use now: <span className="text-text">{textOf(used)}</span>. With less than that, what they have stays as it is, but they cannot create anything else or make an instance larger.</p>}
       {!isMaker(person) && <div><Button onClick={() => setDraft(draftOf(USUAL))}>Fill in a usual start</Button></div>}
+      {functionLimits && <FunctionAllowanceFields draft={functions} onChange={setFunctions} />}
     </Modal>
   )
 }

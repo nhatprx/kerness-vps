@@ -1,5 +1,5 @@
 import type {
-  Addresses, AgentKey, App, BackupState, BackupVersions, Bucket, CloudflareState, Container, Device, DomainState, DynDNS, EventRow, GitHubState, HistoryPoint, Host, Me, MyCloudflare, Person, PoolState, Process, Project, ProjectList, Service,
+  Addresses, AgentKey, App, BackupState, BackupVersions, Bucket, CloudflareState, Container, Device, DomainState, DynDNS, EventRow, FunctionInstance, FunctionList, GitHubState, HistoryPoint, Host, Me, MyCloudflare, Person, PoolState, Process, Project, ProjectList, Service,
   SettingsView, Site, Snapshot, StorageState, UpdateState,
 } from '../src/types.ts'
 import type { InnerContainer, InstanceHealth, InstanceSummary, StatsRange, StatsReport, VpsStatsReport } from '../src/stats.ts'
@@ -124,6 +124,29 @@ export const sites: Site[] = [
   { owner: 'owner', canManage: true, canPublish: true, diskGB: 1, name: 'plain', repository: 'someone/plain', branch: 'main', private: false, command: '', output: '.', singlePage: true, env: [], key: '', live: 0, error: 'GitHub did not answer', address: 'plain.example.com', isPublic: false, deployments: [] },
 ]
 
+/** One that was typed and runs, one from a repository that failed, and one that just starts. */
+export const functions: FunctionInstance[] = [
+  {
+    name: 'hello', owner: 'owner', state: 'ready', live: 2, url: 'https://hello.example.com', isPublic: true,
+    config: { runtime: 'node', code: 'export default () => \'Hello\'\n', entry: 'index.mjs', memoryMB: 128, timeout: 30, concurrency: 10, schedules: [{ cron: '0 3 * * *', zone: 'Europe/Berlin', path: '/clean' }] },
+    deployments: [{ number: 2, at: NOW, state: 'ready', error: '', ms: 4200 }, { number: 1, at: NOW - HOUR, state: 'ready', error: '', ms: 3100 }],
+    lastRuns: [{ at: NOW, status: 200, ms: 12, error: '' }, { at: NOW - HOUR, status: 0, ms: 30_000, error: 'The function took too long, and was ended' }, { at: NOW - 2 * HOUR, status: 404, ms: 9, error: '' }],
+  },
+  {
+    name: 'mailer', owner: 'dana', state: 'failed', live: 1, url: 'https://mailer.example.com', isPublic: false,
+    config: { runtime: 'python', repository: 'someone/mailer', branch: 'main', folder: '.', private: true, entry: 'main.py', memoryMB: 256, timeout: 60, concurrency: 5, schedules: [] }, key: 'ssh-ed25519 AAAA mailer',
+    deployments: [{ number: 2, at: NOW, state: 'failed', error: 'No module named requests', ms: 8000 }, { number: 1, at: NOW - HOUR, state: 'ready', error: '', ms: 9000 }], lastRuns: [],
+  },
+  {
+    name: 'resize', owner: 'owner', state: 'deploying', live: 0, url: '', isPublic: false,
+    config: { runtime: 'python', code: 'def handler(request):\n    return "ok"\n', entry: 'main.py', memoryMB: 512, timeout: 30, concurrency: 2, schedules: [] },
+    deployments: [{ number: 1, at: NOW, state: 'deploying', error: '', ms: 0 }], lastRuns: [],
+  },
+]
+export const functionList: FunctionList = { functions, limits: null, used: { count: 3 } }
+/** What the developer gets. */
+export const developerFunctions: FunctionList = { functions: [functions[1]!], limits: { count: 10, cpu: 1, memoryGB: 1, diskGB: 5 }, used: { count: 1 } }
+
 const appDeployment = { commit: 'fedcba9876543210', message: 'Show the price', createdAt: NOW, startedAt: NOW, finishedAt: NOW + 40_000, error: '', kept: true, state: 'ready' as const, waitedMs: 0 }
 export const app: App = {
   repository: 'someone/shop', branch: 'main', private: true, folder: '.', kind: 'auto', buildCommand: '', startCommand: 'npm run serve', version: '', port: 3000, follow: true, extra: [], env: ['API_KEY'], added: ['DATABASE_URL', 'POSTGRES_URL'], key: 'ssh-ed25519 AAAA shop', extraKeys: [], live: 1, error: '',
@@ -168,7 +191,7 @@ const people: Person[] = [
   { id: 'owner', name: 'admin', isOwner: true, isDisabled: false, isTemporary: false, rights: {}, devices: ['laptop'], limits: null, own: [], siteRights: {}, ownSites: [], secondStep: true },
   { id: 'p1', name: 'lan', isOwner: false, isDisabled: false, isTemporary: true, rights: { shop: 'manage', gone: 'view' }, devices: [], limits: nothing, own: [], siteRights: {}, ownSites: [], secondStep: false },
   { id: 'p2', name: 'minh', isOwner: false, isDisabled: true, isTemporary: false, rights: {}, devices: ['phone'], limits: nothing, own: [], siteRights: {}, ownSites: [], secondStep: false },
-  { id: 'p4', name: 'dana', isOwner: false, isDisabled: false, isTemporary: false, rights: { blog: 'manage' }, devices: [], limits: { projects: 3, cpu: 4, memoryGB: 4, diskGB: 60 }, own: ['blog'], siteRights: {}, ownSites: [], secondStep: true },
+  { id: 'p4', name: 'dana', isOwner: false, isDisabled: false, isTemporary: false, rights: { blog: 'manage' }, devices: [], limits: { projects: 3, cpu: 4, memoryGB: 4, diskGB: 60 }, own: ['blog'], siteRights: {}, ownSites: [], functionLimits: { count: 10, cpu: 1, memoryGB: 1, diskGB: 5 }, secondStep: true },
 ]
 const devices: Device[] = [
   { name: 'laptop', person: 'admin', ip: '10.213.77.2', agent: false, current: true, online: true, lastSeen: NOW, createdAt: NOW },
@@ -203,7 +226,8 @@ const summary: InstanceSummary = {
 const siteSummary: InstanceSummary = {
   ...summary, kind: 'site', name: 'docs', startedAt: 0, limits: { cpu: 0, memory: 0, disk: 0 }, now: { cpu: null, memory: null, disk: 3_000_000, rx: null, tx: null }, health: { state: 'good', reasons: [] }, forecast: [], requests: 40, errors: 0,
 }
-export const health: InstanceHealth[] = [summary, siteSummary, { ...summary, name: 'blog', health: { state: 'stopped' as const, reasons: ['It is turned off'] }, forecast: [], requests: 0, errors: 0 }]
+const functionSummary: InstanceSummary = { ...siteSummary, kind: 'function', name: 'hello', requests: 25, errors: 1, now: { ...siteSummary.now, disk: null } }
+export const health: InstanceHealth[] = [summary, siteSummary, functionSummary, { ...summary, name: 'blog', health: { state: 'stopped' as const, reasons: ['It is turned off'] }, forecast: [], requests: 0, errors: 0 }]
   .map(({ kind, name, health, forecast, requests, errors }) => ({ kind, name, health, forecast, requests, errors }))
 /** With a gap in the middle, and nothing known about the time before. */
 export const statsOf = (range: StatsRange, more: Partial<StatsReport> = {}): StatsReport => ({
@@ -219,6 +243,7 @@ export const statsOf = (range: StatsRange, more: Partial<StatsReport> = {}): Sta
   status: [1, 0, 1100, 50, 37, 12], ports: [{ port: 3000, requests: 1100, errors: 12 }, { port: 8080, requests: 100, errors: 0 }], summary, ...more,
 })
 const siteStats = statsOf('24h', { ports: [], summary: siteSummary, series: { ...statsOf('24h').series, cpu: [null, null, null], memory: [null, null, null] } })
+const functionStats: StatsReport = { ...siteStats, summary: functionSummary }
 export const vpsStats: VpsStatsReport = {
   range: '24h', start: NOW - 3 * HOUR, step: HOUR, since: NOW - 90 * HOUR,
   series: {
@@ -254,7 +279,7 @@ export const agentKeys: AgentKey[] = [
 
 /** What a VPS in use answers. A page that asks for something new needs an example of it here. */
 export const answers: Answers = {
-  'GET /me': owner, 'GET /github': noGitHub, 'GET /projects': projects, 'GET /health': health, 'GET /domains': domains, 'GET /sites': sites, 'GET /storage': storage, 'GET /backups': backups, 'GET /host': host, 'GET /pool': pool,
+  'GET /me': owner, 'GET /github': noGitHub, 'GET /projects': projects, 'GET /health': health, 'GET /domains': domains, 'GET /sites': sites, 'GET /functions': functionList, 'GET /storage': storage, 'GET /backups': backups, 'GET /host': host, 'GET /pool': pool,
   'GET /people': people, 'GET /devices': devices, 'GET /containers': containers, 'GET /services': services, 'GET /processes': processes, 'GET /events/people': ['admin', 'minh'], 'GET /events': events,
   'GET /settings': settings, 'GET /update': update, 'GET /endpoint': { endpoint: '203.0.113.5' }, 'GET /dyndns': dyndns, 'GET /cloudflare': cloudflare,
   'GET /my/cloudflare': myCloudflare, 'GET /own-domains': [],
@@ -263,6 +288,7 @@ export const answers: Answers = {
   'GET /projects/shop/backups': versions, 'GET /backups/folders/dashboard': versions, 'GET /backups/folders/pool': { ...versions, snapshots: [] } satisfies BackupVersions,
   'GET /services/logs?name=broken.service': log, 'GET /services/logs?name=vps-control-pool.service': log, 'GET /containers/logs?name=cache': log, 'GET /sites/docs/log?deployment=3': log,
   ...eachRange('', vpsStats), ...eachRange('/projects/shop', statsOf('24h')), ...eachRange('/sites/docs', siteStats), 'GET /projects/shop/containers': inner,
+  ...eachRange('/functions/hello', functionStats), 'GET /functions/hello/env': { env: ['API_KEY'] }, 'GET /functions/hello/output': log, 'GET /functions/hello/log?number=2': log, 'GET /functions/mailer/log?number=2': log, 'GET /functions/resize/log?number=1': log,
   'GET /projects/shop/app': app, 'GET /projects/shop/app/log?deployment=4': log, 'GET /projects/shop/app/output': log,
   'POST /backups/place/password': { password: 'seven-words' }, 'POST /pool/open': { url: 'http://localhost:8788/?pass=once' },
 }
@@ -273,7 +299,7 @@ export const emptyAnswers: Answers = {
   'GET /projects': { ...projects, projects: [] }, 'GET /health': [], 'GET /domains': { domains: [], connected: false, error: null } satisfies DomainState,
   'GET /cloudflare': noCloudflare, 'GET /dyndns': { name: '', ip: '', error: null } satisfies DynDNS,
   'GET /addresses': { ...newAddresses, zones: [], here: '', isNew: false } satisfies Addresses, 'GET /second-step': { isOn: false, left: 0 },
-  'GET /sites': [], 'GET /storage': { ...storage, buckets: [], keys: [] }, 'GET /backups': { ...backups, settings: { ...backups.settings, zone: '' }, items: [], place: null, working: null } satisfies BackupState,
+  'GET /sites': [], 'GET /functions': { functions: [], limits: null, used: { count: 0 } } satisfies FunctionList, 'GET /storage': { ...storage, buckets: [], keys: [] }, 'GET /backups': { ...backups, settings: { ...backups.settings, zone: '' }, items: [], place: null, working: null } satisfies BackupState,
   // The first visit tells the VPS the time zone of its owner.
   'PUT /backups': { ok: true },
   'GET /host': { connected: false, status: null } satisfies Host, 'GET /pool': { condition: 'off', proxy: false, accounts: 0, domain: '' } satisfies PoolState,

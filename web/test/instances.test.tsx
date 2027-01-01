@@ -15,9 +15,14 @@ async function open(more: Answers = {}, me: Me = owner) {
 }
 const names = () => screen.getAllByRole('row').slice(1).map(one => within(one).queryAllByRole('link')[0]?.textContent)
 
-test('machines, apps and static sites are in one list, each with what it is and how it is', async () => {
+test('machines, apps, static sites and functions are in one list, each with what it is and how it is', async () => {
   await open()
-  expect(names()).toEqual(['blog', 'docs', 'new', 'plain', 'shop'])
+  await screen.findByText('hello')
+  expect(names()).toEqual(['blog', 'docs', 'hello', 'mailer', 'new', 'plain', 'resize', 'shop'])
+  row('hello').getByText('Function · Node.js')
+  row('hello').getByText('At most 128 MB')
+  row('mailer').getByText('Function · Python · someone/mailer, main')
+  expect(row('hello').getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['#functions/hello', 'https://hello.example.com'])
   row('shop').getByText('App · Ubuntu 26.04, uses Agent Pool')
   row('blog').getByText('Machine · Ubuntu 26.04')
   row('docs').getByText('Static site · someone/docs, main')
@@ -41,21 +46,25 @@ test('the list is searched by all that it says, and filtered', async () => {
   type('Search', 'nothing like it')
   screen.getByText('No instance fits.')
   click('Show all')
-  expect(names()).toHaveLength(5)
+  expect(names()).toHaveLength(8)
   type('Kind', 'Machine')
   expect(names()).toEqual(['blog', 'new'])
   type('State', 'stopped')
   expect(names()).toEqual(['blog'])
+  type('State', '')
+  type('Kind', 'Function')
+  expect(names()).toEqual(['hello', 'mailer', 'resize'])
   type('Kind', '')
   type('State', 'attention')
-  expect(names()).toEqual(['docs', 'plain', 'shop'])
+  expect(names()).toEqual(['docs', 'mailer', 'plain', 'shop'])
   type('State', '')
   type('Person', 'dana')
-  expect(names()).toEqual(['blog'])
+  expect(names()).toEqual(['blog', 'mailer'])
 })
 
 test('a machine and a static site can have the same name', async () => {
-  await open({ 'GET /sites': [{ ...sites[0]!, name: 'shop', deployments: [] }] })
+  await open({ 'GET /sites': [{ ...sites[0]!, name: 'shop', deployments: [] }], 'GET /functions': refuse(500, 'No functions') })
+  await screen.findByText('Functions: No functions')
   expect(names()).toEqual(['blog', 'new', 'shop', 'shop'])
   button('Actions for shop')
   button('Actions for the site shop')
@@ -76,18 +85,18 @@ test('nothing yet offers the first one, and a member hears whom to ask', async (
 test('the list works without the health and the domains, and says when it is old', async () => {
   await open({ 'GET /health': refuse(500, 'No statistics'), 'GET /domains': refuse(500, 'Broken') })
   await screen.findByText('Domains: Broken')
-  expect(names()).toHaveLength(5)
-  // Nobody knows whether they are private.
-  expect(screen.queryByText('Private')).toBeNull()
+  expect(names()).toHaveLength(8)
+  // Nobody knows whether they are private. A function says it itself.
+  expect(screen.queryAllByText('Private')).toHaveLength(2)
   cleanup()
   start(<InstancesPage me={owner} />, { 'GET /sites': refuse(500, 'No sites') })
   await screen.findByText('No sites')
 })
 
-test('static sites stay in the list when Incus does not answer, and nothing is said about the others', async () => {
+test('static sites and functions stay in the list when Incus does not answer, and nothing is said about the others', async () => {
   start(<InstancesPage me={owner} />, { 'GET /projects': refuse(502, 'Incus does not answer') })
   await screen.findByText('Incus does not answer')
-  expect(names()).toEqual(['docs', 'plain'])
+  expect(names()).toEqual(['docs', 'hello', 'mailer', 'plain', 'resize'])
   expect(screen.queryByText(/which does not exist any more/)).toBeNull()
   expect(screen.queryByRole('button', { name: 'New instance' })).toBeNull()
   cleanup()

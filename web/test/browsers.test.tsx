@@ -93,3 +93,11 @@ test('every page says that a browser waits, but not the one where it is approved
     unmount()
   }
 })
+
+test('a place is reserved for a browser that is kept out by others', async () => {
+  const sent = await devices({ 'POST /browsers/place': { word: 'ABCD-EF23', until: Date.now() + 600_000 } })
+  click('Reserve a place')
+  await screen.findByText('ABCD-EF23')
+  expect(sent()).toEqual([{ method: 'POST', path: '/browsers/place', body: undefined }])
+  button('Another word')
+})

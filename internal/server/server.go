@@ -192,6 +192,7 @@ func (s *server) routes() *router {
 	private.handle("DELETE /api/addresses/allowed/{id}", ownerOnly, api(s.forbidAddress))
 	private.handle("GET /api/browsers", ownerOnly, api(s.browsers))
 	private.handle("DELETE /api/browsers/{id}", ownerOnly, api(s.removeBrowser))
+	private.handle("POST /api/browsers/place", ownerOnly, api(s.reserveBrowser))
 	private.handle("POST /api/browsers/requests/{id}", ownerOnly, api(s.approveBrowser))
 	private.handle("DELETE /api/browsers/requests/{id}", ownerOnly, api(s.refuseBrowser))
 	private.handle("GET /api/keys", anyMember, api(s.agentKeys))

@@ -118,6 +118,36 @@ func (s *server) firstRunSeen(http.ResponseWriter, *http.Request) (any, error) {
 	return nil, s.Store.SetFirstRun(false)
 }
 
+// nameOf is the name of a door, also while it is off.
+func (s *server) nameOf(kind string) string {
+	for _, d := range s.Domains.Doors() {
+		if d.Kind == kind {
+			return d.Name
+		}
+	}
+	return ""
+}
+
+// leaveNames ends what browsers still have for the names of the doors from before. An instance can get such a name next, and
+// then browsers send it their cookies for that name. before has the names by the kinds of the doors.
+func (s *server) leaveNames(before map[string]string) error {
+	var err error
+	for kind, name := range before {
+		if name == "" || s.nameOf(kind) == name {
+			continue
+		}
+		s.closeDoors(kind)
+		if kind == domains.OwnerDoor {
+			err = s.Browsers.RemoveAll()
+		}
+	}
+	return err
+}
+
+func (s *server) doorNames() map[string]string {
+	return map[string]string{domains.OwnerDoor: s.nameOf(domains.OwnerDoor), domains.DevDoor: s.nameOf(domains.DevDoor)}
+}
+
 func (s *server) setBase(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
 		Domain string `json:"domain"`
@@ -131,6 +161,7 @@ func (s *server) setBase(_ http.ResponseWriter, r *http.Request) (any, error) {
 	plain := func(text string) string { return strings.ToLower(strings.TrimSpace(text)) }
 	base := plain(in.Domain)
 	labels := map[string]string{domains.OwnerDoor: plain(in.VPS), domains.DevDoor: plain(in.Dev)}
+	before := s.doorNames()
 	err := s.logged(r, "Set the main domain to "+base, func(ctx context.Context) error {
 		if err := s.Domains.SetBase(ctx, base, labels, in.TakeOver); err != nil {
 			return err
@@ -138,10 +169,11 @@ func (s *server) setBase(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return s.moveAddresses(ctx)
 	})
 	s.requests.checkAgain() // a door may have another name now
-	return nil, err
+	return nil, errors.Join(err, s.leaveNames(before))
 }
 
 func (s *server) removeBase(_ http.ResponseWriter, r *http.Request) (any, error) {
+	before := s.doorNames()
 	err := s.logged(r, "Remove the main domain", func(ctx context.Context) error {
 		err := s.Domains.RemoveBase(ctx)
 		if s.Domains.Base() != "" {
@@ -152,7 +184,7 @@ func (s *server) removeBase(_ http.ResponseWriter, r *http.Request) (any, error)
 	if s.Domains.Base() == "" {
 		s.closeDoors()
 	}
-	return nil, err
+	return nil, errors.Join(err, s.leaveNames(before))
 }
 
 func (s *server) setDoor(_ http.ResponseWriter, r *http.Request) (any, error) {

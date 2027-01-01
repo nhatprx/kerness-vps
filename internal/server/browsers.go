@@ -19,7 +19,6 @@ import (
 
 const (
 	browserCookie = "__Host-vps_browser"
-	browserLife   = 400 * 24 * time.Hour // the longest that browsers allow. It begins again with each visit
 	askPath       = "/api/this-browser"
 	askTellEvery  = 10 * time.Minute // strangers must not fill the history
 )
@@ -36,7 +35,7 @@ func browserOf(r *http.Request) (hash string) {
 }
 
 func setBrowser(w http.ResponseWriter, token string) {
-	http.SetCookie(w, &http.Cookie{Name: browserCookie, Value: token, Path: "/", MaxAge: int(browserLife.Seconds()), HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: browserCookie, Value: token, Path: "/", MaxAge: int(browsers.Life.Seconds()), HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
 }
 
 // keepBrowser lets the cookie begin its time again.
@@ -105,7 +104,8 @@ func (a *askers) mayTell() bool {
 // the page, because an approved browser can get the page without its cookie, and would lose it.
 func (s *server) askForBrowser(w http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
-		Ask bool `json:"ask"`
+		Ask  bool   `json:"ask"`
+		Word string `json:"word"` // from reserveBrowser
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -114,7 +114,7 @@ func (s *server) askForBrowser(w http.ResponseWriter, r *http.Request) (any, err
 	state, one := s.Browsers.Look(v.browser)
 	if in.Ask && state == browsers.IsEnded {
 		kind, token := browsers.KindOf(r.UserAgent()), ""
-		if state, one, token = s.Browsers.Ask(v.browser, kind, v.address.String(), v.place()); token != "" {
+		if state, one, token = s.Browsers.Ask(v.browser, kind, v.address.String(), v.place(), in.Word); token != "" {
 			setBrowser(w, token)
 			if s.askers.mayTell() {
 				s.Monitor.Event(store.Auth, one.Kind+" at "+one.Address+" asks to open "+r.Host+". Look at the page Devices", true)
@@ -153,6 +153,12 @@ func (s *server) browsers(_ http.ResponseWriter, r *http.Request) (any, error) {
 		waiting = append(waiting, requestView{one.ID, one.Code, one.Kind, one.Address, one.At.UnixMilli(), one.Until().UnixMilli()})
 	}
 	return map[string]any{"approved": list, "waiting": waiting}, nil
+}
+
+// reserveBrowser is for the owner who reads on the other device that too many wait.
+func (s *server) reserveBrowser(http.ResponseWriter, *http.Request) (any, error) {
+	word, until := s.Browsers.Reserve()
+	return map[string]any{"word": word, "until": until.UnixMilli()}, nil
 }
 
 func (s *server) approveBrowser(_ http.ResponseWriter, r *http.Request) (any, error) {

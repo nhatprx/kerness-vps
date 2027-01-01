@@ -90,6 +90,7 @@ At any other address, the page stays an empty *403*. A browser that is not appro
 - Do not make a rule at Cloudflare that caches everything for these names. The dashboard forbids it, but such a rule is stronger.
 - *Disconnect* and removing the main domain take both names off the internet at once, and also the automatic addresses of instances. After you have chosen another main domain, publish those again.
 - After `vps reset-password`, and after a restore on a new VPS, set up the app of the owner again, and approve your browsers again. A new VPS also has an empty list of addresses.
+- **When you give the address of the owner another name,** or remove the main domain, all browsers lose their approval, and sessions there end. An instance can get the old name later, and must not get anything from your browsers.
 - A new password that you choose in the dashboard, and *Sign out everywhere*, end the sessions. Your browsers stay approved.
 - **After the update to the version that approves browsers,** none is approved yet, also not one that was signed in. Approve the first one on a connected device, at `http://localhost:8787` or with WireGuard.
 - **Cloudflare can read what goes through these names,** also passwords. See [SECURITY.md](../SECURITY.md#known-limits).
@@ -424,6 +425,7 @@ The dashboard opens only on what this page lists:
 - Only approve a browser that is in front of you. Somebody else in the same network could ask at the same moment, and then the code is a different one. Refuse what you do not know.
 - A request ends after 10 minutes. At most 4 can wait at a time from one network, and 12 in all.
 - **A browser keeps its approval in its data.** After you delete the data of the browser, in a private window, and in another browser on the same device, you have to approve it again. The entry from before stays in the list until you remove it.
+- **The other device says that too many are waiting:** refuse those that you do not know. If new ones keep coming, press *Reserve a place* and type the word on the other device. The word opens one place for 10 minutes. It is no approval.
 - *Remove* signs the browser out at once and closes its terminals. There can be 50 approved browsers.
 - A browser that was not opened for 400 days has to be approved again.
 

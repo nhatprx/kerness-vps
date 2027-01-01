@@ -26,6 +26,9 @@ const (
 	maxOfPlace = 4
 	waitLife   = 10 * time.Minute
 	maxRefused = 50 // only for telling them
+
+	// Life is how long an approval lasts after the last visit, and the longest that browsers keep a cookie.
+	Life = 400 * 24 * time.Hour
 )
 
 // InputError is about something that the owner sent.
@@ -75,6 +78,8 @@ type List struct {
 	mu       sync.Mutex
 	entries  []Browser // replaced as a whole
 	requests []Request
+	word     string // opens one place, see Reserve
+	wordEnds time.Time
 	now      func() time.Time
 }
 
@@ -92,6 +97,7 @@ func Hash(token string) string {
 func (l *List) Approved() []Browser {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.expire()
 	return slices.Clone(l.entries)
 }
 
@@ -113,7 +119,17 @@ func (l *List) Find(hash string) (id string, ok bool) {
 	return "", false
 }
 
+// expire drops those that did not come for too long. The cookie of a browser ends by itself, but not a copy of it. What is
+// stored follows with the next change.
+func (l *List) expire() {
+	isOver := func(b Browser) bool { return l.now().Sub(b.LastSeen) >= Life }
+	if slices.ContainsFunc(l.entries, isOver) {
+		l.entries = slices.DeleteFunc(slices.Clone(l.entries), isOver)
+	}
+}
+
 func (l *List) index(hash string) int {
+	l.expire()
 	return slices.IndexFunc(l.entries, func(b Browser) bool { return b.Hash == hash })
 }
 
@@ -164,8 +180,8 @@ func (l *List) look(hash string) (State, Request) {
 }
 
 // Ask makes a request for a browser that has none yet, and a new token for it: one that the browser brings along is never
-// taken over. place is what the requests are counted by.
-func (l *List) Ask(hash, kind, address, place string) (State, Request, string) {
+// taken over. place is what the requests are counted by. With the word from Reserve, the numbers do not count.
+func (l *List) Ask(hash, kind, address, place, word string) (State, Request, string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if state, r := l.look(hash); state != IsEnded {
@@ -181,12 +197,30 @@ func (l *List) Ask(hash, kind, address, place string) (State, Request, string) {
 		}
 	}
 	if all >= maxWaiting || ofPlace >= maxOfPlace {
-		return IsFull, Request{}, ""
+		if l.word == "" || plain(word) != plain(l.word) || !l.now().Before(l.wordEnds) {
+			return IsFull, Request{}, ""
+		}
+		l.word = ""
 	}
 	token := rand.Text() + rand.Text()
 	r := Request{ID: newID(), Code: l.newCode(), Kind: kind, Address: address, At: l.now(), hash: Hash(token), place: place}
 	l.requests = append(l.requests, r)
 	return IsWaiting, r, token
+}
+
+// Reserve makes a word that opens one place while too many wait. Others on a network that is allowed, also the instances of
+// the VPS, can ask again and again, and would otherwise keep the owner out. It gives no right: the request needs its approval.
+func (l *List) Reserve() (word string, until time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	text := rand.Text()
+	l.word, l.wordEnds = text[:4]+"-"+text[4:8], l.now().Add(waitLife)
+	return l.word, l.wordEnds
+}
+
+// plain is a word as somebody may type it.
+func plain(word string) string {
+	return strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(word))
 }
 
 func newID() string { return strings.ToLower(rand.Text()) }
@@ -231,7 +265,7 @@ func (l *List) Approve(id, code, name string) (Browser, error) {
 	if utf8.RuneCountInString(name) > maxName || strings.ContainsFunc(name, unicode.IsControl) {
 		return Browser{}, InputError(fmt.Sprintf("Give the browser a name with at most %d characters, for example My laptop", maxName))
 	}
-	if len(l.entries) >= most {
+	if l.expire(); len(l.entries) >= most {
 		return Browser{}, InputError(fmt.Sprintf("There can be at most %d approved browsers. Remove one first", most))
 	}
 	now := l.now()
@@ -280,7 +314,7 @@ func (l *List) Remove(id string) (Browser, error) {
 func (l *List) RemoveAll() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.requests = nil
+	l.requests, l.word = nil, ""
 	if len(l.entries) == 0 {
 		return nil
 	}

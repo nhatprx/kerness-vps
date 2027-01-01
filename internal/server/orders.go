@@ -101,7 +101,7 @@ func (s *server) obey(ctx context.Context, o host.Order) error {
 		}
 		s.endOldSessions()
 		s.Monitor.Event(store.Auth, byHost+"set a new password for the dashboard", true)
-		return nil
+		return s.Browsers.RemoveAll() // once more: a session from before could have approved one meanwhile
 	case host.OrderUpdate:
 		return s.updateByHost(ctx, o.Body)
 	case host.OrderKey:

@@ -318,7 +318,9 @@ def accept(door, trigger):
             visit = Visit.__new__(Visit)
             visit.trigger = trigger
             with lock:
-                is_busy = len(running) >= MOST
+                # Whoever has the answer may come back at once, while the thread of that answer still ends. But one that
+                # reads slowly keeps its thread, so there is an end to those too.
+                is_busy = sum(not one.answered for one in running) >= MOST or len(running) >= 2 * MOST
                 if not is_busy:
                     running[visit] = time.monotonic() + LIMIT, connection
             if is_busy:

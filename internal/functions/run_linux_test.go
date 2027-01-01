@@ -207,6 +207,9 @@ func TestRequests(t *testing.T) {
 		if status, text, _ := r.ask("GET", "/throw", ""); status != 500 || strings.Contains(text, "secret") {
 			t.Errorf("a failure: %d %q", status, text)
 		}
+		for i := 0; i < 100 && !strings.Contains(r.log.String(), "a secret of the log"); i++ {
+			time.Sleep(20 * time.Millisecond) // the log comes on a way of its own
+		}
 		if !strings.Contains(r.log.String(), "a secret of the log") {
 			t.Error("the log does not have the failure")
 		}

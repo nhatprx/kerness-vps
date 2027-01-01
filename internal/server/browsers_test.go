@@ -18,7 +18,7 @@ import (
 // approve makes a browser that the owner has approved.
 func (f *doorFixture) approve(kind string) (token, id string) {
 	f.t.Helper()
-	_, r, token := f.server.Browsers.Ask("", kind, homeAddress, "of the test")
+	_, r, token := f.server.Browsers.Ask("", kind, homeAddress, "of the test", "")
 	one, err := f.server.Browsers.Approve(r.ID, r.Code, "")
 	if err != nil {
 		f.t.Fatal(err)
@@ -321,4 +321,60 @@ func TestANewPasswordKeepsTheBrowser(t *testing.T) {
 	if err != nil || len(events) == 0 {
 		t.Fatal(err)
 	}
+}
+
+// Somebody's instance can get the old name of a door, and then browsers send it the cookies that they have for it.
+func TestAnotherNameEndsWhatBrowsersHave(t *testing.T) {
+	for name, move := range map[string]func(f *doorFixture){
+		"renamed": func(f *doorFixture) {
+			f.do(200, "PUT", "/api/addresses/base", `{"domain":"example.com","vps":"home"}`)
+		},
+		"renamed while it is off": func(f *doorFixture) {
+			f.do(200, "PUT", "/api/addresses/doors/owner", `{"isOn":false}`)
+			f.do(200, "PUT", "/api/addresses/base", `{"domain":"example.com","vps":"home"}`)
+			f.do(200, "PUT", "/api/addresses/doors/owner", `{"isOn":true}`)
+		},
+		"removed": func(f *doorFixture) {
+			f.do(200, "DELETE", "/api/addresses/base", "")
+			f.do(200, "PUT", "/api/addresses/base", `{"domain":"example.com","vps":"home"}`)
+		},
+		"disconnected": func(f *doorFixture) {
+			f.do(200, "POST", "/api/cloudflare/disconnect", `{"removeDomains":true}`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDoorFixture(t)
+			b := f.ownerAtDoor(0)
+			b.expect(200, "GET", "/api/me", "")
+			f.do(200, "PUT", "/api/addresses/base", `{"domain":"example.com","vps":"vps"}`)
+			b.expect(200, "GET", "/api/me", "") // the same name
+			move(f)
+			b.host = "home.example.com"
+			if w := b.send("GET", "/api/me", ""); w.Code == 200 {
+				t.Error("the session goes on")
+			}
+			if left := f.server.Browsers.Approved(); len(left) != 0 {
+				t.Errorf("still approved: %+v", left)
+			}
+		})
+	}
+}
+
+func TestReserveAPlace(t *testing.T) {
+	f := newDoorFixture(t)
+	for {
+		if state, _ := f.unknown().ask(`{"ask":true}`); state == "full" {
+			break
+		}
+	}
+	b := f.unknown()
+	b.expect(401, "POST", "/api/browsers/place", "")
+	var got struct{ Word string }
+	if err := json.Unmarshal([]byte(f.do(200, "POST", "/api/browsers/place", "")), &got); err != nil || got.Word == "" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if state, _ := b.ask(`{"ask":true,"word":"` + got.Word + `"}`); state != "waiting" {
+		t.Errorf("with the word: %s", state)
+	}
+	b.expectNothing("with a reserved place")
 }

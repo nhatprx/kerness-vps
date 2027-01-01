@@ -46,7 +46,7 @@ func newList(t *testing.T) (l *List, kept *memory, clock *time.Time) {
 
 func ask(t *testing.T, l *List, place string) (Request, string) {
 	t.Helper()
-	state, r, token := l.Ask(Hash(""), "Chrome on Mac", place, place)
+	state, r, token := l.Ask(Hash(""), "Chrome on Mac", place, place, "")
 	if state != IsWaiting || token == "" || len(r.Code) != 7 || r.ID == "" {
 		t.Fatalf("asked: %s %+v %q", state, r, token)
 	}
@@ -56,7 +56,7 @@ func ask(t *testing.T, l *List, place string) (Request, string) {
 func TestFromRequestToRemoval(t *testing.T) {
 	l, kept, clock := newList(t)
 	r, token := ask(t, l, home)
-	if again, same, second := l.Ask(Hash(token), "Chrome on Mac", home, home); again != IsWaiting || same.Code != r.Code || second != "" {
+	if again, same, second := l.Ask(Hash(token), "Chrome on Mac", home, home, ""); again != IsWaiting || same.Code != r.Code || second != "" {
 		t.Errorf("asking again: %s %+v %q", again, same, second)
 	}
 	if _, ok := l.Find(Hash(token)); ok {
@@ -91,7 +91,7 @@ func TestFromRequestToRemoval(t *testing.T) {
 	if strings.Contains(string(kept.raw), token) || !strings.Contains(string(kept.raw), Hash(token)) {
 		t.Errorf("the store has %s", kept.raw)
 	}
-	if state, _, second := l.Ask(Hash(token), "", home, home); state != IsApproved || second != "" || len(l.Waiting()) != 0 {
+	if state, _, second := l.Ask(Hash(token), "", home, home, ""); state != IsApproved || second != "" || len(l.Waiting()) != 0 {
 		t.Errorf("approved, but %s", state)
 	}
 	again, err := New(kept)
@@ -124,14 +124,14 @@ func TestRequestsAreFewAndEnd(t *testing.T) {
 		ask(t, l, home)
 	}
 	for range 100 {
-		if state, _, token := l.Ask(Hash("x"), "", home, home); state != IsFull || token != "" {
+		if state, _, token := l.Ask(Hash("x"), "", home, home, ""); state != IsFull || token != "" {
 			t.Fatalf("one more of a place: %s", state)
 		}
 	}
 	for i := maxOfPlace; i < maxWaiting; i++ {
 		ask(t, l, fmt.Sprint(other, i))
 	}
-	if state, _, _ := l.Ask(Hash("x"), "", "one", "one"); state != IsFull {
+	if state, _, _ := l.Ask(Hash("x"), "", "one", "one", ""); state != IsFull {
 		t.Errorf("one more of all: %s", state)
 	}
 	waiting, codes := l.Waiting(), map[string]bool{}
@@ -145,7 +145,7 @@ func TestRequestsAreFewAndEnd(t *testing.T) {
 	if _, err := l.Refuse(first.ID); err != nil {
 		t.Fatal(err)
 	}
-	if state, _, _ := l.Ask(Hash(token), "", home, home); state != IsRefused || len(l.Waiting()) != maxWaiting-1 {
+	if state, _, _ := l.Ask(Hash(token), "", home, home, ""); state != IsRefused || len(l.Waiting()) != maxWaiting-1 {
 		t.Errorf("after the refusal: %s", state)
 	}
 	if _, err := l.Approve(first.ID, first.Code, ""); err != ErrEnded {
@@ -203,5 +203,74 @@ func TestKindOf(t *testing.T) {
 		if got := KindOf(agent); got != want {
 			t.Errorf("%q: %s, want %s", agent, got, want)
 		}
+	}
+}
+
+// Somebody on the same network who asks again and again must not keep the owner out.
+func TestReservedPlace(t *testing.T) {
+	l, _, clock := newList(t)
+	for range maxOfPlace {
+		ask(t, l, home)
+	}
+	word, until := l.Reserve()
+	if !until.Equal(clock.Add(waitLife)) {
+		t.Errorf("until %v", until)
+	}
+	for _, wrong := range []string{"", "-", "AAAA-AAAA"} {
+		if state, _, _ := l.Ask(Hash("x"), "", home, home, wrong); state != IsFull {
+			t.Errorf("%q: %s", wrong, state)
+		}
+	}
+	state, r, token := l.Ask(Hash("x"), "", home, home, strings.ToLower(strings.ReplaceAll(word, "-", " ")))
+	if state != IsWaiting || token == "" {
+		t.Fatalf("with the word: %s", state)
+	}
+	if _, ok := l.Find(Hash(token)); ok {
+		t.Error("the word is an approval")
+	}
+	if state, _, _ := l.Ask(Hash("y"), "", home, home, word); state != IsFull {
+		t.Errorf("the word works twice: %s", state)
+	}
+	if _, err := l.Approve(r.ID, r.Code, ""); err != nil {
+		t.Error(err)
+	}
+	word, _ = l.Reserve()
+	*clock = clock.Add(waitLife)
+	for range maxOfPlace {
+		ask(t, l, home)
+	}
+	if state, _, _ := l.Ask(Hash("y"), "", home, home, word); state != IsFull {
+		t.Errorf("the word works after its time: %s", state)
+	}
+}
+
+// The cookie ends by itself, but not a copy of it in an old backup.
+func TestApprovalEnds(t *testing.T) {
+	l, kept, clock := newList(t)
+	r, token := ask(t, l, home)
+	one, err := l.Approve(r.ID, r.Code, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	*clock = clock.Add(Life - time.Hour)
+	if _, ok := l.Find(Hash(token)); !ok {
+		t.Error("it ended too early")
+	}
+	l.Used(one.ID, home)
+	*clock = clock.Add(Life - time.Hour)
+	if _, ok := l.Find(Hash(token)); !ok {
+		t.Error("a visit did not count")
+	}
+	*clock = clock.Add(time.Hour)
+	if _, ok := l.Find(Hash(token)); ok || len(l.Approved()) != 0 {
+		t.Error("it did not end")
+	}
+	again, err := New(kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.now = l.now
+	if _, ok := again.Find(Hash(token)); ok {
+		t.Error("it is back after a restart")
 	}
 }

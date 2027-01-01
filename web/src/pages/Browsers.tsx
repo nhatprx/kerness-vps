@@ -71,6 +71,8 @@ function ApproveModal({ browser: { id, code, kind, address, at }, onEnd, onClose
 
 export function ApprovedBrowsers({ browsers: { data, error, reload, name } }: { browsers: Browsers }) {
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
+  const [place, setPlace] = useState<{ word: string; until: number } | null>(null)
+  const { isPending, run } = useAction()
   const remove = ({ id, name: title, isCurrent }: ApprovedBrowser) => setConfirmation({
     title: `Remove ${title}?`, button: 'Remove', isDanger: isCurrent,
     text: isCurrent ? `You are using this browser right now. You are signed out at once, and have to approve it again from another device. ${LOCAL} keeps working on your connected devices.`
@@ -80,6 +82,11 @@ export function ApprovedBrowsers({ browsers: { data, error, reload, name } }: { 
   return (
     <Panel title="Browsers without a key file" className="shrink-0" bodyClass="text-mini text-text-secondary">
       <p className="px-4 py-3">{name} opens only in these browsers, and only from the networks that you allow on the page <a href="#cloudflare" className="text-text underline underline-offset-2">Cloudflare</a>. To add one, open {name} in it: it shows a code, and you approve it here. A browser keeps this in its data. After you delete that data, or in a private window, you have to approve it again.</p>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line px-4 py-2.5">
+        {place ? <p role="status">Type <span className="font-mono text-regular text-text select-all">{place.word}</span> on the other device. It opens one place until {time(place.until)}, and the browser still needs your approval.</p>
+          : <p>Does the other device say that too many are waiting? Reserve a place for it.</p>}
+        <Button disabled={isPending} onClick={() => run(async () => setPlace(await api('/browsers/place', 'POST')))}>{place ? 'Another word' : 'Reserve a place'}</Button>
+      </div>
       {error && <div className="px-4 pb-4"><Notice tone="danger">{error}</Notice></div>}
       {data && (data.approved.length === 0 ? <p className="border-t border-line px-4 py-6 text-center text-text-muted">No browser is approved yet.</p>
         : <ul aria-label="Approved browsers" className="divide-y divide-line border-t border-line">

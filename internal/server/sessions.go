@@ -17,6 +17,7 @@ import (
 
 	"vps-control/internal/accounts"
 	"vps-control/internal/agentkeys"
+	"vps-control/internal/domains"
 	"vps-control/internal/tunnel"
 )
 
@@ -59,7 +60,12 @@ type origin struct {
 	device string // "" at a door
 	door   string // "" in the tunnel
 	entry  string // of the list of allowed addresses, at the door of the owner
+
+	browser string // of the list of approved ones, at the same door. "" for one that is unknown
 }
+
+// isApproved is not asked of a program with a key, which is no browser.
+func (at origin) isApproved() bool { return at.door != domains.OwnerDoor || at.browser != "" }
 
 type sessions struct {
 	base context.Context

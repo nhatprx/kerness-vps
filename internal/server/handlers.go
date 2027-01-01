@@ -21,11 +21,13 @@ import (
 type overview struct {
 	monitor.Snapshot
 	NewVersion string `json:"newVersion"`
+	// WaitingBrowsers counts those that the owner has not answered yet.
+	WaitingBrowsers int `json:"waitingBrowsers"`
 }
 
 func (s *server) overview() (overview, error) {
 	now, err := s.Monitor.Snapshot()
-	return overview{now, s.Updates.NewVersion()}, err
+	return overview{now, s.Updates.NewVersion(), len(s.Browsers.Waiting())}, err
 }
 
 func (s *server) snapshot(http.ResponseWriter, *http.Request) (any, error) {

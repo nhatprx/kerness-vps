@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/browsers"
 	"vps-control/internal/domains"
 	"vps-control/internal/secondstep"
 	"vps-control/internal/store"
@@ -71,8 +72,9 @@ func openStore(dir string) (*store.Store, error) {
 	return st, nil
 }
 
-// forgetSecondStep goes with a new password for the owner that was set without the old one.
-func forgetSecondStep(dir string) error {
+// forgetWaysIn goes with a new password for the owner that was set without the old one: the second step, and the browsers that
+// were approved for the address on the internet.
+func forgetWaysIn(dir string) error {
 	path := filepath.Join(dir, database)
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil // the first time
@@ -82,9 +84,10 @@ func forgetSecondStep(dir string) error {
 		return err
 	}
 	defer st.Close()
-	steps, err := secondstep.New(st)
-	if err != nil {
+	steps, err1 := secondstep.New(st)
+	known, err2 := browsers.New(st)
+	if err := errors.Join(err1, err2); err != nil {
 		return err
 	}
-	return steps.Remove(accounts.Owner)
+	return errors.Join(steps.Remove(accounts.Owner), known.RemoveAll())
 }

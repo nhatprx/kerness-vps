@@ -31,20 +31,13 @@ export function NewFunction({ taken, memoryGB }: { taken: string[]; memoryGB: nu
     const problem = !PROJECT_NAME.test(name) ? BAD_NAME : taken.includes(name) ? `The name ${name} is taken. ${freeName(name, taken)} is free.` : ''
     setNameError(problem)
     if (problem) return
-    const wrong = wrongWithCode(code) || wrongWithSchedules(schedules) || (env ? '' : 'Two variables have the same name.')
-    if (wrong) return toast(wrong, true)
+    const wrong = wrongWithCode(code) || wrongWithSchedules(schedules)
+    if (wrong || !env) return toast(wrong || 'Two variables have the same name.', true)
     const config: FunctionConfig = { ...sourceOf(code), ...readLimits(limits), schedules: cleanSchedules(schedules) }
     void run(async () => {
-      try { await createFunction({ name, config }) } catch (e) {
+      try { await createFunction({ name, config, env }) } catch (e) {
         if (!isAboutName(e)) throw e
         return setNameError(e.message)
-      }
-      // From here on the function is there, so this form cannot make it again.
-      if (env && Object.keys(env).length > 0) {
-        try { await api(`/functions/${name}/env`, 'PUT', { env }) } catch (e) {
-          toast(`${name} is there, but its variables are not saved: ${(e as Error).message}`, true)
-          return open('variables')
-        }
       }
       if (!config.private || config.via) return open()
       const made = (await api<FunctionList>('/functions').catch(() => null))?.functions.find(one => one.name === name)

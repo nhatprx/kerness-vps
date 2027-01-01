@@ -101,7 +101,7 @@ export async function createSite(body: { name: string; repository: string }): Pr
 }
 
 /** Creates a function, in the same way. */
-export async function createFunction(body: { name: string; config: FunctionConfig }): Promise<void> {
+export async function createFunction(body: { name: string; config: FunctionConfig; env: Record<string, string | null> }): Promise<void> {
   try { await api('/functions', 'POST', body) } catch (e) {
     if (!isLost(e)) throw e
     await wait(LOOK)

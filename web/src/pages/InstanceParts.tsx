@@ -90,7 +90,7 @@ export function instancesOf({ list: { projects, images }, sites, functions, web,
       const state = functionStateOf(fn), itsHealth = live ? healthOf('function', name) : undefined
       return {
         kind: 'function', name, fn, owner, state, health: itsHealth, type: 'Function', is: fn.state === 'deploying' ? 'busy' : live ? 'running' : 'stopped',
-        about: aboutFunction(config), needsAttention: isBad(state, itsHealth), memory: null, disk: null, names: namesOfFunction(fn),
+        about: aboutFunction(config), needsAttention: isBad(state, itsHealth), memory: null, disk: null, names: namesOfFunction(fn, web),
       }
     }),
   ].sort((a, b) => a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind))

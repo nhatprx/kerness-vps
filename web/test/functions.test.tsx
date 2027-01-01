@@ -36,7 +36,7 @@ test('a function works with nothing but a name, and opens with its log', async (
   type('Name', 'greet')
   click('Deploy')
   await waitFor(() => expect(location.hash).toBe('#functions/greet/deployments'))
-  expect(sent()).toEqual([{ method: 'POST', path: '/functions', body: { name: 'greet', config: { runtime: 'node', entry: 'index.mjs', code: RUNTIMES.node.sample, ...firstLimits, schedules: [] } } }])
+  expect(sent()).toEqual([{ method: 'POST', path: '/functions', body: { name: 'greet', config: { runtime: 'node', entry: 'index.mjs', code: RUNTIMES.node.sample, ...firstLimits, schedules: [] }, env: {} } }])
 })
 
 test('the sample follows the language, but never in place of what somebody typed', async () => {
@@ -51,7 +51,7 @@ test('the sample follows the language, but never in place of what somebody typed
 })
 
 test('a function from a repository, with schedules, variables and limits', async () => {
-  const { sent, choice } = await make({ 'POST /functions': { ok: true }, 'PUT /functions/my-bot/env': { ok: true } })
+  const { sent, choice } = await make({ 'POST /functions': { ok: true } })
   choice.click()
   await screen.findByLabelText('Language')
   type('Language', 'python')
@@ -74,8 +74,7 @@ test('a function from a repository, with schedules, variables and limits', async
   expect(sent().map(({ method, path, body }) => [`${method} ${path}`, body])).toEqual([
     ['POST /functions', { name: 'my-bot', config: {
       runtime: 'python', entry: 'main.py', repository: 'someone/My_Bot', branch: 'main', folder: 'jobs', private: false, ...firstLimits, memoryMB: 256, schedules: [{ cron: '0 8 * * 1-5', zone: 'Europe/Berlin', path: '/morning' }],
-    } }],
-    ['PUT /functions/my-bot/env', { env: { TOKEN: 'abc' } }],
+    }, env: { TOKEN: 'abc' } }],
   ])
 })
 
@@ -110,17 +109,17 @@ test('what is not right stays in the form and is said at its place', async () =>
   expect(field('Name').value).toBe('greet-2')
 })
 
-test('a function whose variables were refused opens where they belong, and is not made twice', async () => {
-  const { sent, choice } = await make({ 'POST /functions': { ok: true }, 'PUT /functions/greet/env': refuse(400, 'PATH is not allowed') })
+test('variables that are refused stay in the form, and say so there', async () => {
+  const { sent, choice } = await make({ 'POST /functions': refuse(400, 'Variables that begin with KERNESS_ or LISTEN_ belong to the VPS') })
   choice.click()
   await screen.findByLabelText('Language')
   type('Name', 'greet')
   click('Add variable')
-  type('Name of the variable', 'PATH')
+  type('Name of the variable', 'KERNESS_KEY')
   click('Deploy')
-  await screen.findByText('greet is there, but its variables are not saved: PATH is not allowed')
-  expect(location.hash).toBe('#functions/greet/variables')
-  expect(sent()).toHaveLength(2)
+  await screen.findByText('Variables that begin with KERNESS_ or LISTEN_ belong to the VPS')
+  expect(field('Name of the variable').value).toBe('KERNESS_KEY')
+  expect(sent()).toHaveLength(1)
 })
 
 test('a private repository gets its deploy key after the function is there', async () => {
@@ -159,7 +158,7 @@ test('who may make a function: as many as the owner allows', async () => {
 
 test('the page of a function says where it is, what it does and how its runs went', async () => {
   await page('hello')
-  expect(within(screen.getByRole('navigation')).getAllByRole('link').map(({ textContent }) => textContent)).toEqual(['Overview', 'Deployments', 'Code', 'Schedules', 'Variables', 'Output', 'Statistics', 'Settings'])
+  expect(within(screen.getByRole('navigation')).getAllByRole('link').map(({ textContent }) => textContent)).toEqual(['Overview', 'Deployments', 'Code', 'Schedules', 'Variables', 'Output', 'Domains', 'Statistics', 'Settings'])
   const overview = within(screen.getByRole('region', { name: 'Overview' }))
   expect(overview.getByRole('link', { name: 'hello.example.com' }).getAttribute('href')).toBe('https://hello.example.com')
   overview.getByText('At 03:00, every day (Europe/Berlin)')
@@ -301,4 +300,40 @@ test('the owner says how many functions somebody may have', async () => {
   await waitFor(() => expect(sent().map(({ path, body }) => [path, body])).toEqual([
     ['/people/p4/limits', { projects: 3, cpu: 4, memoryGB: 4, diskGB: 60 }], ['/people/p4/function-limits', { count: 20, cpu: 1, memoryGB: 1, diskGB: 8 }],
   ]))
+})
+
+test('a version whose code is gone cannot answer again, and an unreadable repository is said', async () => {
+  await page('hello', 'deployments', { 'GET /functions': { ...functionList, functions: [{ ...hello, error: 'GitHub refuses the deploy key', deployments: hello.deployments.map(one => ({ ...one, isKept: false })) }] } })
+  screen.getByText('Cannot look for new commits: GitHub refuses the deploy key')
+  expect(row('Deployment 1').queryByRole('button', { name: 'Make live' })).toBeNull()
+})
+
+test('the owner gives a function a name of their own, and nobody else does', async () => {
+  const web = { domains: [{ name: 'hooks.example.com', function: 'hello' }, { name: 'lost.example.com', function: 'gone' }], connected: true, error: null }
+  const sent = await page('hello', 'domains', { 'GET /domains': web, 'PUT /functions/hello/domains/api.example.com': { ok: true } })
+  await screen.findByRole('link', { name: 'hooks.example.com' })
+  type('Domain', 'api.example.com')
+  click('Add domain')
+  await waitFor(() => expect(sent().map(({ method, path }) => `${method} ${path}`)).toEqual(['PUT /functions/hello/domains/api.example.com']))
+  cleanup()
+  // It is public with such a name too, so nothing says that it is private.
+  await page('hello', 'overview', { 'GET /domains': web, 'GET /functions': { ...functionList, functions: [{ ...hello, isPublic: false }] } })
+  await screen.findByRole('link', { name: 'hooks.example.com' })
+  expect(screen.queryByText(/^Private/)).toBeNull()
+  cleanup()
+  start(<FunctionPage name="mailer" tab="overview" me={developer} />, { 'GET /functions': developerFunctions })
+  await screen.findByRole('navigation')
+  expect(screen.queryByRole('link', { name: 'Domains' })).toBeNull()
+  cleanup()
+  const lost = start(<InstancesPage me={owner} />, { 'GET /domains': web, 'DELETE /functions/gone/domains/lost.example.com': { ok: true } })
+  await screen.findByText(/^lost\.example\.com leads to the instance gone/)
+  click('Remove this domain')
+  await waitFor(() => expect(lost()).toHaveLength(1))
+})
+
+test('removing somebody says what happens with their functions', async () => {
+  start(<PeoplePage />)
+  await screen.findByRole('table', { name: 'People' })
+  click('Remove', row('dana'))
+  dialog('Remove dana?').getByText(/Their functions \(mailer\) stay as they are, with their addresses and schedules, and are yours from then on\./)
 })

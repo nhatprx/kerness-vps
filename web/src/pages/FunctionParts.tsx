@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { goTo, placeOf } from '../app/routes.ts'
 import { api } from '../lib.ts'
-import type { FunctionConfig, FunctionInstance } from '../types.ts'
+import type { DomainState, FunctionConfig, FunctionInstance, Progress } from '../types.ts'
 import type { Action } from '../ui/ActionMenu.tsx'
 import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
 import type { Tone } from '../ui/Status.tsx'
@@ -18,8 +18,9 @@ export function functionStateOf({ state, live }: FunctionInstance): { tone: Tone
 }
 
 /** Where everybody can open it. It is empty while it is private. */
-export const namesOfFunction = ({ url, isPublic, progress }: FunctionInstance) => (isPublic && url ? [{ name: hostOf(url), progress }] : [])
-
+export const namesOfFunction = ({ name, url, isPublic, progress }: FunctionInstance, web: DomainState | null): { name: string; progress?: Progress }[] => [
+  ...(web?.domains ?? []).filter(one => one.function === name && !(isPublic && one.name === hostOf(url))), ...(isPublic && url ? [{ name: hostOf(url), progress }] : []),
+]
 export const aboutFunction = ({ runtime, repository, branch }: FunctionConfig) => [RUNTIMES[runtime].name, repository && `${repository}, ${branch}`].filter(Boolean).join(' · ')
 
 /** What can be done with a function, the same in the list and on its own page. */

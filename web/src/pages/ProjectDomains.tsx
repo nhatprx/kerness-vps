@@ -10,19 +10,20 @@ import { DevelopersDomains } from './OwnDomains.tsx'
 import { CloudflareNotice, DomainField, DomainLink, hostOf, HttpsHint, ProgressNotes, useCloudflare, useSetDomain } from './DomainParts.tsx'
 
 /** What the domains lead to. */
-type Target = { project: string; site?: never } | { site: string; project?: never }
+type Target = { project: string; site?: never; fn?: never } | { site: string; project?: never; fn?: never } | { fn: string; project?: never; site?: never }
 interface Props { target: Target; state: DomainState; onChanged: () => Promise<void> }
 
 /** The names that the owner of the VPS gives to an instance. */
-export function DomainsPanel({ target: { project, site }, state: { domains, connected }, onChanged }: Props) {
+export function DomainsPanel({ target: { project, site, fn }, state: { domains, connected }, onChanged }: Props) {
   const [name, setName] = useState('')
   const [port, setPort] = useState('')
   const cloudflare = useCloudflare()
   const { isPending: isRemoving, run } = useAction()
   const { isPending: isAdding, set, question, answer } = useSetDomain()
   const isPending = isRemoving || isAdding
-  const mine = domains.filter(domain => project ? domain.project === project : domain.site === site)
-  const path = project ? `/projects/${project}/domains` : `/sites/${site}/domains`
+  const mine = domains.filter(domain => (project ? domain.project === project : site ? domain.site === site : domain.function === fn))
+  const path = `/${project ? `projects/${project}` : site ? `sites/${site}` : `functions/${fn}`}/domains`
+  const what = project ? 'web app' : site ? 'site' : 'function'
   const add = async () => {
     const domain = hostOf(name)
     const body = project ? { port: Number(port) } : {}
@@ -35,11 +36,11 @@ export function DomainsPanel({ target: { project, site }, state: { domains, conn
     await onChanged()
   }
   return (
-    <Panel title={`Domains of ${project ?? site}`} className="shrink-0">
+    <Panel title={`Domains of ${project ?? site ?? fn}`} className="shrink-0">
       <form className="flex max-w-180 flex-col gap-4 text-mini text-text-secondary" onSubmit={e => { e.preventDefault(); void add() }}>
       <p>{cloudflare.isMissing && mine.length === 0
-        ? <>With a domain, anyone on the internet can open the {project ? 'web app' : 'site'}. To see it only yourself, you need none: choose <em>{project ? 'Open in browser' : 'Open preview'}</em> in the menu of the instance.</>
-        : <>Anyone on the internet can open the {project ? 'web app' : 'site'} at the domain, with HTTPS. You do not have to open a port on your home modem.</>}</p>
+        ? <>With a domain, anyone on the internet can {fn ? 'call' : 'open'} the {what}. To {fn ? 'call' : 'see'} it only yourself, you need none: {fn ? <>use <em>Try it</em> in its overview</> : <>choose <em>{project ? 'Open in browser' : 'Open preview'}</em> in the menu of the instance</>}.</>
+        : <>Anyone on the internet can {fn ? 'call' : 'open'} the {what} at the domain, with HTTPS. You do not have to open a port on your home modem.</>}</p>
       {mine.length > 0 && <ul className="divide-y divide-line rounded-frame border border-line">
         {mine.map(domain => (
           <li key={domain.name} className="flex items-center justify-between gap-3 px-3 py-2">

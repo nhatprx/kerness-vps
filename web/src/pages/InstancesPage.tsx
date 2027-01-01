@@ -55,11 +55,11 @@ export function InstancesPage({ me, hasPool = false }: { me: Me; hasPool?: boole
   const isFunctionMaker = (allowed?.count ?? 0) > 0
   const hasFunctionRoom = isFunctionMaker && functions!.used.count < allowed!.count
   const hasRoom = !allowance || (allowance.left.projects > 0 && allowance.left.diskGB > 0)
-  const lost = !isOwner || !known ? [] : web?.domains.filter(({ project, site }) => (project && !list.projects.some(({ name }) => name === project)) || (site && !sites.some(({ name }) => name === site))) ?? []
+  const lost = !isOwner || !known ? [] : web?.domains.filter(({ project, site, function: fn }) => (project && !list.projects.some(({ name }) => name === project)) || (site && !sites.some(({ name }) => name === site)) || (fn && functions && !functions.functions.some(({ name }) => name === fn))) ?? []
   const owners = [...new Set(all.map(({ owner }) => owner).filter(Boolean))]
   const isShared = isOwner && owners.some(owner => owner !== 'owner')
   const nameOf = (owner: string) => (owner === 'owner' ? 'You' : owner || '–')
-  const removeName = ({ name, project, site }: Domain) => { void run(() => api(`/${project ? `projects/${project}` : `sites/${site}`}/domains/${name}`, 'DELETE')).then(reloadWeb) }
+  const removeName = ({ name, project, site, function: fn }: Domain) => { void run(() => api(`/${project ? `projects/${project}` : site ? `sites/${site}` : `functions/${fn}`}/domains/${name}`, 'DELETE')).then(reloadWeb) }
   const add = (isMaker || isFunctionMaker) && known && <Button look="primary" disabled={!(isMaker && hasRoom) && !hasFunctionRoom} onClick={() => goTo('#instances/new')}>New instance</Button>
   const set = (part: Partial<typeof filter>) => setFilter(old => ({ ...old, ...part }))
   return (
@@ -73,7 +73,7 @@ export function InstancesPage({ me, hasPool = false }: { me: Me; hasPool?: boole
       {(web?.error ?? webError) && <Notice tone="warning">Domains: {web?.error ?? webError}</Notice>}
       {lost.map(domain => (
         <Notice key={domain.name} tone="warning">
-          {domain.name} leads to the instance {domain.project ?? domain.site}, which does not exist any more.{' '}
+          {domain.name} leads to the instance {domain.project ?? domain.site ?? domain.function}, which does not exist any more.{' '}
           <button type="button" className="underline underline-offset-2" onClick={() => removeName(domain)}>Remove this domain</button>
         </Notice>
       ))}

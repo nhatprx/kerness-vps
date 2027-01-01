@@ -129,13 +129,13 @@ export const functions: FunctionInstance[] = [
   {
     name: 'hello', owner: 'owner', state: 'ready', live: 2, url: 'https://hello.example.com', isPublic: true,
     config: { runtime: 'node', code: 'export default () => \'Hello\'\n', entry: 'index.mjs', memoryMB: 128, timeout: 30, concurrency: 10, schedules: [{ cron: '0 3 * * *', zone: 'Europe/Berlin', path: '/clean' }] },
-    deployments: [{ number: 2, at: NOW, state: 'ready', error: '', ms: 4200 }, { number: 1, at: NOW - HOUR, state: 'ready', error: '', ms: 3100 }],
+    deployments: [{ number: 2, at: NOW, state: 'ready', error: '', ms: 4200, isKept: true }, { number: 1, at: NOW - HOUR, state: 'ready', error: '', ms: 3100, isKept: true }],
     lastRuns: [{ at: NOW, status: 200, ms: 12, error: '' }, { at: NOW - HOUR, status: 0, ms: 30_000, error: 'The function took too long, and was ended' }, { at: NOW - 2 * HOUR, status: 404, ms: 9, error: '' }],
   },
   {
     name: 'mailer', owner: 'dana', state: 'failed', live: 1, url: 'https://mailer.example.com', isPublic: false,
     config: { runtime: 'python', repository: 'someone/mailer', branch: 'main', folder: '.', private: true, entry: 'main.py', memoryMB: 256, timeout: 60, concurrency: 5, schedules: [] }, key: 'ssh-ed25519 AAAA mailer',
-    deployments: [{ number: 2, at: NOW, state: 'failed', error: 'No module named requests', ms: 8000 }, { number: 1, at: NOW - HOUR, state: 'ready', error: '', ms: 9000 }], lastRuns: [],
+    deployments: [{ number: 2, at: NOW, state: 'failed', error: 'No module named requests', ms: 8000 }, { number: 1, at: NOW - HOUR, state: 'ready', error: '', ms: 9000, isKept: true }], lastRuns: [],
   },
   {
     name: 'resize', owner: 'owner', state: 'deploying', live: 0, url: '', isPublic: false,
@@ -191,7 +191,7 @@ const people: Person[] = [
   { id: 'owner', name: 'admin', isOwner: true, isDisabled: false, isTemporary: false, rights: {}, devices: ['laptop'], limits: null, own: [], siteRights: {}, ownSites: [], secondStep: true },
   { id: 'p1', name: 'lan', isOwner: false, isDisabled: false, isTemporary: true, rights: { shop: 'manage', gone: 'view' }, devices: [], limits: nothing, own: [], siteRights: {}, ownSites: [], secondStep: false },
   { id: 'p2', name: 'minh', isOwner: false, isDisabled: true, isTemporary: false, rights: {}, devices: ['phone'], limits: nothing, own: [], siteRights: {}, ownSites: [], secondStep: false },
-  { id: 'p4', name: 'dana', isOwner: false, isDisabled: false, isTemporary: false, rights: { blog: 'manage' }, devices: [], limits: { projects: 3, cpu: 4, memoryGB: 4, diskGB: 60 }, own: ['blog'], siteRights: {}, ownSites: [], functionLimits: { count: 10, cpu: 1, memoryGB: 1, diskGB: 5 }, secondStep: true },
+  { id: 'p4', name: 'dana', isOwner: false, isDisabled: false, isTemporary: false, rights: { blog: 'manage' }, devices: [], limits: { projects: 3, cpu: 4, memoryGB: 4, diskGB: 60 }, own: ['blog'], siteRights: {}, ownSites: [], functionLimits: { count: 10, cpu: 1, memoryGB: 1, diskGB: 5 }, ownFunctions: ['mailer'], secondStep: true },
 ]
 const devices: Device[] = [
   { name: 'laptop', person: 'admin', ip: '10.213.77.2', agent: false, current: true, online: true, lastSeen: NOW, createdAt: NOW },

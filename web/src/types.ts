@@ -58,6 +58,7 @@ export interface Person {
   ownSites: string[]
   /** null for the owner. Missing from a server without functions. */
   functionLimits?: FunctionAllowance | null
+  ownFunctions?: string[]
   secondStep: boolean
 }
 /** What the functions of a person may use, all together. They count for nothing else. */
@@ -160,7 +161,7 @@ export interface ProjectList {
 /** How far a new address is. There is none once it works. Only 'silent' and 'unchecked' may be opened: the app behind the first does not answer, and the VPS cannot look whether the second works. `problem` is for 'late'. */
 export interface Progress { state: 'creating' | 'late' | 'silent' | 'unchecked'; problem?: string }
 /** A domain name that leads to a port of a project, to a site, to Storage, to Agent Pool, or to the dashboard. `automatic` ones were not typed by anybody. */
-export interface Domain { name: string; project?: string; port?: number; site?: string; storage?: boolean; pool?: boolean; door?: Door['kind']; automatic?: 'main' | 'port'; progress?: Progress }
+export interface Domain { name: string; project?: string; port?: number; site?: string; function?: string; storage?: boolean; pool?: boolean; door?: Door['kind']; automatic?: 'main' | 'port'; progress?: Progress }
 export interface DomainState { domains: Domain[]; connected: boolean; error: string | null }
 
 /** A name in the Cloudflare account of a developer. */
@@ -538,7 +539,7 @@ export interface FunctionConfig {
   schedules: Schedule[]
 }
 /** `ms` is how long it took. */
-export interface FunctionDeployment { number: number; at: number; state: 'deploying' | 'ready' | 'failed'; error: string; ms: number }
+export interface FunctionDeployment { number: number; at: number; state: 'deploying' | 'ready' | 'failed'; error: string; ms: number; /** Its code is still there, so it can answer again. */ isKept?: boolean }
 /** `status` is that of the answer, or 0 when there was none. */
 export interface FunctionRun { at: number; status: number; ms: number; error: string }
 export interface FunctionInstance {
@@ -559,6 +560,8 @@ export interface FunctionInstance {
   progress?: Progress
   /** The public half of the deploy key, for a private repository without the GitHub App. */
   key?: string
+  /** Why the VPS cannot look for new commits, or "". */
+  error?: string
 }
 /** `limits` is null for the owner of the VPS. */
 export interface FunctionList { functions: FunctionInstance[]; limits: FunctionAllowance | null; used: { count: number } }

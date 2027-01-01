@@ -3,7 +3,7 @@ import { expect, test, vi } from 'vitest'
 import { AgentKeys } from '../src/pages/AgentKeys.tsx'
 import { CopyForAgent, textForAgent } from '../src/pages/CopyForAgent.tsx'
 import { alerted, button, click, dialog, noDialog, open, row, type } from './owner.tsx'
-import { developer, member, owner, ownProjects } from './samples.ts'
+import { developer, member, owner, ownProjects, developerFunctions } from './samples.ts'
 import { refuse, type Answers } from './server.ts'
 
 const SECRET = 'krn_ONLYFORTHISTEST'
@@ -94,4 +94,17 @@ test('the text for an agent names the address, the variable and the instance', a
   const text = textForAgent('https://dev.example.com', 'shop')
   for (const part of ['https://dev.example.com', '$KERNESS_URL/agents.md', 'KERNESS_KEY', 'the instance "shop"', `%s"\\n' "$KERNESS_KEY"`]) expect(text).toContain(part)
   expect(textForAgent('https://dev.example.com')).toContain('ask me before you make a new one')
+})
+
+test('somebody who may only have functions makes keys for those', async () => {
+  const sent = await keys(member, { 'GET /projects': { ...ownProjects, projects: [] }, 'GET /sites': [], 'GET /functions': developerFunctions, 'POST /keys': { key: SECRET, made: {} } })
+  click('Add key')
+  type('Name', 'bot')
+  type('Your password', 'my password')
+  type('Instances', 'some')
+  ;(await screen.findByRole('checkbox', { name: 'mailer' })).click()
+  await screen.findByRole('checkbox', { name: /It can make new ones, within your limits/ })
+  click('Add')
+  await dialog('Key bot')
+  expect(sent()[0]!.body).toMatchObject({ projects: ['mailer'], mayCreate: true })
 })

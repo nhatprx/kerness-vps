@@ -61,6 +61,7 @@ export function PeoplePage() {
 
   const actionsOf = (person: Person): Action[] => {
     const { id, name, isOwner, isDisabled, secondStep } = person
+    const theirs = [...person.own, ...person.ownSites], functions = person.ownFunctions ?? []
     const signOut = { name: 'Sign out everywhere', onSelect: () => setConfirmation({
       title: isOwner ? 'Sign out everywhere?' : `Sign ${name} out everywhere?`, button: 'Sign out',
       text: isOwner ? 'You have to sign in again on all your devices, also on this one, and your keys for agents end.' : 'They have to sign in again on all their devices, their open terminals close, and their keys for agents end.',
@@ -89,7 +90,7 @@ export function PeoplePage() {
         }) },
       { name: 'Remove', onSelect: () => setConfirmation({
         title: `Remove ${name}?`, button: 'Remove', isDanger: true, typeName: name,
-        text: `They are signed out right away, and their devices and permissions are deleted.${person.own.length + person.ownSites.length > 0 ? ` Their instances (${[...person.own, ...person.ownSites].join(', ')}) keep running and are yours from then on.` : ''} What they made in instances stays, so also check those for programs and passwords that they know.`,
+        text: `They are signed out right away, and their devices and permissions are deleted.${theirs.length > 0 ? ` Their instances (${theirs.join(', ')}) keep running and are yours from then on.` : ''}${functions.length > 0 ? ` Their functions (${functions.join(', ')}) stay as they are, with their addresses and schedules, and are yours from then on.` : ''} What they made in instances stays, so also check those for programs and passwords that they know.`,
         action: async () => { try { await api(`/people/${id}`, 'DELETE') } finally { await reload() } },
       }) },
     ]
@@ -191,8 +192,10 @@ function AllowanceFields({ draft, others, vps, onChange }: Room & { draft: Draft
 }
 
 function FunctionAllowanceFields({ draft, onChange }: { draft: FunctionDraft; onChange: (draft: FunctionDraft) => void }) {
+  /** A machine for them has at least 5 GB. */
+  const least = (key: keyof FunctionAllowance) => (key === 'count' || Number(draft.count) === 0 ? 0 : key === 'diskGB' ? 5 : 1)
   const field = (key: keyof FunctionAllowance, label: string, max: number) => (
-    <LabelledField label={label} type="number" required min={key === 'count' || Number(draft.count) === 0 ? 0 : 1} max={max} step={1} value={draft[key]} onChange={e => onChange({ ...draft, [key]: e.target.value })} />
+    <LabelledField label={label} type="number" required min={least(key)} max={max} step={1} value={draft[key]} onChange={e => onChange({ ...draft, [key]: e.target.value })} />
   )
   return (
     <fieldset className="min-w-0">

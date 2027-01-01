@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { goTo } from '../app/routes.ts'
 import { api, dateTime, duration, num, usePoll } from '../lib.ts'
 import { millis } from '../stats.ts'
-import type { FunctionConfig, FunctionDeployment, FunctionInstance, FunctionList, FunctionRun, Me, Schedule } from '../types.ts'
+import type { DomainState, FunctionConfig, FunctionDeployment, FunctionInstance, FunctionList, FunctionRun, Me, Schedule } from '../types.ts'
 import { ActionMenu, type Action } from '../ui/ActionMenu.tsx'
 import { Button } from '../ui/Button.tsx'
 import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
@@ -22,9 +22,10 @@ import { functionStateOf, namesOfFunction, useFunctionActions } from './Function
 import { InstanceFrame, NoInstance, PublishHint, Setting, Settings, tabOf, type Tab } from './InstanceFrame.tsx'
 import { useHealth } from './InstanceParts.tsx'
 import { FunctionStats } from './InstanceStats.tsx'
+import { DomainsPanel } from './ProjectDomains.tsx'
 import { VariablesPanel } from './VariablesPanel.tsx'
 
-const TABS: Tab[] = ['overview', 'deployments', 'code', 'schedules', 'variables', 'output', 'stats', 'settings']
+const tabsOf = (isOwner: boolean): Tab[] => ['overview', 'deployments', 'code', 'schedules', 'variables', 'output', ...(isOwner ? ['domains'] as const : []), 'stats', 'settings']
 const DEPLOYMENTS = { deploying: { tone: 'info', text: 'Deploying…' }, ready: { tone: 'neutral', text: 'Ready' }, failed: { tone: 'danger', text: 'Failed' } } as const
 const scheduleText = ({ cron, zone }: Schedule) => `${lookAtCron(cron).text || cron} (${zone})`
 
@@ -34,6 +35,7 @@ interface Drafts { code?: Code; limits?: TypedRunLimits; schedules?: Schedule[] 
 /** A function, at `#functions/NAME`. It only runs while somebody calls it, so nothing here starts or stops it. */
 export function FunctionPage({ name, tab: wanted, me: { isOwner } }: { name: string; tab: string; me: Me }) {
   const { data, error, reload } = usePoll<FunctionList>('/functions', 3000)
+  const { data: web, reload: reloadWeb } = usePoll<DomainState>('/domains', 5000)
   const health = useHealth()?.find(one => one.kind === 'function' && one.name === name)?.health
   const [logOf, setLogOf] = useState<number | null>(null)
   const [drafts, setDrafts] = useState<Drafts>({})
@@ -45,8 +47,8 @@ export function FunctionPage({ name, tab: wanted, me: { isOwner } }: { name: str
   if (!fn) return <NoInstance name={name} />
 
   const { config, live, url, deployments: [last], lastRuns } = fn
-  const names = namesOfFunction(fn)
-  const tab = tabOf(wanted, TABS)
+  const names = namesOfFunction(fn, web)
+  const tabs = tabsOf(isOwner), tab = tabOf(wanted, tabs)
   const draft = (part: Drafts) => setDrafts(old => ({ ...old, ...part }))
   const save = (part: keyof Drafts, problem: string, change: () => Partial<FunctionConfig>) => {
     if (problem) return toast(problem, true)
@@ -59,14 +61,15 @@ export function FunctionPage({ name, tab: wanted, me: { isOwner } }: { name: str
   const code = drafts.code ?? codeOf(config), limits = drafts.limits ?? typedLimits(config), schedules = drafts.schedules ?? config.schedules
   const saveButton = (part: keyof Drafts) => <Button type="submit" look="primary" disabled={isPending || !drafts[part]}>Save and deploy</Button>
   return (
-    <InstanceFrame instance={{ kind: 'function', name }} type="Function" state={functionStateOf(fn)} health={health} tabs={TABS} tab={tab} actions={<ActionMenu label={`Actions for ${name}`} actions={actions.actionsOf(fn, true)} />}>
+    <InstanceFrame instance={{ kind: 'function', name }} type="Function" state={functionStateOf(fn)} health={health} tabs={tabs} tab={tab} actions={<ActionMenu label={`Actions for ${name}`} actions={actions.actionsOf(fn, true)} />}>
       {error && <Notice tone="danger">{error}</Notice>}
       {config.private && fn.key && !live && <Notice tone="warning">The VPS needs a deploy key to read {config.repository}. <button type="button" className="underline underline-offset-2" onClick={() => actions.showKey(fn)}>Show the deploy key</button></Notice>}
+      {fn.error && <Notice tone="warning">Cannot look for new commits: {fn.error}</Notice>}
       {last?.state === 'failed' && (tab === 'overview' || tab === 'deployments') && <Notice tone="danger">
         Deployment {last.number} failed{last.error && `: ${last.error}`}.{live ? ` Callers still get the answers of deployment ${live}.` : ''}{' '}
         <button type="button" className="underline underline-offset-2" onClick={() => setLogOf(last.number)}>Open its log</button>
       </Notice>}
-      {(tab === 'overview' || tab === 'deployments') && live > 0 && !fn.isPublic && actions.mayPublish(fn)
+      {(tab === 'overview' || tab === 'deployments') && live > 0 && names.length === 0 && actions.mayPublish(fn)
         && <PublishHint what={<>The function is ready. Nobody can call it from the internet yet. Try it first, and publish it at <span className="text-text wrap-anywhere">{hostOf(url)}</span> when it is right.</>} onPublish={() => actions.publish(fn)} />}
       {tab === 'overview' && <>
         <Panel title="Overview" className="shrink-0">
@@ -100,6 +103,7 @@ export function FunctionPage({ name, tab: wanted, me: { isOwner } }: { name: str
         </Panel>
       </form>}
       {tab === 'variables' && <FunctionVariables name={name} onSaved={reload} />}
+      {tab === 'domains' && web && <DomainsPanel target={{ fn: name }} state={web} onChanged={reloadWeb} />}
       {tab === 'output' && <Panel title="Output" className="shrink-0" bodyClass=""><LiveLog path={`/functions/${name}/output`} /></Panel>}
       {tab === 'stats' && <FunctionStats name={name} isOwner={isOwner} />}
       {tab === 'settings' && <>
@@ -129,7 +133,7 @@ function FunctionVariables({ name, onSaved }: { name: string; onSaved: () => Pro
 const Answer = ({ status }: { status: number }) => (status === 0 ? <Status tone="danger">No answer</Status> : <Status tone={status < 400 ? 'success' : status < 500 ? 'warning' : 'danger'}>{String(status)}</Status>)
 
 const Runs = ({ runs }: { runs: FunctionRun[] }) => (
-  <Table label="Recent runs" items={runs.map((one, id) => ({ ...one, id }))} idOf={({ id }) => id} empty="Nobody has called it yet."
+  <Table label="Recent runs" items={runs.map((one, id) => ({ ...one, id }))} idOf={({ id }) => id} empty="No schedule and no try has called it yet."
     columns={[
       { name: 'Recent runs', width: 'w-44', show: ({ at }) => dateTime(at) },
       { name: 'Answer', width: 'w-32', show: ({ status }) => <Answer status={status} /> },
@@ -174,9 +178,9 @@ function TryIt({ name, isReady, onDone }: { name: string; isReady: boolean; onDo
 function Deployments({ fn: { name, live, deployments }, onLog, reload }: { fn: FunctionInstance; onLog: (number: number) => void; reload: () => Promise<void> }) {
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const going = deployments.find(({ state }) => state === 'deploying')
-  const actionsFor = ({ number, state }: FunctionDeployment): Action[] => [
+  const actionsFor = ({ number, state, isKept }: FunctionDeployment): Action[] => [
     { name: 'Log', onSelect: () => onLog(number) },
-    ...(state === 'ready' && number !== live ? [{ name: 'Make live', onSelect: () => setConfirmation({
+    ...(state === 'ready' && isKept && number !== live ? [{ name: 'Make live', onSelect: () => setConfirmation({
       title: `Go to deployment ${number}?`, button: 'Make live', text: 'The next calls get this version. Your variables stay as they are now. The next deployment replaces it.',
       action: async () => { await api(`/functions/${name}/back`, 'POST', { number }); await reload() },
     }) }] : []),

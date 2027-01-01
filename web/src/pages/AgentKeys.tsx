@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, dateTime, usePoll } from '../lib.ts'
-import type { AgentKey, Me, ProjectList, Site } from '../types.ts'
+import type { AgentKey, FunctionList, Me, ProjectList, Site } from '../types.ts'
 import { Button } from '../ui/Button.tsx'
 import { Checkbox } from '../ui/Checkbox.tsx'
 import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
@@ -56,14 +56,15 @@ export function AgentKeys({ me }: { me: Me }) {
 }
 
 function AddKey({ me, onClose, onMade }: { me: Me; onClose: () => void; onMade: (made: Made) => void }) {
-  const canCreate = me.isOwner || (me.limits?.projects ?? 0) > 0
   const { data: list } = usePoll<ProjectList>('/projects', 10_000)
   const { data: sites } = usePoll<Site[]>('/sites', 10_000)
+  const { data: functions } = usePoll<FunctionList>('/functions', 10_000)
+  const canCreate = me.isOwner || (me.limits?.projects ?? 0) > 0 || (functions?.limits?.count ?? 0) > 0
   const [name, setName] = useState('')
   const [days, setDays] = useState('30')
   const [isForAll, setIsForAll] = useState(true)
   const [chosen, setChosen] = useState<string[]>([])
-  const [mayCreate, setMayCreate] = useState(canCreate)
+  const [mayCreate, setMayCreate] = useState(true)
   const [mayReadGitHub, setMayReadGitHub] = useState(false)
   const [password, setPassword] = useState('')
   const { isPending, run } = useAction()
@@ -72,15 +73,16 @@ function AddKey({ me, onClose, onMade }: { me: Me; onClose: () => void; onMade: 
   const names = [
     ...(list?.projects ?? []).filter(one => (me.isOwner ? one.owner === me.name : me.rights[one.name] === 'manage')),
     ...(sites ?? []).filter(one => (me.isOwner ? one.owner === me.name : one.canManage)),
+    ...(functions?.functions ?? []).filter(one => !me.isOwner || one.owner === me.name),
   ].map(one => one.name)
   const add = () => run(async () => {
-    const { key } = await api<{ key: string }>('/keys', 'POST', { name: name.trim(), days: Number(days), all: isForAll, projects: isForAll ? [] : chosen, mayCreate, mayReadGitHub, password })
+    const { key } = await api<{ key: string }>('/keys', 'POST', { name: name.trim(), days: Number(days), all: isForAll, projects: isForAll ? [] : chosen, mayCreate: mayCreate && canCreate, mayReadGitHub, password })
     onMade({ name: name.trim(), secret: key })
     close()
   })
   const toggle = (one: string, isOn: boolean) => setChosen(old => (isOn ? [...old, one] : old.filter(other => other !== one)))
   return (
-    <Modal title="Add key" submitLabel="Add" isPending={isPending || (!isForAll && chosen.length === 0 && !mayCreate)} onSubmit={add} onClose={onClose}>
+    <Modal title="Add key" submitLabel="Add" isPending={isPending || (!isForAll && chosen.length === 0 && !(mayCreate && canCreate))} onSubmit={add} onClose={onClose}>
       <LabelledField label="Name" hint="For which agent, and on which computer" placeholder="claude-laptop" required maxLength={30} pattern="[A-Za-z0-9][A-Za-z0-9 ._\-]*"
         autoComplete="off" autoCapitalize="none" spellCheck={false} value={name} onChange={e => setName(e.target.value)} />
       <LabelledSelect label="Works for" options={LIVES.map(n => ({ value: String(n), name: `${n} days` }))} value={days} onChange={setDays} />

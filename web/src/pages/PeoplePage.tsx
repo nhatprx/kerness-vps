@@ -59,9 +59,18 @@ export function PeoplePage() {
   const dev = addresses?.base ? doorOf(addresses.doors, 'dev') : undefined
   const change = async (work: () => Promise<unknown>, success?: string) => { await run(work, success); await reload() }
 
+  /** The list may be some seconds old, and this has to name all that changes hands. */
+  const askRemove = (person: Person) => run(async () => {
+    const { id, name, own, ownSites, ownFunctions: functions = [] } = (await api<Person[]>('/people')).find(({ id }) => id === person.id) ?? person
+    const theirs = [...own, ...ownSites]
+    setConfirmation({
+      title: `Remove ${name}?`, button: 'Remove', isDanger: true, typeName: name,
+      text: `They are signed out right away, and their devices and permissions are deleted.${theirs.length > 0 ? ` Their instances (${theirs.join(', ')}) keep running and are yours from then on.` : ''}${functions.length > 0 ? ` Their functions (${functions.join(', ')}) stay as they are, with their addresses and schedules, and are yours from then on.` : ''} What they made in instances stays, so also check those for programs and passwords that they know.`,
+      action: async () => { try { await api(`/people/${id}`, 'DELETE') } finally { await reload() } },
+    })
+  })
   const actionsOf = (person: Person): Action[] => {
     const { id, name, isOwner, isDisabled, secondStep } = person
-    const theirs = [...person.own, ...person.ownSites], functions = person.ownFunctions ?? []
     const signOut = { name: 'Sign out everywhere', onSelect: () => setConfirmation({
       title: isOwner ? 'Sign out everywhere?' : `Sign ${name} out everywhere?`, button: 'Sign out',
       text: isOwner ? 'You have to sign in again on all your devices, also on this one, and your keys for agents end.' : 'They have to sign in again on all their devices, their open terminals close, and their keys for agents end.',
@@ -88,11 +97,7 @@ export function PeoplePage() {
           title: `Disable ${name}?`, button: 'Disable', text: 'They are signed out right away, and their devices are refused until you enable them again. Their permissions are kept.',
           action: async () => { await api(`/people/${id}/state`, 'PUT', { disabled: true }); await reload() },
         }) },
-      { name: 'Remove', onSelect: () => setConfirmation({
-        title: `Remove ${name}?`, button: 'Remove', isDanger: true, typeName: name,
-        text: `They are signed out right away, and their devices and permissions are deleted.${theirs.length > 0 ? ` Their instances (${theirs.join(', ')}) keep running and are yours from then on.` : ''}${functions.length > 0 ? ` Their functions (${functions.join(', ')}) stay as they are, with their addresses and schedules, and are yours from then on.` : ''} What they made in instances stays, so also check those for programs and passwords that they know.`,
-        action: async () => { try { await api(`/people/${id}`, 'DELETE') } finally { await reload() } },
-      }) },
+      { name: 'Remove', onSelect: () => { void askRemove(person) } },
     ]
   }
   return (

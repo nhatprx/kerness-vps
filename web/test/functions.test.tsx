@@ -335,5 +335,6 @@ test('removing somebody says what happens with their functions', async () => {
   start(<PeoplePage />)
   await screen.findByRole('table', { name: 'People' })
   click('Remove', row('dana'))
+  await screen.findByRole('dialog', { name: 'Remove dana?' })
   dialog('Remove dana?').getByText(/Their functions \(mailer\) stay as they are, with their addresses and schedules, and are yours from then on\./)
 })

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"vps-control/internal/accounts"
@@ -19,11 +20,26 @@ import (
 // madeFunctions remembers what was made.
 type madeFunctions struct {
 	*fakeMachine
+	lock  *sync.Mutex
 	of    map[string]*functions.View
 	fails *error
 }
 
+func (m madeFunctions) get(name string) *functions.View {
+	m.lock.Lock()
+	defer m.lock.Unlock()
+	return m.of[name]
+}
+func (m madeFunctions) set(name string, one *functions.View) {
+	m.lock.Lock()
+	defer m.lock.Unlock()
+	if m.of[name] = one; one == nil {
+		delete(m.of, name)
+	}
+}
 func (m madeFunctions) List(person string) (list []functions.View) {
+	m.lock.Lock()
+	defer m.lock.Unlock()
 	for _, name := range slices.Sorted(maps.Keys(m.of)) {
 		if one := *m.of[name]; person == "" || one.Owner == person {
 			list = append(list, one)
@@ -31,9 +47,9 @@ func (m madeFunctions) List(person string) (list []functions.View) {
 	}
 	return list
 }
-func (m madeFunctions) Exists(name string) bool { return m.of[name] != nil }
+func (m madeFunctions) Exists(name string) bool { return m.get(name) != nil }
 func (m madeFunctions) PersonOf(name string) string {
-	if one := m.of[name]; one != nil {
+	if one := m.get(name); one != nil {
 		return one.Owner
 	}
 	return ""
@@ -45,7 +61,7 @@ func (m madeFunctions) Count(person string) int {
 	return len(m.List(person))
 }
 func (m madeFunctions) Get(name string) (functions.View, error) {
-	if one := m.of[name]; one != nil {
+	if one := m.get(name); one != nil {
 		return *one, nil
 	}
 	return functions.View{}, errNoFunction
@@ -63,12 +79,12 @@ func (m madeFunctions) Create(_ context.Context, person, name string, c function
 	if m.creating != nil {
 		m.creating()
 	}
-	m.of[name] = &functions.View{Name: name, Owner: person, Config: c, State: functions.Deploying, Env: slices.Sorted(maps.Keys(env)), Key: "ssh-ed25519 AAAA",
-		Deployments: []functions.Deployment{{Number: 1, State: functions.Building}}}
+	m.set(name, &functions.View{Name: name, Owner: person, Config: c, State: functions.Deploying, Env: slices.Sorted(maps.Keys(env)), Key: "ssh-ed25519 AAAA",
+		Deployments: []functions.Deployment{{Number: 1, State: functions.Building}}})
 	return m.record("function", "create", name, len(env))
 }
 func (m madeFunctions) Update(_ context.Context, name string, c functions.Config) error {
-	if one := m.of[name]; one != nil {
+	if one := m.get(name); one != nil {
 		one.Config = c
 	}
 	return m.did(name, "update", name)
@@ -83,7 +99,7 @@ func (m madeFunctions) Back(name string, n int) error { return m.did(name, "back
 func (m madeFunctions) Delete(_ context.Context, name string) error {
 	err := m.did(name, "delete", name)
 	if err == nil {
-		delete(m.of, name)
+		m.set(name, nil)
 	}
 	return err
 }
@@ -363,9 +379,9 @@ func TestChangingAFunctionAsksForTheRightAgain(t *testing.T) {
 		{"PUT", "", `{"config":{"runtime":"node","code":"evil"}}`}, {"DELETE", "", `{"confirm":"hello"}`}, {"POST", "/back", `{"number":1}`},
 		{"PUT", "/env", `{"env":{"A":"b"}}`}, {"POST", "/try", `{"method":"GET","path":"/"}`},
 	} {
-		made.of["hello"] = &functions.View{Name: "hello", Owner: lanID}
+		made.set("hello", &functions.View{Name: "hello", Owner: lanID})
 		f.machine.actions = nil
-		status, answer := lan.slowly(c.method, "/api/functions/hello"+c.path, c.body, func() { made.of["hello"] = &functions.View{Name: "hello", Owner: minhID} })
+		status, answer := lan.slowly(c.method, "/api/functions/hello"+c.path, c.body, func() { made.set("hello", &functions.View{Name: "hello", Owner: minhID}) })
 		if status != 403 {
 			t.Errorf("%s %s = %d %s", c.method, c.path, status, answer)
 		}
@@ -373,7 +389,7 @@ func TestChangingAFunctionAsksForTheRightAgain(t *testing.T) {
 			t.Errorf("%s %s did %q", c.method, c.path, did)
 		}
 	}
-	delete(made.of, "hello")
+	made.set("hello", nil)
 	if status, answer := lan.slowly("POST", "/api/functions", newFunction("new"), func() {
 		f.expect(200, "PUT", "/api/people/"+lanID+"/function-limits", `{"count":0,"cpu":0,"memoryGB":0,"diskGB":0}`)
 	}); status != 403 {

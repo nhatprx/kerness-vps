@@ -45,7 +45,13 @@ func (m *Manager) SetLimits(id string, l Limits) error {
 	if !l.isValid() {
 		return ErrBadLimits
 	}
-	return m.change(id, func(a *account) { a.Limits = l })
+	return m.change(id, func(a *account) {
+		if a.FunctionLimits == nil { // what the owner saw until now stays as it is
+			now := a.MayFunctions()
+			a.FunctionLimits = &now
+		}
+		a.Limits = l
+	})
 }
 
 // Give makes a new project the member's own. The right goes with it: a version from before there were developers only

@@ -102,7 +102,7 @@ func TestMachineForFunctionsIsRefused(t *testing.T) {
 	name := functionsPrefix + "owner"
 	fake.instances[name] = map[string]any{"name": name, "status": "Running", "config": map[string]string{"limits.cpu": "1", "limits.memory": "1GiB"},
 		"devices": map[string]any{"root": map[string]string{"size": "9GiB"}}, "state": map[string]any{"disk": map[string]any{"root": map[string]any{"usage": 8 << 30}}}}
-	for _, l := range []Limits{{1, 1, 5}, {0, 1, 9}, {1, 99, 9}} {
+	for _, l := range []Limits{{1, 1, 5}, {-1, 1, 9}, {1, 1, 4}} {
 		if _, err := m.EnsureFunctions(t.Context(), "owner", l, io.Discard); !errors.As(err, new(InputError)) {
 			t.Errorf("%+v: %v", l, err)
 		}
@@ -133,6 +133,16 @@ func TestDoorsOfFunctions(t *testing.T) {
 	for _, d := range []Door{{"../x", 20001, true, false}, {"hook", 0, true, false}, {"hook", 70000, true, false}} {
 		if m.SetFunctionDoors(t.Context(), "owner", []Door{d}) == nil {
 			t.Errorf("%+v is allowed", d)
+		}
+	}
+}
+
+// Limits of a person are ceilings. What the VPS does not have must not keep their functions from running.
+func TestFunctionLimitsOfTheVPS(t *testing.T) {
+	most := Capacity{CPU: 4, MemoryGB: 8, DiskGB: 100}
+	for from, want := range map[Limits]Limits{{}: {4, 8, 100}, {1, 1, 5}: {1, 1, 5}, {99, 99, 999}: {4, 8, 100}, {-1, 2, 5}: {-1, 2, 5}} {
+		if got := from.within(most); got != want {
+			t.Errorf("%+v = %+v, want %+v", from, got, want)
 		}
 	}
 }

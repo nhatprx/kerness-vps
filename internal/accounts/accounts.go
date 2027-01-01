@@ -49,6 +49,8 @@ type Person struct {
 	// SiteRights and OwnSites are the same for static sites, see sites.go.
 	SiteRights map[string]Right `json:"siteRights,omitempty"`
 	OwnSites   []string         `json:"ownSites,omitempty"`
+	// FunctionLimits is nil when nobody has chosen them, see MayFunctions. Each function knows by itself whose it is.
+	FunctionLimits *FunctionLimits `json:"functionLimits,omitempty"`
 	// Temporary is when the password that the owner passed on ends. It is zero once the person has chosen their own.
 	Temporary time.Time `json:"temporary,omitzero"`
 	CreatedAt time.Time `json:"createdAt,omitzero"`

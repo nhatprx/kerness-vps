@@ -34,7 +34,8 @@ type Store interface {
 	SetFunctions(value any) error
 }
 
-// Limits is what all functions of a person may take together. A Count below 0 is for no limit.
+// Limits is what all functions of a person may take together. A Count below 0 is for no limit. The others are
+// ceilings for project.EnsureFunctions.
 type Limits struct {
 	Count int
 	project.Limits
@@ -261,8 +262,9 @@ func (m *Manager) save(next []function) error {
 	return nil
 }
 
+// fits has nothing to say about limits of 0, which are those of the VPS.
 func (c Config) fits(l Limits) error {
-	if c.MemoryMB > l.MemoryGB<<10 {
+	if l.MemoryGB > 0 && c.MemoryMB > l.MemoryGB<<10 {
 		return project.InputError(fmt.Sprintf("All your functions together have %d GB of memory, so one cannot have more", l.MemoryGB))
 	}
 	return nil

@@ -56,12 +56,18 @@ func functionsOf(person string) (string, error) {
 }
 
 // EnsureFunctions makes the machine for the functions of a person, if there is none, gives it these limits, and starts it.
+// They are ceilings, so 0 and everything that the VPS does not have stand for all that it has.
 // It says whether the machine is new, and then it is empty. One change of a machine at a time: the caller sees to that.
 func (m *Manager) EnsureFunctions(ctx context.Context, person string, limits Limits, log io.Writer) (isNew bool, err error) {
 	name, err := functionsOf(person)
 	if err != nil {
 		return false, err
 	}
+	most, err := m.capacity(ctx)
+	if err != nil {
+		return false, err
+	}
+	limits = limits.within(most)
 	if err := m.check(ctx, limits); err != nil {
 		return false, err
 	}
@@ -93,6 +99,16 @@ func (m *Manager) EnsureFunctions(ctx context.Context, person string, limits Lim
 		return false, nil
 	}
 	return false, m.startFunctions(ctx, name)
+}
+
+func (l Limits) within(most Capacity) Limits {
+	size := func(wanted, most int) int {
+		if wanted == 0 || wanted > most {
+			return most
+		}
+		return wanted
+	}
+	return Limits{size(l.CPU, most.CPU), size(l.MemoryGB, most.MemoryGB), size(l.DiskGB, most.DiskGB)}
 }
 
 func (m *Manager) newFunctions(ctx context.Context, name, person string, limits Limits, log io.Writer) error {

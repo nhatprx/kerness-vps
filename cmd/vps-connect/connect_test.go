@@ -53,7 +53,9 @@ func TestMain(m *testing.M) {
 func standIn(key string) {
 	key, _ = filepath.Abs(key)
 	_ = os.WriteFile(filepath.Join(filepath.Dir(key), pidFile), []byte(strconv.Itoa(os.Getpid())), 0o600)
-	_ = os.WriteFile(filepath.Join(filepath.Dir(key), "started"), []byte(key), 0o600)
+	started := filepath.Join(filepath.Dir(key), "started") // renamed, because a test reads it as soon as it is there
+	_ = os.WriteFile(started+".new", []byte(key), 0o600)
+	_ = os.Rename(started+".new", started)
 	time.Sleep(20 * time.Second)
 }
 

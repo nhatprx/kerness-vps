@@ -954,6 +954,7 @@ func TestAViewerThatDoesNotRead(t *testing.T) {
 	r := begin(t, settings(t), func(wait *times) { wait.viewer = 500 * time.Millisecond })
 	r.untilRunning()
 	slow := r.look(true)
+	slow.until("login: ")                                                              // keys are lost before the console is there
 	fmt.Fprintln(slow, "flood")                                                        // 6 MB
 	for end := time.Now().Add(2 * time.Minute); ; time.Sleep(100 * time.Millisecond) { // with -race it can take half a minute
 		if text, _, _ := r.console.all.since(0); strings.HasSuffix(string(text), "flood over\r\n") {

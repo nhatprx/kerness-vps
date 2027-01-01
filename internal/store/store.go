@@ -64,6 +64,7 @@ const (
 	keyBackupResults = "backupResults"
 	keyStaticSites   = "staticSites"
 	keyApps          = "apps"
+	keyFunctions     = "functions"
 	keyHostPrograms  = "hostPrograms"
 	keyPoolAccess    = "poolAccess"
 	keySecondSteps   = "secondSteps"
@@ -325,6 +326,10 @@ func (s *Store) SetStaticSites(value any) error { return s.save(keyStaticSites, 
 // Apps holds what projects run from GitHub, with the variables of the apps and the passwords of their databases.
 func (s *Store) Apps(value any) error    { return s.load(keyApps, value) }
 func (s *Store) SetApps(value any) error { return s.save(keyApps, value) }
+
+// Functions holds the functions of all people, with their variables and the code that was written in the dashboard.
+func (s *Store) Functions(value any) error    { return s.load(keyFunctions, value) }
+func (s *Store) SetFunctions(value any) error { return s.save(keyFunctions, value) }
 
 func (s *Store) load(key string, value any) error {
 	raw, err := s.get(key)

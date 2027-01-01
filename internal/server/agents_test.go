@@ -577,7 +577,7 @@ func TestTheGuideIsRight(t *testing.T) {
 	agent, k := f.agent("claude", everything, password)
 	f.machine.moreProjects = []string{"my-app"}
 	guide := agent.expect(200, "GET", "/agents.md", "")
-	if strings.Contains(guide, k.Key) || strings.Contains(guide, "{{") || strings.Contains(guide, "<no value>") || !strings.Contains(guide, `"claude"`) {
+	if strings.Contains(guide, k.Key) || strings.Contains(guide, "{{") || strings.Contains(guide, "<no value>") || !strings.Contains(guide, "can read its variables") || !strings.Contains(guide, `"claude"`) {
 		t.Errorf("the guide: %s", guide)
 	}
 	mux, tried := f.server.routes().mux, map[string]bool{}

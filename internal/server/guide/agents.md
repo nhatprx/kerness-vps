@@ -26,7 +26,7 @@ A small program that only has to run while somebody calls it, such as a webhook,
 
 1. **The key is a secret.** It is in the environment variable `KERNESS_KEY`. Do not print it, and never write it into a file, a commit, a Dockerfile, a workflow or a message. Do not put it into a command line either: others on the computer can read those. If it is missing, ask the person to set it, not to paste it into the chat.
 2. **You cannot put anything on the internet.** Only the person decides that, with *Publish*. When the app runs, say so and name the instance and the port.
-3. **You cannot delete anything,** stop an instance, open a terminal, upload files or read the values of variables. Do not look for a way around that: ask the person.
+3. **You cannot delete anything,** stop an instance, open a terminal, upload files or ask for the values of variables. Do not look for a way around that: ask the person. The code that you deploy can read its variables, because it needs them. Never let it show, return or log them, also not to look for an error.
 4. An instance can have data that is worth something. Do not connect another repository to an instance that has an app already, unless the person asked for that.
 
 ## Prepare the repository

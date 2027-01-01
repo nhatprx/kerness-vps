@@ -412,7 +412,7 @@ Choose the access to each instance of yours:
 - With lower limits, the instances that are there stay as they are, and only cannot grow.
 - **Functions have limits of their own:** 10 functions, and for all of them together 1 CPU, 1 GB of memory and 5 GB of disk. They do not count as instances. Somebody from before this version has these limits too, if they could make instances. With 0 functions they can make none. What they have goes on.
 - When you remove the person, their instances stay and belong to you. They keep running and stay public until you change that.
-- Their functions stay and belong to you too, with their addresses, schedules and variables. They stay in a machine of their own, apart from your functions. The limits of the person end, so they can use as much as yours. The code can know passwords, so look at it or delete it.
+- Their functions stay and belong to you too, with their addresses, schedules and variables. They stay in a machine of their own, apart from your functions. Together they can take as much CPU, memory and disk as that person could last. The code can know passwords, so look at it or delete it.
 - All instances share the Linux kernel of the VPS. So only add somebody whom you trust.
 - Somebody from before an update keeps exactly the access and the limits that they had.
 
@@ -435,10 +435,11 @@ The guide is at `/agents.md` of the dashboard, and only opens with a key or for 
 | Find out how a repository would be built, make instances within the limits of its person | Publish, or take off the internet. You press *Publish* |
 | Connect or change a repository, deploy | Delete anything, or stop an instance |
 | Read the log of a deployment, the output of the app and the statistics of an instance | Open a terminal, or upload files |
-| Set variables, add a database | Read the values of variables |
+| Set variables, add a database | Ask the dashboard for the values of variables. Code that it deploys can still read them, see below |
 | Start and restart an instance | See people, devices, Storage, backups, Cloudflare, domains or the VPS itself, also when it is a key of the owner |
 | Make a function, change its code, schedules and limits, call it once | Bring back an earlier version of a function |
 
+- **A key can find out the variables of its instances.** Whoever can change the code of an app or a function can let that code show its variables, and everything else that it can reach, such as its database. So choose only the instances that the agent needs.
 - **Private repositories:** a key can use a repository that you have connected already, or make a deploy key that you add at GitHub. Only with *It can use every private repository that you have connected on the page GitHub* can it choose others there. A stolen key with that could read all of their code.
 - **Where a key works:** where you can sign in yourself. A developer's key works at `dev.`, from everywhere, as long as they have a second step. The owner's key works at `vps.` only from an allowed address. On a computer with `vps-connect`, a key works at `http://localhost:8787` for the person whose device it is.
 - **A key ends** when its time is over, when you delete it, and when its person gets a new password, is signed out everywhere, disabled or removed. That is immediate.

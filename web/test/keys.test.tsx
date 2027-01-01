@@ -29,6 +29,7 @@ test('a new key is for 30 days, for everything and without the private repositor
   const copied = clipboard()
   const sent = await keys(owner, { 'POST /keys': { key: SECRET, made: {} } })
   click('Add key')
+  within(await dialog('Add key')).getByText(/can read their variables/)
   type('Name', 'cursor')
   type('Your password', 'my password')
   click('Add')

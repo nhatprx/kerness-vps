@@ -92,6 +92,7 @@ function AddKey({ me, onClose, onMade }: { me: Me; onClose: () => void; onMade: 
         {names.length === 0 && <p>There are none yet.</p>}
         {names.map(one => <Checkbox key={one} isChecked={chosen.includes(one)} onChange={isOn => toggle(one, isOn)}>{one}</Checkbox>)}
       </fieldset>}
+      <p>The agent can change the code of these instances. That code can read their variables, such as passwords, so the agent can too.</p>
       {canCreate && <Checkbox isChecked={mayCreate} onChange={setMayCreate}>It can make new ones{me.isOwner ? '' : ', within your limits'}</Checkbox>}
       <Checkbox isChecked={mayReadGitHub} onChange={setMayReadGitHub}>It can use every private repository that you have connected on the page GitHub</Checkbox>
       <LabelledField label="Your password" type="password" required autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} />

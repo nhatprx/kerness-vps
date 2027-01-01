@@ -252,8 +252,9 @@ func (db database) sketchesOf(name string, size, from, to int64) (list []sketchR
 	return list, rows.Err()
 }
 
-// addMinute takes in one file of the counters, once. isWanted leaves out what does not exist any more.
-func (db database) addMinute(file string, m traffic.Minute, isWanted func(t traffic.Target, minute int64) bool) error {
+// addMinute takes in one file of the counters, once. nameOf says what a count is about, and leaves out what does not
+// exist any more.
+func (db database) addMinute(file string, m traffic.Minute, nameOf func(t traffic.Target, minute int64) (name string, isWanted bool)) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -267,12 +268,9 @@ func (db database) addMinute(file string, m traffic.Minute, isWanted func(t traf
 		return err
 	}
 	for _, c := range m.Counts {
-		if !isWanted(c.Target, m.Minute) {
+		name, isWanted := nameOf(c.Target, m.Minute)
+		if !isWanted {
 			continue
-		}
-		name := projectName(c.Name)
-		if c.Kind == traffic.OfSite {
-			name = siteName(c.Name)
 		}
 		now := visits{requests: c.Requests, visitors: c.Visitors.Estimate(), status: c.Status, millis: c.Millis, slow: c.Slow, in: c.In, out: c.Out}
 		var before []byte

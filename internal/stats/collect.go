@@ -39,6 +39,7 @@ const (
 // Projects is what the statistics need of package project.
 type Projects interface {
 	Readings(ctx context.Context) ([]project.Reading, error)
+	FunctionReadings(ctx context.Context) ([]project.Reading, error) // the names are the IDs of people
 	Pool(ctx context.Context) (used, total uint64, err error)
 	Containers(ctx context.Context, name string) ([]project.Inner, error)
 }
@@ -54,6 +55,8 @@ type Parts struct {
 	// Machine is the last reading of the VPS, or nil.
 	Machine func() *system.Metrics
 	Sites   func() []Site
+	// Functions may be nil.
+	Functions func() []Function
 	// Alert raises and ends an alert for the owner.
 	Alert func(key string, isBad bool, message string)
 	// DiskPercent is where the owner wants to hear of a full disk.
@@ -80,11 +83,13 @@ type Collector struct {
 	containers containers
 
 	// Only a round uses these.
-	samples     []system.Metrics
-	kills       struct{ vps, projects, told, before uint64 }
-	hasProjects bool
-	hadMachine  bool
-	lastMachine system.Metrics
+	samples []system.Metrics
+	kills   struct{ vps, projects, told, before uint64 }
+	// functionKills are those of the machines with functions, by person.
+	functionKills map[string]uint64
+	hasProjects   bool
+	hadMachine    bool
+	lastMachine   system.Metrics
 }
 
 // instance is what is known of one between the rounds.
@@ -96,6 +101,7 @@ type instance struct {
 	missed    map[int]int // looks in a row at a port without an answer
 	killedAt  int64       // minute
 	hasLive   bool
+	fullDisk  float64 // percent of the disk that all functions of the person share
 }
 
 func New(path string, parts Parts) (*Collector, error) {
@@ -155,6 +161,11 @@ func (c *Collector) round(ctx context.Context, now time.Time) {
 		c.hasProjects = true
 	}
 	c.takeSites(minute)
+	var functions []project.Reading // nil when they are not known
+	if c.Functions != nil && len(c.Functions()) > 0 {
+		functions, _ = c.Projects.FunctionReadings(ctx) // if Incus is away, Readings says so
+	}
+	keep(c.takeFunctions(functions, minute))
 	keep(c.takeVPS(ctx, minute))
 	if c.hasProjects { // before that, the counts would seem to be about nothing
 		keep(c.takeCounts())
@@ -351,12 +362,18 @@ func (c *Collector) takeCounts() error {
 	born := map[Key]int64{}
 	for key, i := range c.instances {
 		born[key] = max(i.createdAt/millis(1), c.forgotten[key])
+		if key.Kind == OfFunction { // the last visits of a project with this name do not count for it
+			born[key] = max(born[key], c.forgotten[Key{traffic.OfProject, key.Name}])
+		}
 	}
 	c.mu.Unlock()
 	now := minuteOf(time.Now())
-	isWanted := func(t traffic.Target, minute int64) bool {
-		since, ok := born[Key{t.Kind, t.Name}]
-		return ok && minute >= max(since, now-day/2) && minute <= now+1 && t.Port >= 0 && t.Port <= 65535
+	nameOf := func(t traffic.Target, minute int64) (name string, isWanted bool) {
+		c.mu.Lock()
+		key := c.counted(t)
+		c.mu.Unlock()
+		since, ok := born[key]
+		return key.name(), ok && minute >= max(since, now-day/2) && minute <= now+1 && t.Port >= 0 && t.Port <= 65535
 	}
 	var errs []error
 	for _, folder := range c.counts {
@@ -381,7 +398,7 @@ func (c *Collector) takeCounts() error {
 				errs = append(errs, err)
 				m = traffic.Minute{Minute: now} // it would not get better
 			}
-			errs = append(errs, c.db.addMinute(f.Name(), m, isWanted))
+			errs = append(errs, c.db.addMinute(f.Name(), m, nameOf))
 		}
 	}
 	return errors.Join(errs...)
@@ -521,6 +538,9 @@ func (c *Collector) describe(minute int64, withForecast bool) error {
 		if i.killedAt > 0 && minute-i.killedAt < killsWithin {
 			s.kills = 1
 		}
+		if key.Kind == OfFunction {
+			s.disk = i.fullDisk
+		}
 		i.Health = judge(s)
 		limits, startedAt := i.Limits, i.StartedAt
 		c.mu.Unlock()
@@ -542,8 +562,11 @@ func (c *Collector) describe(minute int64, withForecast bool) error {
 }
 
 func (k Key) name() string {
-	if k.Kind == traffic.OfSite {
+	switch k.Kind {
+	case traffic.OfSite:
 		return siteName(k.Name)
+	case OfFunction:
+		return functionName(k.Name)
 	}
 	return projectName(k.Name)
 }
@@ -693,7 +716,7 @@ func (c *Collector) fastest(keys []Key, w window, now int64, of func(usage) *int
 	return &best, nil
 }
 
-// Forget deletes all about a project or a site that is deleted. A new one of the same name may belong to somebody else.
+// Forget deletes all about a project, a site or a function that is deleted. A new one of the same name may belong to somebody else.
 func (c *Collector) Forget(kind, name string) error {
 	c.busy.Lock()
 	defer c.busy.Unlock()

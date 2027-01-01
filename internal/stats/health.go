@@ -34,7 +34,7 @@ const (
 type signs struct {
 	kind, state      string
 	silent           []int // ports that did not answer several times in a row
-	hasLive          bool  // a site has something to show
+	hasLive          bool  // a site has something to show, or a function something that answers
 	requests, errors int64 // in the last minutes
 	memory, disk     float64
 	kills            int64
@@ -58,6 +58,9 @@ func judge(s signs) Health {
 	if s.kind == "site" && !s.hasLive {
 		return Health{Stopped, []string{"Nothing is published yet"}}
 	}
+	if s.kind == OfFunction && !s.hasLive {
+		return Health{Stopped, []string{"It has no version that works yet"}}
+	}
 	if s.kind == "site" && len(s.silent) > 0 {
 		because(NoAnswer, "The web server for static sites does not answer")
 	} else {
@@ -72,7 +75,11 @@ func judge(s signs) Health {
 		because(Trouble, "It uses %.0f%% of its RAM", s.memory)
 	}
 	if s.disk >= nearlyFull {
-		because(Trouble, "Its disk is %.0f%% full", s.disk)
+		what := "Its disk"
+		if s.kind == OfFunction {
+			what = "The disk that all functions of the person share"
+		}
+		because(Trouble, "%s is %.0f%% full", what, s.disk)
 	}
 	if s.kills > 0 {
 		because(Trouble, "Programs in it ended in the last hour because RAM ran out")

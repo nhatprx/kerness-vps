@@ -22,9 +22,16 @@ type fakeProjects struct {
 	readings []project.Reading
 	err      error
 	asked    int
+
+	functions      []project.Reading
+	askedFunctions int
 }
 
 func (f *fakeProjects) Readings(context.Context) ([]project.Reading, error) { return f.readings, f.err }
+func (f *fakeProjects) FunctionReadings(context.Context) ([]project.Reading, error) {
+	f.askedFunctions++
+	return f.functions, f.err
+}
 func (f *fakeProjects) Pool(context.Context) (used, total uint64, err error) {
 	return 95 << 30, 100 << 30, nil
 }
@@ -35,11 +42,12 @@ func (f *fakeProjects) Containers(_ context.Context, name string) ([]project.Inn
 
 type fixture struct {
 	*Collector
-	projects *fakeProjects
-	machine  *system.Metrics
-	alerts   map[string]string
-	silent   map[string]bool
-	now      time.Time
+	projects  *fakeProjects
+	machine   *system.Metrics
+	alerts    map[string]string
+	silent    map[string]bool
+	functions []Function
+	now       time.Time
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -47,7 +55,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{projects: &fakeProjects{}, alerts: map[string]string{}, silent: map[string]bool{}, now: time.Now().Truncate(time.Minute).Add(10 * time.Second)}
 	f.machine = &system.Metrics{CPU: 20, MemUsed: 2 << 30, MemTotal: 4 << 30, MemCeiling: 8 << 30, SwapTotal: 2 << 30, DiskUsed: 50 << 30, DiskTotal: 200 << 30}
 	c, err := New(filepath.Join(t.TempDir(), File), Parts{
-		Projects: f.projects, Machine: func() *system.Metrics { return f.machine }, Sites: func() []Site { return []Site{{"blog", 1}, {"empty", 0}} }, DiskPercent: func() int { return 90 },
+		Projects: f.projects, Machine: func() *system.Metrics { return f.machine }, Sites: func() []Site { return []Site{{"blog", 1}, {"empty", 0}} }, Functions: func() []Function { return f.functions }, DiskPercent: func() int { return 90 },
 		Alert: func(key string, isBad bool, message string) {
 			if delete(f.alerts, key); isBad {
 				f.alerts[key] = message
@@ -289,7 +297,7 @@ func TestHoursAreSummedUpAndOldRowsGo(t *testing.T) {
 			t.Fatal(err)
 		}
 		m := traffic.Minute{Minute: at, Counts: []traffic.Count{{Target: traffic.Target{Kind: "project", Name: "a", Port: 80}, Requests: 1}}}
-		if err := f.db.addMinute(fmt.Sprint(at), m, func(traffic.Target, int64) bool { return true }); err != nil {
+		if err := f.db.addMinute(fmt.Sprint(at), m, func(t traffic.Target, _ int64) (string, bool) { return projectName(t.Name), true }); err != nil {
 			t.Fatal(err)
 		}
 	}

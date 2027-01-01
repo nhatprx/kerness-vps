@@ -1,28 +1,37 @@
-import { useState } from 'react'
-import { bytes, dateTime, duration, num, time, usePoll } from '../lib.ts'
-import type { GuestMetrics, HistoryPoint, HistoryRange, SiteStatus, Snapshot } from '../types.ts'
+import { useEffect, useState } from 'react'
+import { bytes, dateTime, duration, num, usePoll } from '../lib.ts'
+import { perSecond, type StatsRange, type VpsStatsReport } from '../stats.ts'
+import type { GuestMetrics, SiteStatus, Snapshot } from '../types.ts'
 import { Figures } from '../ui/Figures.tsx'
-import { LineChart } from '../ui/LineChart.tsx'
 import { Notice } from '../ui/Notice.tsx'
 import { Panel } from '../ui/Panel.tsx'
 import { Status } from '../ui/Status.tsx'
-import { Tabs } from '../ui/Tabs.tsx'
 import { memoryUsage, usage } from '../ui/usage.ts'
 import { MachineFigures } from './MachineFigures.tsx'
+import { Forecasts, RangeTabs, StatsChart } from './StatsParts.tsx'
 
 export function OverviewPage({ snap: { guest, guestError, machine, activeAlerts, sites, newVersion } }: { snap: Snapshot }) {
+  const [range, setRange] = useState<StatsRange>('1h')
+  const { data, error } = usePoll<VpsStatsReport>(`/stats?range=${range}`, 30_000)
+  // Kept while another time range is on its way, so that nothing on the page moves.
+  const [report, setReport] = useState(data)
+  useEffect(() => { if (data) setReport(data) }, [data])
   return (
     <>
-      <p className="shrink-0 text-mini text-text-secondary">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 text-mini text-text-secondary">
+      <p>
         {guest ? [guest.os, `${guest.cores} CPU`, `${guest.memCeiling > guest.memTotal ? 'at most ' : ''}${bytes(Math.max(guest.memTotal, guest.memCeiling))} RAM`, `running for ${duration(guest.uptimeSec)}`].join(' · ') : guestError ? 'No figures from the VPS yet' : 'Loading figures from the VPS…'}
       </p>
+      <a href="#settings/resources" className="text-text underline underline-offset-2">VPS resources</a>
+      </div>
       {newVersion && <Notice tone="info">Version {newVersion} is available. <a href="#settings" className="underline underline-offset-2">See what is new</a></Notice>}
       {guestError && <Notice tone="warning">Could not get figures from inside the VPS. {guestError}</Notice>}
       {activeAlerts.map(alert => <Notice key={alert} tone="danger">{alert}</Notice>)}
+      {report && <Forecasts list={report.vps.forecast} about="The VPS is" />}
       <Usage guest={guest} />
-      {machine && <MachineFigures machine={machine} />}
-      <div className="grid gap-3 max-lg:shrink-0 lg:min-h-110 lg:flex-1 lg:grid-cols-10">
-        <History />
+      {machine ? <MachineFigures machine={machine} /> : guest && <p className="shrink-0 text-mini text-text-muted">The computer that runs the VPS is not connected, so its figures are missing. <a href="#settings/resources" className="text-text underline underline-offset-2">Look at VPS resources</a></p>}
+      <div className="grid shrink-0 gap-3 lg:min-h-110 lg:flex-1 lg:grid-cols-10">
+        <History report={report} error={error} range={range} onSelect={setRange} />
         <Sites sites={sites} />
       </div>
     </>
@@ -40,25 +49,30 @@ function Usage({ guest: g }: { guest: GuestMetrics | null }) {
   )
 }
 
-const RANGES: { id: HistoryRange; name: string }[] = [{ id: '1h', name: '1 hour' }, { id: '24h', name: '24 hours' }, { id: '7d', name: '7 days' }]
+interface HistoryProps { report: VpsStatsReport | null; error: string | null; range: StatsRange; onSelect: (range: StatsRange) => void }
 
-function History() {
-  const [range, setRange] = useState<HistoryRange>('1h')
-  const { data, error } = usePoll<HistoryPoint[]>(`/history?range=${range}`, 30_000)
-  const points = data ?? []
-  const values = (key: Exclude<keyof HistoryPoint, 'ts'>) => points.map(point => point[key])
-  const common = { times: points.map(({ ts }) => ts), showTime: range === '1h' ? time : dateTime }
-  const percent = { ...common, max: 100, show: (value: number) => `${num(value)}%` }
+/** What the VPS has used. */
+function History({ report, error, range, onSelect }: HistoryProps) {
+  const isShort = !!report && report.since > report.start + report.step
   return (
-    <Panel title="History" className="lg:col-span-7" actions={<Tabs label="Time range" tabs={RANGES} active={range} onSelect={setRange} />} bodyClass="flex flex-col">
+    <Panel title="History" className="lg:col-span-7" actions={<RangeTabs range={range} onSelect={onSelect} />} bodyClass="flex flex-col">
       {error && <p role="alert" className="border-b border-line px-4 py-3 text-mini text-danger">{error}</p>}
-      <div className="grid min-h-0 flex-1 max-md:divide-y max-md:divide-line md:grid-cols-2 md:grid-rows-2 md:*:odd:border-r md:*:odd:border-line md:*:nth-[n+3]:border-t md:*:nth-[n+3]:border-line">
-        <LineChart name="CPU" {...percent} series={[{ label: 'CPU', values: values('cpu') }]} />
-        <LineChart name="RAM" {...percent} series={[{ label: 'RAM', values: values('mem') }]} />
-        <LineChart name="Network" {...common} show={value => `${bytes(value)}/s`} series={[{ label: 'Received', values: values('rx') }, { label: 'Sent', values: values('tx') }]} />
-        <LineChart name="Disk" {...percent} series={[{ label: 'Disk', values: values('disk') }]} />
-      </div>
+      {report ? <Charts report={report} /> : !error && <p className="p-4 text-mini text-text-muted">Loading…</p>}
+      {isShort && <p className="border-t border-line px-4 py-2 text-micro text-text-muted">There are figures since {dateTime(report.since)}.</p>}
     </Panel>
+  )
+}
+
+function Charts({ report }: { report: VpsStatsReport }) {
+  const { series, vps: { now } } = report
+  return (
+    <div className="grid min-h-0 flex-1 auto-rows-fr gap-px bg-line *:bg-page md:grid-cols-2 md:*:last:odd:col-span-2">
+      <StatsChart report={report} name="CPU" series={[{ label: 'CPU', values: series.cpu }]} show={value => `${num(value, value < 10 ? 1 : 0)}%`} max={100} />
+      <StatsChart report={report} name="RAM" series={[{ label: 'Used', values: series.memory }, { label: 'What it had', values: series.room }]} show={bytes} />
+      <StatsChart report={report} name="Network" series={[{ label: 'Received', values: series.rx }, { label: 'Sent', values: series.tx }]} show={perSecond} />
+      <StatsChart report={report} name="Disk" series={[{ label: 'All', values: series.disk }, { label: 'Instances', values: series.pool }]} show={bytes} />
+      {now.swapTotal > 0 && <StatsChart report={report} name="Swap, on the disk" series={[{ label: 'Swap', values: series.swap }]} show={bytes} max={now.swapTotal} />}
+    </div>
   )
 }
 

@@ -8,7 +8,6 @@ import { DevicesPage } from '../pages/DevicesPage.tsx'
 import { DockerPage } from '../pages/DockerPage.tsx'
 import { EventsPage } from '../pages/EventsPage.tsx'
 import { GitHubPage } from '../pages/GitHubPage.tsx'
-import { HostPage } from '../pages/HostPage.tsx'
 import { FunctionPage } from '../pages/FunctionPage.tsx'
 import { InstancesPage } from '../pages/InstancesPage.tsx'
 import { MyCloudflarePage } from '../pages/MyCloudflarePage.tsx'
@@ -22,7 +21,6 @@ import { SettingsPage } from '../pages/SettingsPage.tsx'
 import { SitePage } from '../pages/SitePage.tsx'
 import { StoragePage } from '../pages/StoragePage.tsx'
 import { TerminalPage } from '../pages/TerminalPage.tsx'
-import { VpsStats } from '../pages/VpsStats.tsx'
 import type { Me, Snapshot } from '../types.ts'
 import { IconButton } from '../ui/IconButton.tsx'
 import { Loading, Notice } from '../ui/Notice.tsx'
@@ -52,11 +50,9 @@ function Instances({ route: { instance, tab, isNew, draft }, me, hasPool = false
 function pageOf(route: Route, snap: Snapshot, me: Me, hasPool: boolean): ReactNode {
   switch (route.page.id) {
     case 'overview': return <OverviewPage snap={snap} />
-    case 'stats': return <VpsStats />
     case 'instances': return <Instances route={route} me={me} hasPool={hasPool} />
     case 'storage': return <StoragePage />
     case 'backups': return <BackupsPage />
-    case 'host': return <HostPage machine={snap.machine} />
     case 'terminal': return <TerminalPage />
     case 'docker': return <DockerPage />
     case 'services': return <ServicesPage />
@@ -68,7 +64,7 @@ function pageOf(route: Route, snap: Snapshot, me: Me, hasPool: boolean): ReactNo
     case 'events': return <EventsPage lastEventId={snap.lastEvent?.id} />
     case 'cloudflare': return <CloudflarePage isAtDoor={me.door === 'owner'} />
     case 'github': return <GitHubPage isOwner />
-    case 'settings': return <SettingsPage />
+    case 'settings': return <SettingsPage tab={route.tab} machine={snap.machine} />
   }
 }
 

@@ -13,7 +13,7 @@ const value = (label: string) => screen.getByLabelText<HTMLInputElement>(label).
 
 async function openSettings(more: object = {}) {
   const requests = serve({ ...answers, ...more })
-  render(<ToastProvider><SettingsPage /></ToastProvider>)
+  render(<ToastProvider><SettingsPage tab="general" machine={null} /></ToastProvider>)
   await screen.findByLabelText('CPU above')
   const saved = () => requests.filter(({ method }) => method === 'PUT').map(({ body }) => body)
   return { saved, save: () => fireEvent.click(screen.getByRole('button', { name: 'Save' })) }

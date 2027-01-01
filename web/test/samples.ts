@@ -1,5 +1,5 @@
 import type {
-  Addresses, AgentKey, App, BackupState, BackupVersions, BrowserList, Bucket, CloudflareState, Container, Device, DomainState, DynDNS, EventRow, FunctionInstance, FunctionList, GitHubState, HistoryPoint, Host, Me, MyCloudflare, Person, PoolState, Process, Project, ProjectList, Service,
+  Addresses, AgentKey, App, BackupState, BackupVersions, BrowserList, Bucket, CloudflareState, Container, Device, DomainState, DynDNS, EventRow, FunctionInstance, FunctionList, GitHubState, Host, Me, MyCloudflare, Person, PoolState, Process, Project, ProjectList, Service,
   SettingsView, Site, Snapshot, StorageState, UpdateState,
 } from '../src/types.ts'
 import type { InnerContainer, InstanceHealth, InstanceSummary, StatsRange, StatsReport, VpsStatsReport } from '../src/stats.ts'
@@ -223,19 +223,16 @@ export const update: UpdateState = {
 }
 const dyndns: DynDNS = { name: 'home.example.com', ip: '203.0.113.5', error: null }
 // The second has a gap, as after a time that the VPS was off.
-const history: HistoryPoint[] = [
-  { ts: NOW - 120_000, cpu: 10, mem: 40, disk: 40, rx: 100, tx: 5000 }, { ts: NOW - 60_000, cpu: null, mem: null, disk: null, rx: null, tx: null }, { ts: NOW, cpu: 30, mem: 41, disk: 40, rx: 0, tx: 9000 },
-]
 const summary: InstanceSummary = {
   kind: 'project', name: 'shop', state: 'running', isPublished: true, startedAt: NOW - 50 * HOUR, limits: { cpu: 2, memory: 2 * GB, disk: 20 * GB },
-  now: { cpu: 42, memory: 1.9 * GB, disk: 5 * GB, rx: 2048, tx: 512 }, health: { state: 'trouble', reasons: ['It uses 95% of its RAM'] }, forecast: [{ what: 'memory', at: NOW + 5 * HOUR }], requests: 1200, errors: 12,
+  now: { cpu: 42, memory: 1.9 * GB, disk: 5 * GB, rx: 2048, tx: 512 }, health: { state: 'trouble', reasons: ['It uses 95% of its RAM'] }, forecast: [{ what: 'memory', at: NOW + 5 * HOUR }], requests: 1200, errors: 12, visitors: 70,
 }
 const siteSummary: InstanceSummary = {
-  ...summary, kind: 'site', name: 'docs', startedAt: 0, limits: { cpu: 0, memory: 0, disk: 0 }, now: { cpu: null, memory: null, disk: 3_000_000, rx: null, tx: null }, health: { state: 'good', reasons: [] }, forecast: [], requests: 40, errors: 0,
+  ...summary, kind: 'site', name: 'docs', startedAt: 0, limits: { cpu: 0, memory: 0, disk: 0 }, now: { cpu: null, memory: null, disk: 3_000_000, rx: null, tx: null }, health: { state: 'good', reasons: [] }, forecast: [], requests: 40, errors: 0, visitors: 9,
 }
-const functionSummary: InstanceSummary = { ...siteSummary, kind: 'function', name: 'hello', requests: 25, errors: 1, now: { ...siteSummary.now, disk: null } }
-export const health: InstanceHealth[] = [summary, siteSummary, functionSummary, { ...summary, name: 'blog', health: { state: 'stopped' as const, reasons: ['It is turned off'] }, forecast: [], requests: 0, errors: 0 }]
-  .map(({ kind, name, health, forecast, requests, errors }) => ({ kind, name, health, forecast, requests, errors }))
+const functionSummary: InstanceSummary = { ...siteSummary, kind: 'function', name: 'hello', requests: 25, errors: 1, visitors: 3, now: { ...siteSummary.now, disk: null } }
+export const health: InstanceHealth[] = [summary, siteSummary, functionSummary, { ...summary, name: 'blog', health: { state: 'stopped' as const, reasons: ['It is turned off'] }, forecast: [], requests: 0, errors: 0, visitors: 0 }]
+  .map(({ kind, name, health, forecast, requests, errors, visitors }) => ({ kind, name, health, forecast, requests, errors, visitors }))
 /** With a gap in the middle, and nothing known about the time before. */
 export const statsOf = (range: StatsRange, more: Partial<StatsReport> = {}): StatsReport => ({
   range, start: NOW - 3 * HOUR, step: HOUR, since: NOW - 1.5 * HOUR,
@@ -261,7 +258,7 @@ export const vpsStats: VpsStatsReport = {
     forecast: [{ what: 'disk', at: NOW + 200 * HOUR, fastest: { kind: 'project', name: 'shop' } }],
   },
   instances: [
-    { ...summary, name: 'blog', state: 'stopped', now: { cpu: null, memory: null, disk: 2 * GB, rx: null, tx: null }, health: { state: 'stopped', reasons: ['It is turned off'] }, forecast: [], requests: 0, errors: 0, owner: 'lan' },
+    { ...summary, name: 'blog', state: 'stopped', now: { cpu: null, memory: null, disk: 2 * GB, rx: null, tx: null }, health: { state: 'stopped', reasons: ['It is turned off'] }, forecast: [], requests: 0, errors: 0, visitors: 0, owner: 'lan' },
     { ...siteSummary, owner: 'admin' }, { ...summary, owner: 'admin' },
   ],
 }
@@ -291,7 +288,6 @@ export const answers: Answers = {
   'GET /settings': settings, 'GET /update': update, 'GET /endpoint': { endpoint: '203.0.113.5' }, 'GET /dyndns': dyndns, 'GET /cloudflare': cloudflare,
   'GET /my/cloudflare': myCloudflare, 'GET /own-domains': [],
   'GET /keys': agentKeys, 'GET /addresses': addresses, 'GET /browsers': browsers, 'GET /second-step': { isOn: true, left: 9 },
-  'GET /history?range=1h': history, 'GET /history?range=24h': history, 'GET /history?range=7d': [],
   'GET /projects/shop/backups': versions, 'GET /backups/folders/dashboard': versions, 'GET /backups/folders/pool': { ...versions, snapshots: [] } satisfies BackupVersions,
   'GET /services/logs?name=broken.service': log, 'GET /services/logs?name=vps-control-pool.service': log, 'GET /containers/logs?name=cache': log, 'GET /sites/docs/log?deployment=3': log,
   ...eachRange('', vpsStats), ...eachRange('/projects/shop', statsOf('24h')), ...eachRange('/sites/docs', siteStats), 'GET /projects/shop/containers': inner,
@@ -310,7 +306,7 @@ export const emptyAnswers: Answers = {
   // The first visit tells the VPS the time zone of its owner.
   'PUT /backups': { ok: true },
   'GET /host': { connected: false, status: null } satisfies Host, 'GET /pool': { condition: 'off', proxy: false, accounts: 0, domain: '' } satisfies PoolState,
-  'GET /keys': [], 'GET /people': [], 'GET /devices': [], 'GET /browsers': { approved: [], waiting: [] } satisfies BrowserList, 'GET /containers': [], 'GET /services': [], 'GET /processes': [], 'GET /events/people': ['admin', 'minh'], 'GET /events': [], 'GET /history?range=1h': [],
+  'GET /keys': [], 'GET /people': [], 'GET /devices': [], 'GET /browsers': { approved: [], waiting: [] } satisfies BrowserList, 'GET /containers': [], 'GET /services': [], 'GET /processes': [], 'GET /events/people': ['admin', 'minh'], 'GET /events': [],
   'GET /settings': { ...settings, sites: [], telegramChatId: '', hasTelegramToken: false }, 'GET /update': { current: '', offer: null, checkedAt: null, error: null, run: null, isRunning: false, programs: null } satisfies UpdateState,
 }
 export const emptySnapshot: Snapshot = { ts: NOW, vmName: 'home-vps', guest: null, guestError: null, machine: null, sites: [], activeAlerts: [], lastEvent: null, newVersion: '', waitingBrowsers: 0 }

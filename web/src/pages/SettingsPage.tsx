@@ -1,13 +1,15 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { api } from '../lib.ts'
-import type { Settings, SettingsView } from '../types.ts'
+import type { Machine, Settings, SettingsView } from '../types.ts'
 import { Button } from '../ui/Button.tsx'
 import { LabelledField } from '../ui/LabelledField.tsx'
 import { Loading } from '../ui/Notice.tsx'
 import { Panel } from '../ui/Panel.tsx'
 import { SettingRow } from '../ui/SettingRow.tsx'
+import { TabLinks } from '../ui/TabLinks.tsx'
 import { useAction } from '../ui/useAction.ts'
 import { UpdatePanel } from './UpdatePanel.tsx'
+import { VpsResources } from './VpsResources.tsx'
 
 const LIMITS = [
   { key: 'cpuPercent', label: 'CPU above', unit: '%', min: 10, max: 100 },
@@ -26,7 +28,18 @@ const settingsOf = (d: Draft): Settings => ({
   telegramChatId: d.telegramChatId.trim(), sites: d.sites.split('\n').map(site => site.trim()).filter(Boolean),
 })
 
-export const SettingsPage = () => <><UpdatePanel /><AlertSettings /></>
+const TABS = [{ id: 'general', name: 'Updates and alerts' }, { id: 'resources', name: 'VPS resources' }] as const
+
+/** `machine` is the computer that runs the VPS, while it is connected. */
+export function SettingsPage({ tab: wanted, machine }: { tab: string; machine: Machine | null }) {
+  const tab = wanted === 'resources' ? wanted : 'general'
+  return (
+    <>
+      <TabLinks label="Parts of Settings" tabs={[...TABS]} active={tab} hrefOf={id => (id === 'general' ? '#settings' : `#settings/${id}`)} />
+      {tab === 'resources' ? <VpsResources machine={machine} /> : <><UpdatePanel /><AlertSettings /></>}
+    </>
+  )
+}
 
 function AlertSettings() {
   const [draft, setDraft] = useState<Draft | null>(null)

@@ -2,10 +2,10 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import type { ReactNode } from 'react'
 import { expect, test } from 'vitest'
 import { InstanceStats, SiteStats } from '../src/pages/InstanceStats.tsx'
-import { VpsStats } from '../src/pages/VpsStats.tsx'
+import { OverviewPage } from '../src/pages/OverviewPage.tsx'
 import { changeOf, millis, untilFull } from '../src/stats.ts'
 import { memoryUsage } from '../src/ui/usage.ts'
-import { answers, NOW, statsOf, vpsStats } from './samples.ts'
+import { answers, NOW, snapshot, statsOf, vpsStats } from './samples.ts'
 import { refuse, serve, type Answers } from './server.ts'
 
 const page = async (view: ReactNode, more: Answers = {}) => {
@@ -71,31 +71,25 @@ test('a site has requests and a disk, but no CPU and RAM', async () => {
   expect(screen.queryByRole('region', { name: 'Ports' })).toBeNull()
 })
 
-test('the VPS with all instances, in the order that the owner wants', async () => {
-  await page(<VpsStats />)
-  expect(screen.getAllByRole('status')[0]!.textContent).toMatch(/The VPS is expected to run out of disk .* The use of shop grows most/)
-  expect(screen.getByText('RAM', { selector: 'dt' }).parentElement!.textContent).toContain('5 GB / 6 GB, at most 16 GB, 1 GB more on the disk')
-  const table = within(screen.getByRole('table', { name: 'Instances' }))
-  const names = () => table.getAllByRole('link').map(({ textContent }) => textContent)
-  expect(names()).toEqual(['blog', 'docs', 'shop'])
-  const press = (name: string) => fireEvent.click(table.getByRole('button', { name }))
-  press('RAM used')
-  expect(names()[0]).toBe('shop')
-  expect(table.getByRole('columnheader', { name: 'RAM used' }).getAttribute('aria-sort')).toBe('descending')
-  press('RAM used') // what is not known stays last
-  expect(names()[0]).toBe('shop')
-  press('Health')
-  expect(names()).toEqual(['shop', 'docs', 'blog'])
-  press('Health')
-  expect(names()).toEqual(['blog', 'docs', 'shop'])
-  fireEvent.change(screen.getByRole('combobox', { name: 'Sort by' }), { target: { value: 'Instance' } })
-  expect(names()).toEqual(['blog', 'docs', 'shop'])
-  expect(table.getByRole('link', { name: 'docs' }).getAttribute('href')).toBe('#sites/docs/stats')
+test('the overview has the charts of the VPS, and says what runs out', async () => {
+  const requests = await page(<OverviewPage snap={snapshot} />)
+  expect(screen.getAllByRole('status').map(({ textContent }) => textContent).find(text => text.includes('run out'))).toMatch(/The VPS is expected to run out of disk .* The use of shop grows most/)
+  expect(screen.getByRole('link', { name: 'shop' }).getAttribute('href')).toBe('#projects/shop/stats')
+  const history = within(screen.getByRole('region', { name: 'History' }))
+  for (const name of ['CPU', 'RAM', 'Network', 'Disk', 'Swap, on the disk']) history.getByRole('region', { name })
+  fireEvent.click(history.getByRole('button', { name: '30 days' }))
+  // What is there stays until the other figures have come.
+  history.getByRole('region', { name: 'CPU' })
+  await waitFor(() => expect(requests.map(({ path }) => path)).toContain('/stats?range=30d'))
+  expect(screen.getByRole('link', { name: 'VPS resources' }).getAttribute('href')).toBe('#settings/resources')
 })
 
-test('a VPS without instances', async () => {
-  await page(<VpsStats />, { 'GET /stats?range=24h': { ...vpsStats, instances: [] } })
-  screen.getByText('No instances yet')
+test('the overview of a VPS without swap, whose host computer is not connected', async () => {
+  const { vps } = vpsStats
+  await page(<OverviewPage snap={{ ...snapshot, machine: null }} />, { 'GET /stats?range=1h': { ...vpsStats, range: '1h', vps: { now: { ...vps.now, swapTotal: 0 }, forecast: [] } } })
+  expect(screen.queryByRole('region', { name: 'Swap, on the disk' })).toBeNull()
+  screen.getByText(/^The computer that runs the VPS is not connected/)
+  expect(screen.getByRole('link', { name: 'Look at VPS resources' }).getAttribute('href')).toBe('#settings/resources')
 })
 
 test('changes and times in words', () => {

@@ -13,7 +13,7 @@ const LIST = ['instances', null, 'overview']
 
 test('the owner gets every page, and others only the instances and their own accounts', () => {
   expect(groupsFor(true).flatMap(({ pages }) => pages.map(({ id }) => id))).toEqual(
-    ['overview', 'stats', 'instances', 'storage', 'backups', 'host', 'terminal', 'docker', 'services', 'pool', 'people', 'devices', 'keys', 'events', 'cloudflare', 'github', 'settings'])
+    ['overview', 'instances', 'storage', 'backups', 'terminal', 'docker', 'services', 'pool', 'people', 'devices', 'keys', 'events', 'cloudflare', 'github', 'settings'])
   expect(groupsFor(false)).toMatchObject([{ name: 'Resources', pages: [{ id: 'instances' }] }, { name: 'Manage', pages: [{ id: 'keys' }, { id: 'cloudflare' }, { id: 'github' }] }])
 })
 
@@ -34,6 +34,13 @@ test('addresses from before there was one list go on working, also for a member'
     expect(routeAt('#functions/hello/code', isOwner)).toEqual(['instances', 'function hello', 'code'])
     expect(routeAt('#terminal/shop', isOwner)).toEqual(['instances', 'project shop', 'terminal'])
   }
+})
+
+test('pages that became a part of another one still lead there', () => {
+  expect(routeAt('#stats')).toEqual(['overview', null, 'overview'])
+  expect(routeAt('#host')).toEqual(['settings', null, 'resources'])
+  expect(routeAt('#settings/resources')).toEqual(['settings', null, 'resources'])
+  for (const hash of ['#stats', '#host', '#settings/resources']) expect(routeAt(hash, false)[0], hash).toBe('instances')
 })
 
 test('the address of an instance and its tabs leads back to it', () => {

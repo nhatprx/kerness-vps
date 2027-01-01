@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
-import type { InstanceId } from '../app/routes.ts'
+import { placeOf, type InstanceId } from '../app/routes.ts'
 import { bytes, num, usePoll } from '../lib.ts'
-import { HEALTH, type Health, type InstanceHealth } from '../stats.ts'
+import { HEALTH, untilFull, type Health, type InstanceHealth } from '../stats.ts'
 import type { Allowance, DomainState, FunctionInstance, OwnDomain, Project, ProjectList, Site } from '../types.ts'
 import { Figures, Meter, toneOf } from '../ui/Figures.tsx'
 import { Notice } from '../ui/Notice.tsx'
@@ -25,6 +25,10 @@ export interface Instance extends InstanceId {
   is: 'running' | 'stopped' | 'busy'
   needsAttention: boolean
   health: Health | undefined
+  /** What the VPS has measured about it. Missing for something new. */
+  stats: InstanceHealth | undefined
+  /** In percent of its limit, or null while it is not known. */
+  cpu: number | null
   /** In bytes, or null while it is not known. */
   memory: number | null
   disk: number | null
@@ -66,30 +70,30 @@ interface Lists { list: ProjectList; sites: Site[]; functions: FunctionInstance[
 
 /** All lists of the server as one, by name. */
 export function instancesOf({ list: { projects, images }, sites, functions, web, own, health }: Lists): Instance[] {
-  const healthOf = (kind: Instance['kind'], name: string) => health?.find(one => one.kind === kind && one.name === name)?.health
+  const statsOf = (kind: Instance['kind'], name: string) => health?.find(one => one.kind === kind && one.name === name)
   return [
     ...projects.map((project): Instance => {
       const { name, app, image, owner, usage, pool, busy, state: machine } = project
-      const state = projectStateOf(project), itsHealth = healthOfProject(project, healthOf('project', name))
+      const state = projectStateOf(project), stats = statsOf('project', name), itsHealth = healthOfProject(project, stats?.health)
       return {
-        kind: 'project', name, project, owner, state, health: itsHealth, type: app ? 'App' : 'Machine', is: busy ? 'busy' : machine === 'running' ? 'running' : 'stopped',
+        kind: 'project', name, project, owner, state, stats, health: itsHealth, cpu: usage?.cpu ?? null, type: app ? 'App' : 'Machine', is: busy ? 'busy' : machine === 'running' ? 'running' : 'stopped',
         about: `${images.find(({ id }) => id === image)?.label ?? image}${pool ? ', uses Agent Pool' : ''}`,
         needsAttention: isBad(state, itsHealth), memory: usage?.memory ?? null, disk: usage?.disk ?? null, names: namesOfProject(project, web, own),
       }
     }),
     ...sites.map((site): Instance => {
       const { name, owner, repository, branch, live } = site
-      const state = siteStateOf(site), itsHealth = healthOf('site', name)
+      const state = siteStateOf(site), stats = statsOf('site', name), itsHealth = stats?.health
       return {
-        kind: 'site', name, site, owner, state, health: itsHealth, type: 'Static site', is: state.tone === 'info' ? 'busy' : live ? 'running' : 'stopped',
+        kind: 'site', name, site, owner, state, stats, health: itsHealth, cpu: null, type: 'Static site', is: state.tone === 'info' ? 'busy' : live ? 'running' : 'stopped',
         about: repository && `${repository}, ${branch}`, needsAttention: isBad(state, itsHealth), memory: null, disk: diskOf(site), names: namesOfSite(site, web),
       }
     }),
     ...functions.map((fn): Instance => {
       const { name, owner = '', config, live } = fn
-      const state = functionStateOf(fn), itsHealth = live ? healthOf('function', name) : undefined
+      const state = functionStateOf(fn), stats = statsOf('function', name), itsHealth = live ? stats?.health : undefined
       return {
-        kind: 'function', name, fn, owner, state, health: itsHealth, type: 'Function', is: fn.state === 'deploying' ? 'busy' : live ? 'running' : 'stopped',
+        kind: 'function', name, fn, owner, state, stats, health: itsHealth, cpu: null, type: 'Function', is: fn.state === 'deploying' ? 'busy' : live ? 'running' : 'stopped',
         about: aboutFunction(config), needsAttention: isBad(state, itsHealth), memory: null, disk: null, names: namesOfFunction(fn, web),
       }
     }),
@@ -103,6 +107,30 @@ export const diskOf = ({ deployments }: Site) => deployments.reduce((sum, { size
 export const HealthLine = ({ health }: { health: Health | undefined }) => health && health.state !== 'unknown' && health.state !== 'stopped' && (
   <span title={health.reasons.join('. ') || 'It runs, answers, and has room left.'} className="block"><DotStatus tone={HEALTH[health.state].tone}>{HEALTH[health.state].text}</DotStatus></span>
 )
+/** The worst first. What has no health of its own comes last. */
+const BY_HEALTH = ['no answer', 'trouble', 'good']
+export const healthOrder = ({ health }: Instance) => { const at = BY_HEALTH.indexOf(health?.state ?? ''); return at < 0 ? null : at }
+
+/** In the list: its health, what runs out first, and the way to its statistics. */
+export function HealthCell({ one }: { one: Instance }) {
+  const { health, stats, name } = one
+  if (healthOrder(one) === null) return '–'
+  const first = stats?.forecast.toSorted((a, b) => a.at - b.at)[0]
+  const isOut = first && `${first.what === 'memory' ? 'RAM' : 'Disk'} full ${untilFull(first.at)}`
+  return (
+    <a href={placeOf(one, 'stats')} aria-label={`${HEALTH[health!.state].text}${isOut ? `, ${isOut}` : ''}. Statistics of ${name}`} className="block min-w-0 underline-offset-2 hover:underline">
+      <HealthLine health={health} />{isOut && <span title={isOut} className="block truncate text-micro text-warning">{isOut}</span>}
+    </a>
+  )
+}
+
+/** Visitors of the last 24 hours, with their requests. */
+export function VisitorsCell({ stats }: { stats: InstanceHealth | undefined }) {
+  if (!stats) return '–'
+  const { visitors, requests, errors } = stats
+  const more = `${num(requests)} request${requests === 1 ? '' : 's'}${errors > 0 ? `, ${num(errors)} failed` : ''}`
+  return <div className="min-w-0"><p>{num(visitors)}</p>{requests > 0 && <p title={more} className={`truncate text-micro ${errors > 0 ? 'text-warning' : 'text-text-muted'}`}>{errors > 0 ? `${num(errors)} failed` : more}</p>}</div>
+}
 export const StateChip = ({ state: { tone, text } }: { state: State }) => <Status tone={tone}>{text}</Status>
 
 export const useHealth = () => usePoll<InstanceHealth[]>('/health', 15_000).data

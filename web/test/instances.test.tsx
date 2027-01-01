@@ -21,8 +21,8 @@ test('machines, apps, static sites and functions are in one list, each with what
   expect(names()).toEqual(['blog', 'docs', 'hello', 'mailer', 'new', 'plain', 'resize', 'shop'])
   row('hello').getByText('Function · Node.js')
   row('hello').getByText('At most 128 MB')
-  row('mailer').getByText('Function · Python · someone/mailer, main')
-  expect(row('hello').getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['#functions/hello', 'https://hello.example.com'])
+  row('mailer').getByText('Function · of dana · Python · someone/mailer, main')
+  expect(row('hello').getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['#functions/hello', '#functions/hello/stats', 'https://hello.example.com'])
   row('shop').getByText('App · Ubuntu 26.04, uses Agent Pool')
   row('blog').getByText('Machine · Ubuntu 26.04')
   row('docs').getByText('Static site · someone/docs, main')
@@ -30,10 +30,35 @@ test('machines, apps, static sites and functions are in one list, each with what
   expect(row('shop').getAllByRole('link')[0]!.getAttribute('href')).toBe('#projects/shop')
   // The app failed to deploy, and the version before it has trouble. What is off has no health.
   await row('shop').findByText('Trouble')
+  expect(row('shop').getByRole('link', { name: /^Trouble, RAM full .*Statistics of shop$/ }).getAttribute('href')).toBe('#projects/shop/stats')
   row('shop').getByText('Last deployment failed')
+  row('shop').getByText('10%')
+  row('shop').getByText('70')
+  row('shop').getByText('12 failed')
+  row('docs').getByText('40 requests')
   expect(row('blog').queryByText(/^(Healthy|Trouble|No answer)$/)).toBeNull()
   row('shop').getByText('1 / 2 GB')
   row('docs').getByText('Shared')
+})
+
+test('the list is sorted by health, with the worst first, and by what is used most', async () => {
+  await open()
+  await row('shop').findByText('Trouble')
+  const press = (name: string) => click(name, within(screen.getAllByRole('row')[0]!))
+  press('Health')
+  expect(names().slice(0, 3)).toEqual(['shop', 'docs', 'hello'])
+  press('Visitors, 24 h')
+  expect(names().slice(0, 4)).toEqual(['shop', 'docs', 'hello', 'blog'])
+  press('CPU')
+  expect(names()[0]).toBe('shop')
+  press('CPU') // what is not known stays last
+  expect(names()[0]).toBe('shop')
+})
+
+test('whose an instance is stands next to its kind, once there are others', async () => {
+  await open({ 'GET /projects': { ...projects, projects: projects.projects.map(one => (one.name === 'blog' ? { ...one, owner: 'dana' } : one)) } })
+  row('blog').getByText('Machine · of dana · Ubuntu 26.04')
+  row('shop').getByText('App · Ubuntu 26.04, uses Agent Pool')
 })
 
 test('the list is searched by all that it says, and filtered', async () => {

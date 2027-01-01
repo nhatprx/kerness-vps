@@ -13,7 +13,7 @@ const PAGES = groupsFor(true).flatMap(({ pages }) => pages)
 const HASHES = [...PAGES.map(({ id }) => id as string), 
   ...['', '/deployments', '/variables', '/databases', '/domains', '/stats', '/terminal', '/snapshots', '/settings'].map(tab => `projects/shop${tab}`),
   ...['', '/deployments', '/variables', '/domains', '/stats', '/settings'].map(tab => `sites/docs${tab}`),
-  'sites/plain', 'terminal/shop', 'instances/new']
+  'sites/plain', 'terminal/shop', 'instances/new', 'settings/resources']
 /** A terminal has a connection of its own instead. */
 const WITHOUT_REQUESTS = ['terminal']
 
@@ -33,7 +33,7 @@ async function open(hash: string, server: Answers = answers, snap: Snapshot = sn
 describe('every page', () => {
   test.for(HASHES)('%s, on a VPS in use', async hash => {
     const main = await open(hash)
-    const [id, part] = hash.split('/')
+    const [id, part] = hash.startsWith('settings/') ? ['settings'] : hash.split('/')
     const { name } = PAGES.find(page => page.id === (part ? 'instances' : id))!
     expect(document.title).toBe(`${part === 'new' ? 'New instance: ' : part ? `${part}: ` : ''}${name} | Kerness`)
     expect(menu().getByRole('link', { current: 'page' }).textContent).toBe(name)
@@ -140,7 +140,7 @@ const DIALOGS: [hash: string, button: string, row: string | null, title: string]
   ['backups', 'Restore', 'shop', 'Restore shop'],
   ['backups', 'Restore', 'Dashboard', 'Restore Dashboard'],
   ['backups', 'Delete outside copies', 'gone', 'Delete the copies of gone?'],
-  ['host', 'Create new key file', null, 'Create a new key file?'],
+  ['settings/resources', 'Create new key file', null, 'Create a new key file?'],
   ['docker', 'View log', 'cache', 'Log of cache'],
   ['services', 'View log', 'broken', 'Log of broken.service'],
   ['services', 'Stop', 'docker', 'Stop docker.service?'],

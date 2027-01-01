@@ -30,7 +30,7 @@ export function DevicesPage() {
   const toast = useToast()
   const askRemove = (device: Device) => setConfirmation({
     title: `Delete ${nameOf(device)}?`, button: 'Delete', isDanger: true, typeName: nameOf(device),
-    text: device.agent ? 'The dashboard can no longer change the resources of the VPS, until you create a new key file on the Host page.'
+    text: device.agent ? 'The dashboard can no longer change the resources of the VPS, until you create a new key file in Settings, under VPS resources.'
       : 'This device loses its connection right away, and its key file stops working.',
     action: async () => { await api(`/devices/${device.name}`, 'DELETE'); toast(`Deleted ${nameOf(device)}`); await reload() },
   })

@@ -221,7 +221,7 @@ func TestReservedPlace(t *testing.T) {
 			t.Errorf("%q: %s", wrong, state)
 		}
 	}
-	state, r, token := l.Ask(Hash("x"), "", home, home, strings.ToLower(strings.ReplaceAll(word, "-", " ")))
+	state, r, token := l.Ask(Hash("x"), "", home, home, strings.ToLower(strings.NewReplacer("-", " ", "O", "0", "I", "1", "B", "8").Replace(word)))
 	if state != IsWaiting || token == "" {
 		t.Fatalf("with the word: %s", state)
 	}

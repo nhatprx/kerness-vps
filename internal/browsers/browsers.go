@@ -218,9 +218,9 @@ func (l *List) Reserve() (word string, until time.Time) {
 	return l.word, l.wordEnds
 }
 
-// plain is a word as somebody may type it.
+// plain is a word as somebody may type it. There is no 0, 1 or 8 in one, so these stand for the letters that look like them.
 func plain(word string) string {
-	return strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(word))
+	return strings.ToUpper(strings.NewReplacer("-", "", " ", "", "0", "O", "1", "I", "8", "B").Replace(word))
 }
 
 func newID() string { return strings.ToLower(rand.Text()) }

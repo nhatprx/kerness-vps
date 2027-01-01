@@ -305,6 +305,9 @@ func TestNobodyIsLost(t *testing.T) {
 		for i := range 25 {
 			r.want("GET", "/pid", "", 200, "")
 			time.Sleep(time.Duration(280+i*3) * time.Millisecond)
+			if i%5 == 4 { // long enough on any computer, so that it ends a few times
+				time.Sleep(time.Second)
+			}
 		}
 		close(stop)
 		if starts := <-stopped; starts < 3 {

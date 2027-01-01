@@ -687,6 +687,9 @@ func TestCalls(t *testing.T) {
 
 func (f *fixture) git(args ...string) {
 	f.t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		f.t.Skip("needs git")
+	}
 	cmd := exec.Command("git", append([]string{"-C", f.repo, "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 	if out, err := cmd.CombinedOutput(); err != nil {

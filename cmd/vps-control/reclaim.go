@@ -18,7 +18,7 @@ func takeBack(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	took, err := reclaim.New(filepath.Join(dir, "state.json")).Run(ctx, found.Running)
+	took, err := reclaim.New(filepath.Join(dir, "state.json")).Run(ctx, slices.Concat(found.Running, found.Functions))
 	for _, name := range slices.Sorted(maps.Keys(took)) {
 		fmt.Printf("%s gave back %d MB of files that it had not used lately\n", name, took[name]>>20)
 	}

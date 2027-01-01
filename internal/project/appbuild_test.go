@@ -71,7 +71,7 @@ func TestBuildsOfAppsAreContained(t *testing.T) {
 	if err := json.Unmarshal(fake.bodies[0], &sent); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(sent.Name, appBuildPrefix) || !isBuild(sent.Name) || validName.MatchString(sent.Name) {
+	if !strings.HasPrefix(sent.Name, appBuildPrefix) || !isHidden(sent.Name) || validName.MatchString(sent.Name) {
 		t.Errorf("the name is %s", sent.Name)
 	}
 	if sent.Config["security.privileged"] != "" || sent.Config["security.idmap.isolated"] != "true" || sent.Config["limits.memory"] != "4GiB" || sent.Config["limits.cpu.priority"] != "1" || sent.Config[guestAPIKey] != "false" {

@@ -21,10 +21,11 @@ import (
 
 const (
 	// The names are longer than a project's may be, so that the two never meet.
-	buildPrefix    = "vps-control-website-build-run-"
-	templatePrefix = "vps-control-website-build-template-"
-	buildNetwork   = "vps-control-website-builds"
-	buildImage     = "debian/13"
+	buildPrefix         = "vps-control-website-build-run-"
+	functionBuildPrefix = "vps-control-function-build-run-"
+	templatePrefix      = "vps-control-website-build-template-"
+	buildNetwork        = "vps-control-website-builds"
+	buildImage          = "debian/13"
 
 	buildDiskGB   = 10
 	prepareWithin = 30 * time.Minute // mostly downloads
@@ -40,12 +41,13 @@ const (
 
 // Build is one run of somebody else's code, in a container of its own that is deleted afterwards.
 type Build struct {
-	Person  string    // for whom it is, see Turns
-	Source  io.Reader // a tar file with the code
-	Script  string    // for sh. It may contain secrets
-	Output  string    // the folder with the result, inside the code
-	Log     io.Writer
-	Receive func(tar io.Reader) error // reads the result, which is not to be trusted
+	Person     string    // for whom it is, see Turns
+	IsFunction bool      // and not a website
+	Source     io.Reader // a tar file with the code
+	Script     string    // for sh. It may contain secrets
+	Output     string    // the folder with the result, inside the code
+	Log        io.Writer
+	Receive    func(tar io.Reader) error // reads the result, which is not to be trusted
 }
 
 // runBuild gives the network a moment, because a container starts faster than it gets its address.
@@ -61,6 +63,11 @@ eval "$script"`
 //go:embed machine.sh
 var begin string
 
+// installNode is the next part for all machines that need Node.js or Python.
+//
+//go:embed node.sh
+var installNode string
+
 // prepareBuilds makes the machine that every build starts from.
 //
 //go:embed build.sh
@@ -75,13 +82,16 @@ type purpose struct {
 }
 
 var (
-	websites  = purpose{buildPrefix, templatePrefix, begin + prepareBuilds, "2048", buildDiskGB}
+	websites  = purpose{buildPrefix, templatePrefix, begin + installNode + prepareBuilds, "2048", buildDiskGB}
 	appBuilds = purpose{appBuildPrefix, appTemplatePrefix, begin + prepareAppBuilds, "4096", buildDiskGB}
+	// functionBuilds start from the same machine as those of websites. They have a name of their own, because CleanBuilds
+	// deletes what has that of the others.
+	functionBuilds = purpose{functionBuildPrefix, templatePrefix, websites.recipe, "2048", buildDiskGB}
 )
 
-// isBuild says whether an instance is one of those that nobody sees.
-func isBuild(name string) bool {
-	return slices.ContainsFunc([]string{buildPrefix, templatePrefix, appBuildPrefix, appTemplatePrefix}, func(prefix string) bool {
+// isHidden says whether an instance is one of those that nobody sees.
+func isHidden(name string) bool {
+	return slices.ContainsFunc([]string{buildPrefix, functionBuildPrefix, templatePrefix, appBuildPrefix, appTemplatePrefix, functionPreparePrefix, functionTemplatePrefix, functionsPrefix}, func(prefix string) bool {
 		return strings.HasPrefix(name, prefix)
 	})
 }
@@ -93,7 +103,11 @@ func (m *Manager) Build(ctx context.Context, b Build) error {
 		return err
 	}
 	defer done()
-	template, err := m.buildTemplate(ctx, websites, b.Log)
+	kind := websites
+	if b.IsFunction {
+		kind = functionBuilds
+	}
+	template, err := m.buildTemplate(ctx, kind, b.Log)
 	if err != nil {
 		return fmt.Errorf("Could not prepare the machine for builds: %w", err)
 	}
@@ -103,7 +117,6 @@ func (m *Manager) Build(ctx context.Context, b Build) error {
 	if err != nil {
 		return fmt.Errorf("Could not find out how much disk is free: %w", err)
 	}
-	kind := websites
 	if kind.diskGB, _, err = buildDisks(free); err != nil {
 		return err
 	}

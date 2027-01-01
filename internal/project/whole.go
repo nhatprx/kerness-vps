@@ -16,11 +16,13 @@ import (
 type Whole struct {
 	Projects []string // that somebody has made
 	Running  []string
-	Others   []string // instances of ours that nobody sees: those of builds, and those that projects are copied from
-	Caches   []string // of builds, by project
-	Networks []string
-	HasACL   bool
-	HasPool  bool
+	Others   []string // instances of ours that nobody sees: those of builds and functions, and those that projects are copied from
+	// Functions are those of Others in which functions wait now. The dashboard starts them again by itself.
+	Functions []string
+	Caches    []string // of builds, by project
+	Networks  []string
+	HasACL    bool
+	HasPool   bool
 	// Foreign are instances that are not ours, and PoolUsers is what keeps our pool from going with the rest.
 	Foreign, PoolUsers []string
 
@@ -43,7 +45,7 @@ func (m *Manager) Look(ctx context.Context) (w Whole, err error) {
 	ours := []string{}
 	w.isOn = map[string]bool{}
 	for _, i := range instances {
-		isHidden := isBuild(i.Name) || strings.HasPrefix(i.Name, readyPrefix)
+		isHidden := isHidden(i.Name) || strings.HasPrefix(i.Name, readyPrefix)
 		switch isUsual := i.Project == "" || i.Project == "default"; {
 		case !isUsual:
 			w.Foreign = append(w.Foreign, i.Name)
@@ -59,6 +61,9 @@ func (m *Manager) Look(ctx context.Context) (w Whole, err error) {
 		ours = append(ours, "/1.0/instances/"+i.Name)
 		if w.isOn[i.Name] = i.Status == "Running"; w.isOn[i.Name] && !isHidden {
 			w.Running = append(w.Running, i.Name)
+		}
+		if w.isOn[i.Name] && strings.HasPrefix(i.Name, functionsPrefix) {
+			w.Functions = append(w.Functions, i.Name)
 		}
 	}
 	var networks []struct {
@@ -94,7 +99,7 @@ func (m *Manager) Look(ctx context.Context) (w Whole, err error) {
 			w.PoolUsers = append(w.PoolUsers, strings.TrimPrefix(user, "/1.0/"))
 		}
 	}
-	for _, list := range []*[]string{&w.Projects, &w.Running, &w.Others, &w.Caches, &w.Networks, &w.Foreign} {
+	for _, list := range []*[]string{&w.Projects, &w.Running, &w.Others, &w.Functions, &w.Caches, &w.Networks, &w.Foreign} {
 		slices.Sort(*list)
 	}
 	return w, nil

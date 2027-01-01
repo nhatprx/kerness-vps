@@ -34,16 +34,22 @@ type Reading struct {
 
 // Readings asks Incus once for all projects.
 func (m *Manager) Readings(ctx context.Context) ([]Reading, error) {
+	return m.readings(ctx, func(i instance) (string, bool) { return i.Name, i.isOurs() })
+}
+
+// readings is for the instances that which names.
+func (m *Manager) readings(ctx context.Context, which func(instance) (name string, ok bool)) ([]Reading, error) {
 	var found []instance
 	if err := m.incus.call(ctx, http.MethodGet, "/1.0/instances?recursion=2", nil, &found); err != nil {
 		return nil, err
 	}
 	list := []Reading{}
 	for _, i := range found {
-		if !i.isOurs() {
+		name, ok := which(i)
+		if !ok {
 			continue
 		}
-		r := Reading{Name: i.Name, State: "other", CreatedAt: i.CreatedAt.UnixMilli(), Limits: i.limits()}
+		r := Reading{Name: name, State: "other", CreatedAt: i.CreatedAt.UnixMilli(), Limits: i.limits()}
 		for device := range i.Devices {
 			for _, prefix := range []string{webDevice, ownWebDevice} { // never both for one port
 				if number, ok := strings.CutPrefix(device, prefix); ok {

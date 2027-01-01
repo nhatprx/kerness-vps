@@ -531,3 +531,29 @@ def handler(request):
 	default:
 	}
 }
+
+// The web server on the VPS takes an answer that comes before its request for an error.
+func TestBusyAnswerComesAfterTheRequest(t *testing.T) {
+	r := newRunner(t, "python", samples["python"], "KERNESS_CONCURRENCY=1")
+	r.start()
+	r.want("GET", "/pid", "", 200, "")
+	var one sync.WaitGroup
+	one.Go(func() { r.want("GET", "/wait", "", 200, "waited") })
+	time.Sleep(300 * time.Millisecond)
+	c, err := net.Dial("tcp", r.address[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	said := make([]byte, 100)
+	c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	if n, err := c.Read(said); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("before the request: %q %v", said[:n], err)
+	}
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	_, _ = io.WriteString(c, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+	if n, err := c.Read(said); !strings.HasPrefix(string(said[:n]), "HTTP/1.1 429 ") {
+		t.Errorf("%q %v", said[:n], err)
+	}
+	one.Wait()
+}

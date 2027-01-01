@@ -272,39 +272,44 @@ def watch():
 
 def accept(door, trigger):
     door.setblocking(False)
-    refused = {}  # who was told that the function is busy, and when that connection is closed at the latest
+    refused = {}  # who comes while the function is busy, and when that connection is closed at the latest
+    told = set()  # those of them who have the answer
     wait = selectors.DefaultSelector()
     wait.register(door, selectors.EVENT_READ)
 
     def forget(connection):
         wait.unregister(connection)
         del refused[connection]
+        told.discard(connection)
         connection.close()
 
     def refuse(connection):
         """Needs no thread, or those who are refused could use up all threads."""
         connection.setblocking(False)
-        try:
-            connection.send(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 22\r\nConnection: close\r\n\r\nThis function is busy\n")
-            connection.shutdown(socket.SHUT_WR)
-        except OSError:
-            return connection.close()
-        # Without reading the request, closing could take the answer away from its sender.
         while len(refused) >= 50:
             forget(next(iter(refused)))
         refused[connection] = time.monotonic() + 1
         wait.register(connection, selectors.EVENT_READ)
+
+    def tell(connection):
+        """Answers as soon as the request begins to arrive: for the web server on the VPS, an earlier answer is an error. All
+        of the request is read, because closing could otherwise take the answer away from its sender."""
+        try:
+            if not connection.recv(65536):
+                return forget(connection)
+            if connection not in told:
+                told.add(connection)
+                connection.send(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 22\r\nConnection: close\r\n\r\nThis function is busy\n")
+                connection.shutdown(socket.SHUT_WR)
+        except OSError:
+            forget(connection)
 
     while not leaving:
         for key, _ in wait.select(0.25):
             connection = key.fileobj
             if connection is not door:
                 if connection in refused:
-                    try:
-                        if not connection.recv(65536):
-                            forget(connection)
-                    except OSError:
-                        forget(connection)
+                    tell(connection)
                 continue
             try:
                 connection, _ = door.accept()

@@ -117,7 +117,7 @@ func TestLogStaysShort(t *testing.T) {
 	}
 }
 
-// The page Host must accept what the VPS has already, also after an update of an agent that saved a lower limit.
+// VPS resources in the dashboard must accept what the VPS has already, also after an update of an agent that saved a lower limit.
 func TestLimitsOnASmallPC(t *testing.T) {
 	const script = `$request = $env:VPS_AGENT_REQUEST | ConvertFrom-Json
 if ($request.action -eq 'list') { '{"result":["vps"]}' } else { '{"result":{"cpu":%d,"minGB":2,"maxGB":%d,"hostCPU":%d,"hostMemory":%d}}' }

@@ -163,7 +163,7 @@ test('several instances out of a hundred are shared at once, with one right for 
   ])
 })
 
-test('a few shared instances are named in the list, and many are counted', async () => {
+test('several shared instances are counted in the list, above their names', async () => {
   const [you, lan, ...others] = answers['GET /people'] as Person[]
   await people({ 'GET /people': [you!, { ...lan!, rights: { a: 'view', b: 'view', c: 'manage' }, siteRights: { d: 'view' } }, ...others] })
   expect((await row('lan')).textContent).toContain('4 instancesa (View), b (View), c (Manage), d (View)')

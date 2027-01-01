@@ -30,7 +30,7 @@ export function OverviewPage({ snap: { guest, guestError, machine, activeAlerts,
       {report && <Forecasts list={report.vps.forecast} about="The VPS is" />}
       <Usage guest={guest} />
       {machine ? <MachineFigures machine={machine} /> : guest && <p className="shrink-0 text-mini text-text-muted">The computer that runs the VPS is not connected, so its figures are missing. <a href="#settings/resources" className="text-text underline underline-offset-2">Look at VPS resources</a></p>}
-      <div className="grid shrink-0 gap-3 lg:min-h-110 lg:flex-1 lg:grid-cols-10">
+      <div className="grid shrink-0 gap-3 lg:flex-1 lg:shrink-0 lg:grid-cols-10">
         <History report={report} error={error} range={range} onSelect={setRange} />
         <Sites sites={sites} />
       </div>
@@ -66,7 +66,7 @@ function History({ report, error, range, onSelect }: HistoryProps) {
 function Charts({ report }: { report: VpsStatsReport }) {
   const { series, vps: { now } } = report
   return (
-    <div className="grid min-h-0 flex-1 auto-rows-fr gap-px bg-line *:bg-page md:grid-cols-2 md:*:last:odd:col-span-2">
+    <div className="grid flex-1 auto-rows-fr gap-px bg-line *:bg-page md:grid-cols-2 md:*:last:odd:col-span-2">
       <StatsChart report={report} name="CPU" series={[{ label: 'CPU', values: series.cpu }]} show={value => `${num(value, value < 10 ? 1 : 0)}%`} max={100} />
       <StatsChart report={report} name="RAM" series={[{ label: 'Used', values: series.memory }, { label: 'What it had', values: series.room }]} show={bytes} />
       <StatsChart report={report} name="Network" series={[{ label: 'Received', values: series.rx }, { label: 'Sent', values: series.tx }]} show={perSecond} />

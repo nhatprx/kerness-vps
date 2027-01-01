@@ -127,11 +127,11 @@ export function PeoplePage() {
   )
 }
 
-/** A few by name, and many by their number. */
+/** One by its name, and several by their number. */
 function SharedThings({ person }: { person: Person }) {
   if (person.isOwner) return 'Everything'
   const shared = sharedWith(person), names = shared.map(({ name, right }) => `${name} (${RIGHT_NAMES[right]})`).join(', ')
-  return shared.length > 3 ? <TwoLines main={`${shared.length} instances`} sub={names} /> : <span title={names}>{names || 'None'}</span>
+  return shared.length > 1 ? <TwoLines main={`${shared.length} instances`} sub={names} /> : <span title={names}>{names || 'None'}</span>
 }
 
 /** Used of allowed. */

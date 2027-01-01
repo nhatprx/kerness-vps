@@ -202,8 +202,8 @@ export async function addPerson(owner: Page, name: string, rights: Record<string
 /** What the dashboard offers after somebody was added: several instances at once for each right. */
 async function share(owner: Page, name: string, rights: Record<string, string>) {
   const offer = owner.getByRole('dialog', { name: `Share instances with ${name}?` })
-  // It comes at the moment when the key file goes. With nothing on the VPS that could be shared, it does not come.
-  await expect(owner.getByRole('dialog', { name: `Key file of ${name}-first` })).toHaveCount(0)
+  // It comes at the moment when the key file leaves the page, which is later than when it gets closed. With nothing on the VPS that could be shared, it does not come.
+  await expect(owner.locator('dialog', { hasText: `Key file of ${name}-first` })).toHaveCount(0)
   if (Object.keys(rights).length === 0 && !await offer.isVisible()) return
   await expect(offer.getByText('sees none of your instances yet')).toBeVisible()
   for (const right of new Set(Object.values(rights))) {

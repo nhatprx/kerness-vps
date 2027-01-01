@@ -53,7 +53,7 @@ test('somebody with View sees an instance and can do nothing to it', async ({ ow
   await page.keyboard.press('Escape')
   await expect(page.getByText(/blog|secret/)).toHaveCount(0)
   await shot(page, 'member-view')
-  await row.getByRole('link', { name: 'shop' }).click()
+  await row.getByRole('link', { name: 'shop', exact: true }).click()
   await expect(page.getByRole('navigation', { name: 'Parts of shop' }).getByRole('link')).toHaveText(['Overview', 'Statistics'])
   await expect(page.getByRole('main')).toContainText('10.20.30.2')
   await expectOnlySharedThings(page)
@@ -82,7 +82,7 @@ test('somebody with Manage runs their instance, until they are disabled', async 
   await shot(page, 'member-manage')
   await page.keyboard.press('Escape')
   // Their app has what equals a terminal, so blog, which they only see, says no.
-  await page.getByRole('row', { name: 'shop' }).getByRole('link', { name: 'shop' }).click()
+  await page.getByRole('row', { name: 'shop' }).getByRole('link', { name: 'shop', exact: true }).click()
   await expect(page.getByRole('link', { name: 'Connect a repository' })).toBeVisible()
   await shot(page, 'member-app')
   expect(await statusOf(page, 'GET', 'projects/shop/app')).toBe(200)

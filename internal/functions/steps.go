@@ -139,7 +139,7 @@ func (s steps) state(ctx context.Context) (map[string]int, error) {
 // words are what the steps check and live need.
 func (f function) words(d Deployment) []string {
 	words := []string{f.Name, strconv.Itoa(d.Number), string(d.Runtime), d.Entry}
-	for _, n := range []int{f.MemoryMB, f.Timeout, f.Concurrency, idleSeconds, f.Port} {
+	for _, n := range []int{f.MemoryMB, f.Timeout, f.Concurrency, idleSeconds} {
 		words = append(words, strconv.Itoa(n))
 	}
 	return words

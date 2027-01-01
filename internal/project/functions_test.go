@@ -118,7 +118,7 @@ func TestDoorsOfFunctions(t *testing.T) {
 	fake.instances[name] = map[string]any{"name": name, "status": "Running", "config": map[string]string{}, "devices": map[string]any{
 		"root": map[string]string{"type": "disk"}, "web-old": map[string]string{"type": "proxy"}, "view-old": map[string]string{"type": "proxy"},
 	}}
-	if err := m.SetFunctionDoors(t.Context(), "owner", []Door{{"hook", 20001, true, false}, {"bot", 20002, false, true}, {"quiet", 20003, false, false}}); err != nil {
+	if err := m.SetFunctionDoors(t.Context(), "owner", []Door{{"hook", true, false}, {"bot", false, true}, {"quiet", false, false}}); err != nil {
 		t.Fatal(err)
 	}
 	var sent settings
@@ -126,11 +126,11 @@ func TestDoorsOfFunctions(t *testing.T) {
 		t.Fatal(err)
 	}
 	open, seen := sent.Devices["web-hook"], sent.Devices["view-bot"]
-	if len(sent.Devices) != 3 || open["listen"] != "unix:"+WebSocket("hook", FunctionPort) || open["connect"] != "tcp:127.0.0.1:20001" || open["gid"] != "990" || open["mode"] != "0660" ||
-		seen["listen"] != "unix:"+ViewSocket("bot", FunctionPort) || seen["connect"] != "tcp:127.0.0.1:20002" || seen["mode"] != "0600" {
+	if len(sent.Devices) != 3 || open["listen"] != "unix:"+WebSocket("hook", FunctionPort) || open["connect"] != "unix:/run/kerness-functions/hook.visit.sock" || open["gid"] != "990" || open["mode"] != "0660" ||
+		seen["listen"] != "unix:"+ViewSocket("bot", FunctionPort) || seen["connect"] != "unix:/run/kerness-functions/bot.visit.sock" || seen["mode"] != "0600" {
 		t.Errorf("%v", sent.Devices)
 	}
-	for _, d := range []Door{{"../x", 20001, true, false}, {"hook", 0, true, false}, {"hook", 70000, true, false}} {
+	for _, d := range []Door{{"../x", true, false}, {"a b", true, false}} {
 		if m.SetFunctionDoors(t.Context(), "owner", []Door{d}) == nil {
 			t.Errorf("%+v is allowed", d)
 		}

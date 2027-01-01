@@ -43,7 +43,6 @@ var validPerson = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,29}[a-z0-9])?$`) // 
 // Door leads from the VPS to a function.
 type Door struct {
 	Name   string // of the function
-	Port   int    // in its machine
 	IsOpen bool   // for cloudflared: domains lead to it
 	IsSeen bool   // for the dashboard, see OpenView
 }
@@ -167,7 +166,7 @@ func (m *Manager) RunInFunctions(ctx context.Context, person string, in io.Reade
 	return cmd.Run()
 }
 
-// SetFunctionDoors leads WebSocket and ViewSocket of these functions to their ports, and takes all other doors away.
+// SetFunctionDoors leads WebSocket and ViewSocket of these functions to their doors, and takes all other doors away.
 func (m *Manager) SetFunctionDoors(ctx context.Context, person string, doors []Door) error {
 	name, err := functionsOf(person)
 	if err != nil {
@@ -175,10 +174,10 @@ func (m *Manager) SetFunctionDoors(ctx context.Context, person string, doors []D
 	}
 	next := map[string]map[string]string{}
 	for _, d := range doors {
-		if !validName.MatchString(d.Name) || d.Port < 1 || d.Port > 65535 {
+		if !validName.MatchString(d.Name) {
 			return fmt.Errorf("The door %.50q is not valid", d.Name)
 		}
-		to := "tcp:127.0.0.1:" + strconv.Itoa(d.Port)
+		to := "unix:/run/kerness-functions/" + d.Name + ".visit.sock" // see step.sh of the package functions
 		if d.IsOpen {
 			group, err := m.webGroup()
 			if err != nil {

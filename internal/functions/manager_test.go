@@ -292,7 +292,7 @@ func TestFunctionFromStartToEnd(t *testing.T) {
 	f.step()
 	f.expect("hook", Ready, 1, "one")
 	b := f.box.boxes["m-lan"]
-	if got, want := b.live["hook"], "hook 1 node index.mjs 128 30 10 300 20001"; got != want {
+	if got, want := b.live["hook"], "hook 1 node index.mjs 128 30 10 300"; got != want {
 		t.Errorf("%q, want %q", got, want)
 	}
 	if got, want := b.env["hook/1"], "KEY=\"a \\\"b\\\" \\$c \\`d\\` \\\\e\nsecond line\"\n"; got != want {
@@ -367,9 +367,6 @@ func TestFunctionFromStartToEnd(t *testing.T) {
 
 	f.must(f.Create(t.Context(), "m-lan", "other", hello("x"), nil))
 	f.step()
-	if got := strings.Fields(b.live["other"]); got[len(got)-1] != "20002" {
-		t.Errorf("%v", got)
-	}
 	f.must(f.Delete(t.Context(), "hook"))
 	if f.Exists("hook") || b.live["hook"] != "" || b.live["other"] == "" {
 		t.Errorf("%+v", b.live)
@@ -398,7 +395,7 @@ func TestLimitsAndPeople(t *testing.T) {
 	if len(f.List("m-lan")) != 2 || len(f.List("")) != 3 || f.PersonOf("four") != "m-be" || f.Count("m-be") != 1 {
 		t.Errorf("%+v", f.List(""))
 	}
-	if b := f.box.boxes["m-be"]; len(b.live) != 1 || !strings.HasSuffix(b.live["four"], " 20001") {
+	if b := f.box.boxes["m-be"]; len(b.live) != 1 {
 		t.Errorf("%+v", b.live)
 	}
 	f.limits = Limits{-1, project.Limits{CPU: 2, MemoryGB: 2, DiskGB: 9}}
@@ -496,7 +493,7 @@ func TestMachineThatIsLost(t *testing.T) {
 	f.step()
 	f.expect("hook", Ready, 3, "two") // the code of 1 is gone with the machine
 	f.expect("job", Ready, 3, "job")
-	if b := f.box.boxes["m-lan"]; len(b.doors) != 1 || b.doors[0] != (project.Door{Name: "hook", Port: 20001, IsOpen: true}) {
+	if b := f.box.boxes["m-lan"]; len(b.doors) != 1 || b.doors[0] != (project.Door{Name: "hook", IsOpen: true}) {
 		t.Errorf("%+v", b.doors)
 	}
 
@@ -639,7 +636,7 @@ func TestCalls(t *testing.T) {
 	if err != nil || a != (Answer{200, "hi", 13}) {
 		t.Errorf("%+v %v", a, err)
 	}
-	if got := f.box.steps[len(f.box.steps)-1]; got != "call hook POST /a?b=1 text/plain 45 20001 1048576" {
+	if got := f.box.steps[len(f.box.steps)-1]; got != "call hook POST /a?b=1 text/plain 45 visit 1048576" {
 		t.Errorf("%q", got)
 	}
 	for _, bad := range [][2]string{{"HEAD", "/"}, {"GET", "x"}, {"GET", "/a b"}, {"GET", "/\n"}} {

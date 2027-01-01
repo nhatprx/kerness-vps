@@ -1,6 +1,7 @@
 package functions
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -63,6 +64,8 @@ export default async request => {
     case '/slow': await sleep(1500); return 'slow'
     case '/echo': return new Response(request.method + ' ' + await request.text())
     case '/knock': return new Response(await knock(url.searchParams.has('path') ? { path: url.searchParams.get('path') } : { host: url.searchParams.get('host'), port: Number(url.searchParams.get('port')) }))
+    case '/write': return tries(() => { writeFileSync(url.searchParams.get('path'), 'x'); return 'written' })
+    case '/cache': return [readdirSync(process.env.NODE_COMPILE_CACHE).length, tries(() => { writeFileSync(process.env.NODE_COMPILE_CACHE + '/x', 'x'); return 'written' })].join(' ')
     case '/walls': return Response.json({
       others: tries(() => readdirSync('/srv/functions')), code: tries(() => readdirSync('/srv/functions/snake')), secrets: tries(() => readdirSync('/etc/kerness-functions')),
       own: tries(() => writeFileSync(new URL('x', import.meta.url), 'x')), etc: tries(() => writeFileSync('/etc/x', 'x')), shadow: tries(() => readFileSync('/etc/shadow')),
@@ -74,8 +77,12 @@ export default async request => {
 }`
 
 const realPython = `
-import os
+import os, sys
 def handler(request):
+    if request.path == "/cache":
+        try: open(sys.pycache_prefix + "/x", "w").close()
+        except OSError as error: return f"{len(os.listdir(sys.pycache_prefix))} {error.strerror}"
+        return "written"
     return "snake " + os.environ.get("WHO", "")
 `
 
@@ -132,13 +139,11 @@ func TestReal(t *testing.T) {
 	client := func(name string) *http.Client {
 		t.Helper()
 		f.must(f.OpenView(t.Context(), name))
-		one, err := f.get(name)
-		f.must(err)
 		return &http.Client{Timeout: time.Minute, Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			if isReal {
 				return new(net.Dialer).DialContext(ctx, "unix", project.ViewSocket(name, project.FunctionPort))
 			}
-			return new(net.Dialer).DialContext(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", one.Port))
+			return new(net.Dialer).DialContext(ctx, "unix", "/run/kerness-functions/"+name+".visit.sock")
 		}}}
 	}
 	visit := func(c *http.Client, path string) (int, string, error) {
@@ -214,9 +219,24 @@ func TestReal(t *testing.T) {
 		t.Errorf("runs as %v", user)
 	}
 
-	// Only the VPS gets to the door of a schedule.
+	// What a call writes never runs in another one: the cache is only from the check.
+	expect(hook, "/cache", 200, "1 E")
+	expect(snake, "/cache", 200, " Read-only")
+	if left := sh(real1, "ls -d /var/cache/fn* /var/cache/private/fn* 2>/dev/null || true; ls -d /srv/functions/hook/*.cache"); left != "/srv/functions/hook/1.cache" {
+		t.Errorf("caches: %s", left)
+	}
+
+	// Only the VPS gets to the doors, also to that of another function and that of a schedule. And no function has a port.
 	expect(hook, "/trigger", 200, "nobody")
-	expect(hook, "/knock?path=/run/kerness-functions/snake.sock", 200, "E")
+	for _, door := range []string{"hook.visit", "hook.schedule", "snake.visit", "snake.schedule"} {
+		sh(real1, "test -S /run/kerness-functions/"+door+".sock")
+		if code, body, err := visit(hook, "/knock?path=/run/kerness-functions/"+door+".sock"); code != 200 || body != "EACCES" {
+			t.Errorf("a function at the door %s: %q %v", door, body, err)
+		}
+	}
+	if ports := sh(real1, "systemctl show -P Listen fn-hook.socket fn-snake.socket | grep -v '^/run/kerness-functions/.*Stream.$' || true"); ports != "" {
+		t.Errorf("more doors: %s", ports)
+	}
 	f.runSchedule(t.Context(), f.entries()[0].Key)
 	if r := f.view("hook").LastRuns[0]; r.By != "schedule" || r.Status != 200 || r.Error != "" {
 		t.Errorf("%+v", r)
@@ -323,6 +343,7 @@ func TestReal(t *testing.T) {
 	if f.view("hook").State != Ready || sh(real1, "systemctl show -P MainPID fn-hook.service") != before {
 		t.Error("a restart of the dashboard changed something")
 	}
+	stale(t, steps{machine, real1, nil}, sh)
 	if isReal {
 		realMore(t, f, machine, sh, deploy, client, expect)
 	}
@@ -339,6 +360,45 @@ func TestReal(t *testing.T) {
 		_, err := steps{machine, real1, nil}.run(t.Context(), quickly, nil, "remove", "hook")
 		f.must(err)
 	}
+}
+
+// stale has steps that the dashboard has given up, and that go on while their function is removed.
+func stale(t *testing.T, s steps, sh func(id, script string) string) {
+	t.Helper()
+	finished, err := pack(map[string]string{"index.mjs": realCode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := finished.Bytes()
+	in, out := io.Pipe()
+	var all sync.WaitGroup
+	all.Go(func() { _, _ = s.run(t.Context(), quickly, in, "code", "late", "1") })
+	_, _ = out.Write(raw[:600])
+	time.Sleep(500 * time.Millisecond)
+	all.Go(func() { _, _ = s.run(t.Context(), quickly, bytes.NewReader(raw), "code", "late", "2") })
+	time.Sleep(500 * time.Millisecond)
+	all.Go(func() {
+		if _, err := s.run(t.Context(), quickly, nil, "remove", "late"); err != nil {
+			t.Error(err)
+		}
+	})
+	time.Sleep(2 * time.Second)
+	_, _ = out.Write(raw[600:])
+	out.Close()
+	all.Wait()
+	if left := sh(real1, "ls -d /srv/functions/late* 2>/dev/null || true"); left != "" {
+		t.Errorf("a step went on after the removal: %s", left)
+	}
+
+	// One that began before the removal, and gets its turn after it.
+	all.Go(func() {
+		sh(real1, "mkdir -p /run/kerness-steps; exec 9>>/run/kerness-steps/gone.lock; flock 9; sleep 2; echo x >/run/kerness-steps/gone.removed")
+	})
+	time.Sleep(time.Second)
+	if _, err := s.run(t.Context(), quickly, bytes.NewReader(raw), "code", "gone", "1"); err == nil || err.Error() != exits[83] {
+		t.Errorf("a step of a function that was removed: %v", err)
+	}
+	all.Wait()
 }
 
 // realMore is what needs Incus.
@@ -383,7 +443,7 @@ func realMore(t *testing.T, f *fixture, machine Machine, sh func(id, script stri
 	expect(theirs, "/", 200, "two")
 	address := sh(real1, "hostname -I | cut -d' ' -f1")
 	gateway := sh(real2, "ip route | awk '/^default/ { print $3 }'")
-	for _, to := range []string{"host=" + address + "&port=20001", "host=" + gateway + "&port=22", "host=" + gateway + "&port=53"} {
+	for _, to := range []string{"host=" + address + "&port=22", "host=" + gateway + "&port=22", "host=" + gateway + "&port=53"} {
 		answer, err := theirs.Get("http://function/knock?" + to)
 		f.must(err)
 		body, _ := io.ReadAll(answer.Body)

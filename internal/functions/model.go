@@ -27,7 +27,6 @@ const (
 	maxSchedules = 10
 	maxCode      = 256 << 10 // that is written in the dashboard
 	maxVariables = 100 << 10 // all together. Linux does not start a program with too many
-	firstPort    = 20001
 )
 
 type Runtime string
@@ -103,7 +102,6 @@ type function struct {
 	Config
 	Name        string            `json:"name"`
 	Person      string            `json:"person"`
-	Port        int               `json:"port"` // in the machine of the person
 	Env         map[string]string `json:"env"`
 	Key         string            `json:"key"`    // the public half
 	Seen        string            `json:"seen"`   // the newest commit that got a deployment, "" to deploy again

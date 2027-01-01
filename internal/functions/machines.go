@@ -93,7 +93,7 @@ func (m *Manager) openDoors(ctx context.Context, id, without string) error {
 	for _, f := range m.functions {
 		isSeen := slices.Contains(p.seen, f.Name)
 		if f.Person == id && f.Live > 0 && f.Name != without && (f.IsOpen || isSeen) {
-			doors = append(doors, project.Door{Name: f.Name, Port: f.Port, IsOpen: f.IsOpen, IsSeen: isSeen})
+			doors = append(doors, project.Door{Name: f.Name, IsOpen: f.IsOpen, IsSeen: isSeen})
 		}
 	}
 	isSame := p.doors != nil && slices.Equal(p.doors, doors)

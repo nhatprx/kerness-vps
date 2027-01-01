@@ -331,8 +331,6 @@ func (m *Manager) insert(f function, keys func() error) error {
 		}
 		f.Key = secret.Public
 	}
-	for f.Port = firstPort; slices.ContainsFunc(m.functions, func(other function) bool { return other.Person == f.Person && other.Port == f.Port }); f.Port++ {
-	}
 	return m.save(append(slices.Clone(m.functions), f))
 }
 

@@ -53,7 +53,7 @@ func (m *Manager) Try(ctx context.Context, name, method, path, kind, body string
 
 // call asks a function and notes how that went.
 func (m *Manager) call(ctx context.Context, f function, by, method, path, kind, body string) (a Answer, err error) {
-	door := strconv.Itoa(f.Port)
+	door := "visit"
 	if by == "schedule" {
 		door = by
 	}

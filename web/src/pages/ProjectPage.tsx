@@ -21,6 +21,7 @@ import { OwnDomains } from './OwnDomains.tsx'
 import { useProjectActions } from './ProjectActions.tsx'
 import { DomainsPanel } from './ProjectDomains.tsx'
 import { DeployKeyModal, type RepositoryKey } from './SiteForms.tsx'
+import { PeopleWithRights } from './Sharing.tsx'
 import { SnapshotsTab } from './SnapshotsTab.tsx'
 import { TerminalPage } from './TerminalPage.tsx'
 import { VariablesPanel } from './VariablesPanel.tsx'
@@ -149,6 +150,7 @@ function Managed({ project, me, health, image, names, tab: wanted, hasPool, web,
         </Setting>}
         {isOwn && <Setting title="Delete" action={<Button look="danger" disabled={!!busy} onClick={() => actions.remove(project)}>Delete instance</Button>}>The machine and all data in it are deleted for good.</Setting>}
       </Settings>}
+      {tab === 'settings' && isOwner && <PeopleWithRights kind="project" name={name} owner={project.owner} />}
       {open === 'change' && <AppModal project={name} app={app} onSaved={onSaved} onClose={() => setOpen(now => (now === 'change' ? null : now))} />}
       {firstKey && <DeployKeyModal site={{ name, ...firstKey }} more={moreKeys} path={`${path}/deploy`} what="app" onReload={reload} onClose={() => setKeys([])} />}
       {open === 'output' && <LogModal name={`the app of ${name}`} path={`${path}/output`} onClose={() => setOpen(null)} />}

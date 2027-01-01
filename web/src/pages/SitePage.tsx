@@ -16,6 +16,7 @@ import { InstanceFrame, NoInstance, PublishHint, Setting, Settings, tabOf, type 
 import { diskOf, namesOfSite, useHealth } from './InstanceParts.tsx'
 import { SiteStats } from './InstanceStats.tsx'
 import { DomainsPanel } from './ProjectDomains.tsx'
+import { PeopleWithRights } from './Sharing.tsx'
 import { siteConfigOf } from './SiteForms.tsx'
 import { canPreview, siteStateOf, useSiteActions } from './SiteParts.tsx'
 import { VariablesPanel } from './VariablesPanel.tsx'
@@ -88,6 +89,7 @@ export function SitePage({ name, tab: wanted, me }: { name: string; tab: string;
         </>}>{site.repository}, branch {site.branch}. {site.command ? <>Built with <code>{site.command}</code>, from the folder {site.output}.</> : 'The files are published as they are.'}</Setting>
         {actions.isOwn(site) && <Setting title="Delete" action={<Button look="danger" onClick={() => actions.remove(site)}>Delete instance</Button>}>The site goes offline, and its deployments are deleted. The repository stays as it is.</Setting>}
       </Settings>}
+      {tab === 'settings' && isOwner && <PeopleWithRights kind="site" name={name} owner={site.owner} />}
       {logOf !== null && <LogModal name={`deployment ${logOf}`} path={`/sites/${name}/log?deployment=${logOf}`} isLive={last?.number === logOf && last.state === 'building'} onClose={() => setLogOf(null)} />}
       {actions.modals}
     </InstanceFrame>

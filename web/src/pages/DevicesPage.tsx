@@ -11,6 +11,7 @@ import { Status } from '../ui/Status.tsx'
 import { Table, TwoLines } from '../ui/Table.tsx'
 import { useToast } from '../ui/toast.tsx'
 import { useAction, useWhileShown } from '../ui/useAction.ts'
+import { ApprovedBrowsers, useBrowsers, WaitingBrowsers } from './Browsers.tsx'
 import { CloudflareNotice, DomainField, hostOf, useCloudflare, useSetDomain } from './DomainParts.tsx'
 
 /** The agent has a name inside the VPS that says nothing to people. */
@@ -25,17 +26,19 @@ export function DevicesPage() {
   const [isFollowing, setIsFollowing] = useState(false)
   const [created, setCreated] = useState<NewKey | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
+  const browsers = useBrowsers()
   const toast = useToast()
   const askRemove = (device: Device) => setConfirmation({
     title: `Delete ${nameOf(device)}?`, button: 'Delete', isDanger: true, typeName: nameOf(device),
-    text: device.agent ? 'The dashboard can no longer change the resources of the VPS, until you create a new key file on the Host page.'
+    text: device.agent ? 'The dashboard can no longer change the resources of the VPS, until you create a new key file in Settings, under VPS resources.'
       : 'This device loses its connection right away, and its key file stops working.',
     action: async () => { await api(`/devices/${device.name}`, 'DELETE'); toast(`Deleted ${nameOf(device)}`); await reload() },
   })
   return (
     <>
+      <WaitingBrowsers browsers={browsers} />
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <p className="text-mini text-text-secondary">Only the devices below can connect to the dashboard. If you lose a device or stop using it, delete it right away.</p>
+        <p className="text-mini text-text-secondary">The dashboard opens only on the devices below{browsers.isShown ? ', and in the browsers under them' : ''}. If you lose one or stop using it, delete it right away.</p>
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => setIsEditingAddress(true)}>VPS address</Button>
           <Button onClick={() => setIsFollowing(true)}>Auto-update IP</Button>
@@ -52,6 +55,7 @@ export function DevicesPage() {
           { name: 'Last connected', width: 'w-44', isNumber: true, show: ({ lastSeen }) => (lastSeen ? dateTime(lastSeen) : '–') },
           { name: 'Added', width: 'w-44', isNumber: true, show: ({ createdAt }) => dateTime(createdAt) },
         ]} />}
+      {browsers.isShown && <ApprovedBrowsers browsers={browsers} />}
       {isEditingAddress && <EditAddress onClose={() => setIsEditingAddress(false)} />}
       {isFollowing && <FollowAddress onClose={() => setIsFollowing(false)} />}
       {isAdding && <AddDevice onClose={() => setIsAdding(false)} onAdded={key => { setCreated(key); void reload() }} />}

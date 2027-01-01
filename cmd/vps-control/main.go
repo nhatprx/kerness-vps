@@ -26,6 +26,7 @@ import (
 	"vps-control/internal/allowed"
 	"vps-control/internal/apps"
 	"vps-control/internal/backups"
+	"vps-control/internal/browsers"
 	"vps-control/internal/cloudflare"
 	"vps-control/internal/config"
 	"vps-control/internal/domains"
@@ -134,7 +135,7 @@ func setup(dir string) error {
 		return err
 	}
 	if password != "" {
-		if err := forgetSecondStep(dir); err != nil {
+		if err := forgetWaysIn(dir); err != nil {
 			return err
 		}
 		current.PasswordHash = config.HashPassword(password)
@@ -258,7 +259,8 @@ func serve(ctx context.Context, dir string) error {
 	steps, err1 := secondstep.New(st)
 	addresses, err2 := allowed.New(st)
 	agents, err3 := agentkeys.New(st, people.Stamp)
-	if err := errors.Join(err1, err2, err3); err != nil {
+	known, err4 := browsers.New(st)
+	if err := errors.Join(err1, err2, err3, err4); err != nil {
 		return err
 	}
 	// As with apps below, what a developer pushes writes no alerts.
@@ -388,7 +390,7 @@ func serve(ctx context.Context, dir string) error {
 	handlers := server.New(ctx, server.Parts{
 		Network: tun, Machine: machine, Projects: projects, Windows: programs, Cloudflare: cloud, GitHub: hub, DynDNS: names, Domains: webs, OwnDomains: own, StaticSites: static, Apps: running, Functions: calls, Storage: files, Backups: saver, Updates: updates,
 		Pool: agentPool, PoolAccess: poolAccess, Store: st, Monitor: mon, Stats: statistics, Accounts: people, HostKey: settings, UI: ui,
-		SecondSteps: steps, AgentKeys: agents, Allowed: addresses, PublicAddresses: dyndns.PublicAddresses,
+		SecondSteps: steps, AgentKeys: agents, Allowed: addresses, Browsers: known, PublicAddresses: dyndns.PublicAddresses,
 	})
 	monitoring := make(chan struct{})
 	go func() {

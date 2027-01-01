@@ -1,11 +1,14 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, test } from 'vitest'
 import { PeoplePage } from '../src/pages/PeoplePage.tsx'
+import { PeopleWithRights } from '../src/pages/Sharing.tsx'
+import type { Person, Site } from '../src/types.ts'
 import { alerted, button, click, dialog, downloads, held, noDialog, open, row, type } from './owner.tsx'
+import { answers, projects } from './samples.ts'
 import { refuse, type Answers } from './server.ts'
 
 const added: Answers = {
-  'POST /people': { id: 'p3', password: 'first-pass-123' }, 'PUT /people/p3/rights': { ok: true }, 'POST /devices': { file: '[Interface]\nPrivateKey = abc\n' },
+  'POST /people': { id: 'p3', password: 'first-pass-123' }, 'POST /devices': { file: '[Interface]\nPrivateKey = abc\n' },
 }
 
 async function people(more: Answers = {}) {
@@ -15,22 +18,18 @@ async function people(more: Answers = {}) {
 }
 const choose = async (name: string, action: string) => click(action, await row(name))
 
-test('a new person is sent with the chosen rights, and the password and the key file are shown once, one after the other', async () => {
+test('a new person is sent without rights, and the password, the key file and the offer to share come one after the other', async () => {
   const offered = downloads()
   const sent = await people(added)
   click('Add person')
-  await screen.findByLabelText('shop')
+  // Sharing is a step of its own, after the person is there.
+  expect(screen.queryByText(/View shows/)).toBeNull()
   type('Name', 'kim')
-  type('shop', 'manage')
-  type('blog', 'view')
-  type('new', 'view')
-  type('new', '')
   click('Add')
   const password = await dialog('Temporary password of kim')
   within(password).getByText('first-pass-123')
   await waitFor(() => expect(sent()).toEqual([
     { method: 'POST', path: '/people', body: { name: 'kim', limits: { projects: 2, cpu: 2, memoryGB: 4, diskGB: 40 }, functionLimits: { count: 10, cpu: 1, memoryGB: 1, diskGB: 5 } } },
-    { method: 'PUT', path: '/people/p3/rights', body: { shop: 'manage', blog: 'view' } },
     { method: 'POST', path: '/devices', body: { name: 'kim-first', person: 'p3' } },
   ]))
   // The key waits until the password has been seen.
@@ -43,14 +42,18 @@ test('a new person is sent with the chosen rights, and the password and the key 
   expect(await offered.text()).toBe('[Interface]\nPrivateKey = abc\n')
   expect(offered.isThrownAway(link)).toBe(false)
   click('Close', key)
-  await waitFor(() => expect(noDialog()).toBeNull())
+  const offer = await dialog('Share instances with kim?')
+  within(offer).getByText(/^kim sees none of your instances yet/)
   expect(offered.isThrownAway(link)).toBe(true)
+  click('Not now', offer)
+  await waitFor(() => expect(noDialog()).toBeNull())
+  expect(sent()).toHaveLength(2)
   // The next person starts from nothing.
   click('Add person')
   expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('')
 })
 
-test('a person without rights gets none sent, only the first device', async () => {
+test('the name of the first device fits', async () => {
   const sent = await people(added)
   click('Add person')
   type('Name', 'a-name-that-is-thirty-one-chars')
@@ -86,35 +89,109 @@ test('a name that the server cannot take does not leave the browser', async () =
 })
 
 test('the password is still shown when the step after it fails', async () => {
-  const sent = await people({ ...added, 'PUT /people/p3/rights': refuse(500, 'The disk is full') })
+  const sent = await people({ ...added, 'POST /devices': refuse(500, 'The disk is full') })
   click('Add person')
-  await screen.findByLabelText('shop')
   type('Name', 'kim')
-  type('shop', 'view')
   click('Add')
   expect(await alerted()).toBe('The disk is full')
   const password = await dialog('Temporary password of kim')
   within(password).getByText('first-pass-123')
   click('Next: key file', password)
-  await waitFor(() => expect(noDialog()).toBeNull())
-  expect(sent().map(({ path }) => path)).toEqual(['/people', '/people/p3/rights'])
+  await dialog('Share instances with kim?')
+  expect(sent().map(({ path }) => path)).toEqual(['/people', '/devices'])
 })
 
-test('permissions are sent as a whole, also without the instance that is gone', async () => {
+const shared = (name: string) => within(screen.getByRole('list', { name: `Shared with ${name}` })).getAllByRole('listitem').map(line => line.querySelector('p')!.textContent)
+
+test('permissions list only what is shared, and each change counts at once', async () => {
   const save = held()
-  const sent = await people({ 'PUT /people/p1/rights': save.answer })
+  const list: Person[] = structuredClone(answers['GET /people'] as Person[])
+  const sent = await people({ 'GET /people': () => list, 'PUT /people/p1/rights': save.answer })
   await choose('lan', 'Permissions')
-  await screen.findByLabelText('blog')
-  type('blog', 'view')
-  type('gone', '')
-  click('Save')
-  expect(button('Save').disabled).toBe(true)
+  const form = await dialog('Permissions of lan')
+  // Also an instance that is gone, so that it can be taken away. Nothing else of the VPS.
+  expect(shared('lan')).toEqual(['gone', 'shop'])
+  await within(form).findByText('Does not exist any more')
+  click('Remove gone')
+  expect(button('Remove gone').disabled).toBe(true)
+  await waitFor(() => expect(sent()).toEqual([{ method: 'PUT', path: '/people/p1/rights', body: { shop: 'manage' } }]))
   save.resolve(refuse(500, 'Not saved')())
   expect(await alerted()).toBe('Not saved')
+  expect(shared('lan')).toEqual(['gone', 'shop'])
+  // The newest rights are asked for, not those that the page has known.
+  await waitFor(() => expect(button('Remove gone').disabled).toBe(false))
+  list[1]!.rights = { shop: 'manage', gone: 'view', blog: 'view' }
+  type('Right of shop', 'view')
+  await waitFor(() => expect(sent()).toHaveLength(2))
+  expect(sent()[1]!.body).toEqual({ shop: 'view', gone: 'view', blog: 'view' })
+  click('Done', form)
+  await waitFor(() => expect(noDialog()).toBeNull())
+})
+
+test('several instances out of a hundred are shared at once, with one right for all of them', async () => {
+  const [one] = projects.projects, [site] = answers['GET /sites'] as Site[]
+  const names = Array.from({ length: 98 }, (_, i) => `work-${i + 1}`)
+  const sent = await people({
+    'GET /projects': { ...projects, projects: [...projects.projects, ...names.map(name => ({ ...one!, name, app: null }))] }, 'GET /sites': [site!],
+    'PUT /people/p1/rights': { ok: true }, 'PUT /people/p1/site-rights': { ok: true },
+  })
+  await choose('lan', 'Permissions')
+  await waitFor(() => expect(button('Add instances').disabled).toBe(false))
+  click('Add instances')
+  const pick = await dialog('Share instances with lan')
+  const offered = () => within(pick).getAllByRole('listitem').map(line => line.textContent)
+  // All but shop, which is shared already.
+  expect(offered()).toHaveLength(101)
+  expect(offered()).not.toContain('shop App')
+  expect(button('Add', pick).disabled).toBe(true)
+  const check = (name: string | RegExp) => fireEvent.click(within(pick).getByRole('checkbox', { name }))
+  type('Search', 'work-9')
+  expect(offered()).toHaveLength(10) // work-9 and work-90 to work-98
+  check('All 10 that fit')
+  check('work-9 Machine')
+  type('Search', '')
+  type('Kind', 'Static site')
+  expect(offered()).toEqual(['docs Static site'])
+  check('docs Static site')
+  within(pick).getByText('10 chosen')
+  type('Right on all of them', 'manage')
+  click('Add 10 instances', pick)
   await dialog('Permissions of lan')
-  expect(button('Save').disabled).toBe(false)
-  click('Save')
-  expect(sent()).toEqual(Array(2).fill({ method: 'PUT', path: '/people/p1/rights', body: { shop: 'manage', blog: 'view' } }))
+  const nine = names.slice(89)
+  expect(sent().map(({ path, body }) => [path, body])).toEqual([
+    ['/people/p1/rights', { gone: 'view', shop: 'manage', ...Object.fromEntries(nine.map(name => [name, 'manage'])) }], ['/people/p1/site-rights', { docs: 'manage' }],
+  ])
+})
+
+test('several shared instances are counted in the list, above their names', async () => {
+  const [you, lan, ...others] = answers['GET /people'] as Person[]
+  await people({ 'GET /people': [you!, { ...lan!, rights: { a: 'view', b: 'view', c: 'manage' }, siteRights: { d: 'view' } }, ...others] })
+  expect((await row('lan')).textContent).toContain('4 instancesa (View), b (View), c (Manage), d (View)')
+})
+
+test('the page of an instance shows who has rights on it, and adds and removes people', async () => {
+  const sent = open(<PeopleWithRights kind="project" name="shop" owner="owner" />, { 'PUT /people/p1/rights': { ok: true }, 'PUT /people/p2/rights': { ok: true }, 'PUT /people/p4/rights': { ok: true } })
+  const list = await screen.findByRole('list', { name: 'People with rights' })
+  expect(within(list).getAllByRole('listitem')).toHaveLength(1)
+  expect(screen.getByLabelText<HTMLSelectElement>('Right of lan').value).toBe('manage')
+  click('Add people')
+  const pick = await dialog('Share shop')
+  fireEvent.click(within(pick).getByRole('checkbox', { name: 'All people' }))
+  click('Add 2 people', pick)
+  await waitFor(() => expect(noDialog()).toBeNull())
+  // What they have stays, and their own instance is not in it.
+  expect(sent().map(({ path, body }) => [path, body])).toEqual([['/people/p2/rights', { shop: 'view' }], ['/people/p4/rights', { shop: 'view' }]])
+  click('Remove lan')
+  await waitFor(() => expect(sent()).toHaveLength(3))
+  expect(sent()[2]).toEqual({ method: 'PUT', path: '/people/p1/rights', body: { gone: 'view' } })
+})
+
+test('the person whose instance it is stands there too, and is not offered', async () => {
+  open(<PeopleWithRights kind="project" name="blog" owner="dana" />)
+  await screen.findByText('Only you and dana can use this instance.')
+  screen.getByText('Their own')
+  click('Add people')
+  expect(within(await dialog('Share blog')).getAllByRole('listitem').map(line => line.textContent)).toEqual(['lan Developer', 'minh Disabled, cannot sign in'])
 })
 
 test('a device added here belongs to that person, and its key is shown once', async () => {

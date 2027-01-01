@@ -31,7 +31,7 @@ type Now struct {
 	TX     *float64 `json:"tx"`
 }
 
-// Summary is how one instance is now. Requests and Errors are those of the last 24 hours. The limits of a site and of a function are 0.
+// Summary is how one instance is now. Requests, Errors and Visitors are those of the last 24 hours, and the visitors an estimate. The limits of a site and of a function are 0.
 type Summary struct {
 	Key
 	State       string     `json:"state"`
@@ -43,6 +43,7 @@ type Summary struct {
 	Forecast    []Forecast `json:"forecast"`
 	Requests    int64      `json:"requests"`
 	Errors      int64      `json:"errors"`
+	Visitors    int64      `json:"visitors"`
 }
 
 // VPS is how the VPS is now. Memory is what programs use, and MemoryTotal what the VPS has at the moment. It can get up to

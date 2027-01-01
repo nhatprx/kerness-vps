@@ -69,6 +69,7 @@ const (
 	keyPoolAccess    = "poolAccess"
 	keySecondSteps   = "secondSteps"
 	keyAllowed       = "allowedAddresses"
+	keyBrowsers      = "browsers"
 	keyFirstRun      = "firstRun"
 	keyAgentKeys     = "agentKeys"
 )
@@ -314,6 +315,10 @@ func (s *Store) SetAgentKeys(value any) error { return s.save(keyAgentKeys, valu
 // AllowedAddresses holds from where the owner may open the dashboard through the internet.
 func (s *Store) AllowedAddresses(value any) error    { return s.load(keyAllowed, value) }
 func (s *Store) SetAllowedAddresses(value any) error { return s.save(keyAllowed, value) }
+
+// Browsers holds those that the owner has approved for the dashboard on the internet.
+func (s *Store) Browsers(value any) error    { return s.load(keyBrowsers, value) }
+func (s *Store) SetBrowsers(value any) error { return s.save(keyBrowsers, value) }
 
 // FirstRun is true on a new VPS, until the owner has seen what the dashboard shows first.
 func (s *Store) FirstRun(value *bool) error   { return s.load(keyFirstRun, value) }

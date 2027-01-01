@@ -4,7 +4,7 @@ import { beforeEach, expect, test, vi } from 'vitest'
 import { BackupsPage } from '../src/pages/BackupsPage.tsx'
 import { DevicesPage } from '../src/pages/DevicesPage.tsx'
 import { DockerPage } from '../src/pages/DockerPage.tsx'
-import { HostPage } from '../src/pages/HostPage.tsx'
+import { VpsResources } from '../src/pages/VpsResources.tsx'
 import { InstancesPage } from '../src/pages/InstancesPage.tsx'
 import { PoolPage } from '../src/pages/PoolPage.tsx'
 import { ServicesPage } from '../src/pages/ServicesPage.tsx'
@@ -140,7 +140,7 @@ test('Auto-update IP cannot be saved without knowing how it is now', async () =>
 test('after a save the resources follow the VPS again', async () => {
   const host = answers['GET /host'] as Host
   const having = (cpu: number): Host => ({ ...host, status: { ...host.status!, cpu } })
-  const { server } = await open(<HostPage machine={null} />, { 'PUT /host': { restarting: false } })
+  const { server } = await open(<VpsResources machine={null} />, { 'PUT /host': { restarting: false } })
   type('vCPU', '6')
   server['GET /host'] = having(6)
   await click('Save')
@@ -153,7 +153,7 @@ test('after a save the resources follow the VPS again', async () => {
 
 test('what is typed while the resources are saved stays', async () => {
   const { promise, resolve } = Promise.withResolvers<unknown>()
-  await open(<HostPage machine={null} />, { 'PUT /host': () => promise })
+  await open(<VpsResources machine={null} />, { 'PUT /host': () => promise })
   type('vCPU', '6')
   await click('Save')
   type('vCPU', '7')
@@ -247,7 +247,7 @@ test('a service that starts again and again is not shown as stopped', async () =
 
 test('deleting the token does not save what is typed, and leaves it there', async () => {
   const { hasTelegramToken: _, ...stored } = settings
-  const { sent } = await open(<SettingsPage />, { 'PUT /settings': { ...settings, hasTelegramToken: false } })
+  const { sent } = await open(<SettingsPage tab="general" machine={null} />, { 'PUT /settings': { ...settings, hasTelegramToken: false } })
   type('CPU above', '')
   await click('Delete token')
   expect(sent()).toEqual([['PUT /settings', { ...stored, telegramToken: null }]])

@@ -1,15 +1,13 @@
-import { Archive, Boxes, ChartLine, Cloud, Cog, Container, Database, GitBranch, KeyRound, LayoutDashboard, MonitorSmartphone, ScrollText, Server, Settings, SquareTerminal, Users, UsersRound } from 'lucide-react'
+import { Archive, Boxes, Cloud, Cog, Container, Database, GitBranch, KeyRound, LayoutDashboard, MonitorSmartphone, ScrollText, Settings, SquareTerminal, Users, UsersRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 /** The sidebar, from top to bottom. Pages are for the owner, unless they say `forMembers`. */
 const GROUPS = [
   { name: 'Resources', pages: [
     { id: 'overview', name: 'Overview', icon: LayoutDashboard },
-    { id: 'stats', name: 'Statistics', icon: ChartLine },
     { id: 'instances', name: 'Instances', icon: Boxes, forMembers: true },
     { id: 'storage', name: 'Storage', icon: Database },
     { id: 'backups', name: 'Backups', icon: Archive },
-    { id: 'host', name: 'Host', icon: Server },
   ] },
   { name: 'Inside the VPS', pages: [
     { id: 'terminal', name: 'Terminal', icon: SquareTerminal },
@@ -40,15 +38,20 @@ export interface InstanceId { kind: 'project' | 'site' | 'function'; name: strin
 
 /**
  * `instance` is set at `#projects/NAME/TAB`, `#sites/NAME/TAB` and `#functions/NAME/TAB`. The first two are older than the page Instances and stay, because links to them are everywhere.
+ * The page Settings has tabs too, at `#settings/TAB`.
  * `isNew` is set at `#instances/new`, and with `draft` at `#instances/new/NAME`, where the setup of an app in a machine that exists goes on.
  */
 export interface Route { page: Page; instance: InstanceId | null; tab: string; isNew: boolean; draft: string | null }
+
+/** Pages that became a part of another one. Links to them are still around. */
+const MOVED: Record<string, [id: string, part?: string]> = { stats: ['overview'], host: ['settings', 'resources'] }
 
 /** What is in front of the name of an instance. The first two had lists of their own before there was one of instances. */
 const KINDS: Record<string, InstanceId['kind']> = { projects: 'project', sites: 'site', functions: 'function' }
 
 function read(isOwner: boolean): Route {
-  const [id = '', part, view] = location.hash.slice(1).split('/')
+  const given = location.hash.slice(1).split('/')
+  const [id = '', part, view] = Object.hasOwn(MOVED, given[0]!) ? MOVED[given[0]!]! : given
   const nameOf = (text: string | undefined) => (text && PROJECT_NAME.test(text) ? text : null)
   const name = nameOf(part)
   const isTerminal = id === 'terminal' && name !== null
@@ -58,7 +61,7 @@ function read(isOwner: boolean): Route {
   const page = pages.find(one => one.id === wanted) ?? pages[0]!
   const isNew = id === 'instances' && part === 'new'
   return {
-    page, isNew, draft: isNew ? nameOf(view) : null, tab: isTerminal ? 'terminal' : view || 'overview',
+    page, isNew, draft: isNew ? nameOf(view) : null, tab: isTerminal ? 'terminal' : (id === 'settings' ? part : view) || 'overview',
     instance: name && kind ? { kind, name } : null,
   }
 }

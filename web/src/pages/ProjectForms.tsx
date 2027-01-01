@@ -56,7 +56,7 @@ export function LimitFields({ draft, capacity, vps, others, onChange }: { draft:
       {canGrow(vps) && Number(draft.memoryGB) > vps.memoryNowGB && (
         <Notice tone="warning">
           The VPS itself has {num(vps.memoryNowGB, 1)} GB of RAM now. It gets more from the host computer when it needs it, up to {num(vps.memoryGB)} GB, but that takes a moment. A build that needs a lot at once
-          can fail before that. For heavy work, raise the minimum RAM of the VPS on the page Host.
+          can fail before that. For heavy work, raise the minimum RAM of the VPS in Settings, under VPS resources.
         </Notice>
       )}
     </>

@@ -217,7 +217,7 @@ func TestCountsAreTakenOnceAndOnlyForWhatExists(t *testing.T) {
 	if len(r.Ports) != 2 || r.Ports[0] != (PortVisits{3000, 200, 20}) || r.Status[2] != 270 {
 		t.Errorf("%+v %v", r.Ports, r.Status)
 	}
-	if s := f.find(t, "project", "shop"); s.Requests != 300 || s.Errors != 30 || s.Health.State != Trouble || s.Health.Reasons[0] != "10% of the requests of the last 15 minutes failed" {
+	if s := f.find(t, "project", "shop"); s.Requests != 300 || s.Errors != 30 || s.Visitors != 3 || s.Health.State != Trouble || s.Health.Reasons[0] != "10% of the requests of the last 15 minutes failed" {
 		t.Errorf("%+v", s)
 	}
 	if r, _ := f.Report("site", "blog", "24h"); *r.Totals["requests"].Value != 100 || len(r.Ports) != 0 {

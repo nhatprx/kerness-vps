@@ -4,7 +4,7 @@ for (const name of Object.keys(LOOKS)) {
   test(`a host computer with Linux connects, shares its resources, and updates its programs, ${name}`, async ({ owner, vps }) => {
     const check = await lookLike(owner, name, 'host')
     const main = owner.getByRole('main'), ask = owner.getByRole('dialog'), ram = main.getByRole('spinbutton', { name: 'RAM', exact: true })
-    await open(owner, 'host')
+    await open(owner, 'settings/resources')
     const isFirst = await main.getByText('Connect the host computer').isVisible()
     await check(isFirst ? 'guide' : 'offline')
     await main.getByRole('button', { name: 'Create new key file' }).click()
@@ -23,7 +23,7 @@ for (const name of Object.keys(LOOKS)) {
     // The command vps on the host turns the VPS off and on, not the dashboard.
     await expect(main.getByRole('button', { name: /restart|shut down/i })).toHaveCount(0)
     await check('overview')
-    await open(owner, 'host')
+    await open(owner, 'host') // an old address
     await expect(main.getByText('Connected', { exact: true })).toBeVisible()
     await expect(ram).toHaveValue('4')
     await expect(main.getByLabel(/Minimum RAM|Maximum RAM/)).toHaveCount(0)

@@ -86,7 +86,7 @@ func (s *server) signedIn(allowed rule) check {
 			return session{}, errBadDevice
 		}
 		found, ok := s.sessions.find(r)
-		if !ok || found.from != from || !isTheirs(found.person) {
+		if !ok || !from.isApproved() || found.from != from || !isTheirs(found.person) {
 			return session{}, errNotSignedIn
 		}
 		// As the person is now, not as they were when they signed in.

@@ -100,7 +100,7 @@ export class Vps {
     return { enter, stop: async () => { await program.stop(); await computer.stop() } }
   }
 
-  /** The computer that runs the VPS, with the key file that the page Host gives out. */
+  /** The computer that runs the VPS, with the key file that VPS resources in the dashboard gives out. */
   async addHost(keyFile: string, newest: string) {
     const program = this.program(join(BIN, 'host'), [this.keep(keyFile), newest])
     await until('The host computer', () => program.log.includes('Connected to the VPS'), program)

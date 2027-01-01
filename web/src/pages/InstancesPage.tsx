@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { goTo, placeOf } from '../app/routes.ts'
-import { api, bytes, usePoll } from '../lib.ts'
+import { api, bytes, num, usePoll } from '../lib.ts'
 import type { Domain, DomainState, FunctionList, Me, OwnDomain, ProjectList, Site } from '../types.ts'
 import { Button } from '../ui/Button.tsx'
 import { Loading, Notice } from '../ui/Notice.tsx'
@@ -9,7 +9,7 @@ import { Table } from '../ui/Table.tsx'
 import { useAction } from '../ui/useAction.ts'
 import { Names } from './DomainParts.tsx'
 import { useFunctionActions } from './FunctionParts.tsx'
-import { HealthLine, instancesOf, OwnAllowance, Promised, Share, Size, StateChip, useHealth, type Instance } from './InstanceParts.tsx'
+import { HealthCell, healthOrder, instancesOf, OwnAllowance, Promised, Share, Size, StateChip, useHealth, VisitorsCell, type Instance } from './InstanceParts.tsx'
 import { allowanceOf, useProjectActions } from './ProjectActions.tsx'
 import { useSiteActions } from './SiteParts.tsx'
 
@@ -96,18 +96,21 @@ export function InstancesPage({ me, hasPool = false }: { me: Me; hasPool?: boole
             {add}
           </div>}
         columns={[
-          { name: 'Instance', sortBy: ({ name }) => name, show: one => (
-            <div className="min-w-0 py-1.5 @max-3xl:py-0">
+          { name: 'Instance', sortBy: ({ name }) => name, show: one => {
+            const about = [one.type, isShared && one.owner && one.owner !== 'owner' && `of ${one.owner}`, one.about].filter(Boolean).join(' · ')
+            return <div className="min-w-0 py-1.5 @max-3xl:py-0">
               <a href={placeOf(one)} className="block truncate text-text underline-offset-2 hover:underline">{one.name}</a>
-              <p title={one.about} className="truncate text-micro text-text-muted">{[one.type, one.about].filter(Boolean).join(' · ')}</p>
+              <p title={about} className="truncate text-micro text-text-muted">{about}</p>
             </div>
-          ) },
-          ...(isShared ? [{ name: 'Person', width: 'w-24', sortBy: ({ owner }: Instance) => nameOf(owner), show: ({ owner }: Instance) => nameOf(owner) }] : []),
-          { name: 'State', width: 'w-42', sortBy: ({ state }) => state.text, show: ({ state, health }) => <div className="flex flex-col items-start gap-0.5 @max-3xl:items-end"><StateChip state={state} /><HealthLine health={health} /></div> },
+          } },
+          { name: 'State', width: 'w-38', sortBy: ({ state }) => state.text, show: ({ state }) => <StateChip state={state} /> },
+          { name: 'Health', width: 'w-30', sortBy: healthOrder, show: one => <HealthCell one={one} /> },
           // Without the domains nobody knows whether it is private.
-          { name: 'Address', width: 'w-52', show: ({ names }) => (names ? <Names names={names} /> : '–') },
-          { name: 'RAM', width: 'w-30', sortBy: ({ memory }) => memory, show: ({ project, fn, memory }) => (project ? <Size label="RAM" used={memory} limitGB={project.limits.memoryGB} /> : fn ? <span title="Only while it runs">At most {fn.config.memoryMB} MB</span> : <span title="All static sites share one web server">Shared</span>) },
-          { name: 'Disk', width: 'w-30', sortBy: ({ disk }) => disk, show: ({ project, fn, disk }) => (fn ? <span title="All functions of a person share their disk">Shared</span> : project ? <Size label="Disk" used={disk} limitGB={project.limits.diskGB} /> : <Share label="Disk" percent={undefined} text={bytes(disk ?? 0, 0)} />) },
+          { name: 'Address', width: 'w-44', from: '4xl', show: ({ names }) => (names ? <Names names={names} /> : '–') },
+          { name: 'CPU', width: 'w-14', isNumber: true, sortBy: ({ cpu }) => cpu, show: ({ cpu, project }) => (cpu === null ? '–' : <span title={`Of the ${num(project!.limits.cpu)} CPU that it may use`}>{num(cpu, cpu < 10 ? 1 : 0)}%</span>) },
+          { name: 'RAM', width: 'w-28', sortBy: ({ memory }) => memory, show: ({ project, fn, memory }) => (project ? <Size label="RAM" used={memory} limitGB={project.limits.memoryGB} /> : fn ? <span title="Only while it runs">At most {fn.config.memoryMB} MB</span> : <span title="All static sites share one web server">Shared</span>) },
+          { name: 'Disk', width: 'w-26', from: '6xl', isOnlyColumn: true, sortBy: ({ disk }) => disk, show: ({ project, fn, disk }) => (fn ? <span title="All functions of a person share their disk">Shared</span> : project ? <Size label="Disk" used={disk} limitGB={project.limits.diskGB} /> : <Share label="Disk" percent={undefined} text={bytes(disk ?? 0, 0)} />) },
+          { name: 'Visitors, 24 h', width: 'w-27', isNumber: true, sortBy: ({ stats }) => stats?.visitors ?? null, show: ({ stats }) => <VisitorsCell stats={stats} /> },
         ]} />
       {ofProjects.modals}
       {ofSites.modals}

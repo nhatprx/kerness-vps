@@ -169,11 +169,12 @@ function Done({ own: { base, doors }, done, onClose }: { own: Addresses; done: b
         {doors.map(door => (
           <li key={door.kind} className="px-4 py-3">
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1"><DoorLink name={door.name} /><DoorState door={door} /></p>
-            <p className="mt-0.5 text-text-muted">{door.kind === 'owner' ? 'For you, from the networks that you allow.' : 'For developers. Add them on the page People, with what they may use.'}</p>
+            <p className="mt-0.5 text-text-muted">{door.kind === 'owner' ? 'For you, from the networks that you allow, in the browsers that you approve.' : 'For developers. Add them on the page People, with what they may use.'}</p>
           </li>
         ))}
       </ul>}
       {left.length > 0 && <div><p>Still to do, on the page Cloudflare:</p><ul className="mt-1.5 flex flex-col gap-1.5">{left.map(one => <li key={one}><Status tone="warning">Later</Status> <span className="ml-1 text-text">{one}</span></li>)}</ul></div>}
+      {base && <p>When you open {doorOf(doors, 'owner').name} in a browser for the first time, it shows a code. Approve it here, on the page Devices.</p>}
       {base && <p>A new name can take a few minutes until every network knows it.</p>}
       <p>{LOCAL} always works on your connected devices. It is your way back in if you ever lock yourself out.</p>
     </Panel>

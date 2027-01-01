@@ -4,11 +4,17 @@ import { ActionMenu, type Action } from './ActionMenu.tsx'
 import { Pagination } from './Pagination.tsx'
 import { Select } from './Select.tsx'
 
+const WIDTHS = { '4xl': '@min-3xl:@max-4xl:hidden', '5xl': '@min-3xl:@max-5xl:hidden', '6xl': '@min-3xl:@max-6xl:hidden' }
+
 interface Column<Item> {
   name: string
   width?: string
   /** Aligned to the right, so that amounts can be compared. */
   isNumber?: boolean
+  /** Left out where the frame has room for columns, but for fewer than all. The row still says it as a card. */
+  from?: keyof typeof WIDTHS
+  /** Left out where the row is a card, so that the card stays short. */
+  isOnlyColumn?: boolean
   /** Shown in full on several lines, for text that somebody must read. */
   isWrapped?: boolean
   /** Makes the column one to sort by. What is null comes last. */
@@ -49,11 +55,11 @@ export function Table<Item>({ label, columns, items: given, idOf, nameOf, action
         <table aria-label={label} className="w-full table-fixed text-left text-mini text-text-secondary @max-3xl:block">
           <thead className="sticky top-0 z-10 bg-panel text-micro text-text-muted shadow-[inset_0_-1px_var(--color-line)] @max-3xl:hidden">
             <tr className="h-10.5">
-              {columns.map(({ name, width = '', isNumber, sortBy }) => {
+              {columns.map(({ name, width = '', isNumber, sortBy, from }) => {
                 const isChosen = sorting?.name === name
                 const Arrow = sorting?.isDown ? ArrowDown : ArrowUp
                 return (
-                  <th key={name} scope="col" aria-sort={isChosen ? (sorting.isDown ? 'descending' : 'ascending') : undefined} className={`font-normal ${padding} ${width} ${isNumber ? 'text-right' : ''}`}>
+                  <th key={name} scope="col" aria-sort={isChosen ? (sorting.isDown ? 'descending' : 'ascending') : undefined} className={`font-normal ${padding} ${width} ${from ? WIDTHS[from] : ''} ${isNumber ? 'text-right' : ''}`}>
                     {sortBy ? <button type="button" title={`Sort by ${name}`} onClick={() => sort(name)} className={`inline-flex max-w-full items-center gap-1 hover:text-text ${isChosen ? 'text-text' : ''}`}>
                       <span className="truncate">{name}</span>{isChosen && <Arrow aria-hidden size={12} className="shrink-0" />}
                     </button> : name}
@@ -67,12 +73,12 @@ export function Table<Item>({ label, columns, items: given, idOf, nameOf, action
             {items.length === 0 && <tr className="@max-3xl:block"><td colSpan={columns.length + (actionsOf ? 1 : 0)} className="h-40 px-4 py-6 text-center text-text-muted @max-3xl:block">{empty}</td></tr>}
             {rows.map(item => (
               <tr key={idOf(item)} className="h-10.5 border-t border-line first:border-t-0 hover:bg-hover @max-3xl:grid @max-3xl:h-auto @max-3xl:grid-cols-[minmax(0,1fr)_auto] @max-3xl:items-center @max-3xl:gap-x-3 @max-3xl:gap-y-1.5 @max-3xl:px-4 @max-3xl:py-3">
-                {columns.map(({ name, isNumber, isWrapped, show }, i) => {
+                {columns.map(({ name, isNumber, isWrapped, from, isOnlyColumn, show }, i) => {
                   const shown = show(item)
-                  const card = i === 0 ? 'order-1' : 'order-3 col-span-full @max-3xl:flex items-center justify-between gap-4 text-right'
+                  const card = i === 0 ? 'order-1' : isOnlyColumn ? '@max-3xl:hidden' : 'order-3 col-span-full @max-3xl:flex items-center justify-between gap-4 text-right'
                   return (
                     <td key={name} title={typeof shown === 'string' && !isWrapped ? shown : undefined}
-                      className={`${padding} ${card} ${isWrapped ? 'py-2 wrap-anywhere @max-3xl:py-0' : 'truncate'} ${i === 0 ? 'text-text' : '@min-3xl:text-left'} ${isNumber ? 'tabular-nums @min-3xl:text-right' : ''}`}>
+                      className={`${padding} ${card} ${from ? WIDTHS[from] : ''} ${isWrapped ? 'py-2 wrap-anywhere @max-3xl:py-0' : 'truncate'} ${i === 0 ? 'text-text' : '@min-3xl:text-left'} ${isNumber ? 'tabular-nums @min-3xl:text-right' : ''}`}>
                       {i > 0 && <span aria-hidden className="shrink-0 text-text-muted @min-3xl:hidden">{name}</span>}
                       {i > 0 ? <div className={`min-w-0 ${isWrapped ? '' : 'truncate'}`}>{shown}</div> : shown}
                     </td>

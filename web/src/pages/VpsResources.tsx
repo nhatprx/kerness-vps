@@ -15,7 +15,8 @@ import { MemoryShare } from './MemoryShare.tsx'
 
 const GB = 1024 ** 3
 
-export function HostPage({ machine }: { machine: Machine | null }) {
+/** What the host computer gives to the VPS, and the connection with it. */
+export function VpsResources({ machine }: { machine: Machine | null }) {
   const { data, error, reload } = usePoll<Host>('/host', 10_000)
   if (!data) return <Loading error={error} />
   const { connected, status } = data

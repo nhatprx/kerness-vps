@@ -205,7 +205,7 @@ func install(screen *terminal.Screen, program *os.File, o options) error {
 	_ = os.Remove(newKey) // the installed copy is the only one needed
 	if !noWait {
 		screen.Success("VPS Agent is installed",
-			terminal.Row{Text: fmt.Sprintf("The dashboard may give %s up to %d vCPU and %d GB of memory. You change that on its page Host.", settings.VMName, settings.LimitCPU, settings.LimitMemoryGB)})
+			terminal.Row{Text: fmt.Sprintf("The dashboard may give %s up to %d vCPU and %d GB of memory. You change that in its Settings, under VPS resources.", settings.VMName, settings.LimitCPU, settings.LimitMemoryGB)})
 	}
 	return nil
 }

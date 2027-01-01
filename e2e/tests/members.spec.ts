@@ -8,6 +8,7 @@ test.afterEach(({ vps }) => vps.incus.stop())
 const OWNERS = [
   ...['people', 'snapshot', 'history?range=1h', 'events', 'devices', 'endpoint', 'dyndns', 'backups', 'storage', 'host', 'pool',
     'containers', 'services', 'processes', 'settings', 'update', 'cloudflare', 'stats?range=24h'].map(path => ['GET', path] as const),
+  ['GET', 'browsers'], ['POST', 'browsers/requests/first'], ['DELETE', 'browsers/requests/first'], ['DELETE', 'browsers/first'],
   ['POST', 'people'], ['POST', 'devices'], ['DELETE', 'devices/first'], ['PUT', 'endpoint'], ['POST', 'projects'], ['PUT', 'projects/shop'],
   ['DELETE', 'projects/shop'], ['PUT', 'projects/shop/domains/example.com'], ['POST', 'projects/shop/snapshots'], ['PUT', 'settings'], ['POST', 'update'], ['POST', 'update/check'], ['POST', 'update/programs'],
   ['PUT', 'projects/shop/pool'], ['POST', 'sites'], ['PUT', 'sites/docs'], ['DELETE', 'sites/docs'], ['POST', 'sites/docs/deploy'], ['POST', 'sites/docs/open'],
@@ -52,7 +53,7 @@ test('somebody with View sees an instance and can do nothing to it', async ({ ow
   await page.keyboard.press('Escape')
   await expect(page.getByText(/blog|secret/)).toHaveCount(0)
   await shot(page, 'member-view')
-  await row.getByRole('link', { name: 'shop' }).click()
+  await row.getByRole('link', { name: 'shop', exact: true }).click()
   await expect(page.getByRole('navigation', { name: 'Parts of shop' }).getByRole('link')).toHaveText(['Overview', 'Statistics'])
   await expect(page.getByRole('main')).toContainText('10.20.30.2')
   await expectOnlySharedThings(page)
@@ -62,8 +63,9 @@ test('somebody with View sees an instance and can do nothing to it', async ({ ow
   await expect(owner.getByRole('row', { name: 'vera' })).toContainText('Active')
   // The owner takes the instance away, and it leaves the page of vera by itself.
   await act(owner, 'vera', 'Permissions')
-  await owner.getByLabel('shop').selectOption('')
-  await owner.getByRole('button', { name: 'Save' }).click()
+  await owner.getByRole('button', { name: 'Remove shop' }).click()
+  await expect(owner.getByText('Nothing is shared yet.')).toBeVisible()
+  await owner.getByRole('button', { name: 'Done' }).click()
   await expect(page.getByText('No instance is shared with you yet')).toBeVisible()
 })
 
@@ -80,7 +82,7 @@ test('somebody with Manage runs their instance, until they are disabled', async 
   await shot(page, 'member-manage')
   await page.keyboard.press('Escape')
   // Their app has what equals a terminal, so blog, which they only see, says no.
-  await page.getByRole('row', { name: 'shop' }).getByRole('link', { name: 'shop' }).click()
+  await page.getByRole('row', { name: 'shop' }).getByRole('link', { name: 'shop', exact: true }).click()
   await expect(page.getByRole('link', { name: 'Connect a repository' })).toBeVisible()
   await shot(page, 'member-app')
   expect(await statusOf(page, 'GET', 'projects/shop/app')).toBe(200)

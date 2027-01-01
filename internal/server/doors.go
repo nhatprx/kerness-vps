@@ -28,6 +28,7 @@ const visitorHeader = "CF-Connecting-IP"
 type visit struct {
 	door    string
 	address netip.Addr
+	browser string // the hash of the token that came along, at the door of the owner. See browsers.go
 }
 
 type visitKey struct{}
@@ -63,6 +64,7 @@ func (s *server) enter(v visit, host string) (origin, error) {
 		return origin{}, errClosed
 	}
 	at.entry = entry
+	at.browser, _ = s.Browsers.Find(v.browser)
 	return at, nil
 }
 
@@ -84,18 +86,25 @@ func (s *server) atDoor(door string, private http.Handler) http.Handler {
 	public.Handle("/ws/", private)
 	s.serveAgents(public)
 	public.Handle("/", http.FileServerFS(s.UI))
-	next, forms := http.NewCrossOriginProtection().Handler(public), ""
+	forms, unknown := "", http.Handler(nil)
 	if door == domains.OwnerDoor {
 		forms = gitHubForms
+		public.Handle("POST "+askPath, api(s.askForBrowser))
+		unknown = http.NewCrossOriginProtection().Handler(s.forUnknown(private))
 	}
+	known := http.NewCrossOriginProtection().Handler(public)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		// Cloudflare would keep files such as scripts, and give them to everybody without asking here.
 		h.Set("Cloudflare-CDN-Cache-Control", "no-store")
 		h.Set("Cache-Control", "no-store")
 		address, ok := visitorOf(r)
-		v := visit{door, address}
-		if _, err := s.enter(v, r.Host); !ok || err != nil {
+		v := visit{door: door, address: address}
+		if door == domains.OwnerDoor {
+			v.browser = browserOf(r)
+		}
+		at, err := s.enter(v, r.Host)
+		if !ok || err != nil {
 			w.WriteHeader(http.StatusForbidden) // and not a word about what is here
 			return
 		}
@@ -109,8 +118,17 @@ func (s *server) atDoor(door string, private http.Handler) http.Handler {
 			http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusTemporaryRedirect)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/assets/") { // their names change with their content
+		next := known
+		if !at.isApproved() {
+			next = unknown
+		} else if strings.HasPrefix(r.URL.Path, "/assets/") { // their names change with their content
 			h.Set("Cache-Control", "private, max-age=31536000, immutable")
+		}
+		if at.browser != "" {
+			s.Browsers.Used(at.browser, address.String())
+			if r.URL.Path == "/" {
+				keepBrowser(w, r)
+			}
 		}
 		r = r.WithContext(context.WithValue(r.Context(), visitKey{}, v))
 		next.ServeHTTP(w, limitBody(w, r))
@@ -256,7 +274,7 @@ func (t *tickets) find(token string, v visit, use func(*ticket) (isOver bool)) (
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	one, ok := t.open[token]
-	if !ok || !time.Now().Before(one.until) || one.door != v.door || one.place() != v.place() {
+	if !ok || !time.Now().Before(one.until) || one.door != v.door || one.browser != v.browser || one.place() != v.place() {
 		return ticket{}, false
 	}
 	if use != nil && use(one) {
@@ -361,7 +379,7 @@ func (s *server) loginCode(w http.ResponseWriter, r *http.Request) (any, error) 
 		return nil, errStartOver
 	}
 	from, err := s.enter(v, r.Host) // it may be closed by now
-	if err != nil {
+	if err != nil || !from.isApproved() {
 		return nil, errBadAddress
 	}
 	if t.isSetup {

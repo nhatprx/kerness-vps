@@ -73,7 +73,7 @@ For a PC that is only a server. Install [Ubuntu](https://ubuntu.com/download) 24
 | `vps stop` | Stops the dashboard, the instances, the websites and the storage. The PC stays on. `vps start` brings back what ran |
 | A restart of the PC | The VPS comes back if it ran before. So there is nothing to choose with `vps autostart` |
 | Sleep | The PC does not go to sleep while the VPS runs |
-| The page *Host* | Shows this PC. There is no CPU or memory to change |
+| *Settings*, *VPS resources* | Shows this PC. There is no CPU or memory to change |
 | `vps delete`, `vps console` | Are only for a virtual machine. Use `vps uninstall`, and the terminal of the PC |
 | `vps uninstall` | Removes what VPS Control made, **with all instances**, after you type `delete`. Ubuntu and your files stay, and so do other machines in Incus and other ZFS pools |
 
@@ -204,7 +204,7 @@ Both are only for the owner. They do not work on a phone or tablet with the Wire
 |---|---|
 | Others open your instances. *Publish* and *Domains* need Cloudflare | Nothing. Only you see them, as above |
 | `dev.example.com`, where developers sign in without a key file | Give each of their devices a [key file](#connect-a-device). They can manage their instances with it, but not open the apps in a browser |
-| The dashboard in any browser, at `vps.example.com` | A connected device |
+| The dashboard without a key file, at `vps.example.com`, in browsers that you approve | A connected device |
 | *Auto-update IP*, which writes a new IP address of your home to Cloudflare | Under *Devices*, *VPS address*, type your public IP address, or a name of another DDNS service that your router keeps up to date. You need this only away from home |
 | Signed links of Storage, with which a browser uploads or downloads | Let your app send and receive the files itself |
 | Programs that use Agent Pool on a device without `connect` | Run them on a connected computer, in the terminal of the VPS or in an instance |

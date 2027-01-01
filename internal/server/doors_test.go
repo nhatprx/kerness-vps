@@ -20,6 +20,7 @@ import (
 	"github.com/coder/websocket"
 
 	"vps-control/internal/accounts"
+	"vps-control/internal/browsers"
 	"vps-control/internal/domains"
 	"vps-control/internal/host"
 )
@@ -36,6 +37,7 @@ type doorFixture struct {
 	*cloudFixture
 	secret   string // of the owner
 	recovery []string
+	approved string // the token of a browser that the owner has approved
 }
 
 func newDoorFixture(t *testing.T) *doorFixture {
@@ -101,13 +103,19 @@ type browser struct {
 	address []string // what the header says
 	cookies []*http.Cookie
 	key     string
+	token   string // of the browser itself
 }
 
 func (f *doorFixture) at(door, address string) *browser {
 	b := &browser{f: f, door: f.sites.OwnerDoor, host: ownerName, address: []string{address}}
 	if door == domains.DevDoor {
 		b.door, b.host = f.sites.DevDoor, devName
+		return b
 	}
+	if f.approved == "" {
+		f.approved, _ = f.approve("Safari on Mac")
+	}
+	b.token = f.approved
 	return b
 }
 
@@ -119,6 +127,9 @@ func (b *browser) request(method, path, body string) *http.Request {
 	}
 	for _, c := range b.cookies {
 		r.AddCookie(c)
+	}
+	if b.token != "" {
+		r.AddCookie(&http.Cookie{Name: browserCookie, Value: b.token})
 	}
 	r.Header.Set(keyHeader, b.key)
 	if strings.HasPrefix(path, "/ws/") {
@@ -383,7 +394,7 @@ func TestSessionsDoNotCross(t *testing.T) {
 		t.Error("a session of a door counts as one of a device")
 	}
 	r := httptest.NewRequest("GET", "/", nil)
-	r = r.WithContext(context.WithValue(r.Context(), visitKey{}, visit{domains.OwnerDoor, netip.MustParseAddr(homeAddress)}))
+	r = r.WithContext(context.WithValue(r.Context(), visitKey{}, visit{door: domains.OwnerDoor, address: netip.MustParseAddr(homeAddress)}))
 	if _, err := f.server.caller(r); err == nil {
 		t.Error("a visitor counts as a device")
 	}
@@ -416,7 +427,7 @@ func TestOwnerCannotSignInAtTheOtherDoor(t *testing.T) {
 		door string
 	}{{owner, domains.DevDoor}, {member, domains.OwnerDoor}} {
 		b := f.at(c.door, homeAddress)
-		v := visit{c.door, netip.MustParseAddr(homeAddress)}
+		v := visit{door: c.door, address: netip.MustParseAddr(homeAddress), browser: browsers.Hash(b.token)}
 		from, err := f.server.enter(v, b.host)
 		if err != nil {
 			t.Fatal(err)
@@ -503,12 +514,12 @@ func TestTicketsAndCodesWorkOnce(t *testing.T) {
 
 func TestTicketsEnd(t *testing.T) {
 	var list tickets
-	v := visit{domains.DevDoor, netip.MustParseAddr("2001:db8:1:2::1")}
+	v := visit{door: domains.DevDoor, address: netip.MustParseAddr("2001:db8:1:2::1")}
 	first := list.add(ticket{visit: v, person: accounts.Person{ID: "m-1"}})
-	if _, ok := list.find(first, visit{v.door, netip.MustParseAddr("2001:db8:1:2:3:4:5:6")}, nil); !ok {
+	if _, ok := list.find(first, visit{door: v.door, address: netip.MustParseAddr("2001:db8:1:2:3:4:5:6")}, nil); !ok {
 		t.Error("another address of the same home")
 	}
-	if _, ok := list.find(first, visit{v.door, netip.MustParseAddr("2001:db8:1:3::1")}, nil); ok {
+	if _, ok := list.find(first, visit{door: v.door, address: netip.MustParseAddr("2001:db8:1:3::1")}, nil); ok {
 		t.Error("another home")
 	}
 	list.open[first].until = time.Now()
@@ -603,6 +614,9 @@ func TestOpenSocketsEnd(t *testing.T) {
 		"the address": func(f *doorFixture, _ string) {
 			f.do(200, "DELETE", "/api/addresses/allowed/"+f.server.Allowed.Entries()[0].ID, "")
 		},
+		"the browser": func(f *doorFixture, _ string) {
+			f.do(200, "DELETE", "/api/browsers/"+f.server.Browsers.Approved()[0].ID, "")
+		},
 		"the owner's second step": func(f *doorFixture, _ string) {
 			f.do(200, "DELETE", "/api/second-step", fmt.Sprintf(`{"password":%q,"code":%q}`, password, f.recovery[0]))
 		},
@@ -613,6 +627,9 @@ func TestOpenSocketsEnd(t *testing.T) {
 			}
 			if f.server.SecondSteps.IsOn(accounts.Owner) {
 				f.t.Error("the second step is still on")
+			}
+			if len(f.server.Browsers.Approved()) != 0 {
+				f.t.Error("browsers are still approved")
 			}
 		},
 		"the door":   func(f *doorFixture, _ string) { f.do(200, "PUT", "/api/addresses/doors/owner", `{"isOn":false}`) },

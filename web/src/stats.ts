@@ -31,13 +31,14 @@ export interface InstanceSummary {
   now: { cpu: number | null; memory: number | null; disk: number | null; rx: number | null; tx: number | null }
   health: Health
   forecast: Forecast[]
-  /** Of the last 24 hours. */
+  /** Of the last 24 hours. The visitors are an estimate. */
   requests: number
   errors: number
+  visitors: number
 }
 
 /** What the list of instances gets for each one that the person may see. */
-export type InstanceHealth = Pick<InstanceSummary, 'kind' | 'name' | 'health' | 'forecast' | 'requests' | 'errors'>
+export type InstanceHealth = Pick<InstanceSummary, 'kind' | 'name' | 'health' | 'forecast' | 'requests' | 'errors' | 'visitors'>
 
 export type UsageKey = 'cpu' | 'memory' | 'disk' | 'rx' | 'tx'
 /** `time` is the mean, and `slow` is what 90% of the requests stay below, in milliseconds. */

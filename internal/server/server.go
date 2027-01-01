@@ -16,6 +16,7 @@ import (
 	"vps-control/internal/accounts"
 	"vps-control/internal/agentkeys"
 	"vps-control/internal/allowed"
+	"vps-control/internal/browsers"
 	"vps-control/internal/cloudflare"
 	"vps-control/internal/domains"
 	"vps-control/internal/dyndns"
@@ -92,7 +93,8 @@ type Parts struct {
 	UI          fs.FS
 	SecondSteps *secondstep.Manager
 	AgentKeys   *agentkeys.Manager
-	Allowed     *allowed.List // from where the owner may come through the internet
+	Allowed     *allowed.List  // from where the owner may come through the internet
+	Browsers    *browsers.List // and with what
 	// PublicAddresses are those of the network that the VPS is in, as others see them.
 	PublicAddresses func(context.Context) []netip.Addr
 }
@@ -114,6 +116,7 @@ type server struct {
 	changes  changes
 	naming   naming
 	agents   agentGate
+	askers   askers
 
 	// The tests replace these.
 	firstWithin time.Duration
@@ -187,6 +190,10 @@ func (s *server) routes() *router {
 	private.handle("PUT /api/addresses/doors/{door}", ownerOnly, api(s.setDoor))
 	private.handle("POST /api/addresses/allowed", ownerOnly, api(s.allowAddress))
 	private.handle("DELETE /api/addresses/allowed/{id}", ownerOnly, api(s.forbidAddress))
+	private.handle("GET /api/browsers", ownerOnly, api(s.browsers))
+	private.handle("DELETE /api/browsers/{id}", ownerOnly, api(s.removeBrowser))
+	private.handle("POST /api/browsers/requests/{id}", ownerOnly, api(s.approveBrowser))
+	private.handle("DELETE /api/browsers/requests/{id}", ownerOnly, api(s.refuseBrowser))
 	private.handle("GET /api/keys", anyMember, api(s.agentKeys))
 	private.handle("POST /api/keys", anyMember, api(s.makeAgentKey))
 	private.handle("DELETE /api/keys/{id}", anyMember, api(s.removeAgentKey))
@@ -447,7 +454,7 @@ func fail(w http.ResponseWriter, err error) {
 		status = http.StatusConflict
 	case errors.As(err, &f):
 		status = f.status
-	case errors.As(err, &input), errors.As(err, &cloud), errors.As(err, &refused), errors.As(err, new(allowed.InputError)),
+	case errors.As(err, &input), errors.As(err, &cloud), errors.As(err, &refused), errors.As(err, new(allowed.InputError)), errors.As(err, new(browsers.InputError)),
 		errors.Is(err, secondstep.ErrWrongCode), errors.Is(err, secondstep.ErrIsOn), errors.Is(err, secondstep.ErrIsOff),
 		errors.Is(err, system.ErrBadName), errors.Is(err, store.ErrBadRange),
 		errors.Is(err, tunnel.ErrBadName), errors.Is(err, tunnel.ErrNameTaken), errors.Is(err, tunnel.ErrNoDevice), errors.Is(err, tunnel.ErrBadEndpoint),

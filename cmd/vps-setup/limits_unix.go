@@ -52,7 +52,7 @@ func (h host) mainLeaves(f facts) error {
 	raw, _ := os.ReadFile(filepath.Join(s.Folder, "share.json")) // without it, the VPS gets the least
 	_ = json.Unmarshal(raw, &has)
 	if limit := limitNextTo(f.others+1, f.memoryGB); has.MemoryGB > limit {
-		return fmt.Errorf("The VPS %s has %d GB of memory, and with one more VPS on this computer it can have %d GB. Give it less in its dashboard, on the page Host, then try again", usualName, has.MemoryGB, limit)
+		return fmt.Errorf("The VPS %s has %d GB of memory, and with one more VPS on this computer it can have %d GB. Give it less in its dashboard, in Settings under VPS resources, then try again", usualName, has.MemoryGB, limit)
 	}
 	return nil
 }

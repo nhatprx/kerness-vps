@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import { expect, test } from 'vitest'
-import { HostPage } from '../src/pages/HostPage.tsx'
+import { VpsResources } from '../src/pages/VpsResources.tsx'
 import { MachineFigures } from '../src/pages/MachineFigures.tsx'
 import type { Host, Machine } from '../src/types.ts'
 import { alerted, button, click, dialog, downloads, held, noDialog, open, type } from './owner.tsx'
@@ -10,7 +10,7 @@ import { refuse, type Answers } from './server.ts'
 const sample = answers['GET /host'] as Host
 
 async function host(more: Answers = {}, shown = 'Resources for the VPS') {
-  const sent = open(<HostPage machine={null} />, more)
+  const sent = open(<VpsResources machine={null} />, more)
   await screen.findByText(shown)
   return sent
 }

@@ -2,7 +2,6 @@
 
 - [Overview](#overview)
 - [Statistics](#statistics)
-- [Host](#host)
 - [Cloudflare](#cloudflare)
 - [GitHub](#github)
 - [The dashboard on the internet](#the-dashboard-on-the-internet)
@@ -14,10 +13,12 @@
 - [Backups](#backups)
 - [Agent Pool](#agent-pool)
 - [People](#people)
+- [Devices](#devices)
+- [VPS resources](#vps-resources)
 
 ## Overview
 
-What the VPS uses, and below it the computer that runs it. The temperature is the one of the CPU of that computer. Without one, the tile says why: on Windows it is [off until you turn it on](guide.md#temperature-of-the-cpu).
+What the VPS uses, and below it the computer that runs it. *VPS resources* leads to where you [change how much the VPS has](#vps-resources). *History* shows CPU, RAM, network, disk and swap for the last hour, 24 hours, 7 or 30 days. The temperature is the one of the CPU of that computer. Without one, the tile says why: on Windows it is [off until you turn it on](guide.md#temperature-of-the-cpu).
 
 The dashboard does not turn the VPS off or restart it. On the computer that runs it, use `vps stop` and `vps restart`.
 
@@ -25,7 +26,11 @@ The dashboard does not turn the VPS off or restart it. On the computer that runs
 
 ## Statistics
 
-*Statistics* shows what the VPS and all instances use, for the last hour, 24 hours, 7 or 30 days. The table below has every instance: whose it is, how it is, what it uses, and when it may run out. You can sort it. The tab *Statistics* of an instance shows it alone. Everybody who may see an instance can open that one. Only the owner sees the VPS and all of them.
+There are three places, from the whole to the single one:
+
+- *Overview* has the charts of the VPS itself, and says when it may run out of RAM or disk. Only the owner sees it.
+- The list *Instances* has the health of each instance, what it uses, and its visitors of the last 24 hours. Press the name of a column to sort by it: *Health* puts the worst first.
+- The tab *Statistics* of an instance has its charts. The health in the list leads there. Everybody who may see the instance can open it.
 
 **What is counted:**
 
@@ -44,21 +49,6 @@ No addresses of visitors are stored, see [Security](../SECURITY.md#what-protects
 **When the counter stops,** websites go on. After about a minute, visitors are led around it, and the owner gets an alert. They come through it again once it has worked for a while.
 
 **One instance can serve 1000 connections at the same time,** and 750 of them can be WebSockets or events. With more, its visitors get the answer 503, "Too many visitors at once". It is the same for more than 2000 requests in a second, or 500 headers in one. Open connections are never cut for this, and other instances go on as before. When several instances are that full at once, each gets less.
-
-## Host
-
-Here you change how much CPU and memory the VPS has. The upper limits are set on the computer that runs the VPS, so that it always keeps enough for itself.
-
-- **On Windows** you set a minimum and a maximum. The VPS gives memory back when it needs little. A lower minimum or a higher maximum works at once. Everything else needs a restart of the VPS.
-- **On Linux** there is one number for the memory, and the VPS always has all of it. Every change needs a restart.
-
-On Windows, the VPS gets more memory only while it is already short of it. A large build can need it faster than that. If builds end without a reason, raise the minimum. A new VPS on a PC with 16 GB or more starts with a minimum of 4 GB. One that you have already keeps its own.
-
-When the memory runs out anyway, the dashboard and the way in for visitors are the last to end. The VPS also gets a swap file of 4 GB, if it has no swap and at least 24 GB of free disk.
-
-The dashboard asks before it restarts the VPS.
-
-The program `vps-agent` on that computer makes the changes. If its key file is lost, *Create new key file* makes another one, and says what to do with it.
 
 ## Cloudflare
 
@@ -79,7 +69,7 @@ On the page *Cloudflare*, you can give the VPS a main domain, for example `examp
 
 | Name | For | From where |
 |---|---|---|
-| `vps.example.com` | The owner | Only from addresses that you allow |
+| `vps.example.com` | The owner | Only from addresses that you allow, and only in browsers that you approve |
 | `dev.example.com` | Developers: everybody else whom you add under *People* | Everywhere |
 
 When one of these names is in use for something else, choose another first part. Nothing at Cloudflare is overwritten.
@@ -88,8 +78,9 @@ When one of these names is in use for something else, choose another first part.
 
 1. Set up an authenticator app. Keep the ten recovery codes somewhere else than on the phone. Each works once.
 2. Allow the network of the VPS, or type an address. Look at `https://www.cloudflare.com/cdn-cgi/trace` on the device that you want to use: the line `ip=` is its address. It can be IPv4 or IPv6, and many networks have both. Then allow both.
+3. Open the name in the browser that you want to use. It shows a code. Approve it on the page [*Devices*](#devices). Everybody in the same network has the same address, so the address alone is not enough.
 
-At any other address, the page stays an empty *403*. When your provider changes your address, allow the new one on a connected device.
+At any other address, the page stays an empty *403*. A browser that is not approved sees only its code, not the sign-in page. When your provider changes your address, allow the new one on a connected device.
 
 **Developers** open `dev.example.com`, enter name and password, and set up their own app the first time. They need no WireGuard. When somebody has lost the app and the recovery codes, reset it on the page *People*.
 
@@ -98,7 +89,9 @@ At any other address, the page stays an empty *403*. When your provider changes 
 - Agent Pool and previews of static sites open only on connected devices.
 - Do not make a rule at Cloudflare that caches everything for these names. The dashboard forbids it, but such a rule is stronger.
 - *Disconnect* and removing the main domain take both names off the internet at once, and also the automatic addresses of instances. After you have chosen another main domain, publish those again.
-- After `vps reset-password`, and after a restore on a new VPS, set up the app of the owner again. A new VPS also has an empty list of addresses.
+- After `vps reset-password`, and after a restore on a new VPS, set up the app of the owner again, and approve your browsers again. A new VPS also has an empty list of addresses.
+- A new password that you choose in the dashboard, and *Sign out everywhere*, end the sessions. Your browsers stay approved.
+- **After the update to the version that approves browsers,** none is approved yet, also not one that was signed in. Approve the first one on a connected device, at `http://localhost:8787` or with WireGuard.
 - **Cloudflare can read what goes through these names,** also passwords. See [SECURITY.md](../SECURITY.md#known-limits).
 
 If you go back to version 1.0.x, the two names stay at Cloudflare and lead to an error page. When you update again, the VPS removes them, and you set the main domain once more.
@@ -120,7 +113,7 @@ With a GitHub App, people choose their repositories from a list, also private on
 
 ## Instances
 
-Everything that runs on the VPS is an instance, and the page *Instances* lists all of them: what each one is, how it is, its address, and how much of its memory and disk it uses. You can search it and filter it. There are four kinds:
+Everything that runs on the VPS is an instance, and the page *Instances* lists all of them: what each one is, its state and health, its address, how much of its CPU, memory and disk it uses, and how many visitors it had in the last 24 hours. You can search it, filter it and sort it. On a phone, each instance is a card. The health leads to its statistics. There are four kinds:
 
 | Kind | What it is |
 |---|---|
@@ -142,7 +135,7 @@ Everything that runs on the VPS is an instance, and the page *Instances* lists a
 | *Statistics* | See [Statistics](#statistics) |
 | *Terminal* | With all rights inside the machine, while it runs |
 | *Snapshots* | Only for the owner. See [Backups](#backups) |
-| *Settings* | Limits, the repository and the build, a text for an AI coding agent, Agent Pool, and deleting it |
+| *Settings* | Limits, the repository and the build, a text for an AI coding agent, Agent Pool, deleting it, and for the owner which people have rights on it |
 
 Addresses from before, such as `#projects/shop` and `#sites/docs`, go on working.
 
@@ -395,11 +388,10 @@ Then press *Turn on*, and add your accounts.
 
 *People*, *Add person*. Everybody whom you add is a developer: they make instances of their own within limits, and use those that you share with them.
 
-Choose the access to each instance of yours:
+**To share your instances with somebody,** choose *Permissions* in their menu. It lists what is shared, at first nothing. *Add instances* opens a list of the others, which you can search and filter by kind. Choose as many as you like, and one right for all of them. You can change it for each one later. After you have added somebody, the dashboard offers this by itself. The other way around, the tab *Settings* of an instance shows all its *People*, and adds or removes them. Each change counts at once. Functions cannot be shared.
 
-| Access | Allows |
+| Right | Allows |
 |---|---|
-| *No access* | Nothing. It is not visible |
 | *View* | State, usage and domains |
 | *Manage* | Also start, stop, restart, a terminal with all rights inside the instance, uploading files, and its app and databases. For a static site: change and deploy it, and read its logs |
 
@@ -419,6 +411,36 @@ Choose the access to each instance of yours:
 Everything else is for the owner only. Give the person the temporary password and the key file in two different ways. The password works for 3 days, and they choose their own at the first sign-in.
 
 Taking access away works at once. What the person left inside an instance stays, such as a program or an SSH key, so look at the instance afterwards.
+
+## Devices
+
+The dashboard opens only on what this page lists:
+
+- **Devices with a key file** connect through WireGuard, each with a key of its own. *Delete* ends the connection of a device at once.
+- **Browsers without a key file** open `vps.example.com`, if the VPS has [an address on the internet](#the-dashboard-on-the-internet). You approve each one there, once.
+
+**To approve a browser:** open `vps.example.com` in it, in a network that you have allowed. It shows a code such as `KTM-4XP`. Then open *Devices* where you are signed in already: on a connected device, or in a browser that is approved. Compare the code, press *Approve*, and give the browser a name. The other page goes on by itself.
+
+- Only approve a browser that is in front of you. Somebody else in the same network could ask at the same moment, and then the code is a different one. Refuse what you do not know.
+- A request ends after 10 minutes. At most 4 can wait at a time from one network, and 12 in all.
+- **A browser keeps its approval in its data.** After you delete the data of the browser, in a private window, and in another browser on the same device, you have to approve it again. The entry from before stays in the list until you remove it.
+- *Remove* signs the browser out at once and closes its terminals. There can be 50 approved browsers.
+- A browser that was not opened for 400 days has to be approved again.
+
+## VPS resources
+
+In *Settings*, under *VPS resources*, you change how much CPU and memory the VPS has. The upper limits are set on the computer that runs the VPS, so that it always keeps enough for itself.
+
+- **On Windows** you set a minimum and a maximum. The VPS gives memory back when it needs little. A lower minimum or a higher maximum works at once. Everything else needs a restart of the VPS.
+- **On Linux** there is one number for the memory, and the VPS always has all of it. Every change needs a restart.
+
+On Windows, the VPS gets more memory only while it is already short of it. A large build can need it faster than that. If builds end without a reason, raise the minimum. A new VPS on a PC with 16 GB or more starts with a minimum of 4 GB. One that you have already keeps its own.
+
+When the memory runs out anyway, the dashboard and the way in for visitors are the last to end. The VPS also gets a swap file of 4 GB, if it has no swap and at least 24 GB of free disk.
+
+The dashboard asks before it restarts the VPS.
+
+The program `vps-agent` on that computer makes the changes. If its key file is lost, *Create new key file* makes another one, and says what to do with it.
 
 ## Keys for agents
 
@@ -441,7 +463,7 @@ The guide is at `/agents.md` of the dashboard, and only opens with a key or for 
 
 - **A key can find out the variables of its instances.** Whoever can change the code of an app or a function can let that code show its variables, and everything else that it can reach, such as its database. So choose only the instances that the agent needs.
 - **Private repositories:** a key can use a repository that you have connected already, or make a deploy key that you add at GitHub. Only with *It can use every private repository that you have connected on the page GitHub* can it choose others there. A stolen key with that could read all of their code.
-- **Where a key works:** where you can sign in yourself. A developer's key works at `dev.`, from everywhere, as long as they have a second step. The owner's key works at `vps.` only from an allowed address. On a computer with `vps-connect`, a key works at `http://localhost:8787` for the person whose device it is.
+- **Where a key works:** where you can sign in yourself. A developer's key works at `dev.`, from everywhere, as long as they have a second step. The owner's key works at `vps.` only from an allowed address. An agent is no browser, so it needs no [approval](#devices). On a computer with `vps-connect`, a key works at `http://localhost:8787` for the person whose device it is.
 - **A key ends** when its time is over, when you delete it, and when its person gets a new password, is signed out everywhere, disabled or removed. That is immediate.
 - *Events* shows what a key did, with the name of the person and of the key. The page shows when each key was last used.
 - You can have 10 keys. A key can send 180 requests a minute.

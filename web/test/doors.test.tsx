@@ -368,28 +368,24 @@ test('the owner sees what a developer has used, and changes what they may', asyn
 })
 
 test('a new person gets limits to start with, and the owner reads where they sign in', async () => {
-  const sent = open(<PeoplePage />, { 'POST /people': { id: 'p9', password: 'first-pass' }, 'PUT /people/p9/rights': { ok: true }, 'PUT /people/p9/site-rights': { ok: true }, 'POST /devices': { file: 'key' } })
+  const sent = open(<PeoplePage />, { 'POST /people': { id: 'p9', password: 'first-pass' }, 'POST /devices': { file: 'key' } })
   await row('dana')
   click('Add person')
   const form = await dialog('Add person')
   expect(within(form).queryByLabelText('What they do')).toBeNull()
   type('Name', 'kim')
   type('Disk, GB', '50')
-  await within(form).findByLabelText('docs (static site)', { selector: 'select' })
-  type('shop', 'view')
-  type('docs (static site)', 'manage')
   click('Add')
   within(await dialog('Temporary password of kim')).getByText('https://dev.example.com')
-  await waitFor(() => expect(sent()).toHaveLength(4))
-  expect(requestsOf(sent).slice(0, 3)).toEqual([
+  await waitFor(() => expect(sent()).toHaveLength(2))
+  expect(requestsOf(sent).slice(0, 1)).toEqual([
     ['POST /people', { name: 'kim', limits: { projects: 2, cpu: 2, memoryGB: 4, diskGB: 50 }, functionLimits: { count: 10, cpu: 1, memoryGB: 1, diskGB: 5 } }],
-    ['PUT /people/p9/rights', { shop: 'view' }], ['PUT /people/p9/site-rights', { docs: 'manage' }],
   ])
 })
 
 test('static sites count for a person, and are shared like other instances', async () => {
   const people = (answers['GET /people'] as Person[]).map(one => one.name === 'dana' ? { ...one, ownSites: ['docs'], siteRights: { docs: 'manage' as const, plain: 'view' as const } } : one)
-  const sent = open(<PeoplePage />, { 'GET /people': people, 'PUT /people/p4/rights': { ok: true }, 'PUT /people/p4/site-rights': { ok: true } })
+  const sent = open(<PeoplePage />, { 'GET /people': people, 'PUT /people/p4/site-rights': { ok: true } })
   const dana = await row('dana')
   await waitFor(() => expect(dana.textContent).toContain('2 / 3 projects2 / 4 CPU · 2 / 4 GB · 21 / 60 GB disk'))
   expect(dana.textContent).toContain('plain (View)')
@@ -399,12 +395,10 @@ test('static sites count for a person, and are shared like other instances', asy
   click('Cancel')
   click('Permissions', dana)
   const form = await dialog('Permissions of dana')
-  await within(form).findByLabelText('plain (static site)', { selector: 'select' })
   // What is their own is not a question.
-  expect(within(form).queryByLabelText('docs (static site)')).toBeNull()
-  type('plain (static site)', '')
-  click('Save')
-  await waitFor(() => expect(requestsOf(sent)).toEqual([['PUT /people/p4/rights', {}], ['PUT /people/p4/site-rights', {}]]))
+  expect(within(form).queryByLabelText('Right of docs (static site)')).toBeNull()
+  click('Remove plain (static site)', form)
+  await waitFor(() => expect(requestsOf(sent)).toEqual([['PUT /people/p4/site-rights', {}]]))
 })
 
 test('a developer sees of a site only what they may do with it', async () => {

@@ -76,6 +76,9 @@ test('the forms fit on a phone', async ({ owner, vps }) => {
     await shot(owner, `instance-${tab || 'overview'}-phone`)
     expect.soft(await sticksOut(owner), tab).toEqual([])
   }
+  await open(owner, 'settings/resources')
+  await shot(owner, 'vps-resources-phone')
+  expect.soft(await sticksOut(owner), 'VPS resources').toEqual([])
   await vps.incus.stop()
 })
 

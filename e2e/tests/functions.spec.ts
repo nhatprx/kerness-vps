@@ -154,6 +154,6 @@ test('a function gets its address with Publish, and its door closes with it', as
   await act(owner, 'hooks', 'Unpublish')
   await owner.getByRole('dialog').getByRole('button', { name: 'Unpublish' }).click()
   await expect.poll(doors).toEqual([])
-  expect(await names()).not.toContain('hooks.example.com')
+  await expect.poll(names).not.toContain('hooks.example.com')
   tunnel.remove()
 })

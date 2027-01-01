@@ -301,13 +301,13 @@ unused >/dev/null
 sudo zfs destroy projects/trial
 freed() { sudo zpool sync projects; [ "$(sudo zpool get -Hpo value freeing projects)" = 0 ]; }
 within 60 freed
-deleted=$(unused)
+unused >/dev/null # ZFS can have given back a part of it by itself already
 sudo systemctl start vps-control-trim.service
 is "The end of the trim" "$(systemctl show --value -p Result vps-control-trim.service)" success
 left=$(unused)
 sudo zpool status -t projects
 late=
-if [ $((deleted - left)) -le 700 ]; then
+if [ "$left" -gt 300 ]; then
   late="The file of the projects did not get smaller" # said at the end: the rest works without it
   # Whether ZFS needed more time, or does not give this back at all.
   sudo zpool sync projects

@@ -110,6 +110,34 @@ test('a new VPS gets its addresses, and they open for the right people only', as
     expect(await statusOf(home, 'GET', 'me')).toBe(200)
   })
 
+  await test.step('others who keep asking do not keep the owner out', async () => {
+    let mine: Page
+    for (let n = 0; ; n++) {
+      mine = (await visit(browser, OWNER)).page
+      const title = mine.getByRole('heading')
+      await expect(title).toBeVisible()
+      if (await title.textContent() === 'Too many devices are waiting') break
+      expect(n).toBeLessThan(5)
+    }
+    const word = mine.getByLabel('Word from Devices')
+    await word.fill('AAAA-AAAA')
+    await mine.getByRole('button', { name: 'Ask again' }).click()
+    await expect(mine.getByText('This word is not right')).toBeVisible()
+    await shot(mine, 'real-browser-full')
+    await open(page, 'devices')
+    await page.getByRole('button', { name: 'Reserve a place' }).click()
+    await word.fill((await page.getByText(/^[A-Z2-7]{4}-[A-Z2-7]{4}$/).textContent())!)
+    await shot(page, 'real-reserved-place')
+    await mine.getByRole('button', { name: 'Ask again' }).click()
+    await approve(page, mine, 'Mine')
+    const refuse = page.getByRole('button', { name: /^Refuse / })
+    while (await refuse.count() > 0) {
+      const before = await refuse.count()
+      await refuse.first().click()
+      await expect(refuse).toHaveCount(before - 1)
+    }
+  })
+
   await test.step('the owner, anywhere else', async () => {
     await vps.cloudflare.comeFrom(ELSEWHERE)
     expect(await statusOf(home, 'GET', 'me'), 'the session does not move').toBe(403)

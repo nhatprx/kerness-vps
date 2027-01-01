@@ -55,7 +55,7 @@ type domainList struct {
 func (s *server) domains(_ http.ResponseWriter, r *http.Request) (any, error) {
 	state := s.Domains.State()
 	if p := visitor(r); !p.IsOwner() {
-		state.Domains = slices.DeleteFunc(state.Domains, func(d domains.Domain) bool { return !maySee(p, d) })
+		state.Domains = slices.DeleteFunc(state.Domains, func(d domains.Domain) bool { return !s.maySee(p, d) })
 		if state.Error != nil { // names the parts of the VPS, and perhaps the domains of others
 			state.Error = new("Domains do not work right now. Tell the owner of the VPS")
 		}
@@ -67,8 +67,8 @@ func (s *server) domains(_ http.ResponseWriter, r *http.Request) (any, error) {
 	return out, nil
 }
 
-func maySee(p accounts.Person, d domains.Domain) bool {
-	return d.Project != "" && p.May(accounts.View, d.Project) || d.Site != "" && p.MaySite(accounts.View, d.Site)
+func (s *server) maySee(p accounts.Person, d domains.Domain) bool {
+	return d.Project != "" && p.May(accounts.View, d.Project) || d.Site != "" && p.MaySite(accounts.View, d.Site) || d.Function != "" && p.OwnsFunction(s.Functions.PersonOf(d.Function))
 }
 
 func (s *server) setDomain(_ http.ResponseWriter, r *http.Request) (any, error) {

@@ -63,7 +63,7 @@ func newCloudFixture(t *testing.T) *cloudFixture {
 		t.Fatal(err1, err2)
 	}
 	f.webs.Names = func(ctx context.Context) ([]string, error) {
-		return Names(f.server.Projects, f.server.StaticSites)(ctx)
+		return Names(f.server.Projects, f.server.StaticSites, f.server.Functions)(ctx)
 	}
 	f.server.Cloudflare, f.server.Domains, f.server.DynDNS = connection, f.webs, names
 	return f

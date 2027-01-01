@@ -17,6 +17,7 @@ import (
 //	onProject(right)   one project, which the pattern of the route calls {project}
 //	ownProject         a project of the person's own; developer and publisher are next to what they are for
 //	onSite, ownSite    the same for a static site, which the pattern calls {name}; see siteowners.go
+//	functionHolder     a function of the person's own. functionMaker is next to it
 //	anyMember          answers to all, so the handler must leave out what visitor(r) may not see
 //	ownAccount         a person's own account, also before they have chosen a password
 //

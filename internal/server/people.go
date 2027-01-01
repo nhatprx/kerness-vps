@@ -194,6 +194,9 @@ type personView struct {
 	Own         []string                  `json:"own"` // projects
 	SiteRights  map[string]accounts.Right `json:"siteRights"`
 	OwnSites    []string                  `json:"ownSites"`
+	// FunctionLimits is nil for the owner, who has none.
+	FunctionLimits *accounts.FunctionLimits `json:"functionLimits"`
+	OwnFunctions   []string                 `json:"ownFunctions"`
 }
 
 func (s *server) people(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -203,7 +206,13 @@ func (s *server) people(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	list := []personView{}
 	for _, p := range s.Accounts.People() {
-		v := personView{ID: p.ID, Name: p.Name, IsOwner: p.IsOwner(), IsDisabled: p.Disabled, IsTemporary: p.MustChoosePassword(), SecondStep: s.SecondSteps.IsOn(p.ID), Rights: rightsOf(p), Devices: []string{}, Limits: p.Limits, Own: append([]string{}, p.Own...), SiteRights: orNone(p.SiteRights), OwnSites: append([]string{}, p.OwnSites...)}
+		v := personView{ID: p.ID, Name: p.Name, IsOwner: p.IsOwner(), IsDisabled: p.Disabled, IsTemporary: p.MustChoosePassword(), SecondStep: s.SecondSteps.IsOn(p.ID), Rights: rightsOf(p), Devices: []string{}, Limits: p.Limits, Own: append([]string{}, p.Own...), SiteRights: orNone(p.SiteRights), OwnSites: append([]string{}, p.OwnSites...), OwnFunctions: []string{}}
+		if !p.IsOwner() {
+			v.FunctionLimits = new(p.MayFunctions())
+		}
+		for _, one := range s.Functions.List(p.ID) {
+			v.OwnFunctions = append(v.OwnFunctions, one.Name)
+		}
 		for _, d := range devices {
 			if d.Person == p.ID {
 				v.Devices = append(v.Devices, d.Name)
@@ -216,8 +225,9 @@ func (s *server) people(_ http.ResponseWriter, r *http.Request) (any, error) {
 
 func (s *server) addPerson(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
-		Name   string           `json:"name"`
-		Limits *accounts.Limits `json:"limits"` // without them, the usual ones
+		Name           string                   `json:"name"`
+		Limits         *accounts.Limits         `json:"limits"`         // without them, the usual ones
+		FunctionLimits *accounts.FunctionLimits `json:"functionLimits"` // without them, those of MayFunctions
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -225,7 +235,7 @@ func (s *server) addPerson(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if in.Limits == nil {
 		in.Limits = &accounts.Usual
 	}
-	p, password, err := s.Accounts.Add(in.Name, *in.Limits)
+	p, password, err := s.Accounts.Add(in.Name, *in.Limits, in.FunctionLimits)
 	if err != nil {
 		return nil, err
 	}
@@ -340,6 +350,7 @@ func (s *server) removePerson(_ http.ResponseWriter, r *http.Request) (any, erro
 	if err != nil {
 		return nil, err
 	}
+	// Their projects, sites and functions go on, and are the owner's from now on.
 	// First the person: from then on their devices are refused, also if one of the deletions below fails.
 	if err := s.Accounts.Remove(p.ID); err != nil {
 		return nil, err

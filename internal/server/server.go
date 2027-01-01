@@ -81,6 +81,7 @@ type Parts struct {
 	Domains     Domains
 	OwnDomains  *owndomains.Manager
 	StaticSites StaticSites
+	Functions   Functions
 	Apps        Apps
 	Storage     Storage
 	Backups     Backups
@@ -196,6 +197,7 @@ func (s *server) routes() *router {
 	private.handle("PUT /api/people/{person}/rights", ownerOnly, api(s.setRights))
 	private.handle("PUT /api/people/{person}/site-rights", ownerOnly, api(s.setSiteRights))
 	private.handle("PUT /api/people/{person}/limits", ownerOnly, api(s.setLimits))
+	private.handle("PUT /api/people/{person}/function-limits", ownerOnly, api(s.setFunctionLimits))
 	private.handle("PUT /api/people/{person}/state", ownerOnly, api(s.setPersonState))
 	private.handle("POST /api/people/{person}/password", ownerOnly, api(s.resetPassword))
 	private.handle("POST /api/people/{person}/sign-out", ownerOnly, api(s.signOutPerson))
@@ -290,6 +292,22 @@ func (s *server) routes() *router {
 	private.handle("DELETE /api/sites/{name}/public", sitePublisher, api(s.unpublishSite))
 	private.handle("PUT /api/sites/{name}/domains/{domain}", ownerOnly, api(s.setSiteDomain))
 	private.handle("DELETE /api/sites/{name}/domains/{domain}", ownerOnly, api(s.removeSiteDomain))
+	private.handle("GET /api/functions", anyMember, api(s.listFunctions))
+	private.handle("POST /api/functions", functionMaker, api(s.createFunction))
+	private.handle("PUT /api/functions/{name}", s.functionHolder, api(s.updateFunction))
+	private.handle("DELETE /api/functions/{name}", s.functionHolder, api(s.deleteFunction))
+	private.handle("POST /api/functions/{name}/deploy", s.functionHolder, api(s.deployFunction))
+	private.handle("POST /api/functions/{name}/back", s.functionHolder, api(s.functionBack))
+	private.handle("GET /api/functions/{name}/env", s.functionHolder, api(s.functionEnv))
+	private.handle("PUT /api/functions/{name}/env", s.functionHolder, api(s.setFunctionEnv))
+	private.handle("POST /api/functions/{name}/try", s.functionHolder, api(s.tryFunction))
+	private.handle("GET /api/functions/{name}/log", s.functionHolder, api(s.functionLog))
+	private.handle("GET /api/functions/{name}/output", s.functionHolder, api(s.functionOutput))
+	private.handle("GET /api/functions/{name}/stats", s.functionHolder, api(s.functionStats))
+	private.handle("POST /api/functions/{name}/publish", s.functionHolder, api(s.publishFunction))
+	private.handle("DELETE /api/functions/{name}/publish", s.functionHolder, api(s.unpublishFunction))
+	private.handle("PUT /api/functions/{name}/domains/{domain}", ownerOnly, api(s.setFunctionDomain))
+	private.handle("DELETE /api/functions/{name}/domains/{domain}", ownerOnly, api(s.removeFunctionDomain))
 	private.handle("GET /api/storage", ownerOnly, api(s.storage))
 	private.handle("POST /api/storage/buckets", ownerOnly, api(s.createBucket))
 	private.handle("PUT /api/storage/buckets/{name}", ownerOnly, api(s.configureBucket))

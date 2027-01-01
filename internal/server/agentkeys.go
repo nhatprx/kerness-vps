@@ -31,7 +31,7 @@ func (s *server) makeAgentKey(_ http.ResponseWriter, r *http.Request) (any, erro
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if in.MayCreate && !developer(visitor(r), r) {
+	if in.MayCreate && !developer(visitor(r), r) && !visitor(r).IsMaker() {
 		return nil, badRequest("You cannot make instances, so your keys cannot either. Ask the owner of the VPS")
 	}
 	want := agentkeys.Key{Name: in.Name, Person: visitor(r).ID, All: in.All, Projects: in.Projects, MayCreate: in.MayCreate, MayReadGitHub: in.MayReadGitHub}
@@ -49,7 +49,7 @@ func (s *server) makeAgentKey(_ http.ResponseWriter, r *http.Request) (any, erro
 	return map[string]any{"key": secret, "made": made}, nil
 }
 
-// checkProjects refuses names of projects and sites that the key could not be used for.
+// checkProjects refuses names of projects, sites and functions that the key could not be used for.
 func (s *server) checkProjects(r *http.Request, want agentkeys.Key) error {
 	if len(want.Projects) == 0 {
 		return nil
@@ -60,7 +60,7 @@ func (s *server) checkProjects(r *http.Request, want agentkeys.Key) error {
 	}
 	for _, name := range want.Projects {
 		p := visitor(r)
-		isTheirs := list.Has(name) && p.May(accounts.Manage, name) || s.StaticSites.Exists(name) && p.MaySite(accounts.Manage, name)
+		isTheirs := list.Has(name) && p.May(accounts.Manage, name) || s.StaticSites.Exists(name) && p.MaySite(accounts.Manage, name) || s.Functions.Exists(name) && p.OwnsFunction(s.Functions.PersonOf(name))
 		if !isTheirs || !s.covers(want, p, name) {
 			return badRequest("A key can only be for instances of yours, or those that you may manage")
 		}
@@ -89,6 +89,9 @@ type keyView struct {
 	Projects      []string         `json:"projects"`
 	Limits        *accounts.Limits `json:"limits"` // null for none
 	Used          *accounts.Limits `json:"used"`
+	// FunctionLimits are apart from those. FunctionsUsed is how many there are.
+	FunctionLimits *accounts.FunctionLimits `json:"functionLimits"`
+	FunctionsUsed  int                      `json:"functionsUsed"`
 }
 
 func (s *server) ownKey(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -96,8 +99,11 @@ func (s *server) ownKey(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if key == nil {
 		return nil, badRequest("This is only for keys of agents")
 	}
-	v := keyView{Name: key.Name, Person: p.Name, Until: time.UnixMilli(key.Until).UTC(), MayCreate: key.MayCreate && developer(p, r), MayReadGitHub: key.MayReadGitHub, All: key.All, Projects: key.Projects}
+	v := keyView{Name: key.Name, Person: p.Name, Until: time.UnixMilli(key.Until).UTC(), MayCreate: key.MayCreate && (developer(p, r) || p.IsMaker()), MayReadGitHub: key.MayReadGitHub, All: key.All, Projects: key.Projects}
 	v.Limits, v.Used = s.myLimits(r.Context(), p)
+	if v.FunctionsUsed = s.Functions.Count(p.ID); !p.IsOwner() {
+		v.FunctionLimits = new(p.MayFunctions())
+	}
 	return v, nil
 }
 

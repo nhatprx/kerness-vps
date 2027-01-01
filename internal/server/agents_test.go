@@ -29,6 +29,9 @@ var openToKeys = []string{
 	"POST /api/projects/{project}/app/deploy", "GET /api/projects/{project}/app/log", "GET /api/projects/{project}/app/output",
 	"PUT /api/projects/{project}/app/databases/{database}", "GET /api/projects/{project}/stats",
 	"GET /api/sites", "POST /api/sites", "PUT /api/sites/{name}", "POST /api/sites/{name}/deploy", "GET /api/sites/{name}/log",
+	// None of them publishes, deletes, or goes back to another version.
+	"GET /api/functions", "POST /api/functions", "PUT /api/functions/{name}", "POST /api/functions/{name}/deploy", "GET /api/functions/{name}/env", "PUT /api/functions/{name}/env",
+	"POST /api/functions/{name}/try", "GET /api/functions/{name}/log", "GET /api/functions/{name}/output", "GET /api/functions/{name}/stats",
 }
 
 type agentKey struct {
@@ -100,7 +103,7 @@ func TestWhatKeysCanDo(t *testing.T) {
 				if !isOpen && (res.StatusCode != 403 || !strings.Contains(body, errNotForKeys.message)) {
 					t.Errorf("a key of %s at %s = %d %s", who, r.pattern, res.StatusCode, body)
 				}
-				isLans := r.pattern != "POST /api/projects" && r.pattern != "POST /api/detect" && !strings.Contains(r.pattern, " /api/sites/") && r.pattern != "POST /api/sites"
+				isLans := !strings.Contains(r.pattern, "/api/functions") && r.pattern != "POST /api/projects" && r.pattern != "POST /api/detect" && !strings.Contains(r.pattern, " /api/sites/") && r.pattern != "POST /api/sites"
 				if isOpen && (isLans || who == "the owner") && (res.StatusCode == 401 || res.StatusCode == 403) {
 					t.Errorf("a key of %s at %s = %d %s", who, r.pattern, res.StatusCode, body)
 				}
@@ -109,7 +112,7 @@ func TestWhatKeysCanDo(t *testing.T) {
 		f.server.agents = agentGate{} // this is not about how often
 	}
 	for _, did := range f.machine.recorded() {
-		if !slices.ContainsFunc([]string{"deploy app bank", "save app bank", "variables of app bank", "forget app \n", "deploy ipad", "update site ipad", "detect "}, func(may string) bool { return strings.HasPrefix(did, may) }) {
+		if !slices.ContainsFunc([]string{"deploy app bank", "save app bank", "variables of app bank", "forget app \n", "deploy ipad", "update site ipad", "detect ", "function create ipad"}, func(may string) bool { return strings.HasPrefix(did, may) }) {
 			t.Errorf("a key did %q", did)
 		}
 	}

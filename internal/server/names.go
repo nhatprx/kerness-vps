@@ -10,13 +10,13 @@ import (
 	"vps-control/internal/siteserver"
 )
 
-// The name of a project or a site is also its address on the internet, so there is only one of each.
+// The name of a project, a site or a function is also its address on the internet, so there is only one of each.
 
 // errNameTaken is what a member hears. It does not say by what: that may be about somebody else.
 var errNameTaken = failure{http.StatusConflict, "This name is taken. Choose another one"}
 
-// Names are those of all projects and sites, for domains.Manager.
-func Names(projects Projects, sites StaticSites) func(ctx context.Context) ([]string, error) {
+// Names are those of all projects, sites and functions, for domains.Manager.
+func Names(projects Projects, sites StaticSites, functions Functions) func(ctx context.Context) ([]string, error) {
 	return func(ctx context.Context) (names []string, err error) {
 		list, err := projects.List(ctx)
 		if err != nil {
@@ -28,11 +28,14 @@ func Names(projects Projects, sites StaticSites) func(ctx context.Context) ([]st
 		for _, one := range sites.List() {
 			names = append(names, one.Name)
 		}
+		for _, one := range functions.List("") {
+			names = append(names, one.Name)
+		}
 		return names, nil
 	}
 }
 
-// naming has the names of what is being made right now. A project and a site do not know of each other before they exist.
+// naming has the names of what is being made right now. Projects, sites and functions do not know of each other before they exist.
 type naming struct {
 	mu sync.Mutex
 	of map[string]bool

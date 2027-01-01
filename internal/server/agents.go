@@ -46,6 +46,16 @@ var agentRoutes = []agentRoute{
 	{pattern: "PUT /api/sites/{name}", what: "Change the repository or the build of a static site"},
 	{pattern: "POST /api/sites/{name}/deploy", what: "Build the newest commit of a static site"},
 	{pattern: "GET /api/sites/{name}/log", what: "The log of a deployment of a static site"},
+	{pattern: "GET /api/functions", what: "The functions of this key, with their deployments and last runs"},
+	{pattern: "POST /api/functions", what: "Make a function", isCreating: true},
+	{pattern: "PUT /api/functions/{name}", what: "Change the code, the limits or the schedules of a function"},
+	{pattern: "POST /api/functions/{name}/deploy", what: "Deploy a function again"},
+	{pattern: "GET /api/functions/{name}/env", what: "The names of its variables"},
+	{pattern: "PUT /api/functions/{name}/env", what: "Set its variables. The others stay"},
+	{pattern: "POST /api/functions/{name}/try", what: "Call a function once"},
+	{pattern: "GET /api/functions/{name}/log", what: "The log of a deployment of a function"},
+	{pattern: "GET /api/functions/{name}/output", what: "What a function has written lately"},
+	{pattern: "GET /api/functions/{name}/stats", what: "How often a function was called, with the same ranges"},
 	// Not the lists of repositories and branches at GitHub: an agent knows its own, and the others are none of its business.
 }
 
@@ -119,18 +129,18 @@ func (s *server) signedInOrKey(allowed rule, open *agentRoute) check {
 	}
 }
 
-// subjectOf is the project or the site that a route opened to keys is about. They share their names.
+// subjectOf is the project, the site or the function that a route opened to keys is about. They share their names.
 func subjectOf(r *http.Request) string { return cmp.Or(r.PathValue("project"), r.PathValue("name")) }
 
-// covers says whether a project or a site is one of a key, and one that its person may manage now. The owner may do all, so
+// covers says whether a project, a site or a function is one of a key, and one that its person may manage now. The owner may do all, so
 // their keys leave out what belongs to developers.
 func (s *server) covers(key agentkeys.Key, p accounts.Person, name string) bool {
-	return (key.All || slices.Contains(key.Projects, name)) && (p.May(accounts.Manage, name) || p.MaySite(accounts.Manage, name)) && !(p.IsOwner() && s.isOfMember(name))
+	return (key.All || slices.Contains(key.Projects, name)) && (p.May(accounts.Manage, name) || p.MaySite(accounts.Manage, name) || p.OwnsFunction(s.Functions.PersonOf(name))) && !(p.IsOwner() && s.isOfMember(name))
 }
 
 func (s *server) isOfMember(name string) bool {
 	creating := s.changes.get(name).person
-	return creating != "" && creating != accounts.Owner ||
+	return creating != "" && creating != accounts.Owner || !s.Accounts.FunctionOwner(s.Functions.PersonOf(name)).IsOwner() ||
 		slices.ContainsFunc(s.Accounts.People()[1:], func(p accounts.Person) bool {
 			return slices.Contains(p.Own, name) || slices.Contains(p.OwnSites, name)
 		})

@@ -84,6 +84,8 @@ func (s *server) guide(r *http.Request) (string, error) {
 		Address, Key, Until, Projects string
 		MayCreate, MayReadGitHub      bool
 		Limits, Used                  *accounts.Limits
+		FunctionLimits                *accounts.FunctionLimits
+		FunctionsUsed                 int
 		Routes                        []string
 	}{Address: addressOf(r)}
 	for _, one := range agentRoutes {
@@ -92,8 +94,11 @@ func (s *server) guide(r *http.Request) (string, error) {
 	if key := agentOf(r); key != nil {
 		about.Key, about.Until = key.Name, time.UnixMilli(key.Until).UTC().Format(time.DateOnly)
 		about.MayReadGitHub = key.MayReadGitHub
-		about.MayCreate = key.MayCreate && developer(p, r)
+		about.MayCreate = key.MayCreate && (developer(p, r) || p.IsMaker())
 		about.Limits, about.Used = s.myLimits(r.Context(), p)
+		if about.FunctionsUsed = s.Functions.Count(p.ID); !p.IsOwner() {
+			about.FunctionLimits = new(p.MayFunctions())
+		}
 		if about.Projects = strings.Join(key.Projects, ", "); key.All {
 			about.Projects = "all that its person may manage"
 		} else if about.Projects == "" {

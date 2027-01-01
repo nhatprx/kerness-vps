@@ -2,9 +2,11 @@
 
 For AI coding agents and scripts. Read it to the end before the first call.
 
-Kerness runs on a private server (a VPS). It runs **instances**. Most of them are small Linux machines with their own CPU, memory, disk and network. An instance gets its app from a repository at GitHub, builds it with its Dockerfile or Compose file, or finds out by itself how to build it, and starts it. There is no upload of code: you push to GitHub, then you deploy. The API calls such an instance `project`, and a static site `site`.
+Kerness runs on a private server (a VPS). It runs **instances**. Most of them are small Linux machines with their own CPU, memory, disk and network. An instance gets its app from a repository at GitHub, builds it with its Dockerfile or Compose file, or finds out by itself how to build it, and starts it. There is no upload of code: you push to GitHub, then you deploy. The API calls such an instance `project`, a static site `site`, and a function `function`.
 
 A website that is only files, also when a build makes them (React with Vite, Astro, Hugo), needs no machine: it can be a **static site**, a light kind of instance, see below.
+
+A small program that only has to run while somebody calls it, such as a webhook, or by a schedule, can be a **function**, see below too.
 {{if .Key}}
 **Your key** is "{{.Key}}". It works until {{.Until}} (UTC).
 
@@ -16,6 +18,9 @@ A website that is only files, also when a build makes them (React with Vite, Ast
 {{- if .Used}}
 - Given out: {{.Used.Projects}} instances, {{.Used.CPU}} CPU cores, {{.Used.MemoryGB}} GB of memory, {{.Used.DiskGB}} GB of disk
 {{- end}}{{end}}
+{{- if .FunctionLimits}}
+- Limits of its person for functions, apart from those: {{.FunctionLimits.Count}} functions, of which there are {{.FunctionsUsed}}, and for all together {{.FunctionLimits.CPU}} CPU cores, {{.FunctionLimits.MemoryGB}} GB of memory, {{.FunctionLimits.DiskGB}} GB of disk
+{{- end}}
 {{end}}
 ## Rules
 
@@ -182,6 +187,36 @@ kerness GET '/api/sites/my-site/log?deployment=1'
 kerness PUT /api/sites/my-site '{"repository":"OWNER/NAME","branch":"main","private":false,"command":"","output":".","singlePage":false}'
 kerness POST /api/sites/my-site/deploy
 ```
+
+## A function
+
+A function is a small program that runs only while somebody calls it: for a webhook, a bot, or a task that runs by a schedule. It is called with HTTP, or by the VPS itself. It has no disk of its own, and is ended after some minutes without a call, so whatever must stay belongs into a database elsewhere. It is made for short work: a call may take 300 seconds at most.
+
+In Node.js, the file exports a function that gets a `Request` and returns a `Response`, a text, or anything that becomes JSON. In Python, it has `def handler(request)` with `request.method`, `.path`, `.query`, `.headers`, `.text()` and `.json()`. It returns a text, anything that becomes JSON, or a tuple of that with the status and the headers. An `app` for WSGI, such as one of Flask, works too.
+
+```sh
+kerness GET /api/functions
+kerness POST /api/functions '{"name":"hello","config":{"runtime":"node","entry":"index.mjs","code":"export default async request => ({ method: request.method })","memoryMB":128,"timeout":30,"concurrency":10,"schedules":[]},"env":{"GREETING":"hello"}}'
+kerness POST /api/functions/hello/try '{"method":"POST","path":"/webhook?test=1","body":"{\"a\":1}"}'
+```
+
+- `runtime` is `node` or `python`. `entry` is the file with the function. Short code goes into `code`. For more, leave it out and send `"repository":"OWNER/NAME","branch":"main","folder":"."`, with `via` or `private` as above. The packages of a `package.json` or a `requirements.txt` in that folder are installed, and each push is deployed.
+- `memoryMB` is from 64 to 1024 and for all calls at a time. `concurrency` is how many there may be. Others get 429.
+- A schedule is `{"cron":"0 3 * * *","zone":"Europe/Berlin","path":"/nightly"}`. The VPS then calls that path with `POST`, with the header `kerness-trigger: schedule`, which nobody outside can send.
+- A new function is deployed at once. The list has the `deployments` of each, with `state` and `error` as above, and `live` is the number of the one that answers. `lastRuns` are the last calls by a schedule or by `try`. A call with `try` is a real one, with all that the function does.
+- To change something, send the whole `config` again. Variables that you do not name stay, and each change of them is deployed.
+
+```sh
+kerness PUT /api/functions/hello '{"config":{"runtime":"node","entry":"index.mjs","code":"export default () => \"hello\"","memoryMB":128,"timeout":30,"concurrency":10,"schedules":[{"cron":"0 3 * * *","zone":"Europe/Berlin","path":"/nightly"}]}}'
+kerness GET /api/functions/hello/env
+kerness PUT /api/functions/hello/env '{"env":{"GREETING":"good morning"}}'
+kerness POST /api/functions/hello/deploy
+kerness GET '/api/functions/hello/log?number=1'
+kerness GET /api/functions/hello/output
+kerness GET '/api/functions/hello/stats?range=1h'
+```
+
+Only the person can publish a function, go back to an earlier version, or delete it. A function that only runs by a schedule does not have to be public.
 
 ## All calls that are open to keys
 

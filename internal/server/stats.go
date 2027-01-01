@@ -10,7 +10,7 @@ import (
 	"vps-control/internal/traffic"
 )
 
-// Stats is what the VPS and each project and site have used, and who came.
+// Stats is what the VPS and each project, site and function have used, and who came.
 type Stats interface {
 	Report(kind, name, rangeName string) (stats.Report, error)
 	VPSReport(rangeName string) (stats.VPSReport, error)
@@ -55,8 +55,11 @@ func (s *server) vpsStats(_ http.ResponseWriter, r *http.Request) (any, error) {
 	list := []owned{}
 	for _, i := range report.Instances {
 		one := owned{i, s.Accounts.SiteOwner(i.Name).Name}
-		if i.Kind == traffic.OfProject {
+		switch i.Kind {
+		case traffic.OfProject:
 			one.Owner = owners[i.Name].Name
+		case stats.OfFunction:
+			one.Owner = s.Accounts.FunctionOwner(s.Functions.PersonOf(i.Name)).Name
 		}
 		list = append(list, one)
 	}

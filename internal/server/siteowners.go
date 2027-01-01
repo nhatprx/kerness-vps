@@ -122,7 +122,7 @@ func (s *server) hasRoom(p accounts.Person, list project.List, size project.Limi
 	return fits(p.Limits, sum, project.Limits{}, size)
 }
 
-// reserveName refuses a name that would bring a developer something of a former project or site. isRefused is for one
+// reserveName refuses a name that would bring a developer something of a former project, site or function. isRefused is for one
 // that has another use, which is said only after the limits.
 func (s *server) reserveName(ctx context.Context, name string, list project.List, one change, isRefused bool) (release func(), err error) {
 	// The copies outside the VPS go by the name, and those of a new project would push out the old ones.
@@ -131,7 +131,7 @@ func (s *server) reserveName(ctx context.Context, name string, list project.List
 		return nil, err
 	}
 	isTaken := func(name string) bool {
-		return list.Has(name) || s.StaticSites.Exists(name) || s.hasNames(name) || s.Apps.Exists(name) || s.PoolAccess.mayHaveKeys(name) ||
+		return list.Has(name) || s.StaticSites.Exists(name) || s.Functions.Exists(name) || s.hasNames(name) || s.Apps.Exists(name) || s.PoolAccess.mayHaveKeys(name) ||
 			slices.ContainsFunc(saved.Items, func(i backups.Item) bool { return i.Kind == "project" && i.Name == name })
 	}
 	if !isRefused && !isTaken(name) {

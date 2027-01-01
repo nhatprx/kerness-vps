@@ -33,6 +33,7 @@ import (
 	"vps-control/internal/config"
 	"vps-control/internal/domains"
 	"vps-control/internal/dyndns"
+	"vps-control/internal/functions"
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
 	"vps-control/internal/owndomains"
@@ -128,6 +129,9 @@ type fakeDomains struct{ *fakeMachine }
 
 // printed is what the tests compare, so that a new field of Domain does not change all of them.
 func printed(d domains.Domain) any {
+	if d.Function != "" {
+		return "function " + d.Function + " " + d.Name
+	}
 	return struct {
 		Name, Project string
 		Port          int
@@ -456,7 +460,7 @@ func newHandler(t *testing.T) *fixture {
 	f.server = build(ctx, Parts{
 		OwnDomains: own,
 		PoolAccess: f.access,
-		Network:    f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, Cloudflare: noCloudflare(t), GitHub: noGitHub(t), DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Apps: fakeApps{f.machine}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
+		Network:    f.network, Machine: f.machine, Projects: fakeProjects{f.machine}, Windows: fakeWindows{f.machine}, Cloudflare: noCloudflare(t), GitHub: noGitHub(t), DynDNS: fakeNames{}, Pool: f.pool, Domains: fakeDomains{f.machine}, StaticSites: fakeSites{f.machine}, Apps: fakeApps{f.machine}, Functions: madeFunctions{f.machine, map[string]*functions.View{}, new(error)}, Storage: fakeStorage{f.machine}, Backups: fakeBackups{f.machine}, Updates: fakeUpdates{f.machine},
 		Stats: fakeStats{f.machine},
 		Store: st, Monitor: monitor.New(vpsName, st, f.machine, fakeWindows{}), Accounts: people, HostKey: settings, UI: ui,
 		SecondSteps: steps, AgentKeys: agents, Allowed: list, PublicAddresses: func(context.Context) []netip.Addr { return []netip.Addr{netip.MustParseAddr(homeAddress)} },

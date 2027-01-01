@@ -68,7 +68,7 @@ type steps struct {
 func (s steps) run(ctx context.Context, within time.Duration, in io.Reader, step string, args ...string) (string, error) {
 	// The limit counts inside too: a step there does not end with the program that has started it.
 	seconds := strconv.Itoa(int(within.Seconds()))
-	ctx, cancel := context.WithTimeoutCause(ctx, within+30*time.Second, errors.New(exits[124]))
+	ctx, cancel := context.WithTimeoutCause(ctx, within+30*time.Second, project.InputError(exits[124]))
 	defer cancel()
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
@@ -86,7 +86,7 @@ func (s steps) run(ctx context.Context, within time.Duration, in io.Reader, step
 		return "", context.Cause(ctx)
 	case errors.As(err, &exit):
 		if text := exits[exit.ExitCode()]; text != "" {
-			return "", errors.New(text)
+			return "", project.InputError(text) // about the function and not the VPS, so its person may read it
 		}
 		return "", fmt.Errorf("The step %q ended with exit code %d", step, exit.ExitCode())
 	}

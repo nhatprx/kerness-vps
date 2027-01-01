@@ -201,12 +201,13 @@ func (m *Manager) save(next []account) error {
 	return nil
 }
 
-// Add makes a member with these limits and no rights, and returns their temporary password. It is not kept.
-func (m *Manager) Add(name string, limits Limits) (p Person, password string, err error) {
+// Add makes a member with these limits and no rights. functions can be nil, see MayFunctions. The temporary password that
+// it returns is not kept.
+func (m *Manager) Add(name string, limits Limits, functions *FunctionLimits) (p Person, password string, err error) {
 	switch {
 	case !validName.MatchString(name):
 		return p, "", ErrBadName
-	case !limits.isValid():
+	case !limits.isValid() || functions != nil && !functions.isValid():
 		return p, "", ErrBadLimits
 	}
 	password = rand.Text()
@@ -221,7 +222,7 @@ func (m *Manager) Add(name string, limits Limits) (p Person, password string, er
 	}
 	now := time.Now()
 	// The ID is new each time: somebody who gets the name of a former member gets nothing else of theirs.
-	p = Person{ID: "m-" + strings.ToLower(rand.Text()), Name: name, Limits: limits, Temporary: now.Add(temporaryLife), CreatedAt: now}
+	p = Person{ID: "m-" + strings.ToLower(rand.Text()), Name: name, Limits: limits, FunctionLimits: functions, Temporary: now.Add(temporaryLife), CreatedAt: now}
 	if err := m.save(append(slices.Clone(m.members), account{p, hash})); err != nil {
 		return Person{}, "", err
 	}

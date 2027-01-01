@@ -48,7 +48,7 @@ func newManager(t *testing.T) (*Manager, *memory, *string) {
 
 func add(t *testing.T, m *Manager, name string) (Person, string) {
 	t.Helper()
-	p, password, err := m.Add(name, Limits{})
+	p, password, err := m.Add(name, Limits{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestOwner(t *testing.T) {
 			t.Errorf("%s the owner: %v", what, err)
 		}
 	}
-	if _, _, err := m.Add(Owner, Limits{}); !errors.Is(err, ErrNameTaken) {
+	if _, _, err := m.Add(Owner, Limits{}, nil); !errors.Is(err, ErrNameTaken) {
 		t.Errorf("a member took the owner's name: %v", err)
 	}
 	if _, err := m.SetPassword(owner, "another long password"); err != nil {
@@ -167,12 +167,12 @@ func TestOwner(t *testing.T) {
 func TestMembers(t *testing.T) {
 	m, store, _ := newManager(t)
 	for _, name := range []string{"", "Lan", "a b", "-a", "a/b", "a\n", strings.Repeat("a", 32)} {
-		if _, _, err := m.Add(name, Limits{}); !errors.Is(err, ErrBadName) {
+		if _, _, err := m.Add(name, Limits{}, nil); !errors.Is(err, ErrBadName) {
 			t.Errorf("Add(%q) = %v", name, err)
 		}
 	}
 	lan, _ := add(t, m, "lan")
-	if _, _, err := m.Add("lan", Limits{}); !errors.Is(err, ErrNameTaken) {
+	if _, _, err := m.Add("lan", Limits{}, nil); !errors.Is(err, ErrNameTaken) {
 		t.Errorf("the same name twice: %v", err)
 	}
 	for _, rights := range []map[string]Right{{"shop": "root"}, {"shop": ""}, {"": View}} {
@@ -328,10 +328,10 @@ func TestOwnSites(t *testing.T) {
 
 func TestLimitsFromTheStart(t *testing.T) {
 	m, _, _ := newManager(t)
-	if p, _, err := m.Add("lan", Usual); err != nil || p.Limits != Usual || p.IsDeveloper() { // only with a password of their own
+	if p, _, err := m.Add("lan", Usual, nil); err != nil || p.Limits != Usual || p.IsDeveloper() { // only with a password of their own
 		t.Errorf("%+v, %v", p, err)
 	}
-	if _, _, err := m.Add("minh", Limits{Projects: -1}); !errors.Is(err, ErrBadLimits) {
+	if _, _, err := m.Add("minh", Limits{Projects: -1}, nil); !errors.Is(err, ErrBadLimits) {
 		t.Errorf("negative limits: %v", err)
 	}
 }

@@ -213,8 +213,8 @@ func (s *server) moveAddresses(ctx context.Context) error {
 	return s.Domains.MoveAutomatic(ctx, s.Domains.Base())
 }
 
-// hasNames says whether a project or a site of this name would get names of somebody else, such as one that was deleted without
+// hasNames says whether a project, a site or a function of this name would get names of somebody else, such as one that was deleted without
 // the dashboard.
 func (s *server) hasNames(name string) bool {
-	return s.OwnDomains.Has(name) || slices.ContainsFunc(s.Domains.State().Domains, func(d domains.Domain) bool { return d.Project == name || d.Site == name })
+	return s.OwnDomains.Has(name) || slices.ContainsFunc(s.Domains.State().Domains, func(d domains.Domain) bool { return d.Project == name || d.Site == name || d.Function == name })
 }

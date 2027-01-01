@@ -66,7 +66,7 @@ A PC with Ubuntu can also be both: `vps-setup` then runs `deploy/install.sh` on 
 
 On the VPS, data is in `/var/lib/vps-control` (settings, keys, history), `/var/lib/vps-control-storage` and `/var/lib/vps-control-pool`.
 
-What people see as an instance has two names in the code, the API, Incus and the stored data, which older versions and scripts know: a `project` is a machine, with or without an app, and a static site is a `site`. In what people read, both are instances. The dashboard joins the two lists in `web/src/pages/InstanceParts.tsx`.
+What people see as an instance has three names in the code, the API and the stored data. Older versions and scripts know the first two: a `project` is a machine, with or without an app, a static site is a `site`, and a function is a `function`. In what people read, all are instances. The dashboard joins the three lists in `web/src/pages/InstanceParts.tsx`.
 
 ## Exit codes
 
@@ -162,6 +162,8 @@ What people see as an instance has two names in the code, the API, Incus and the
 - `visitor(r)` is the person also when a key asks. What only a person may do needs no check in the handler, because the route is closed.
 - `internal/apps` runs nothing from a repository on the VPS. Git reads it there, `internal/detect` looks at some of its files as data, and all else is a step of `image.sh` in the machine of a build or of `app.sh` in the project. What a step answers is not to be trusted, a Compose file is only read by Docker in one of the two, and an image passes the VPS as a stream that nothing reads. Secrets go through its input, never as an argument.
 - `Draft` of an app (`internal/apps`) is a setup that a person has not finished in the dashboard. Nothing is looked for or built until it is saved without it, and an app that was deployed once can never be a draft again. So whatever fails while an instance is made, what is there can be continued or deleted.
+- A function belongs to the person whose ID is stored with it, and nobody else has a right on it: whoever can change one can read its variables. `functionHolder` in `internal/server/functions.go` is the rule for every route of one. When the person is gone, `accounts.FunctionOwner` says the owner. The machine and the stored ID stay, so that code of the two never comes into one machine.
+- A function is called only by visitors, by its schedules and by *Try it*. Whatever looks at it, such as the health, must not call it. Only following a new address does (`internal/domains/follow.go`).
 - `internal/functions` has the code of each deployment in a folder of its own, also when one goes back or only a setting changes: then it is made of hard links. So what visitors get never changes under them. A new version has to start once before it replaces the old one. The machine holds nothing that is only there: one that is lost is made again from the database and the repositories. The machine, the doors and the changes of a person each have a lock of their own, see `person` in `manager.go`.
 - `GET /api/health` answers for all instances at once, and only for those that the person may see. It is not open to keys for agents.
 - What builds keep (`vps-control-app-cache-NAME` in Incus) belongs to one project. A build can put anything into it, so another project would run what the first one wants.

@@ -12,9 +12,10 @@
 
 ## Features
 
-- **Instances:** Small Linux machines with their own CPU, memory and disk, apps from GitHub, and static sites, all in one list. Docker works in the machines.
+- **Instances:** Small Linux machines with their own CPU, memory and disk, apps from GitHub, static sites and functions, all in one list. Docker works in the machines.
 - **Deploy by Push:** Choose a repository at GitHub, look at what was found in it, and press Deploy. It works with a Dockerfile, with Compose, or without either. Each push goes live, one click goes back, and PostgreSQL, MySQL and Redis are one click too.
 - **Websites:** Static sites built from GitHub, and your own domains through Cloudflare, without an open web port at home.
+- **Functions:** Small programs in Node.js or Python that only run while somebody calls them, or by a schedule. At rest they take no memory.
 - **Storage & Backups:** Files for your apps like Amazon S3, a snapshot every night, and encrypted copies outside your home.
 - **Private by Default:** The dashboard opens through WireGuard, with a key file for each device.
 - **Your Own Address:** With a domain at Cloudflare, also at `vps.your-domain.com`: only from addresses that you allow, with a password and a code from your phone.

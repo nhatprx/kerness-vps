@@ -189,7 +189,7 @@ Computers learn a new address by themselves. In the WireGuard app you change the
 
 ## Without a domain
 
-Cloudflare and a domain are optional. Without them, the VPS works on your connected devices: instances, apps from GitHub, databases, static sites, Storage, backups, alerts and Agent Pool. Only what others should open on the internet needs a domain.
+Cloudflare and a domain are optional. Without them, the VPS works on your connected devices: instances, apps from GitHub, databases, static sites, functions, Storage, backups, alerts and Agent Pool. Only what others should open on the internet needs a domain.
 
 **To see your apps and static sites,** use a computer that is connected with `connect`, and open the dashboard at http://localhost:8787:
 
@@ -291,6 +291,7 @@ There are automatic tests, but nobody has tried these things for real. Look here
 - **The code from the phone** with a real app. The tests make the codes themselves.
 - **Copies** to Cloudflare R2 or Backblaze B2. They were tested with a small S3 server.
 - **Agent Pool** with real accounts of Claude and Codex on a VPS.
+- **Functions** on a VPS with little memory, and with many people who have some.
 - **Phones,** and access from outside through a real router.
 
 ## Names and pictures

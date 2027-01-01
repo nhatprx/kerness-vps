@@ -9,6 +9,7 @@
 - [Instances](#instances)
 - [Apps from GitHub](#apps-from-github)
 - [Static sites](#static-sites)
+- [Functions](#functions)
 - [Storage](#storage)
 - [Backups](#backups)
 - [Agent Pool](#agent-pool)
@@ -29,14 +30,14 @@ The dashboard does not turn the VPS off or restart it. On the computer that runs
 **What is counted:**
 
 - CPU, RAM, disk and network of each instance, once a minute. The limits are the most that an instance can take, and nothing is kept aside for it. So all together can be more than there is, and the alerts of the VPS look at what is really used.
-- Requests to published ports and static sites: how many, how many failed (answers 5xx), how long the first byte took, and how much data. *90% are faster than* is an estimate from ranges.
+- Requests to published ports, static sites and functions: how many, how many failed (answers 5xx), how long the first byte took, and how much data. *90% are faster than* is an estimate from ranges.
 - Visitors are estimated, within a few percent. Everybody counts once a day (UTC), so somebody who comes on two days counts as two. People behind one internet connection count as one.
 - Only what reaches the VPS counts. Cloudflare answers some requests from its cache, and those are not in here.
 - Docker containers in an instance are asked for when you look. The instance itself says what it runs, so do not take these numbers as proof of anything.
 
 No addresses of visitors are stored, see [Security](../SECURITY.md#what-protects-the-vps). Details are kept for 7 days and hourly values for 30 days, or less when there is very much. They are in no backup, and go together with the instance.
 
-**Health:** *Healthy* means that it runs, answers, has few failed requests, and is not close to its limits. *Trouble* says why: at least 5% of the requests of the last 15 minutes failed, RAM or disk is 90% full, or a program was ended in the last hour because RAM ran out. *No answer* means that nothing answered twice in a row at a port that is published. No request is sent for that.
+**Health:** *Healthy* means that it runs, answers, has few failed requests, and is not close to its limits. *Trouble* says why: at least 5% of the requests of the last 15 minutes failed, RAM or disk is 90% full, or a program was ended in the last hour because RAM ran out. *No answer* means that nothing answered twice in a row at a port that is published. No request is sent for that. A function is never called to find out, because each call does something. So only its failed requests and its last deployment count.
 
 **Expected to run out** is an estimate. It looks at the last 12 hours, 3 and 7 days, and only says something when the use has grown steadily, and still does. For the VPS it works with real RAM and swap, and names the instance that grows most. You get an alert when less than a day is left. A sudden rise cannot be foreseen, and no date does not mean that all is well for ever.
 
@@ -119,13 +120,14 @@ With a GitHub App, people choose their repositories from a list, also private on
 
 ## Instances
 
-Everything that runs on the VPS is an instance, and the page *Instances* lists all of them: what each one is, how it is, its address, and how much of its memory and disk it uses. You can search it and filter it. There are three kinds:
+Everything that runs on the VPS is an instance, and the page *Instances* lists all of them: what each one is, how it is, its address, and how much of its memory and disk it uses. You can search it and filter it. There are four kinds:
 
 | Kind | What it is |
 |---|---|
 | Empty machine | A small Linux machine with a CPU, memory, disk and network of its own. Docker works in it |
 | App from GitHub | The same, with an app in it that is built and started after each push, see [Apps from GitHub](#apps-from-github) |
 | Static site | Only files, for a website without a server. It needs no machine, so it has no terminal, databases or limits, see [Static sites](#static-sites) |
+| Function | A small program that only runs while somebody calls it, or by a schedule, see [Functions](#functions) |
 
 **The page of an instance** has a tab for each part of it. Those that do not fit its kind, or that you may not use, are not there.
 
@@ -135,6 +137,7 @@ Everything that runs on the VPS is an instance, and the page *Instances* lists a
 | *Deployments* | All versions with their logs. The log of one that is being built grows on the page |
 | *Variables* | What the app or the build gets. Values are never shown again |
 | *Databases* | PostgreSQL, MySQL and Redis inside a machine |
+| *Code*, *Schedules*, *Output* | Only for a function. See [Functions](#functions) |
 | *Domains* | The names that lead to it |
 | *Statistics* | See [Statistics](#statistics) |
 | *Terminal* | With all rights inside the machine, while it runs |
@@ -145,7 +148,7 @@ Addresses from before, such as `#projects/shop` and `#sites/docs`, go on working
 
 ### A new instance
 
-*Instances*, *New instance*. An empty machine only needs a name. For an app or a static site:
+*Instances*, *New instance*. An empty machine only needs a name, and for a function see [Functions](#functions). For an app or a static site:
 
 1. Choose the repository from the list, see [GitHub](#github), or paste its address. Then choose the branch, and the folder if the repository has more than one thing in it.
 2. The VPS looks at the code and says what it has found, for example Next.js. You can change the commands, the version and the port. What you leave as it is follows the code when that changes. If the VPS finds a website without a server, it offers to make a static site of it.
@@ -299,6 +302,31 @@ A website from GitHub that is only files, see [A new instance](#a-new-instance).
 - One static site can serve 500 connections at the same time. With more, or with more than 2000 requests in a second, its visitors get the answer 503. Downloads that have begun go on, and so do other sites.
 - Limits: Node.js 24, 15 minutes per build, 500 MB and 20,000 files for each, no submodules, no Git LFS.
 
+## Functions
+
+A function is a small program that only runs while somebody calls it, such as a webhook, a bot, or a task for every night. It starts within a moment when a call comes, and ends after 5 minutes without one. Then it takes no memory.
+
+*Instances*, *New instance*, *Function*. Type the code, or choose a repository at GitHub. Each push to it is deployed.
+
+- **Node.js 24:** the file has `export default`, with a function that takes a [Request](https://developer.mozilla.org/docs/Web/API/Request) and returns a [Response](https://developer.mozilla.org/docs/Web/API/Response), a text, or anything that can become JSON.
+- **Python:** the file has `def handler(request)`, which returns a text, anything that can become JSON, or also the status and the headers. An `app` for WSGI, such as one of Flask, works too.
+- **Packages** come from a `package.json` or `requirements.txt` in the repository. They are installed in a machine that is thrown away.
+- Code for AWS Lambda does not run without changes.
+
+**To try it,** use *Try it* on its page. That works before *Publish*, and is a real call: whatever the code does, it does.
+
+**Schedules** call the function by themselves, also while it is private. They use the five fields of cron and a time zone. When the run before has not ended, the next one is left out. What was missed while the VPS was off is not made up for. Such a call is a `POST` with the header `kerness-trigger: schedule`, which nobody outside can send. The owner gets an alert when a schedule of a function of theirs begins to fail. Developers see it on the page.
+
+**Publish** gives the function the address of its name, as with a [static site](#instances). Right after that, the VPS itself opens the address until it answers. So the function is called with `GET /` once or a few times.
+
+- **Limits of a function:** 64 to 1024 MB of memory for all calls at a time (128 at first), 1 to 300 seconds for a call (30), 1 to 100 calls at the same time (10). More calls get the answer 429. Through Cloudflare, a call without an answer ends after about 100 seconds.
+- **Limits of a person:** apart from those for instances, see [People](#people). All functions of a person are in one hidden machine, with nobody else in it. So they share its CPU, memory and disk.
+- A function has no disk of its own. What it writes is lost when it ends. Keep what must stay in a database or a store elsewhere. A function reaches the other instances only at their public addresses.
+- A new version has to start once before it replaces the old one. When it does not, callers keep getting the old one. The code of the five newest versions stays, and *Make live* brings one of them back.
+- A function belongs to one person, and cannot be shared. The owner of the VPS sees and can change all of them. Only the owner can give one another domain name.
+- A name can be used only once, for all kinds of instances together.
+- The first function of a person takes longer, because their machine has to be made. The very first one on the VPS can take some minutes.
+
 ## Storage
 
 A store for the files of your apps that understands S3.
@@ -328,10 +356,12 @@ Snapshots need no setup: every night at 03:00, kept for 7 days. *Schedule* chang
 
 Somebody who takes over the VPS could also delete the copies. The page shows the settings at R2 and B2 that prevent this.
 
-**After you have lost the computer:** install a new VPS. Set up the same bucket and folder with the password that you kept, and choose *Restore everything*. Instances, files, settings, people, static sites and Agent Pool come back. You then make new key files for your devices, connect Cloudflare again, make a new GitHub App if you had one, and turn Agent Pool on. Do this only when the old VPS is gone for good.
+**After you have lost the computer:** install a new VPS. Set up the same bucket and folder with the password that you kept, and choose *Restore everything*. Instances, files, settings, people, static sites, functions and Agent Pool come back. You then make new key files for your devices, connect Cloudflare again, make a new GitHub App if you had one, and turn Agent Pool on. Do this only when the old VPS is gone for good.
 
 - A running database is saved as if the power had gone out. PostgreSQL, MySQL and SQLite recover from that.
 - The settings and variables of an app from GitHub come back with the settings of the dashboard. Its versions and databases come back with the instance.
+- Functions come back with the settings of the dashboard, with their variables and the code that you typed. They are deployed again, so those from GitHub get the newest code. Their earlier versions are not in the backup.
+- An instance does not come back under a name that a function has now. Delete the function first, or restore the instance under another name.
 - Restoring the settings of the dashboard also takes domain names off the internet that the backup does not have.
 - Not in the backups: the connections to Cloudflare, the keys for agents, the GitHub App and the accounts connected with it, built files of static sites, Docker containers that run directly on the VPS, and the history of the charts.
 
@@ -380,7 +410,9 @@ Choose the access to each instance of yours:
 - Developers can change, start, stop, publish and delete their own instances, and open a terminal in their instances. They do not see those of others, or anything about the VPS.
 - They can publish at automatic addresses, and machines and apps also at names in a [Cloudflare account of their own](#instances). The domains of the owner, Storage, Agent Pool, snapshots and backups stay with the owner. They can also publish an instance of yours, if they have *Manage* on it and may make instances themselves.
 - With lower limits, the instances that are there stay as they are, and only cannot grow.
+- **Functions have limits of their own:** 10 functions, and for all of them together 1 CPU, 1 GB of memory and 5 GB of disk. They do not count as instances. Somebody from before this version has these limits too, if they could make instances. With 0 functions they can make none. What they have goes on.
 - When you remove the person, their instances stay and belong to you. They keep running and stay public until you change that.
+- Their functions stay and belong to you too, with their addresses, schedules and variables. They stay in a machine of their own, apart from your functions. The limits of the person end, so they can use as much as yours. The code can know passwords, so look at it or delete it.
 - All instances share the Linux kernel of the VPS. So only add somebody whom you trust.
 - Somebody from before an update keeps exactly the access and the limits that they had.
 
@@ -392,7 +424,7 @@ Taking access away works at once. What the person left inside an instance stays,
 
 An AI coding agent such as Claude Code or Cursor can deploy your repositories itself. Everybody has keys of their own, on the page *Keys for agents*.
 
-1. *Add key*. Choose how long it works (7, 30 or 90 days), for which instances, and whether it can make new ones. You need your password for this. The key is shown once.
+1. *Add key*. Choose how long it works (7, 30 or 90 days), for which instances, and whether it can make new ones. The names of functions are in the same list. You need your password for this. The key is shown once.
 2. In the terminal where you start the agent, enter `read -rs KERNESS_KEY; export KERNESS_KEY` and paste the key. Never put it into a repository or a chat.
 3. Press *Copy for your agent*, and give this text to the agent. It has the address of the VPS and the way to the guide for agents, but not the key.
 
@@ -405,6 +437,7 @@ The guide is at `/agents.md` of the dashboard, and only opens with a key or for 
 | Read the log of a deployment, the output of the app and the statistics of an instance | Open a terminal, or upload files |
 | Set variables, add a database | Read the values of variables |
 | Start and restart an instance | See people, devices, Storage, backups, Cloudflare, domains or the VPS itself, also when it is a key of the owner |
+| Make a function, change its code, schedules and limits, call it once | Bring back an earlier version of a function |
 
 - **Private repositories:** a key can use a repository that you have connected already, or make a deploy key that you add at GitHub. Only with *It can use every private repository that you have connected on the page GitHub* can it choose others there. A stolen key with that could read all of their code.
 - **Where a key works:** where you can sign in yourself. A developer's key works at `dev.`, from everywhere, as long as they have a second step. The owner's key works at `vps.` only from an allowed address. On a computer with `vps-connect`, a key works at `http://localhost:8787` for the person whose device it is.

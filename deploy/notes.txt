@@ -1,8 +1,1 @@
-Functions are a new kind of instance: small programs in Node.js or Python that only run while somebody calls them, or by a schedule. At rest they take no memory.
-Type the code in the dashboard, or let it follow a repository at GitHub. Try it with one press, and publish it when it is right.
-Each person has limits of their own for functions: at first 10 functions, with 1 CPU, 1 GB of RAM and 5 GB of disk for all of them. Everybody who can make instances has them already. Change them with Limits on the page People.
-An AI agent with a key can make and try functions, but never publish or delete one.
-The first function takes some minutes, until the VPS has prepared its machine.
-vps.your-domain now opens only in browsers that you have approved, and not in every browser of an allowed network. After this update, none is approved yet: open the address, and it shows a code. Then approve it on the page Devices of a connected device, at http://localhost:8787 or with WireGuard, which work as before. A browser whose data is deleted has to be approved again. Keys for agents need no approval.
-Statistics moved to where you need them: the charts of the VPS are in Overview, and health, CPU, RAM and visitors of each instance are in the list of Instances. Host is now in Settings, under VPS resources.
-Sharing works for many instances: under Permissions you add several at once, and the settings of an instance show who has rights on it.
+The lists that open from a field can be read in the dark theme on Windows again. They were white on white there.

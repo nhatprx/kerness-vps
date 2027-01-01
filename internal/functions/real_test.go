@@ -439,7 +439,7 @@ func realMore(t *testing.T, f *fixture, machine Machine, sh func(id, script stri
 	expect(client("python"), "/", 200, "idna xn--")
 
 	// Somebody else has another machine, and neither gets to the other, nor to the VPS.
-	c := f.view("hook").Config
+	c := Config{Runtime: Node, Code: strings.Replace(realCode, "VERSION", "two", 1), Timeout: 5, MemoryMB: 128, Concurrency: 50}
 	f.must(f.Create(t.Context(), real2, "theirs", c, nil))
 	deploy("theirs")
 	theirs := client("theirs")

@@ -62,8 +62,9 @@ test('somebody with View sees an instance and can do nothing to it', async ({ ow
   await expect(owner.getByRole('row', { name: 'vera' })).toContainText('Active')
   // The owner takes the instance away, and it leaves the page of vera by itself.
   await act(owner, 'vera', 'Permissions')
-  await owner.getByLabel('shop').selectOption('')
-  await owner.getByRole('button', { name: 'Save' }).click()
+  await owner.getByRole('button', { name: 'Remove shop' }).click()
+  await expect(owner.getByText('Nothing is shared yet.')).toBeVisible()
+  await owner.getByRole('button', { name: 'Done' }).click()
   await expect(page.getByText('No instance is shared with you yet')).toBeVisible()
 })
 

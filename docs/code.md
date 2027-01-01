@@ -28,6 +28,7 @@ A PC with Ubuntu can also be both: `vps-setup` then runs `deploy/install.sh` on 
 | `internal/server` | The API. Every route names who may use it, see `access.go` |
 | `internal/accounts` | People, passwords, access per project and site, and the limits of developers |
 | `internal/secondstep`, `internal/allowed` | Codes of authenticator apps, and the addresses from which the owner may come through the internet |
+| `internal/browsers` | The browsers that the owner has approved for that, and those that ask for it. What they get until then is in `internal/server/browsers.go` |
 | `internal/agentkeys` | Keys with which AI coding agents deploy for a person. Their guide and script are in `internal/server/guide` |
 | `internal/tunnel` | WireGuard and the list of devices |
 | `internal/project` | Projects and snapshots, through the API of Incus. `ready.go` makes the machines with Docker that new ones are copied from |

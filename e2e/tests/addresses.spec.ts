@@ -1,4 +1,4 @@
-import type { Browser } from '@playwright/test'
+import type { Browser, Page } from '@playwright/test'
 import { createHmac } from 'node:crypto'
 import { installTunnel } from './cloudflare.ts'
 import { act, expect, keyOf, open, PASSWORD, shot, signIn, signInAgain, statusOf, test } from './fixtures.ts'
@@ -18,6 +18,25 @@ function codeOf(secret: string, later = 0) {
   step.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + later))
   const mac = createHmac('sha1', key).update(step).digest(), at = mac.at(-1)! & 15
   return String((mac.readUInt32BE(at) & 0x7fffffff) % 1_000_000).padStart(6, '0')
+}
+
+/** An unknown browser only shows a code. The owner compares it where they are signed in, and the other page goes on by itself. */
+async function approve(owner: Page, other: Page, name: string, picture = '') {
+  const code = (await other.getByText(/^[A-Z2-9]{3}-[A-Z2-9]{3}$/).textContent())!
+  await expect(other.getByLabel('Password')).toHaveCount(0)
+  expect(await statusOf(other, 'GET', 'me')).toBe(401)
+  if (picture) await shot(other, `${picture}-waits`)
+  await open(owner, 'devices')
+  await owner.getByRole('button', { name: `Approve ${code}` }).click()
+  const ask = owner.getByRole('dialog', { name: 'Approve this browser?' })
+  await expect(ask).toContainText(code)
+  await expect(ask.getByRole('button', { name: 'Approve' })).toBeDisabled()
+  await ask.getByRole('checkbox').check()
+  await ask.getByLabel('Name').fill(name)
+  if (picture) await shot(owner, `${picture}-asks`)
+  await ask.getByRole('button', { name: 'Approve' }).click()
+  await expect(owner.getByRole('list', { name: 'Approved browsers' })).toContainText(name)
+  await expect(other.getByLabel('Password')).toBeVisible()
 }
 
 const visit = async (browser: Browser, address: string) => {
@@ -64,6 +83,7 @@ test('a new VPS gets its addresses, and they open for the right people only', as
 
   const home = (await visit(browser, OWNER)).page
   await test.step('the owner, at an allowed address', async () => {
+    await approve(page, home, 'My laptop', 'real-browser')
     await signInAgain(home)
     await home.getByLabel('Code from the app').fill('000000')
     await home.keyboard.press('Enter')
@@ -74,6 +94,20 @@ test('a new VPS gets its addresses, and they open for the right people only', as
     await open(home, 'cloudflare')
     await expect(home.getByText('You are here')).toBeVisible()
     await shot(home, 'real-owner-at-the-door')
+  })
+
+  await test.step('a browser that is removed is signed out, and has to ask again', async () => {
+    const { page: lost } = await visit(browser, OWNER)
+    await approve(page, lost, 'Lost phone')
+    await page.getByRole('button', { name: 'Remove Lost phone' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect(await statusOf(lost, 'GET', 'me')).toBe(401)
+    await lost.goto('/')
+    await expect(lost.getByLabel('Password')).toHaveCount(0)
+    await expect(lost.getByText(/^[A-Z2-9]{3}-[A-Z2-9]{3}$/)).toBeVisible()
+    // The one of the owner is another one, and still signed in.
+    expect(await statusOf(home, 'GET', 'me')).toBe(200)
   })
 
   await test.step('the owner, anywhere else', async () => {
@@ -124,6 +158,7 @@ test('a new VPS gets its addresses, and they open for the right people only', as
     // The account of a developer is worth nothing at the door of the owner, also at an allowed address.
     await vps.cloudflare.comeFrom('203.0.113.5')
     const { page: wrong } = await visit(browser, OWNER)
+    await approve(page, wrong, 'Somebody else')
     await wrong.getByLabel('Password').fill(OWN)
     await wrong.getByRole('button', { name: 'Sign in' }).click()
     await expect(wrong.getByRole('alert')).toBeVisible()
@@ -143,8 +178,10 @@ test('a new VPS gets its addresses, and they open for the right people only', as
 
   await test.step('a recovery code works once, and removing the domain closes everything', async () => {
     const again = (await visit(browser, OWNER)).page
+    await approve(page, again, 'A phone')
     for (const isFirst of [true, false]) {
-      await again.context().clearCookies()
+      // Signs out, and stays the same browser.
+      await again.context().clearCookies({ name: /^(?!__Host-vps_browser)/ })
       await again.goto('/')
       await signInAgain(again)
       await again.getByRole('button', { name: 'No phone? Use a recovery code' }).click()
@@ -153,6 +190,11 @@ test('a new VPS gets its addresses, and they open for the right people only', as
       if (isFirst) await expect(again.getByRole('heading', { name: 'Overview' })).toBeVisible()
       else await expect(again.getByRole('alert')).toHaveText('Wrong code')
     }
+    // Without its data, a browser is a new one.
+    await again.context().clearCookies()
+    await again.goto('/')
+    await expect(again.getByText(/^[A-Z2-9]{3}-[A-Z2-9]{3}$/)).toBeVisible()
+    await expect(again.getByLabel('Password')).toHaveCount(0)
     expect(await statusOf(page, 'DELETE', 'addresses/base')).toBe(200)
     expect((await vps.cloudflare.state()).records).toEqual([])
     expect((await visit(browser, OWNER)).status).toBe(403)

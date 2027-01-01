@@ -93,7 +93,7 @@ export const test = base.extend<Fixtures, { vps: Vps; ownVps: string }>({
 
 /** The id of each page and its name, as in the sidebar. Agent Pool is not on this VPS, so it is not in there: see pool.spec.ts. */
 export const PAGES = {
-  overview: 'Overview', stats: 'Statistics', instances: 'Instances', storage: 'Storage', backups: 'Backups', host: 'Host',
+  overview: 'Overview', instances: 'Instances', storage: 'Storage', backups: 'Backups',
   terminal: 'Terminal', docker: 'Docker', services: 'Services',
   people: 'People', devices: 'Devices', keys: 'Keys for agents', events: 'Events', cloudflare: 'Cloudflare', settings: 'Settings',
 }
@@ -187,7 +187,6 @@ export async function addPerson(owner: Page, name: string, rights: Record<string
   // They only work on what is shared with them.
   await owner.getByLabel('Instances', { exact: true }).fill('0')
   await owner.getByLabel('Functions', { exact: true }).fill(String(functions))
-  for (const [project, right] of Object.entries(rights)) await owner.getByLabel(project, { exact: true }).selectOption(right)
   await shot(owner, `add-person-${name}`)
   await owner.getByRole('button', { name: 'Add', exact: true }).click()
   const handover = owner.getByRole('dialog', { name: `Temporary password of ${name}` })
@@ -195,8 +194,28 @@ export async function addPerson(owner: Page, name: string, rights: Record<string
   await handover.getByRole('button', { name: 'Next: key file' }).click()
   const key = await download(owner, `Download ${name}-first.conf`)
   await owner.getByRole('button', { name: 'Close' }).click()
+  await share(owner, name, rights)
   await expect(owner.getByRole('row', { name })).toContainText('Temporary password')
   return { password, key }
+}
+
+/** What the dashboard offers after somebody was added: several instances at once for each right. */
+async function share(owner: Page, name: string, rights: Record<string, string>) {
+  const offer = owner.getByRole('dialog', { name: `Share instances with ${name}?` })
+  // With nothing on the VPS that could be shared, there is no offer.
+  if (Object.keys(rights).length === 0 && !await offer.isVisible()) return
+  await expect(offer.getByText('sees none of your instances yet')).toBeVisible()
+  for (const right of new Set(Object.values(rights))) {
+    await owner.getByRole('button', { name: 'Add instances' }).click()
+    const pick = owner.getByRole('dialog', { name: `Share instances with ${name}`, exact: true })
+    for (const [project] of Object.entries(rights).filter(([, one]) => one === right)) await pick.getByRole('checkbox', { name: project }).check()
+    await pick.getByLabel('Right on all of them').selectOption(right)
+    await shot(owner, `share-with-${name}`)
+    await pick.getByRole('button', { name: /^Add \d/ }).click()
+    await expect(pick).toBeHidden()
+  }
+  await owner.getByRole('dialog').getByRole('button', { name: Object.keys(rights).length > 0 ? 'Done' : 'Not now' }).click()
+  await expect(owner.getByRole('dialog')).toHaveCount(0)
 }
 
 export async function firstSignIn(page: Page, name: string, temporary: string) {

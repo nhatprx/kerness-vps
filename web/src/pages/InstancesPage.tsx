@@ -108,7 +108,7 @@ export function InstancesPage({ me, hasPool = false }: { me: Me; hasPool?: boole
           // Without the domains nobody knows whether it is private.
           { name: 'Address', width: 'w-44', from: '4xl', show: ({ names }) => (names ? <Names names={names} /> : '–') },
           { name: 'CPU', width: 'w-14', isNumber: true, sortBy: ({ cpu }) => cpu, show: ({ cpu, project }) => (cpu === null ? '–' : <span title={`Of the ${num(project!.limits.cpu)} CPU that it may use`}>{num(cpu, cpu < 10 ? 1 : 0)}%</span>) },
-          { name: 'RAM', width: 'w-26', sortBy: ({ memory }) => memory, show: ({ project, fn, memory }) => (project ? <Size label="RAM" used={memory} limitGB={project.limits.memoryGB} /> : fn ? <span title="Only while it runs">At most {fn.config.memoryMB} MB</span> : <span title="All static sites share one web server">Shared</span>) },
+          { name: 'RAM', width: 'w-28', sortBy: ({ memory }) => memory, show: ({ project, fn, memory }) => (project ? <Size label="RAM" used={memory} limitGB={project.limits.memoryGB} /> : fn ? <span title="Only while it runs">At most {fn.config.memoryMB} MB</span> : <span title="All static sites share one web server">Shared</span>) },
           { name: 'Disk', width: 'w-26', from: '6xl', isOnlyColumn: true, sortBy: ({ disk }) => disk, show: ({ project, fn, disk }) => (fn ? <span title="All functions of a person share their disk">Shared</span> : project ? <Size label="Disk" used={disk} limitGB={project.limits.diskGB} /> : <Share label="Disk" percent={undefined} text={bytes(disk ?? 0, 0)} />) },
           { name: 'Visitors, 24 h', width: 'w-27', isNumber: true, sortBy: ({ stats }) => stats?.visitors ?? null, show: ({ stats }) => <VisitorsCell stats={stats} /> },
         ]} />

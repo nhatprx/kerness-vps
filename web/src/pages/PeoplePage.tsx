@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { api, usePoll } from '../lib.ts'
-import type { Addresses, Allowance, FunctionAllowance, Person, ProjectLimits, ProjectList, Right, Site } from '../types.ts'
+import type { Addresses, Allowance, FunctionAllowance, Person, ProjectLimits, ProjectList, Site } from '../types.ts'
 import type { Action } from '../ui/ActionMenu.tsx'
 import { Button } from '../ui/Button.tsx'
 import { ConfirmModal, type Confirmation } from '../ui/ConfirmModal.tsx'
-import { LabelledField, LabelledSelect } from '../ui/LabelledField.tsx'
+import { LabelledField } from '../ui/LabelledField.tsx'
 import { Modal } from '../ui/Modal.tsx'
-import { Loading, Notice } from '../ui/Notice.tsx'
+import { Loading } from '../ui/Notice.tsx'
 import { Status } from '../ui/Status.tsx'
 import { Table, TwoLines } from '../ui/Table.tsx'
 import { useAction, useWhileShown } from '../ui/useAction.ts'
@@ -14,9 +14,7 @@ import { AddDevice, DeviceKeyModal, type NewKey } from './DevicesPage.tsx'
 import { doorOf } from './AddressParts.tsx'
 import { Ceilings, plus } from './Ceilings.tsx'
 import { sumOf } from './ProjectForms.tsx'
-
-const RIGHTS = [{ value: '', name: 'No access' }, { value: 'view', name: 'View' }, { value: 'manage', name: 'Manage' }]
-const NAMES: Record<Right, string> = { view: 'View', manage: 'Manage' }
+import { Permissions, RIGHT_NAMES, sharedWith } from './Sharing.tsx'
 
 /** As typed. */
 type Draft = Record<keyof Allowance, string>
@@ -44,7 +42,7 @@ export function PeoplePage() {
   const { data: list, reload: reloadProjects } = usePoll<ProjectList>('/projects', 30_000)
   const { data: addresses } = usePoll<Addresses>('/addresses', 60_000)
   const [allowing, setAllowing] = useState<Person | null>(null)
-  const [sharing, setSharing] = useState<Person | null>(null)
+  const [sharing, setSharing] = useState<{ id: string; name: string; isNew?: boolean } | null>(null)
   const [equipping, setEquipping] = useState<Person | null>(null)
   const [handover, setHandover] = useState<Handover | null>(null)
   const [key, setKey] = useState<NewKey | null>(null)
@@ -113,23 +111,28 @@ export function PeoplePage() {
           { name: 'State', width: 'w-44', show: person => <PersonStatus person={person} /> },
           { name: 'Own instances', width: 'w-56', show: person => <OwnThings person={person} used={usedBy(person)} /> },
           { name: 'Functions', width: 'w-44', show: ({ isOwner, functionLimits: most }) => (isOwner ? 'No limit' : !most ? '–' : most.count === 0 ? 'None' : <TwoLines main={`At most ${most.count}`} sub={`${most.cpu} CPU · ${most.memoryGB} GB · ${most.diskGB} GB disk`} />) },
-          { name: 'Shared with them', show: ({ isOwner, rights, own, siteRights, ownSites }) => (isOwner ? 'Everything'
-            : [...sharedOf(rights, own), ...sharedOf(siteRights, ownSites)].map(([name, right]) => `${name} (${NAMES[right]})`).join(', ') || 'None') },
+          { name: 'Shared with them', show: person => <SharedThings person={person} /> },
           { name: 'Devices', show: ({ devices }) => devices.join(', ') || 'None' },
         ]} />}
       {allowing && <LimitsOfPerson person={allowing} used={usedBy(allowing)} others={promised(allowing)} vps={list?.capacity} onSaved={async () => { await Promise.all([reload(), reloadProjects()]) }} onClose={() => setAllowing(null)} />}
-      {isAdding && <AddPerson others={promised()} vps={list?.capacity} onClose={() => setIsAdding(false)} onAdded={setHandover} onEnd={reload} onKey={setKey} />}
-      {sharing && <Permissions person={sharing} onSaved={reload} onClose={() => setSharing(null)} />}
+      {isAdding && <AddPerson others={promised()} vps={list?.capacity} onClose={() => setIsAdding(false)} onEnd={reload} onKey={setKey}
+        onAdded={(id, handed) => { setHandover(handed); if (list && sites && list.projects.length + sites.length > 0) setSharing({ id, name: handed.name, isNew: true }) }} />}
       {equipping && <AddDevice person={equipping} onClose={() => setEquipping(null)} onAdded={added => { setKey(added); void reload() }} />}
-      {/* One after the other, so that the owner sees both. */}
-      {handover ? <HandoverModal handover={handover} address={dev?.isOn ? dev.name : ''} onClose={() => setHandover(null)} /> : key && <DeviceKeyModal created={key} onClose={() => setKey(null)} />}
+      {/* One after the other, so that the owner sees each of them. */}
+      {handover ? <HandoverModal handover={handover} address={dev?.isOn ? dev.name : ''} onClose={() => setHandover(null)} />
+        : key ? <DeviceKeyModal created={key} onClose={() => setKey(null)} />
+        : sharing && <Permissions person={sharing} isNew={sharing.isNew} now={data?.find(({ id }) => id === sharing.id)} onChanged={reload} onClose={() => setSharing(null)} />}
       {confirmation && <ConfirmModal confirmation={confirmation} onClose={() => setConfirmation(null)} />}
     </>
   )
 }
 
-/** What is shared with somebody, without what is their own. */
-const sharedOf = (rights: Record<string, Right>, own: string[]) => Object.entries(rights).filter(([name]) => !own.includes(name)).sort()
+/** A few by name, and many by their number. */
+function SharedThings({ person }: { person: Person }) {
+  if (person.isOwner) return 'Everything'
+  const shared = sharedWith(person), names = shared.map(({ name, right }) => `${name} (${RIGHT_NAMES[right]})`).join(', ')
+  return shared.length > 3 ? <TwoLines main={`${shared.length} instances`} sub={names} /> : <span title={names}>{names || 'None'}</span>
+}
 
 /** Used of allowed. */
 function OwnThings({ person, used }: { person: Person; used: Allowance | null }) {
@@ -148,12 +151,10 @@ function PersonStatus({ person: { isDisabled, isTemporary } }: { person: Person 
 
 /** `others` is what everybody else may use of the VPS. Both are missing while the projects are not known. */
 interface Room { others: ProjectLimits | null; vps: ProjectList['capacity'] | undefined }
-interface AddProps extends Room { onAdded: (handover: Handover) => void; onKey: (key: NewKey) => void; onEnd: () => Promise<void>; onClose: () => void }
+interface AddProps extends Room { onAdded: (id: string, handover: Handover) => void; onKey: (key: NewKey) => void; onEnd: () => Promise<void>; onClose: () => void }
 
 function AddPerson({ others, vps, onAdded, onKey, onEnd, onClose }: AddProps) {
   const [name, setName] = useState('')
-  const [rights, setRights] = useState<Record<string, Right>>({})
-  const [siteRights, setSiteRights] = useState<Record<string, Right>>({})
   const [draft, setDraft] = useState(() => draftOf(USUAL))
   const [functions, setFunctions] = useState(() => functionDraftOf(USUAL_FUNCTIONS))
   const { isPending, run } = useAction()
@@ -162,11 +163,9 @@ function AddPerson({ others, vps, onAdded, onKey, onEnd, onClose }: AddProps) {
     await run(async () => {
       const { id, password } = await api<{ id: string; password: string }>('/people', 'POST', { name, limits: allowanceOf(draft), functionLimits: functionAllowanceOf(functions) })
       // From here on the person exists, so the password must be shown whatever happens next.
-      onAdded({ name, password, isNew: true })
+      onAdded(id, { name, password, isNew: true })
       close()
       try {
-        if (Object.keys(rights).length > 0) await api(`/people/${id}/rights`, 'PUT', rights)
-        if (Object.keys(siteRights).length > 0) await api(`/people/${id}/site-rights`, 'PUT', siteRights)
         const device = `${name.slice(0, 24)}-first`
         onKey({ name: device, file: (await api<{ file: string }>('/devices', 'POST', { name: device, person: id })).file })
       } finally { await onEnd() }
@@ -178,7 +177,6 @@ function AddPerson({ others, vps, onAdded, onKey, onEnd, onClose }: AddProps) {
         autoComplete="off" autoCapitalize="none" spellCheck={false} value={name} onChange={e => setName(e.target.value)} />
       <AllowanceFields draft={draft} others={others} vps={vps} onChange={setDraft} />
       <FunctionAllowanceFields draft={functions} onChange={setFunctions} />
-      <RightFields rights={rights} siteRights={siteRights} onChange={setRights} onChangeSites={setSiteRights} />
     </Modal>
   )
 }
@@ -236,58 +234,6 @@ function LimitsOfPerson({ person, used, others, vps, onSaved, onClose }: LimitsO
       {!isMaker(person) && <div><Button onClick={() => setDraft(draftOf(USUAL))}>Fill in a usual start</Button></div>}
       {functionLimits && <FunctionAllowanceFields draft={functions} onChange={setFunctions} />}
     </Modal>
-  )
-}
-
-function Permissions({ person: { id, name, own, rights: before, ownSites, siteRights: sitesBefore }, onSaved, onClose }: { person: Person; onSaved: () => Promise<void>; onClose: () => void }) {
-  // Their own projects and sites are always theirs to manage.
-  const [rights, setRights] = useState(() => Object.fromEntries(sharedOf(before, own)))
-  const [siteRights, setSiteRights] = useState(() => Object.fromEntries(sharedOf(sitesBefore, ownSites)))
-  const { isPending, run } = useAction()
-  const close = useWhileShown(onClose)
-  const save = async () => {
-    const isSaved = await run(async () => {
-      await api(`/people/${id}/rights`, 'PUT', rights)
-      if (Object.keys({ ...siteRights, ...sitesBefore }).length > 0) await api(`/people/${id}/site-rights`, 'PUT', siteRights)
-    })
-    if (!isSaved) return
-    await onSaved()
-    close()
-  }
-  return (
-    <Modal title={`Permissions of ${name}`} size="medium" submitLabel="Save" isPending={isPending} onSubmit={save} onClose={onClose}>
-      <RightFields rights={rights} siteRights={siteRights} own={own} ownSites={ownSites} onChange={setRights} onChangeSites={setSiteRights} />
-    </Modal>
-  )
-}
-
-type Rights = Record<string, Right>
-interface RightProps { rights: Rights; siteRights: Rights; own?: string[]; ownSites?: string[]; onChange: (rights: Rights) => void; onChangeSites: (rights: Rights) => void }
-
-function RightFields({ rights, siteRights, own = [], ownSites = [], onChange, onChangeSites }: RightProps) {
-  const { data, error } = usePoll<ProjectList>('/projects', 60_000)
-  const { data: sites, error: sitesError } = usePoll<Site[]>('/sites', 60_000)
-  // Also those that are gone, or that cannot be listed right now, so they can be taken away.
-  const namesOf = (given: Rights, all: { name: string }[] | undefined, theirs: string[]) =>
-    [...new Set([...Object.keys(given), ...(all?.map(({ name }) => name) ?? [])])].filter(name => !theirs.includes(name)).sort()
-  const fields = (names: string[], given: Rights, change: (rights: Rights) => void, labelOf: (name: string) => string) => names.map(name => (
-    <LabelledSelect key={labelOf(name)} label={labelOf(name)} options={RIGHTS} value={given[name] ?? ''} onChange={value => {
-      const { [name]: _, ...rest } = given
-      change(value ? { ...rest, [name]: value as Right } : rest)
-    }} />
-  ))
-  const projectNames = namesOf(rights, data?.projects, own)
-  const siteNames = namesOf(siteRights, sites ?? undefined, ownSites)
-  return (
-    <>
-      <p>View shows the state, the usage and the domains. Manage also starts, stops and restarts an instance, and opens a terminal inside with full rights in it. For a static site, Manage changes and deploys it. Only you can add or remove domains.</p>
-      {(error ?? sitesError) && <Notice tone="danger">{error ?? sitesError}</Notice>}
-      {data && sites && projectNames.length + siteNames.length === 0 && <p>There is nothing to share yet. You can do it later.</p>}
-      {projectNames.length + siteNames.length > 0 && <div className="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
-        {fields(projectNames, rights, onChange, name => name)}
-        {fields(siteNames, siteRights, onChangeSites, name => `${name} (static site)`)}
-      </div>}
-    </>
   )
 }
 

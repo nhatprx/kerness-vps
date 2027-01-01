@@ -522,6 +522,11 @@ func (c *Collector) describe(minute int64, withForecast bool) error {
 			continue
 		}
 		i.Requests, i.Errors = today.requests, today.status[5]
+		// The sketches are larger than the rest, so the visitors are counted again less often.
+		needsVisitors := today.requests > 0 && (withForecast || i.Visitors == 0)
+		if today.requests == 0 {
+			i.Visitors = 0
+		}
 		s := signs{kind: key.Kind, state: i.State, hasLive: i.hasLive, requests: recent.requests, errors: recent.status[5]}
 		if i.Now.Memory != nil {
 			s.memory = percent(float64(*i.Now.Memory), float64(i.Limits.Memory))
@@ -544,6 +549,16 @@ func (c *Collector) describe(minute int64, withForecast bool) error {
 		i.Health = judge(s)
 		limits, startedAt := i.Limits, i.StartedAt
 		c.mu.Unlock()
+		if needsVisitors {
+			from := (minute + 1 - day) / hour * hour
+			sketches, err := c.db.sketchesOf(key.name(), hour, from, minute+1)
+			errs = append(errs, err)
+			c.mu.Lock()
+			if i := c.instances[key]; i != nil && err == nil {
+				i.Visitors = int64(visitorsIn(sketches, from, minute+1))
+			}
+			c.mu.Unlock()
+		}
 		if !withForecast || key.Kind != traffic.OfProject {
 			continue
 		}

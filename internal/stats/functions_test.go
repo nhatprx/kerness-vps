@@ -3,6 +3,7 @@ package stats
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,10 +21,12 @@ func TestFunctions(t *testing.T) {
 	f.functions = []Function{{"hello", "m-1", true, true}, {"new", "m-1", false, true}, {"nightly", "m-2", true, false}}
 	disk := uint64(1 << 30)
 	f.projects.functions = []project.Reading{{Name: "m-1", State: "running", Limits: project.Limits{CPU: 1, MemoryGB: 1, DiskGB: 5}, Disk: &disk}}
-	asked := []string{}
+	asked, mu := []string{}, sync.Mutex{}
 	answers := f.answer
 	f.answer = func(ctx context.Context, socket string) bool {
+		mu.Lock()
 		asked = append(asked, socket)
+		mu.Unlock()
 		return answers(ctx, socket)
 	}
 	f.next(t)

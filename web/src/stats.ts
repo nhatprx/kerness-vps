@@ -16,12 +16,12 @@ interface Span {
 /** `before` is the time of the same length before this one. null when that is not completely known. */
 export interface StatsTotal { value: number | null; before: number | null }
 
-export interface Forecast { what: 'memory' | 'disk'; at: number; /** The instance that grows most. Only for the VPS. */ fastest?: { kind: 'project' | 'site'; name: string } }
+export interface Forecast { what: 'memory' | 'disk'; at: number; /** The instance that grows most. Only for the VPS. */ fastest?: { kind: 'project' | 'site' | 'function'; name: string } }
 export interface Health { state: 'good' | 'trouble' | 'no answer' | 'stopped' | 'unknown'; reasons: string[] }
 
-/** How an instance is now. The limits of a site are 0, and its CPU and RAM are null, because all sites share one web server. */
+/** How an instance is now. The limits of a site are 0, and its CPU and RAM are null, because all sites share one web server. The same goes for a function. */
 export interface InstanceSummary {
-  kind: 'project' | 'site'
+  kind: 'project' | 'site' | 'function'
   name: string
   state: string
   isPublished: boolean

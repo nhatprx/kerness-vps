@@ -248,7 +248,7 @@ test('at the door of the owner there is no Agent Pool, and no first run', async 
 })
 
 test('a developer sees their instances and nothing of the VPS', async () => {
-  serve({ 'GET /me': developer, 'GET /projects': ownProjects, 'GET /sites': developerSites(), 'GET /own-domains': [], 'GET /health': [], 'GET /domains': { domains: [], connected: true, error: null }, 'GET /second-step': { isOn: true, left: 1 } })
+  serve({ 'GET /me': developer, 'GET /projects': ownProjects, 'GET /sites': developerSites(), 'GET /functions': { functions: [], limits: null, used: { count: 0 } }, 'GET /own-domains': [], 'GET /health': [], 'GET /domains': { domains: [], connected: true, error: null }, 'GET /second-step': { isOn: true, left: 1 } })
   render(<ToastProvider><Shell me={developer} onSignOut={() => {}} /></ToastProvider>)
   expect((await row('api')).textContent).toContain('api-8080.example.com')
   expect((await row('shop')).textContent).toContain('Private')
@@ -382,7 +382,7 @@ test('a new person gets limits to start with, and the owner reads where they sig
   within(await dialog('Temporary password of kim')).getByText('https://dev.example.com')
   await waitFor(() => expect(sent()).toHaveLength(4))
   expect(requestsOf(sent).slice(0, 3)).toEqual([
-    ['POST /people', { name: 'kim', limits: { projects: 2, cpu: 2, memoryGB: 4, diskGB: 50 } }],
+    ['POST /people', { name: 'kim', limits: { projects: 2, cpu: 2, memoryGB: 4, diskGB: 50 }, functionLimits: { count: 10, cpu: 1, memoryGB: 1, diskGB: 5 } }],
     ['PUT /people/p9/rights', { shop: 'view' }], ['PUT /people/p9/site-rights', { docs: 'manage' }],
   ])
 })
@@ -432,7 +432,7 @@ test('who has used everything cannot make an instance, and who may have none is 
   expect(button('New instance').disabled).toBe(true)
   screen.getByText(/^You have used what you were given, so there is no room for another instance/)
   cleanup()
-  open(<InstancesPage me={member} />, { 'GET /sites': [], 'GET /projects': { ...projects, projects: [] } })
+  open(<InstancesPage me={member} />, { 'GET /sites': [], 'GET /functions': { functions: [], limits: { count: 0, cpu: 0, memoryGB: 0, diskGB: 0 }, used: { count: 0 } }, 'GET /projects': { ...projects, projects: [] } })
   await screen.findByText('No instance is shared with you yet. Ask the owner of the VPS.')
   expect(screen.queryByRole('button', { name: 'New instance' })).toBeNull()
 })

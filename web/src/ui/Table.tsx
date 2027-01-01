@@ -64,7 +64,7 @@ export function Table<Item>({ label, columns, items: given, idOf, nameOf, action
             </tr>
           </thead>
           <tbody className="@max-3xl:block">
-            {items.length === 0 && <tr className="@max-3xl:block"><td colSpan={columns.length + 1} className="h-40 px-4 py-6 text-center text-text-muted @max-3xl:block">{empty}</td></tr>}
+            {items.length === 0 && <tr className="@max-3xl:block"><td colSpan={columns.length + (actionsOf ? 1 : 0)} className="h-40 px-4 py-6 text-center text-text-muted @max-3xl:block">{empty}</td></tr>}
             {rows.map(item => (
               <tr key={idOf(item)} className="h-10.5 border-t border-line first:border-t-0 hover:bg-hover @max-3xl:grid @max-3xl:h-auto @max-3xl:grid-cols-[minmax(0,1fr)_auto] @max-3xl:items-center @max-3xl:gap-x-3 @max-3xl:gap-y-1.5 @max-3xl:px-4 @max-3xl:py-3">
                 {columns.map(({ name, isNumber, isWrapped, show }, i) => {

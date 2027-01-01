@@ -9,6 +9,7 @@ import { DockerPage } from '../pages/DockerPage.tsx'
 import { EventsPage } from '../pages/EventsPage.tsx'
 import { GitHubPage } from '../pages/GitHubPage.tsx'
 import { HostPage } from '../pages/HostPage.tsx'
+import { FunctionPage } from '../pages/FunctionPage.tsx'
 import { InstancesPage } from '../pages/InstancesPage.tsx'
 import { MyCloudflarePage } from '../pages/MyCloudflarePage.tsx'
 import { NewInstancePage } from '../pages/NewInstancePage.tsx'
@@ -44,6 +45,7 @@ function statusOf(snap: Snapshot | null, isOnline: boolean): { tone: Tone; text:
 function Instances({ route: { instance, tab, isNew, draft }, me, hasPool = false }: { route: Route; me: Me; hasPool?: boolean }) {
   if (isNew) return <NewInstancePage key={draft} me={me} draft={draft} />
   if (!instance) return <InstancesPage me={me} hasPool={hasPool} />
+  if (instance.kind === 'function') return <FunctionPage key={instance.name} name={instance.name} tab={tab} me={me} />
   return instance.kind === 'site' ? <SitePage key={instance.name} name={instance.name} tab={tab} me={me} /> : <ProjectPage key={instance.name} name={instance.name} tab={tab} me={me} hasPool={hasPool} />
 }
 

@@ -9,7 +9,7 @@ import { HealthLine, StateChip, type Instance } from './InstanceParts.tsx'
 
 /** All tabs of all kinds of instances, in their order. Each page shows those that fit. */
 const TABS = {
-  overview: 'Overview', deployments: 'Deployments', variables: 'Variables', databases: 'Databases', domains: 'Domains',
+  overview: 'Overview', deployments: 'Deployments', code: 'Code', schedules: 'Schedules', variables: 'Variables', output: 'Output', databases: 'Databases', domains: 'Domains',
   stats: 'Statistics', terminal: 'Terminal', snapshots: 'Snapshots', settings: 'Settings',
 } as const
 export type Tab = keyof typeof TABS

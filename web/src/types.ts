@@ -56,8 +56,12 @@ export interface Person {
   /** The same for static sites. */
   siteRights: Record<string, Right>
   ownSites: string[]
+  /** null for the owner. Missing from a server without functions. */
+  functionLimits?: FunctionAllowance | null
   secondStep: boolean
 }
+/** What the functions of a person may use, all together. They count for nothing else. */
+export interface FunctionAllowance { count: number; cpu: number; memoryGB: number; diskGB: number }
 /** The most that the own projects and sites of a person may use, all together. A site counts as a project, and with its disk. Without projects they only get what is shared with them. */
 export interface Allowance { projects: number; cpu: number; memoryGB: number; diskGB: number }
 
@@ -512,3 +516,49 @@ export interface BackupVersions {
 
 /** A key for an AI agent, without the key itself. `all` is for every project and site that the person may manage, and `projects` has the names of both. `usedAt` is 0 for never. */
 export interface AgentKey { id: string; name: string; all: boolean; projects: string[]; mayCreate: boolean; mayReadGitHub: boolean; createdAt: number; until: number; usedAt: number }
+
+/** When a function runs by itself. `zone` is like "Europe/Berlin", and `path` is what the function is called with. */
+export interface Schedule { cron: string; zone: string; path: string }
+/** With `code` it was typed in the dashboard, or else it comes from a repository. */
+export interface FunctionConfig {
+  runtime: 'node' | 'python'
+  code?: string
+  repository?: string
+  branch?: string
+  folder?: string
+  private?: boolean
+  via?: Via
+  /** The file with the function, inside the folder. */
+  entry: string
+  memoryMB: number
+  /** In seconds, for one run. */
+  timeout: number
+  /** How many runs may go on at the same time. */
+  concurrency: number
+  schedules: Schedule[]
+}
+/** `ms` is how long it took. */
+export interface FunctionDeployment { number: number; at: number; state: 'deploying' | 'ready' | 'failed'; error: string; ms: number }
+/** `status` is that of the answer, or 0 when there was none. */
+export interface FunctionRun { at: number; status: number; ms: number; error: string }
+export interface FunctionInstance {
+  name: string
+  /** The name of the person, as of a project. */
+  owner?: string
+  config: FunctionConfig
+  /** Of the newest deployment. */
+  state: 'none' | 'deploying' | 'ready' | 'failed'
+  /** The deployment that answers, or 0. */
+  live: number
+  /** The newest first, as the runs. */
+  deployments: FunctionDeployment[]
+  lastRuns: FunctionRun[]
+  /** Where it is, or will be after Publish. '' without a main domain. */
+  url: string
+  isPublic: boolean
+  progress?: Progress
+  /** The public half of the deploy key, for a private repository without the GitHub App. */
+  key?: string
+}
+/** `limits` is null for the owner of the VPS. */
+export interface FunctionList { functions: FunctionInstance[]; limits: FunctionAllowance | null; used: { count: number } }

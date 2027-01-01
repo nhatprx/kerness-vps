@@ -1,16 +1,19 @@
 import { Check, CircleAlert, LoaderCircle } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { api, ApiError } from '../lib.ts'
-import type { Detected, ProjectLimits, ProjectList, Site } from '../types.ts'
+import type { Detected, FunctionConfig, FunctionList, ProjectLimits, ProjectList, Site } from '../types.ts'
+import { Button } from '../ui/Button.tsx'
+import { Panel } from '../ui/Panel.tsx'
 import { Status } from '../ui/Status.tsx'
 import { repositoryOf } from './SiteForms.tsx'
 import { freeName } from './ProjectForms.tsx'
 import { isLost } from './Upload.tsx'
 
-export type What = 'app' | 'site' | 'machine'
+export type What = 'app' | 'site' | 'function' | 'machine'
 export const WHATS: { value: What; name: string; text: string }[] = [
   { value: 'app', name: 'App from GitHub', text: 'Has a server of its own, such as Next.js, Express, Django or a Dockerfile. Each push is built and started.' },
   { value: 'site', name: 'Static site', text: 'Only files, such as Vite, Astro or plain HTML. Light: it needs no machine.' },
+  { value: 'function', name: 'Function', text: 'A small piece of code for a webhook, a bot or a nightly task. It only takes RAM while somebody calls it.' },
   { value: 'machine', name: 'Empty machine', text: 'A Linux machine with a terminal, for everything that you set up yourself.' },
 ]
 
@@ -18,7 +21,7 @@ export const WHATS: { value: What; name: string; text: string }[] = [
 export const WhatField = ({ value, refused, onChange }: { value: What | null; refused: Record<What, string>; onChange: (what: What) => void }) => (
   <fieldset className="shrink-0">
     <legend className="mb-2 text-small text-text">What do you want to make?</legend>
-    <div className="grid grid-cols-3 gap-3 max-md:grid-cols-1">
+    <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
       {WHATS.map(({ value: one, name, text }) => (
         <label key={one} className={`flex cursor-pointer items-start gap-2.5 rounded-frame border p-4 transition-colors has-focus-visible:outline-2 has-focus-visible:outline-focus has-disabled:cursor-not-allowed has-disabled:opacity-60 ${
           one === value ? 'border-line-hover bg-selected' : 'border-line bg-panel hover:border-line-strong'}`}>
@@ -59,6 +62,8 @@ export function nameFor(repository: string, taken: string[]) {
   return name && taken.includes(name) ? freeName(name, taken) : name
 }
 
+export const BAD_NAME = 'Use lowercase letters, digits and hyphens. Start with a letter, and do not end with a hyphen.'
+
 /** Whether an error is about the name, so that it belongs to that field. */
 export const isAboutName = (e: unknown): e is ApiError => e instanceof ApiError && (e.status === 400 || e.status === 409) && /\bname|taken\b/i.test(e.message) && !/variable/i.test(e.message)
 
@@ -95,6 +100,16 @@ export async function createSite(body: { name: string; repository: string }): Pr
   }
 }
 
+/** Creates a function, in the same way. */
+export async function createFunction(body: { name: string; config: FunctionConfig }): Promise<void> {
+  try { await api('/functions', 'POST', body) } catch (e) {
+    if (!isLost(e)) throw e
+    await wait(LOOK)
+    const list = await api<FunctionList>('/functions').catch(() => null)
+    if (!list?.functions.some(({ name, config }) => name === body.name && config.code === body.config.code && config.repository === body.config.repository)) throw e
+  }
+}
+
 /** The look that runs, or the last one. */
 let lastLook: Promise<unknown> = Promise.resolve()
 
@@ -118,3 +133,29 @@ export const Found = ({ detected: { kind, technology } }: { detected: Detected }
 )
 
 export const Hint = ({ children }: { children: ReactNode }) => <p className="text-micro text-text-muted">{children}</p>
+
+/** One part of the way, with the button that leads on. */
+export function Form({ title, button, isPending = false, onSubmit, children }: { title: string; button: string | undefined; isPending?: boolean; onSubmit: () => void; children: ReactNode }) {
+  return (
+    <form aria-label={title} onSubmit={e => { e.preventDefault(); if (button && !isPending) onSubmit() }}>
+      <Panel title={title} footer={button && <Button type="submit" look="primary" disabled={isPending}>{button}</Button>}>
+        <div className="flex flex-col gap-4 text-mini text-text-secondary">{children}</div>
+      </Panel>
+    </form>
+  )
+}
+
+export const Group = ({ title, children }: { title: string; children: ReactNode }) => (
+  <fieldset className="flex min-w-0 flex-col gap-2"><legend className="mb-1.5 text-mini leading-4.5 text-text-secondary">{title}</legend>{children}</fieldset>
+)
+
+/** What is good as it is for most. It opens by itself when something in it is wrong, or nobody would see why nothing happens. */
+export function Advanced({ summary, children }: { summary: string; children: ReactNode }) {
+  const [isOpen, setIsOpen] = useState(false)
+  return (
+    <details open={isOpen} onToggle={e => setIsOpen(e.currentTarget.open)} onInvalidCapture={() => setIsOpen(true)} className="rounded-control border border-line">
+      <summary className="cursor-pointer px-3 py-2 text-mini text-text-secondary hover:text-text">Advanced: {summary}</summary>
+      <div className="flex flex-col gap-4 border-t border-line p-3">{children}</div>
+    </details>
+  )
+}

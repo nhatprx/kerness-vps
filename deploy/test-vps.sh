@@ -1,7 +1,7 @@
 #!/bin/bash
 # Turns this computer into a VPS, and tries what an owner does with it: install, install again, Agent Pool on and off,
 # update, a broken update, an exchanged one, an older one, one that is cut off, giving back memory and disk, new projects,
-# the build of a website, and apps in a project.
+# the build of a website, apps in a project, and functions.
 #
 #   deploy/test-vps.sh make FOLDER   builds the versions for that. Needs web/dist and node_modules, and changes nothing else
 #   deploy/test-vps.sh try FOLDER    installs them. Only for a computer that is thrown away afterwards, with Ubuntu 26.04
@@ -53,6 +53,7 @@ if [ "$command" = make ]; then
   done
   go test -c -o "$work/apps.test" ./internal/apps
   go test -c -o "$work/project.test" ./internal/project
+  go test -c -o "$work/functions.test" ./internal/functions
   mkdir "$work/first"
   tar -xzf "$releases/download/v0.0.1/$file" -C "$work/first"
   exit
@@ -325,6 +326,9 @@ sudo env HOME=/root APPS_PROJECT=$system APPS_DATABASES="postgres mysql redis" "
 
 say "Apps without a Dockerfile, in the machine for builds"
 sudo env HOME=/root APPS_PROJECT=$system APPS_RAILPACK="node react next python php java dotnet" "$work/apps.test" -test.run '^TestRealRailpack$' -test.v -test.timeout 40m
+
+say "Functions, each with the time of its first call"
+sudo env HOME=/root FUNCTIONS_FOR_REAL=incus "$work/functions.test" -test.run '^TestReal$' -test.v -test.timeout 40m
 
 [ -z "$late" ] || fail "$late"
 say "All of it works"

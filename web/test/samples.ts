@@ -1,5 +1,5 @@
 import type {
-  Addresses, AgentKey, App, BackupState, BackupVersions, Bucket, CloudflareState, Container, Device, DomainState, DynDNS, EventRow, FunctionInstance, FunctionList, GitHubState, HistoryPoint, Host, Me, MyCloudflare, Person, PoolState, Process, Project, ProjectList, Service,
+  Addresses, AgentKey, App, BackupState, BackupVersions, BrowserList, Bucket, CloudflareState, Container, Device, DomainState, DynDNS, EventRow, FunctionInstance, FunctionList, GitHubState, HistoryPoint, Host, Me, MyCloudflare, Person, PoolState, Process, Project, ProjectList, Service,
   SettingsView, Site, Snapshot, StorageState, UpdateState,
 } from '../src/types.ts'
 import type { InnerContainer, InstanceHealth, InstanceSummary, StatsRange, StatsReport, VpsStatsReport } from '../src/stats.ts'
@@ -37,7 +37,7 @@ export const snapshot: Snapshot = {
     { url: 'https://blog.example.com', ok: false, status: 502, latencyMs: null, error: null, checkedAt: NOW },
     { url: 'https://new.example.com', ok: null, status: null, latencyMs: null, error: null, checkedAt: null },
   ],
-  activeAlerts: ['The disk is 91% full'], lastEvent: events[0]!, newVersion: '1.2.0',
+  activeAlerts: ['The disk is 91% full'], lastEvent: events[0]!, newVersion: '1.2.0', waitingBrowsers: 0,
 }
 
 const project = (name: string, more: Partial<Project>): Project => ({
@@ -106,6 +106,13 @@ export const addresses: Addresses = {
     { id: 'a1', name: 'Home', range: '203.0.113.5', lastUsed: NOW, isHere: true, isCurrent: false },
     { id: 'a2', name: 'Office', range: '198.51.100.0/24', lastUsed: null, isHere: false, isCurrent: false },
   ],
+}
+export const browsers: BrowserList = {
+  approved: [
+    { id: 'b1', name: 'MacBook', kind: 'Safari on Mac', approved: NOW - 48 * HOUR, lastSeen: NOW, lastAddress: '203.0.113.5', isCurrent: false },
+    { id: 'b2', name: 'Chrome on Windows', kind: 'Chrome on Windows', approved: NOW - 24 * HOUR, lastSeen: NOW - HOUR, lastAddress: '198.51.100.7', isCurrent: true },
+  ],
+  waiting: [{ id: 'w1', code: 'KTM-4XP', kind: 'Safari on iPhone', address: '203.0.113.5', at: NOW, until: NOW + 600_000 }],
 }
 /** Of a VPS that was just installed, once Cloudflare is connected. */
 export const newAddresses: Addresses = {
@@ -283,7 +290,7 @@ export const answers: Answers = {
   'GET /people': people, 'GET /devices': devices, 'GET /containers': containers, 'GET /services': services, 'GET /processes': processes, 'GET /events/people': ['admin', 'minh'], 'GET /events': events,
   'GET /settings': settings, 'GET /update': update, 'GET /endpoint': { endpoint: '203.0.113.5' }, 'GET /dyndns': dyndns, 'GET /cloudflare': cloudflare,
   'GET /my/cloudflare': myCloudflare, 'GET /own-domains': [],
-  'GET /keys': agentKeys, 'GET /addresses': addresses, 'GET /second-step': { isOn: true, left: 9 },
+  'GET /keys': agentKeys, 'GET /addresses': addresses, 'GET /browsers': browsers, 'GET /second-step': { isOn: true, left: 9 },
   'GET /history?range=1h': history, 'GET /history?range=24h': history, 'GET /history?range=7d': [],
   'GET /projects/shop/backups': versions, 'GET /backups/folders/dashboard': versions, 'GET /backups/folders/pool': { ...versions, snapshots: [] } satisfies BackupVersions,
   'GET /services/logs?name=broken.service': log, 'GET /services/logs?name=vps-control-pool.service': log, 'GET /containers/logs?name=cache': log, 'GET /sites/docs/log?deployment=3': log,
@@ -303,7 +310,7 @@ export const emptyAnswers: Answers = {
   // The first visit tells the VPS the time zone of its owner.
   'PUT /backups': { ok: true },
   'GET /host': { connected: false, status: null } satisfies Host, 'GET /pool': { condition: 'off', proxy: false, accounts: 0, domain: '' } satisfies PoolState,
-  'GET /keys': [], 'GET /people': [], 'GET /devices': [], 'GET /containers': [], 'GET /services': [], 'GET /processes': [], 'GET /events/people': ['admin', 'minh'], 'GET /events': [], 'GET /history?range=1h': [],
+  'GET /keys': [], 'GET /people': [], 'GET /devices': [], 'GET /browsers': { approved: [], waiting: [] } satisfies BrowserList, 'GET /containers': [], 'GET /services': [], 'GET /processes': [], 'GET /events/people': ['admin', 'minh'], 'GET /events': [], 'GET /history?range=1h': [],
   'GET /settings': { ...settings, sites: [], telegramChatId: '', hasTelegramToken: false }, 'GET /update': { current: '', offer: null, checkedAt: null, error: null, run: null, isRunning: false, programs: null } satisfies UpdateState,
 }
-export const emptySnapshot: Snapshot = { ts: NOW, vmName: 'home-vps', guest: null, guestError: null, machine: null, sites: [], activeAlerts: [], lastEvent: null, newVersion: '' }
+export const emptySnapshot: Snapshot = { ts: NOW, vmName: 'home-vps', guest: null, guestError: null, machine: null, sites: [], activeAlerts: [], lastEvent: null, newVersion: '', waitingBrowsers: 0 }

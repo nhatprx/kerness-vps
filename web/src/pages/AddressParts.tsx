@@ -59,7 +59,7 @@ export function useBaseForm({ base, doors, zones }: Addresses, onSaved: () => un
         </div>}
       </div>}
       <ul className="flex flex-col gap-3">
-        <NameFor name={`${vps.trim() || 'vps'}.${shown}`}>For you alone. It opens only from networks that you allow, with your password and a code.</NameFor>
+        <NameFor name={`${vps.trim() || 'vps'}.${shown}`}>For you alone. It opens only from networks that you allow and in browsers that you approve, with your password and a code.</NameFor>
         <NameFor name={`${dev.trim() || 'dev'}.${shown}`}>For developers. Everybody can open its sign-in page, but only people that you add get in.</NameFor>
         <NameFor name={`project.${shown}`}>For each instance that you publish without a domain of its own.</NameFor>
       </ul>

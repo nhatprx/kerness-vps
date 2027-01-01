@@ -93,6 +93,12 @@ export interface Door {
 /** `isHere`: the network of the VPS is in it. `isCurrent`: this browser came through it. `lastUsed` is null for never. */
 export interface AllowedAddress { id: string; name: string; range: string; lastUsed: number | null; isHere: boolean; isCurrent: boolean }
 
+/** A browser at the owner's address on the internet. It opens the dashboard only after the owner has approved it. Times are in milliseconds. */
+export interface ApprovedBrowser { id: string; name: string; kind: string; approved: number; lastSeen: number; lastAddress: string; isCurrent: boolean }
+/** The browser shows the same code. */
+export interface WaitingBrowser { id: string; code: string; kind: string; address: string; at: number; until: number }
+export interface BrowserList { approved: ApprovedBrowser[]; waiting: WaitingBrowser[] }
+
 /** `left` counts the recovery codes. */
 export interface SecondStep { isOn: boolean; left: number }
 /** For the authenticator app. `uri` is what its QR code says. */
@@ -110,6 +116,8 @@ export interface Snapshot {
   lastEvent: EventRow | null
   /** A version that the VPS can be updated to, or ''. */
   newVersion: string
+  /** How many browsers wait for the approval of the owner. */
+  waitingBrowsers: number
 }
 
 export interface HistoryPoint { ts: number; cpu: number | null; mem: number | null; disk: number | null; rx: number | null; tx: number | null }

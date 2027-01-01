@@ -86,6 +86,7 @@ function OwnersShell({ me, onSignOut }: ShellProps) {
   if (firstRun.isShown) return <FirstRun onClose={firstRun.close} />
   return (
     <Frame me={me} route={route} vpsName={snap?.vmName ?? 'Kerness'} status={statusOf(snap, isOnline)} isOnline={isOnline} hasPool={isInMenu} newVersion={snap?.newVersion} onSignOut={onSignOut}>
+      {!!snap?.waitingBrowsers && route.page.id !== 'devices' && <Notice tone="warning">{snap.waitingBrowsers === 1 ? 'A browser waits' : `${snap.waitingBrowsers} browsers wait`} for your approval. <a href="#devices" className="underline underline-offset-2">Look at the page Devices</a></Notice>}
       {snap && firstRun.isShown !== null ? pageOf(route, snap, me, hasPool) : <Loading error={null} />}
     </Frame>
   )

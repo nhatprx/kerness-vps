@@ -41,7 +41,7 @@ function BaseForm({ state, onChanged }: { state: Addresses; onChanged: () => Pro
 }
 
 const ABOUT: Record<Door['kind'], string> = {
-  owner: 'The dashboard, for you alone. It opens only from the addresses below.',
+  owner: 'The dashboard, for you alone. It opens only from the addresses below, and only in browsers that you approve on the page Devices.',
   dev: 'The dashboard for developers. Everybody can open its sign-in page, but only people that you add get in.',
 }
 
@@ -119,7 +119,7 @@ function Allowed({ state, onChanged }: { state: Addresses; onChanged: () => Prom
       <Button onClick={() => setAdding('typed')}>Allow another address</Button>
       {here && !isHereAllowed && <Button look="primary" onClick={() => setAdding('here')}>Allow this network</Button>}
     </>}>
-      <p className="px-4 py-3">{name} opens only from these addresses. To everybody else it shows nothing, not even the sign-in page. On connected devices, {LOCAL} always works.</p>
+      <p className="px-4 py-3">{name} opens only from these addresses. To everybody else it shows nothing, not even the sign-in page. Everybody in such a network has the same address, so each browser there also needs your approval, once, on the page <a href="#devices" className="text-text underline underline-offset-2">Devices</a>. On connected devices, {LOCAL} always works.</p>
       {allowed.length === 0 ? <div className="px-4 pb-4"><Notice tone="warning">No address is allowed yet, so {name} opens for nobody.</Notice></div>
         : <ul aria-label="Allowed addresses" className="divide-y divide-line border-t border-line">
           {allowed.map(one => (

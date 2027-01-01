@@ -8,6 +8,7 @@ test.afterEach(({ vps }) => vps.incus.stop())
 const OWNERS = [
   ...['people', 'snapshot', 'history?range=1h', 'events', 'devices', 'endpoint', 'dyndns', 'backups', 'storage', 'host', 'pool',
     'containers', 'services', 'processes', 'settings', 'update', 'cloudflare', 'stats?range=24h'].map(path => ['GET', path] as const),
+  ['GET', 'browsers'], ['POST', 'browsers/requests/first'], ['DELETE', 'browsers/requests/first'], ['DELETE', 'browsers/first'],
   ['POST', 'people'], ['POST', 'devices'], ['DELETE', 'devices/first'], ['PUT', 'endpoint'], ['POST', 'projects'], ['PUT', 'projects/shop'],
   ['DELETE', 'projects/shop'], ['PUT', 'projects/shop/domains/example.com'], ['POST', 'projects/shop/snapshots'], ['PUT', 'settings'], ['POST', 'update'], ['POST', 'update/check'], ['POST', 'update/programs'],
   ['PUT', 'projects/shop/pool'], ['POST', 'sites'], ['PUT', 'sites/docs'], ['DELETE', 'sites/docs'], ['POST', 'sites/docs/deploy'], ['POST', 'sites/docs/open'],

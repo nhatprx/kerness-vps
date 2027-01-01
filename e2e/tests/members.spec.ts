@@ -1,42 +1,8 @@
 import type { Page } from '@playwright/test'
-import { act, download, expect, open, opensSocket, PAGES, PASSWORD, shot, signIn, statusOf, test } from './fixtures.ts'
+import { act, addPerson, expect, firstSignIn, open, opensSocket, OWN, PAGES, PASSWORD, shot, signIn, statusOf, test } from './fixtures.ts'
 
 test.beforeEach(({ vps }) => vps.incus.start('blog', 'secret', 'shop'))
 test.afterEach(({ vps }) => vps.incus.stop())
-
-const OWN = 'my very own password'
-
-/** The owner adds a person and hands over the password and the key file. */
-async function addPerson(owner: Page, name: string, rights: Record<string, string>) {
-  await open(owner, 'people')
-  await owner.getByRole('button', { name: 'Add person' }).click()
-  await owner.getByLabel('Name').fill(name)
-  // They only work on what is shared with them.
-  await owner.getByLabel('Instances', { exact: true }).fill('0')
-  await owner.getByLabel('Functions', { exact: true }).fill('0')
-  for (const [project, right] of Object.entries(rights)) await owner.getByLabel(project, { exact: true }).selectOption(right)
-  await shot(owner, `add-person-${name}`)
-  await owner.getByRole('button', { name: 'Add', exact: true }).click()
-  const handover = owner.getByRole('dialog', { name: `Temporary password of ${name}` })
-  const password = (await handover.getByText(/^[A-Z2-7]{26}$/).textContent())!
-  await handover.getByRole('button', { name: 'Next: key file' }).click()
-  const key = await download(owner, `Download ${name}-first.conf`)
-  await owner.getByRole('button', { name: 'Close' }).click()
-  await expect(owner.getByRole('row', { name })).toContainText('Temporary password')
-  return { password, key }
-}
-
-async function firstSignIn(page: Page, name: string, temporary: string) {
-  await signIn(page, name, temporary)
-  await expect(page.getByRole('heading', { name: 'Choose your password' })).toBeVisible()
-  expect(await statusOf(page, 'GET', 'projects'), 'before choosing a password').toBe(403)
-  await shot(page, 'choose-password')
-  await page.getByLabel('Temporary password').fill(temporary)
-  await page.getByLabel('New password', { exact: true }).fill(OWN)
-  await page.getByLabel('New password again').fill(OWN)
-  await page.getByRole('button', { name: 'Save' }).click()
-  await expect(page.getByRole('heading', { name: 'Instances' })).toBeVisible()
-}
 
 /** Everything that the pages of the owner ask for, and some of what they do. */
 const OWNERS = [
@@ -45,6 +11,7 @@ const OWNERS = [
   ['POST', 'people'], ['POST', 'devices'], ['DELETE', 'devices/first'], ['PUT', 'endpoint'], ['POST', 'projects'], ['PUT', 'projects/shop'],
   ['DELETE', 'projects/shop'], ['PUT', 'projects/shop/domains/example.com'], ['POST', 'projects/shop/snapshots'], ['PUT', 'settings'], ['POST', 'update'], ['POST', 'update/check'], ['POST', 'update/programs'],
   ['PUT', 'projects/shop/pool'], ['POST', 'sites'], ['PUT', 'sites/docs'], ['DELETE', 'sites/docs'], ['POST', 'sites/docs/deploy'], ['POST', 'sites/docs/open'],
+  ['POST', 'functions'], ['PUT', 'functions/hello'], ['DELETE', 'functions/hello'], ['POST', 'functions/hello/try'], ['POST', 'functions/hello/publish'], ['GET', 'functions/hello/env'],
   ...['sign-in', 'finish', 'token', 'repair', 'disconnect'].map(path => ['POST', `cloudflare/${path}`] as const), ['PUT', 'cloudflare/client'],
   ...['on', 'off', 'erase', 'keys', 'open'].map(path => ['POST', `pool/${path}`] as const),
   ['PUT', 'pool/domains/pool.example.com'], ['DELETE', 'pool/domains/pool.example.com'], ['DELETE', 'backups/folders/pool/copies'],

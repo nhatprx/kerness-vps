@@ -175,3 +175,38 @@ export const sticksOut = (page: Page) => page.evaluate(() => {
     .filter(e => e.getBoundingClientRect().right > frame.getBoundingClientRect().left + frame.clientWidth + 1)
     .map(e => `<${e.tagName.toLowerCase()}> ${e.textContent!.trim().slice(0, 60)}`).slice(0, 5).concat(`(in ${frame.tagName.toLowerCase()})`))
 })
+
+/** What people choose at their first sign-in. */
+export const OWN = 'my very own password'
+
+/** The owner adds a person and hands over the password and the key file. */
+export async function addPerson(owner: Page, name: string, rights: Record<string, string>, functions = 0) {
+  await open(owner, 'people')
+  await owner.getByRole('button', { name: 'Add person' }).click()
+  await owner.getByLabel('Name').fill(name)
+  // They only work on what is shared with them.
+  await owner.getByLabel('Instances', { exact: true }).fill('0')
+  await owner.getByLabel('Functions', { exact: true }).fill(String(functions))
+  for (const [project, right] of Object.entries(rights)) await owner.getByLabel(project, { exact: true }).selectOption(right)
+  await shot(owner, `add-person-${name}`)
+  await owner.getByRole('button', { name: 'Add', exact: true }).click()
+  const handover = owner.getByRole('dialog', { name: `Temporary password of ${name}` })
+  const password = (await handover.getByText(/^[A-Z2-7]{26}$/).textContent())!
+  await handover.getByRole('button', { name: 'Next: key file' }).click()
+  const key = await download(owner, `Download ${name}-first.conf`)
+  await owner.getByRole('button', { name: 'Close' }).click()
+  await expect(owner.getByRole('row', { name })).toContainText('Temporary password')
+  return { password, key }
+}
+
+export async function firstSignIn(page: Page, name: string, temporary: string) {
+  await signIn(page, name, temporary)
+  await expect(page.getByRole('heading', { name: 'Choose your password' })).toBeVisible()
+  expect(await statusOf(page, 'GET', 'projects'), 'before choosing a password').toBe(403)
+  await shot(page, 'choose-password')
+  await page.getByLabel('Temporary password').fill(temporary)
+  await page.getByLabel('New password', { exact: true }).fill(OWN)
+  await page.getByLabel('New password again').fill(OWN)
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('heading', { name: 'Instances' })).toBeVisible()
+}

@@ -117,3 +117,15 @@ func TestAProjectSaysThatItUsedThePool(t *testing.T) {
 		}
 	}
 }
+
+// Both would have the same address.
+func TestAnInstanceDoesNotComeBackOverAFunction(t *testing.T) {
+	f := connected(t)
+	f.copies = []Copy{{ID: "a", subject: "project:hello", path: "/x"}}
+	if err := f.RestoreCopy(t.Context(), "hello", "a", "hello"); err == nil || !strings.Contains(err.Error(), "A function has the name hello") {
+		t.Errorf("%v", err)
+	}
+	if len(f.worker.jobs) != 0 {
+		t.Errorf("Jobs %+v", f.worker.jobs)
+	}
+}

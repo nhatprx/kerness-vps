@@ -21,8 +21,12 @@ func TestSitesComeBackWithTheirKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	free := func(string) bool { return false }
 	f := setup(t)
-	if err := f.Restore(old.store, saved); err != nil {
+	if err := f.Restore(old.store, saved, func(name string) bool { return name == "blog" }); err != nil || len(f.List()) != 0 {
+		t.Fatalf("took the name of something else: %+v, %v", f.List(), err)
+	}
+	if err := f.Restore(old.store, saved, free); err != nil {
 		t.Fatal(err)
 	}
 	s := f.List()[0]
@@ -35,7 +39,7 @@ func TestSitesComeBackWithTheirKeys(t *testing.T) {
 	f.step("blog")
 	f.expect("/", "one")
 
-	if err := f.Restore(old.store, saved); err != nil { // a second time changes nothing
+	if err := f.Restore(old.store, saved, free); err != nil { // a second time changes nothing
 		t.Fatal(err)
 	}
 	if s := f.List(); len(s) != 1 || s[0].Live != 2 {

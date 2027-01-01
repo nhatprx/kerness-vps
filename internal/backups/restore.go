@@ -96,6 +96,9 @@ func (m *Manager) RestoreCopy(ctx context.Context, name, id, as string) error {
 }
 
 func (m *Manager) restoreCopy(ctx context.Context, name, id, as string) error {
+	if as == name && m.IsFunction(name) {
+		return refuse("A function has the name %s now. Restore the instance under another name, or delete the function first", name)
+	}
 	t, err := m.place()
 	if err != nil {
 		return err

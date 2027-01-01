@@ -30,7 +30,7 @@ func (m *Manager) Save(dir string) error {
 }
 
 // Restore adds the sites from a backup that are not here, with their files from Save. Each is then built again.
-func (m *Manager) Restore(backup Store, dir string) error {
+func (m *Manager) Restore(backup Store, dir string, isTaken func(name string) bool) error {
 	var old []site
 	if err := backup.StaticSites(&old); err != nil {
 		return err
@@ -39,7 +39,7 @@ func (m *Manager) Restore(backup Store, dir string) error {
 	defer m.busy.Unlock()
 	var failed error
 	for _, s := range old {
-		if s.check() != nil || m.Exists(s.Name) || len(m.List()) >= maxSites {
+		if s.check() != nil || m.Exists(s.Name) || isTaken(s.Name) || len(m.List()) >= maxSites {
 			continue
 		}
 		s.Seen, s.Live = "", 0

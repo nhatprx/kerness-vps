@@ -100,7 +100,7 @@ func newFixture(t *testing.T) *fixture {
 				f.alerts[key] = message
 			}
 		},
-		Event: func(string, bool) {}, Export: func(string) error { return nil }, Import: func(string) error { return nil },
+		IsFunction: func(name string) bool { return name == "hello" }, Event: func(string, bool) {}, Export: func(string) error { return nil }, Import: func(string) error { return nil },
 		IsPaused: func() bool { return f.isPaused }, Reconnect: func(context.Context, string) error { return nil },
 	})
 	if err != nil {

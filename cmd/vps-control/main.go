@@ -30,6 +30,7 @@ import (
 	"vps-control/internal/config"
 	"vps-control/internal/domains"
 	"vps-control/internal/dyndns"
+	"vps-control/internal/functions"
 	"vps-control/internal/github"
 	"vps-control/internal/host"
 	"vps-control/internal/monitor"
@@ -271,7 +272,21 @@ func serve(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	webs.Names = server.Names(projects, static)
+	// The same for functions.
+	var calls *functions.Manager
+	calls, err = functions.New(st, projects, filepath.Join(dir, "functions"), server.FunctionLimits(people), func(name, message string, ok bool) {
+		if people.FunctionOwner(calls.PersonOf(name)).IsOwner() {
+			notice(message, ok)
+		} else {
+			mon.Event(store.Action, message, ok)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	calls.GitHub = hub
+	webs.Functions = calls
+	webs.Names = server.Names(projects, static, calls)
 	static.GitHub = hub
 	// Those who may push to a project write no alerts: these are for the owner, and reach a phone.
 	running, err := apps.New(st, projects, projects, filepath.Join(dir, "apps"), func(message string, ok bool) { mon.Event(store.Action, message, ok) })
@@ -293,6 +308,13 @@ func serve(ctx context.Context, dir string) error {
 		Sites: func() (list []stats.Site) {
 			for _, site := range static.List() {
 				list = append(list, stats.Site{Name: site.Name, Live: site.Live})
+			}
+			return list
+		},
+		Functions: func() (list []stats.Function) {
+			public := webs.State().Domains
+			for _, one := range calls.List("") {
+				list = append(list, stats.Function{Name: one.Name, Person: one.Owner, IsReady: one.Live > 0, IsPublished: slices.ContainsFunc(public, func(d domains.Domain) bool { return d.Function == one.Name })})
 			}
 			return list
 		},
@@ -330,8 +352,9 @@ func serve(ctx context.Context, dir string) error {
 			{Name: "storage", Label: "Storage", Path: storage.Dir, InUse: files.InUse, Prepare: files.Prepare, Restore: files.Restore},
 			withoutOldKeys(poolFiles, poolAccess),
 		},
+		IsFunction: calls.Exists,
 		Export: func(dir string) error {
-			return errors.Join(static.Save(filepath.Join(dir, "sites")), running.Export(filepath.Join(dir, "apps")))
+			return errors.Join(static.Save(filepath.Join(dir, "sites")), running.Export(filepath.Join(dir, "apps")), calls.Export(filepath.Join(dir, "functions")))
 		},
 		Import: func(saved string) error {
 			old, err := store.Open(filepath.Join(saved, "dashboard.db"))
@@ -348,8 +371,11 @@ func serve(ctx context.Context, dir string) error {
 			if err != nil {
 				return err
 			}
-			// The names of now are only in memory after the import, so they are saved before all that takes longer.
-			if err := errors.Join(st.Import(filepath.Join(saved, "dashboard.db")), names.Reload(), webs.Reload(), people.Restore(old), poolAccess.Import(ctx, old), static.Restore(old, filepath.Join(saved, "sites")), running.Restore(old, filepath.Join(saved, "apps"), list.Has), own.Restore(old)); err != nil {
+			isTaken := func(name string) bool { return list.Has(name) || static.Exists(name) }
+			// The names of now are only in memory after the import, so they are saved before all that takes longer. Functions come
+			// before them, because a door can only be opened for a function that is here, and after the people, who have its limits.
+			if err := errors.Join(st.Import(filepath.Join(saved, "dashboard.db")), names.Reload(), people.Restore(old), calls.Restore(old, filepath.Join(saved, "functions"), isTaken), webs.Reload(),
+				poolAccess.Import(ctx, old), static.Restore(old, filepath.Join(saved, "sites"), calls.Exists), running.Restore(old, filepath.Join(saved, "apps"), list.Has), own.Restore(old)); err != nil {
 				return err
 			}
 			missingCloudflare(cloud.State(), names.State(), webs.State(), notice)
@@ -360,7 +386,7 @@ func serve(ctx context.Context, dir string) error {
 		return err
 	}
 	handlers := server.New(ctx, server.Parts{
-		Network: tun, Machine: machine, Projects: projects, Windows: programs, Cloudflare: cloud, GitHub: hub, DynDNS: names, Domains: webs, OwnDomains: own, StaticSites: static, Apps: running, Storage: files, Backups: saver, Updates: updates,
+		Network: tun, Machine: machine, Projects: projects, Windows: programs, Cloudflare: cloud, GitHub: hub, DynDNS: names, Domains: webs, OwnDomains: own, StaticSites: static, Apps: running, Functions: calls, Storage: files, Backups: saver, Updates: updates,
 		Pool: agentPool, PoolAccess: poolAccess, Store: st, Monitor: mon, Stats: statistics, Accounts: people, HostKey: settings, UI: ui,
 		SecondSteps: steps, AgentKeys: agents, Allowed: addresses, PublicAddresses: dyndns.PublicAddresses,
 	})
@@ -387,6 +413,7 @@ func serve(ctx context.Context, dir string) error {
 		go webs.Run(ctx)
 		go static.Run(ctx)
 		go running.Run(ctx)
+		go calls.Run(ctx)
 		go own.Run(ctx)
 		go files.Run(ctx)
 		go programs.Run(ctx)

@@ -343,7 +343,7 @@ func merge(stored map[string]string, wanted map[string]*string) (map[string]stri
 		size += len(name) + len(value)
 		switch {
 		case strings.HasPrefix(name, "KERNESS_") || strings.HasPrefix(name, "LISTEN_"):
-			return nil, project.InputError("The names that begin with KERNESS_ or LISTEN_ are for the VPS")
+			return nil, project.InputError("Variables that begin with KERNESS_ or LISTEN_ belong to the VPS")
 		case !utf8.ValidString(value):
 			return nil, project.InputError("The value of " + name + " is not text")
 		}

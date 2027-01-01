@@ -75,6 +75,8 @@ type Parts struct {
 	Cache string
 	// IsPaused is true while the VPS is being updated. Nothing starts by itself then.
 	IsPaused func() bool
+	// IsFunction says that a function has the name. A project never comes back under it, because both would have one address.
+	IsFunction func(name string) bool
 	// Import takes over the dashboard's settings from a directory with copies of its files.
 	Import func(dir string) error
 	// Reconnect leads the domains of a project to it again, and with "" those of all sites and of Storage.

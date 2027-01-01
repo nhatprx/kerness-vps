@@ -94,7 +94,7 @@ func TestReal(t *testing.T) {
 		t.Skip("needs FUNCTIONS_FOR_REAL, and a computer that is thrown away")
 	}
 	f := setup(t)
-	f.limits = Limits{-1, project.Limits{CPU: 1, MemoryGB: 1, DiskGB: 5}}
+	f.limits = Limits{Count: -1, Limits: project.Limits{CPU: 1, MemoryGB: 1, DiskGB: 5}}
 	var machine Machine = &thisComputer{}
 	isReal := kind == "incus"
 	if isReal {

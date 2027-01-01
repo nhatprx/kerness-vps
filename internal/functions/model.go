@@ -109,6 +109,8 @@ type function struct {
 	Live        int               `json:"live"`
 	Last        int               `json:"last"`
 	Deployments []Deployment      `json:"deployments"` // the newest first
+	// Room is what the machine of the person may take. It is here for the time after they were removed, also in a backup.
+	Room project.Limits `json:"room"`
 	// Grant is for a repository that comes through the GitHub App. It is never taken from a request.
 	Grant *github.Grant `json:"grant,omitempty"`
 }

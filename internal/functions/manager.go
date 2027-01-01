@@ -16,6 +16,7 @@ import (
 
 	"vps-control/internal/buildlog"
 	"vps-control/internal/deploykey"
+	"vps-control/internal/disk"
 	"vps-control/internal/github"
 	"vps-control/internal/project"
 )
@@ -39,6 +40,9 @@ type Store interface {
 type Limits struct {
 	Count int
 	project.Limits
+	// IsGone is for somebody who was removed. Their functions keep the last limits of that person, and these are only for when
+	// nobody knows them.
+	IsGone bool
 }
 
 type Manager struct {
@@ -50,6 +54,9 @@ type Manager struct {
 	// repository is where git finds a function. Tests replace it.
 	repository func(f function) deploykey.Repository
 	GitHub     *github.Connection // nil when there is none, as in many tests
+
+	fetches *project.Turns
+	space   func(path string) (disk.Space, error) // tests replace it
 
 	wake chan struct{}
 
@@ -105,6 +112,7 @@ type check struct {
 // New gets what all functions of each person may take together from limitsOf, and says through notice what has happened.
 func New(store Store, machine Machine, dir string, limitsOf func(person string) Limits, notice func(name, message string, ok bool)) (*Manager, error) {
 	m := &Manager{store: store, machine: machine, dir: dir, limitsOf: limitsOf, notice: notice, wake: make(chan struct{}, 1),
+		fetches: project.NewTurns(maxFetches), space: disk.Of,
 		people: map[string]*person{}, checks: map[string]check{}, runs: map[string][]Run{}, isFailing: map[string]bool{}}
 	m.repository = func(f function) deploykey.Repository {
 		if f.Private {
@@ -129,6 +137,33 @@ func New(store Store, machine Machine, dir string, limitsOf func(person string) 
 		}
 	}
 	return m, nil
+}
+
+// limits is what all functions of a person may take together. It keeps the sizes with the functions, for when the person is
+// gone: what they have left must not get more of the VPS than they could ever have.
+func (m *Manager) limits(id string) (Limits, error) {
+	l := m.limitsOf(id)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if l.IsGone {
+		for _, f := range m.functions { // the first one: a later one can come from an old backup
+			if f.Person == id && f.Room != (project.Limits{}) {
+				l.Limits = f.Room
+				break
+			}
+		}
+		return l, nil
+	}
+	next := slices.Clone(m.functions)
+	for i := range next {
+		if next[i].Person == id {
+			next[i].Room = l.Limits
+		}
+	}
+	if slices.EqualFunc(next, m.functions, func(a, b function) bool { return a.Room == b.Room }) {
+		return l, nil
+	}
+	return l, m.save(next)
 }
 
 // of needs the lock.
@@ -279,7 +314,10 @@ func (m *Manager) Create(ctx context.Context, person, name string, c Config, env
 	}
 	defer release()
 	c = c.complete()
-	limits := m.limitsOf(person)
+	limits, err := m.limits(person)
+	if err != nil {
+		return err
+	}
 	if err := cmp.Or(checkName(name), c.check(), c.fits(limits)); err != nil {
 		return err
 	}
@@ -289,7 +327,7 @@ func (m *Manager) Create(ctx context.Context, person, name string, c Config, env
 	if limits.Count >= 0 && m.Count(person) >= limits.Count {
 		return project.InputError(fmt.Sprintf("You can have at most %d functions", limits.Count))
 	}
-	f := function{Config: c, Name: name, Person: person}
+	f := function{Config: c, Name: name, Person: person, Room: limits.Limits}
 	if f.Env, err = merge(nil, env); err != nil {
 		return err
 	}
@@ -360,7 +398,8 @@ func (m *Manager) Update(ctx context.Context, name string, c Config) error {
 		return err
 	}
 	if c.MemoryMB != before.MemoryMB {
-		if err := c.fits(m.limitsOf(before.Person)); err != nil {
+		limits, err := m.limits(before.Person)
+		if err := cmp.Or(err, c.fits(limits)); err != nil {
 			return err
 		}
 	}

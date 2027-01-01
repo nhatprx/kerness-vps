@@ -24,7 +24,11 @@ func (m *Manager) prepare(ctx context.Context, id string, log io.Writer) error {
 
 // makeReady needs the lock of the machine.
 func (m *Manager) makeReady(ctx context.Context, id string, p *person, log io.Writer) error {
-	isNew, err := m.machine.EnsureFunctions(ctx, id, m.limitsOf(id).Limits, log)
+	limits, err := m.limits(id)
+	if err != nil {
+		return err
+	}
+	isNew, err := m.machine.EnsureFunctions(ctx, id, limits.Limits, log)
 	if isNew || err != nil {
 		m.forget(p)
 	}

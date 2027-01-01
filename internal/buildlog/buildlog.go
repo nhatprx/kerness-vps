@@ -21,12 +21,13 @@ const (
 
 // Log takes output that can be anything: it limits the size, and hides the values of variables.
 type Log struct {
-	out     io.Writer
-	secrets *strings.Replacer
+	out io.Writer
 
-	mu   sync.Mutex // a build and the reading of its result write at the same time
-	line []byte
-	size int
+	mu      sync.Mutex // a build and the reading of its result write at the same time
+	secrets []string
+	hide    *strings.Replacer
+	line    []byte
+	size    int
 }
 
 // Create starts a new log in a file that only this user can read.
@@ -40,20 +41,29 @@ func Create(path string, env map[string]string) (*Log, error) {
 
 // New writes to out, and closes it at the end if it can be closed. env are the variables whose values are hidden.
 func New(out io.Writer, env map[string]string) *Log {
-	var secrets, pairs []string
+	l := &Log{out: out}
+	l.Hide(env)
+	return l
+}
+
+// Hide hides the values of more variables from now on, for those that are set while something is going on.
+func (l *Log) Hide(env map[string]string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	for _, value := range env {
 		for line := range strings.Lines(value) {
 			if line = strings.TrimSpace(line); len(line) >= minSecret {
-				secrets = append(secrets, line)
+				l.secrets = append(l.secrets, line)
 			}
 		}
 	}
 	// The longest first, or one that another one begins with would leave the rest of that one.
-	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
-	for _, secret := range secrets {
+	slices.SortFunc(l.secrets, func(a, b string) int { return len(b) - len(a) })
+	var pairs []string
+	for _, secret := range l.secrets {
 		pairs = append(pairs, secret, "***")
 	}
-	return &Log{out: out, secrets: strings.NewReplacer(pairs...)}
+	l.hide = strings.NewReplacer(pairs...)
 }
 
 // Write never fails, because a full log is no reason to stop a build.
@@ -85,7 +95,7 @@ func (l *Log) flush() {
 		}
 		return -1
 	}, text)
-	text = l.secrets.Replace(text) + "\n"
+	text = l.hide.Replace(text) + "\n"
 	if l.size > maxLog {
 		return
 	}

@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"vps-control/internal/deploykey"
+	"vps-control/internal/disk"
+	"vps-control/internal/github"
 	"vps-control/internal/project"
 	"vps-control/internal/unixtest"
 )
@@ -73,9 +75,14 @@ type fakeMachine struct {
 	away   error
 	block  map[string]chan struct{} // a step that lasts until it is stopped, and says that it has begun
 	answer string
+	says   string // what the step check prints
+	making func() // while a machine gets ready
 }
 
 func (f *fakeMachine) EnsureFunctions(_ context.Context, person string, limits project.Limits, _ io.Writer) (bool, error) {
+	if f.making != nil {
+		f.making()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.away != nil {
@@ -123,7 +130,7 @@ func (f *fakeMachine) Build(_ context.Context, b project.Build) error {
 	return b.Receive(b.Source)
 }
 
-func (f *fakeMachine) RunInFunctions(ctx context.Context, person string, in io.Reader, out, _ io.Writer, command ...string) error {
+func (f *fakeMachine) RunInFunctions(ctx context.Context, person string, in io.Reader, out, log io.Writer, command ...string) error {
 	words := command[slices.Index(command, "step.sh")+1:]
 	step, words := words[0], words[1:]
 	raw, err := io.ReadAll(in)
@@ -169,6 +176,7 @@ func (f *fakeMachine) RunInFunctions(ctx context.Context, person string, in io.R
 		}
 		b.code[words[0]+"/"+words[2]] = b.code[words[0]+"/"+words[1]]
 	case "check":
+		fmt.Fprintln(log, f.says)
 		files := b.code[words[0]+"/"+words[1]]
 		if files[words[3]] == "" {
 			return exit(84)
@@ -208,7 +216,7 @@ type fixture struct {
 }
 
 func setup(t *testing.T) *fixture {
-	f := &fixture{t: t, store: &memory{}, limits: Limits{2, project.Limits{CPU: 1, MemoryGB: 1, DiskGB: 5}},
+	f := &fixture{t: t, store: &memory{}, limits: Limits{Count: 2, Limits: project.Limits{CPU: 1, MemoryGB: 1, DiskGB: 5}},
 		box: &fakeMachine{boxes: map[string]*box{}, limits: map[string]project.Limits{}, fail: map[string]error{}, block: map[string]chan struct{}{}, answer: "200 0.0123\nhi"}}
 	f.restart()
 	return f
@@ -398,13 +406,69 @@ func TestLimitsAndPeople(t *testing.T) {
 	if b := f.box.boxes["m-be"]; len(b.live) != 1 {
 		t.Errorf("%+v", b.live)
 	}
-	f.limits = Limits{-1, project.Limits{CPU: 2, MemoryGB: 2, DiskGB: 9}}
+	f.limits = Limits{Count: -1, Limits: project.Limits{CPU: 2, MemoryGB: 2, DiskGB: 9}}
 	f.must(f.Fit(t.Context(), "m-lan"))
 	f.must(f.Fit(t.Context(), "m-nobody"))
 	if f.box.limits["m-lan"].DiskGB != 9 || f.box.limits["m-be"].DiskGB != 5 || f.box.boxes["m-nobody"] != nil {
 		t.Errorf("%+v", f.box.limits)
 	}
 	f.must(f.Create(t.Context(), "m-lan", "three", hello("3"), nil))
+}
+
+// What somebody who was removed has left does not get all of the VPS, also not in a new machine or from a backup.
+func TestLimitsOfSomebodyWhoIsGone(t *testing.T) {
+	f := setup(t)
+	f.must(f.Create(t.Context(), "m-lan", "one", hello("1"), nil))
+	f.step()
+	last := project.Limits{CPU: 3, MemoryGB: 4, DiskGB: 7}
+	f.limits = Limits{Count: 2, Limits: last}
+	f.must(f.Fit(t.Context(), "m-lan"))
+
+	usual := project.Limits{CPU: 1, MemoryGB: 1, DiskGB: 5}
+	f.limits = Limits{Count: -1, Limits: usual, IsGone: true}
+	check := func(when string, want project.Limits) {
+		t.Helper()
+		f.box.limits = map[string]project.Limits{}
+		f.must(f.Deploy(t.Context(), "one"))
+		f.step()
+		if got := f.box.limits["m-lan"]; got != want {
+			t.Errorf("%s: %+v, want %+v", when, got, want)
+		}
+	}
+	check("after the removal", last)
+	f.restart()
+	delete(f.box.boxes, "m-lan")
+	check("with a new machine", last)
+	c := f.view("one").Config
+	c.MemoryMB = 1024
+	f.must(f.Update(t.Context(), "one", c))
+
+	old := f.store
+	f.store, f.box.boxes = &memory{}, map[string]*box{}
+	f.restart()
+	f.must(f.Restore(old, t.TempDir(), func(string) bool { return false }))
+	check("from a backup", last)
+	for i := range f.functions {
+		f.functions[i].Room = project.Limits{}
+	}
+	check("when nobody knows them", usual)
+}
+
+func TestVariablesThatAreSetDuringADeployment(t *testing.T) {
+	f := setup(t)
+	before := "before-this"
+	f.must(f.Create(t.Context(), "m-lan", "hook", hello("one"), map[string]*string{"OLD": &before}))
+	f.box.making = func() {
+		f.box.making = nil
+		f.must(f.AddEnv(t.Context(), "hook", map[string]string{"NEW": "set-meanwhile"}))
+	}
+	f.box.says = "before-this set-meanwhile"
+	f.step()
+	log, err := f.Log("hook", 1)
+	f.must(err)
+	if env := f.box.boxes["m-lan"].env["hook/1"]; !strings.Contains(env, "set-meanwhile") || strings.Contains(log, "this") || strings.Contains(log, "meanwhile") || !strings.Contains(log, "*** ***") {
+		t.Errorf("%q %s", env, log)
+	}
 }
 
 func TestWhatIsNotAccepted(t *testing.T) {
@@ -795,4 +859,50 @@ func TestCodeThatIsTooLarge(t *testing.T) {
 	if all, err := io.ReadAll(l); err != nil || string(all) != "12345" {
 		t.Errorf("%q %v", all, err)
 	}
+}
+
+func TestRepositoriesDoNotFillTheVPS(t *testing.T) {
+	unixtest.Needs(t, "ulimit, for git")
+	f := setup(t)
+	f.repo = t.TempDir()
+	f.git("init", "-q", "-b", "main")
+	f.push(map[string]string{"index.mjs": "one"})
+	f.restart()
+	c := Config{Runtime: Node, Repository: "someone/hook", Branch: "main"}
+	f.must(f.Create(t.Context(), "m-lan", "hook", c, nil))
+	if got := f.reader(f.functions[0]).(deploykey.Repository).MaxMB; got != 300 {
+		t.Errorf("git may write %d MB", got)
+	}
+	if got := f.reader(function{Config: Config{Via: github.Via}}).(github.Reader).MaxMB; got != 300 {
+		t.Errorf("git may write %d MB through the GitHub App", got)
+	}
+
+	f.space = func(string) (disk.Space, error) { return disk.Space{Available: 1 << 30}, nil }
+	f.step()
+	if d := f.view("hook").Deployments[0]; d.State != Failed || !strings.Contains(d.Error, "less than 2 GB") {
+		t.Errorf("%+v", d)
+	}
+	f.space = func(string) (disk.Space, error) { return disk.Space{Available: 1 << 40}, nil }
+
+	// While two others get their code, this one waits.
+	var others []func()
+	for _, id := range []string{"m-1", "m-2"} {
+		done, err := f.fetches.Take(t.Context(), id, nil)
+		f.must(err)
+		others = append(others, done)
+	}
+	f.must(f.Deploy(t.Context(), "hook"))
+	ended := make(chan struct{})
+	go func() { defer close(ended); f.waiting(); f.deployNext(t.Context(), "m-lan") }()
+	select {
+	case <-ended:
+		t.Errorf("three at once: %+v", f.view("hook").Deployments[0])
+	case <-time.After(500 * time.Millisecond):
+	}
+	for _, done := range others {
+		done()
+	}
+	<-ended
+	f.expect("hook", Ready, 2, "one")
+
 }

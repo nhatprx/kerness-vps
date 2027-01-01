@@ -28,6 +28,8 @@ const (
 	// A short interruption is not worth a message.
 	toleratedFailures = 5
 	maxCodeSize       = 300 << 20 // of one version, with what it needs
+	maxFetches        = 2         // at a time for all people: each needs space on the disk of the VPS
+	leastFree         = 2 << 30   // on that disk, or nothing is fetched. All that maxFetches can take fits twice
 )
 
 // Run deploys, looks for new commits, keeps the machines running and starts the schedules, until ctx ends.
@@ -158,11 +160,12 @@ func (m *Manager) deploy(ctx context.Context, id, name string, number int) error
 }
 
 // bring does all in the machine, which is ready for it.
-func (m *Manager) bring(ctx context.Context, name string, number int, log io.Writer) error {
+func (m *Manager) bring(ctx context.Context, name string, number int, log *buildlog.Log) error {
 	f, err := m.get(name) // again, because a new machine has changed what there is to do
 	if err != nil {
 		return err
 	}
+	log.Hide(f.Env) // the variables can also have changed meanwhile, as making a machine takes minutes
 	s := steps{m.machine, f.Person, log}
 	d := *f.deployment(number)
 	if d.From > 0 {
@@ -209,8 +212,7 @@ func (m *Manager) build(ctx context.Context, f function, d *Deployment, log io.W
 		}
 		return receive(code)
 	}
-	fmt.Fprintf(log, "Getting branch %s of %s\n", f.Branch, f.Repository)
-	code, err := m.reader(f).Code(ctx, m.private(f.Name), f.Branch, f.Folder)
+	code, err := m.fetch(ctx, f, log)
 	if err != nil {
 		return err
 	}
@@ -240,6 +242,24 @@ func (m *Manager) build(ctx context.Context, f function, d *Deployment, log io.W
 		return receive(code.Tar)
 	}
 	return m.machine.Build(ctx, project.Build{Person: f.Person, IsFunction: true, Source: code.Tar, Script: buildScript(f), Output: ".", Log: log, Receive: receive})
+}
+
+// fetch gets the code of a function onto the VPS. It must not fill the disk there, which everything else needs too.
+func (m *Manager) fetch(ctx context.Context, f function, log io.Writer) (code deploykey.Code, err error) {
+	done, err := m.fetches.Take(ctx, f.Person, func() { fmt.Fprintln(log, "Waiting until others have their code") })
+	if err != nil {
+		return code, err
+	}
+	defer done()
+	if space, err := m.space(m.dir); err == nil && space.Available < leastFree {
+		return code, fmt.Errorf("The VPS has less than %d GB of free space, so it gets no code from GitHub. Tell its owner", leastFree>>30)
+	}
+	fmt.Fprintf(log, "Getting branch %s of %s\n", f.Branch, f.Repository)
+	code, err = m.reader(f).Code(ctx, m.private(f.Name), f.Branch, f.Folder)
+	if errors.Is(err, deploykey.ErrTooLarge) {
+		err = fmt.Errorf("The repository is too large. For a function, it can have at most %d MB", maxCodeSize>>20)
+	}
+	return code, err
 }
 
 // has says whether there is a file of this name at the top, and goes back to the beginning.
@@ -364,9 +384,13 @@ type repository interface {
 
 func (m *Manager) reader(f function) repository {
 	if f.Via == github.Via {
-		return m.GitHub.Reader(f.Grant, f.Repository)
+		from := m.GitHub.Reader(f.Grant, f.Repository)
+		from.MaxMB = maxCodeSize >> 20
+		return from
 	}
-	return m.repository(f)
+	from := m.repository(f)
+	from.MaxMB = maxCodeSize >> 20
+	return from
 }
 
 // choose returns the grant that a function needs with its new settings, or nil when it does not come through the GitHub App.

@@ -334,7 +334,7 @@ func TestFunctionsOfAPersonWhoIsRemoved(t *testing.T) {
 	}
 	owners.expect(200, "POST", "/api/functions/hello/deploy", "")
 	limits := FunctionLimits(f.server.Accounts)
-	if got := limits(id); got.Count >= 0 || got.Limits != (project.Limits{}) {
+	if got := limits(id); !got.IsGone || got.Count >= 0 || got.Limits != (project.Limits{CPU: 1, MemoryGB: 1, DiskGB: 5}) {
 		t.Errorf("limits of somebody who is gone: %+v", got)
 	}
 }

@@ -39,15 +39,19 @@ type Functions interface {
 	Try(ctx context.Context, name, method, path, contentType, body string) (functions.Answer, error)
 }
 
-// FunctionLimits is what functions.Manager asks for. Those of somebody who is gone belong to the owner now, who has no limits
-// besides those of the VPS. Without room for new ones, what somebody has already still needs a machine.
+// FunctionLimits is what functions.Manager asks for. Somebody who is gone had others, which the manager of functions
+// still knows. The functions that are left count for nobody. Without room for new ones, what somebody has already still needs a machine.
 func FunctionLimits(people *accounts.Manager) func(person string) functions.Limits {
 	return func(person string) functions.Limits {
+		usual := accounts.UsualFunctions
 		p := people.FunctionOwner(person)
-		if p.IsOwner() {
+		switch {
+		case p.ID != person:
+			return functions.Limits{Count: -1, IsGone: true, Limits: project.Limits{CPU: usual.CPU, MemoryGB: usual.MemoryGB, DiskGB: usual.DiskGB}}
+		case p.IsOwner():
 			return functions.Limits{Count: -1}
 		}
-		l, usual := p.MayFunctions(), accounts.UsualFunctions
+		l := p.MayFunctions()
 		return functions.Limits{Count: l.Count, Limits: project.Limits{CPU: cmp.Or(l.CPU, usual.CPU), MemoryGB: cmp.Or(l.MemoryGB, usual.MemoryGB), DiskGB: cmp.Or(l.DiskGB, usual.DiskGB)}}
 	}
 }

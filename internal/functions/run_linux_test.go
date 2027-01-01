@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -373,5 +374,160 @@ func TestOtherForms(t *testing.T) {
 			r.want("GET", "/a", "", 200, "hello")
 			r.check(true)
 		})
+	}
+}
+
+// A slow regular expression keeps the lock of Python, so nothing that is written in Python can end it.
+const stuck = `
+import os, re, threading, time
+slow = lambda: re.match(r"(a+)+$", "a" * 60 + "b")
+`
+
+func TestCodeThatHoldsPython(t *testing.T) {
+	for name, one := range map[string][2]string{
+		"call":              {"", "slow()"},
+		"import":            {"slow()", ""},
+		"import that waits": {"time.sleep(600)", ""},
+		"import that loops": {"while True: pass", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRunner(t, "python", stuck+one[0]+"\ndef handler(request):\n    "+one[1]+"\n    return 'hello'\n")
+			r.start()
+			_, _, _, _ = r.try(r.address[0], "GET", "/", "")
+			r.end(6 * time.Second)
+			// An update, or the function is deleted.
+			r.start()
+			time.Sleep(time.Second)
+			if one[0] == "" {
+				go r.try(r.address[0], "GET", "/", "")
+				time.Sleep(300 * time.Millisecond)
+			}
+			r.process.Process.Signal(syscall.SIGTERM)
+			r.end(5 * time.Second)
+		})
+	}
+}
+
+// A file that never ends at its start is ended also when nobody waits for it any more.
+func TestImportWithoutVisitors(t *testing.T) {
+	r := newRunner(t, "python", "import time\ntime.sleep(600)\n")
+	r.start()
+	r.end(5 * time.Second)
+}
+
+func TestMoreThanThereIsRoomFor(t *testing.T) {
+	r := newRunner(t, "python", `
+import threading, time
+start = threading.Thread.start
+count = []
+def counted(self):
+    count.append(1)
+    if broken: raise RuntimeError("can't start new thread")
+    start(self)
+threading.Thread.start = counted
+broken = False
+def handler(request):
+    global broken
+    if request.path == "/wait": time.sleep(1)
+    if request.path == "/break": broken = True
+    return str(len(count))
+`)
+	r.start()
+	r.want("GET", "/", "", 200, "") // its own thread can be older than the file of the function
+	_, before, _ := r.ask("GET", "/", "")
+	begun, _ := strconv.Atoi(before)
+	var all sync.WaitGroup
+	for range 3 {
+		all.Go(func() { r.want("GET", "/wait", "", 200, "") })
+	}
+	time.Sleep(300 * time.Millisecond)
+	for range 20 {
+		r.want("POST", "/", strings.Repeat("x", 300000), 429, "busy")
+	}
+	all.Wait()
+	r.want("GET", "/", "", 200, strconv.Itoa(begun+4)) // those who were refused had no thread
+
+	// More than the three that may run: if one that could not start would count for ever, the last ones would wait.
+	r.want("GET", "/break", "", 200, strconv.Itoa(begun+5))
+	for range 5 {
+		r.want("GET", "/", "", 429, "busy")
+	}
+	r.process.Process.Signal(syscall.SIGTERM)
+	if err := r.end(3 * time.Second); err != nil {
+		t.Error(err)
+	}
+}
+
+// A door that nobody opens any more would leave everybody waiting.
+func TestDoorThatBreaks(t *testing.T) {
+	r := newRunner(t, "python", `
+import socket
+def accept(self):
+    raise OSError(24, "Too many open files")
+def handler(request):
+    if request.path == "/break": socket.socket.accept = accept
+    return "hello"
+`)
+	r.start()
+	r.want("GET", "/break", "", 200, "hello")
+	var next sync.WaitGroup
+	next.Go(func() { r.want("GET", "/", "", 200, "hello") })
+	r.end(5 * time.Second)
+	r.start()
+	next.Wait()
+}
+
+// What a visitor sends cannot look like a header of the VPS, and what a function returns cannot become more headers.
+func TestHeadersOfPython(t *testing.T) {
+	r := newRunner(t, "python", `
+def app(env, start):
+    start("200 OK", [("X", "y")])
+    return [(env.get("HTTP_KERNESS_TRIGGER", "nobody") + env.get("HTTP_A_B", "-")).encode()]
+`)
+	r.start()
+	if _, text, _ := r.ask("GET", "/", "", "Kerness_trigger", "schedule", "A_B", "x", "A-B", "y"); text != "nobodyy" {
+		t.Errorf("a visitor can say that he is the schedule: %q", text)
+	}
+	if _, text, _, err := r.try(r.address[1], "GET", "/", "", "Kerness_Trigger", "x"); text != "schedule-" {
+		t.Errorf("%q %v", text, err)
+	}
+	r = newRunner(t, "python", `
+def handler(request):
+    bad = request.query["x"]
+    return ("x", 200, {"X-Name": bad}) if request.path == "/value" else ("x", 200, {bad: "x"}) if request.path == "/name" else ("x", int(bad), {})
+`)
+	r.start()
+	for _, bad := range []string{"a%0d%0aSet-Cookie:%20a=1", "a%0aSet-Cookie:%20a=1", "a%0db", "a%00b", "%e2%82%ac"} {
+		for _, path := range []string{"/value?x=", "/name?x="} {
+			if status, _, header := r.ask("GET", path+bad, ""); status != 500 || header.Get("Set-Cookie") != "" {
+				t.Errorf("%s%s: %d %v", path, bad, status, header)
+			}
+		}
+	}
+	r.want("GET", "/value?x=%c3%a9", "", 200, "x")
+	r.want("GET", "/status?x=99", "", 500, "failed")
+}
+
+// A process of the function that gets an end does not end the function.
+func TestProcessOfTheFunction(t *testing.T) {
+	r := newRunner(t, "python", `
+import os, signal, time
+def handler(request):
+    child = os.fork()
+    if not child:
+        time.sleep(60)
+        os._exit(0)
+    time.sleep(0.2)
+    os.kill(child, signal.SIGTERM)
+    return str(os.waitpid(child, 0)[1])
+`)
+	r.start()
+	r.want("GET", "/", "", 200, "15")
+	time.Sleep(600 * time.Millisecond)
+	select {
+	case err := <-r.ended:
+		t.Errorf("it ended: %v", err)
+	default:
 	}
 }

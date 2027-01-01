@@ -1,10 +1,12 @@
 # Runs one function in Python, in the same way as run.mjs does in Node.js. See there.
 import asyncio
+import faulthandler
 import importlib.util
 import inspect
 import io
 import json
 import os
+import selectors
 import signal
 import socket
 import sys
@@ -23,11 +25,12 @@ MAX_BODY = 10 << 20
 
 lock = threading.Lock()
 running = {}  # each request with the time when it has to be done
-last = time.monotonic()
+begun = last = time.monotonic()
 leaving = False
+woken = os.pipe()  # a signal writes to it, also when Python cannot run the function for that signal
 loaded = threading.Event()
 handle = None
-problem = None
+is_broken = False
 
 
 class Request:
@@ -60,9 +63,18 @@ def response(given):
         body, kind = given.encode(), "text/plain; charset=utf-8"
     else:
         body, kind = json.dumps(given).encode(), "application/json"
+    headers = [(str(name), str(value)) for name, value in headers]
+    for name, value in headers:
+        # The text of a visitor in a header must not become more headers, or an answer of its own.
+        if set("\r\n\0") & set(name + value):
+            raise ValueError(f"The header {name!r} has a line break or a zero byte")
+        (name + value).encode("latin-1")  # or sending it would fail, when it is too late to say so
     if kind and not any(name.lower() == "content-type" for name, _ in headers):
         headers.append(("Content-Type", kind))
-    return status or 200, headers, body
+    status = int(status or 200)
+    if not 200 <= status <= 599:
+        raise ValueError(f"The status {status} is not possible")
+    return status, headers, body
 
 
 def of_wsgi(app):
@@ -77,6 +89,9 @@ def of_wsgi(app):
             "wsgi.errors": sys.stderr, "wsgi.multithread": True, "wsgi.multiprocess": False, "wsgi.run_once": False,
         }
         for name in request.headers:
+            # In env, a "_" looks like the "-" of another header, such as the one of the schedule.
+            if "_" in name:
+                continue
             env["HTTP_" + name.upper().replace("-", "_")] = ", ".join(request.headers.get_all(name))
         begun = []
 
@@ -126,7 +141,7 @@ class Visit(BaseHTTPRequestHandler):
         self.send_response_only(status)
         for name, value in headers:
             if name.lower() not in ("content-length", "connection"):
-                self.send_header(name, str(value))
+                self.send_header(name, value)
         if status >= 200 and status not in (204, 304):
             self.send_header("Content-Length", str(len(body)))
         self.send_header("Connection", "close")
@@ -158,8 +173,8 @@ class Visit(BaseHTTPRequestHandler):
             return
         loaded.wait()
         try:
-            if problem:
-                raise problem
+            if is_broken:
+                raise RuntimeError("The file of the function does not work. Its error is further up")
             try:
                 body = self.read()
             except ValueError:
@@ -182,18 +197,10 @@ class Visit(BaseHTTPRequestHandler):
             self.reply(*answer)
 
 
-def serve(visit, connection, is_busy):
+def serve(visit, connection):
     global last
     try:
-        if is_busy:
-            # Without reading the request, closing could take the answer away from its sender.
-            connection.sendall(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 22\r\nConnection: close\r\n\r\nThis function is busy\n")
-            connection.shutdown(socket.SHUT_WR)
-            connection.settimeout(1)
-            while connection.recv(65536):
-                pass
-        else:
-            visit.__init__(connection, ("", 0), None)
+        visit.__init__(connection, ("", 0), None)
     except OSError:
         pass  # the visitor has left
     finally:
@@ -208,10 +215,33 @@ def leave(*_):
     leaving = True
 
 
+def let_go():
+    """A process that the function forks is not this one, and a signal for it is not one for this one."""
+    signal.set_wakeup_fd(-1)
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+
+def guard(now):
+    """Starts a clock that needs no Python. Code that keeps the lock of Python, such as a slow regular expression, stops all
+    threads, also the one that watches. Then this clock ends the process, and says where the function was."""
+    with lock:
+        end = min([now + LIMIT, *(end for end, _ in running.values())])
+    try:
+        faulthandler.dump_traceback_later(max(end - now, 0) + 1, exit=True, file=2)
+    except RuntimeError:  # the function has used up its threads. Without this clock it may not go on
+        print("The function has too many threads, and is started again", file=sys.stderr, flush=True)
+        leave()
+
+
 def watch():
-    """Ends what takes too long. A thread of Python cannot be stopped, so the process goes, after the others are done."""
+    """Ends what takes too long, and the process when it is time. A thread of Python cannot be stopped, so the process goes,
+    after the others are done. The main thread cannot do this, because the file of the function may never let it go."""
+    clock = selectors.DefaultSelector()
+    clock.register(woken[0], selectors.EVENT_READ)
     while True:
-        time.sleep(0.25)
+        guard(time.monotonic())
+        if clock.select(0.05 if leaving else 0.25) and bytes([signal.SIGTERM]) in os.read(woken[0], 100):
+            leave()
         now = time.monotonic()
         with lock:
             late = [(visit, connection) for visit, (end, connection) in running.items() if now > end]
@@ -230,52 +260,109 @@ def watch():
             with lock:
                 running.pop(visit, None)
             leave()
+        with lock:
+            is_idle = not running
+            if is_idle and now - (last if loaded.is_set() else begun) > (IDLE if loaded.is_set() else LIMIT):
+                leave()
+        if leaving and is_idle and not any(thread.is_alive() for thread in threads):
+            with lock:
+                if not running:
+                    os._exit(0)  # also when the function has threads that go on
 
 
 def accept(door, trigger):
-    door.settimeout(0.25)
-    while not leaving:
+    door.setblocking(False)
+    refused = {}  # who was told that the function is busy, and when that connection is closed at the latest
+    wait = selectors.DefaultSelector()
+    wait.register(door, selectors.EVENT_READ)
+
+    def forget(connection):
+        wait.unregister(connection)
+        del refused[connection]
+        connection.close()
+
+    def refuse(connection):
+        """Needs no thread, or those who are refused could use up all threads."""
+        connection.setblocking(False)
         try:
-            connection, _ = door.accept()
-        except TimeoutError:
-            continue
-        connection.settimeout(None)
-        visit = Visit.__new__(Visit)
-        visit.trigger = trigger
-        with lock:
-            is_busy = len(running) >= MOST
-            if not is_busy:
-                running[visit] = time.monotonic() + LIMIT, connection
-        threading.Thread(target=serve, args=(visit, connection, is_busy), daemon=True).start()
+            connection.send(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 1\r\nContent-Length: 22\r\nConnection: close\r\n\r\nThis function is busy\n")
+            connection.shutdown(socket.SHUT_WR)
+        except OSError:
+            return connection.close()
+        # Without reading the request, closing could take the answer away from its sender.
+        while len(refused) >= 50:
+            forget(next(iter(refused)))
+        refused[connection] = time.monotonic() + 1
+        wait.register(connection, selectors.EVENT_READ)
+
+    while not leaving:
+        for key, _ in wait.select(0.25):
+            connection = key.fileobj
+            if connection is not door:
+                if connection in refused:
+                    try:
+                        if not connection.recv(65536):
+                            forget(connection)
+                    except OSError:
+                        forget(connection)
+                continue
+            try:
+                connection, _ = door.accept()
+            except (BlockingIOError, ConnectionAbortedError):
+                continue
+            visit = Visit.__new__(Visit)
+            visit.trigger = trigger
+            with lock:
+                is_busy = len(running) >= MOST
+                if not is_busy:
+                    running[visit] = time.monotonic() + LIMIT, connection
+            if is_busy:
+                refuse(connection)
+                continue
+            connection.setblocking(True)
+            try:
+                threading.Thread(target=serve, args=(visit, connection), daemon=True).start()
+            except (RuntimeError, MemoryError):  # the function has used up its threads
+                with lock:
+                    running.pop(visit, None)
+                refuse(connection)
+        now = time.monotonic()
+        for connection in [connection for connection, end in refused.items() if now > end]:
+            forget(connection)
+
+
+def guarded(door, trigger):
+    """A door that nobody opens would leave everybody waiting, so the process ends and the next visitor starts a new one."""
+    try:
+        accept(door, trigger)
+    except BaseException as error:
+        traceback.print_exception(error)
+    leave()
 
 
 sys.stdout.reconfigure(line_buffering=True)
 if sys.argv[1:] == ["check"]:
     load()
     sys.exit()
+os.set_blocking(woken[1], False)
+signal.set_wakeup_fd(woken[1], warn_on_full_buffer=False)
 signal.signal(signal.SIGTERM, leave)
-threads = [threading.Thread(target=accept, args=(socket.socket(fileno=3), None))]
+os.register_at_fork(after_in_child=let_go)
+threads = [threading.Thread(target=guarded, args=(socket.socket(fileno=3), None))]
 if os.environ.get("LISTEN_FDS") == "2":
-    threads.append(threading.Thread(target=accept, args=(socket.socket(fileno=4), "schedule")))
+    threads.append(threading.Thread(target=guarded, args=(socket.socket(fileno=4), "schedule")))
 for name in ("LISTEN_FDS", "LISTEN_PID", "LISTEN_FDNAMES"):
     os.environ.pop(name, None)
-threading.Thread(target=watch, daemon=True).start()
 for thread in threads:
     thread.start()
+threading.Thread(target=watch, daemon=True).start()
 time.sleep(0.005)  # who waits at the door comes in first, see run.mjs
 try:
     handle = load()
-except Exception as error:
+except BaseException as error:  # also sys.exit()
     traceback.print_exception(error)
-    problem = error
+    is_broken = True
+last = time.monotonic()
 loaded.set()
-while not leaving:
-    time.sleep(0.25)
-    with lock:
-        if not running and time.monotonic() - last > IDLE:
-            leaving = True
-for thread in threads:
-    thread.join()
-while running:
-    time.sleep(0.05)
-os._exit(0)  # also when the function has threads that go on
+while True:
+    time.sleep(3600)  # the other threads do the rest

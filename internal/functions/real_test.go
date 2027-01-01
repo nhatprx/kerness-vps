@@ -372,7 +372,10 @@ func stale(t *testing.T, s steps, sh func(id, script string) string) {
 	raw := finished.Bytes()
 	in, out := io.Pipe()
 	var all sync.WaitGroup
-	all.Go(func() { _, _ = s.run(t.Context(), quickly, in, "code", "late", "1") })
+	all.Go(func() {
+		_, _ = s.run(t.Context(), quickly, in, "code", "late", "1")
+		in.Close() // or writing to it would wait for ever
+	})
 	_, _ = out.Write(raw[:600])
 	time.Sleep(500 * time.Millisecond)
 	all.Go(func() { _, _ = s.run(t.Context(), quickly, bytes.NewReader(raw), "code", "late", "2") })
